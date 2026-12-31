@@ -37,8 +37,10 @@ import { heed } from '../lib/word.js';
 import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
+import { unused } from '../lib/unused.js';
+import { gathered } from '../lib/gathered.js';
 import { gather } from '../lib/app/notes.js';
-import { takeProved, together } from '../lib/quiet.js';
+import { aside, takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
 import { briefFor } from '../lib/brief.js';
@@ -184,17 +186,34 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     run.liveDb = { target: liveDb.target, attempts: liveDb.attempts, skipped: liveDb.skipped, contradicted, notes: liveDb.notes };
     incomplete.push(...liveDb.gaps);
   }
-  if (measured) for (const f of findings) turnDown(f, root);
+  if (measured) {
+    for (const f of findings) turnDown(f, root);
+    enter(root, scope.exclude, scope.word, asked);
+    try { findings.splice(0, findings.length, ...lower(root, findings)); } finally { leave(); }
+  }
   const word = [];
   enter(root, scope.exclude, scope.word, asked);
   try { heed(findings, known, word); } finally { leave(); }
   if (word.length) run.scope.notes = [...run.scope.notes, ...word];
   // A run of some checks answers for those: each says what it left. Where only
   // Express and Next.js are read, so does every other run.
-  const said = only || !followed ? findings : gather(findings);
+  const noted = only || !followed ? findings : gather(findings);
+  // What a probe saw is proved place by place.
+  const said = measured && !live && !liveDb ? gathered(noted) : noted;
   // Checks that share a reader report the same gaps; each is said once.
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });
   return report({ ...base, findings: said, run });
+}
+
+// What the project as a whole says of a report that its check could not know.
+function lower(root, findings) {
+  const nobody = unused(root);
+  for (const f of findings) {
+    if (f.severity === 'info' || f.detection.includes('live')) continue;
+    const why = nobody(f);
+    if (why) aside(f, why);
+  }
+  return together(findings);
 }
 
 // A live finding on the same check and endpoint as a static one is that

@@ -38,6 +38,7 @@ import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
 import { unused } from '../lib/unused.js';
+import { gathered } from '../lib/gathered.js';
 import { gather } from '../lib/app/notes.js';
 import { aside, takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
@@ -196,7 +197,9 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   if (word.length) run.scope.notes = [...run.scope.notes, ...word];
   // A run of some checks answers for those: each says what it left. Where only
   // Express and Next.js are read, so does every other run.
-  const said = only || !followed ? findings : gather(findings);
+  const noted = only || !followed ? findings : gather(findings);
+  // What a probe saw is proved place by place.
+  const said = measured && !live && !liveDb ? gathered(noted) : noted;
   // Checks that share a reader report the same gaps; each is said once.
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });
   return report({ ...base, findings: said, run });

@@ -141,17 +141,18 @@ function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean, 
     else rows.push({ severity: f.severity, title, placeIsPath: true, ...(detail ? { detail } : {}), findings: [f], ...(test ? { test } : {}) });
   }
   for (const r of rows) {
-    const files = [...new Set(r.findings.map((f) => f.file))];
+    const at = r.findings.flatMap((f) => [{ file: f.file, line: f.line }, ...(f.places ?? [])]);
+    const files = [...new Set(at.map((f) => f.file))];
     const named = files
       .map((file) => {
-        const lines = r.findings.flatMap((f) => (f.file === file && f.line ? [f.line] : [])).sort((a, b) => a - b);
+        const lines = at.flatMap((f) => (f.file === file && f.line ? [f.line] : [])).sort((a, b) => a - b);
         return `${printable(file)}${lines.length ? `:${lines.join(', ')}` : ''}`;
       })
       .join('; ');
     if (files.length === 1 || (files.length <= NAMED_FILES && stringWidth(named) <= NAMED_WIDTH)) r.place = named;
     else {
       const dir = commonDir(files);
-      r.place = `${s(r.findings.length, 'place')} in ${files.length} files${dir ? ` in ${printable(dir)}` : ''}`;
+      r.place = `${s(at.length, 'place')} in ${files.length} files${dir ? ` in ${printable(dir)}` : ''}`;
       r.placeIsPath = false;
     }
   }

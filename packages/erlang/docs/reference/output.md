@@ -61,6 +61,12 @@ finding/1, Erlang's extension. The erlang object of a finding/1 written by Erlan
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `same` | array | no | The other places of the project with the same fault, which are one report with this one: each as it would have been reported alone. |
+| `same[].fingerprint` | string | yes | |
+| `same[].message` | string | yes | |
+| `same[].locations` | array | yes | |
+| `same[].endpoints` | array | no | |
+| `same[].fix` | object | no | As fix below, for this place. |
 | `strength` | "MUST", "SHOULD", "MAY" | yes | From the rule, as written in reference/. |
 | `client` | "fetch", "axios", "got", "node:http", "node:https", "pg", "prisma", "supabase-js", "drizzle", "d1", "sqlite", "nodemailer", "resend" | no | The client making the call, found by where it is imported from: for no-timeout the outbound client, for n-plus-one and per-row-writes the database client. |
 | `byHand` | object | no | What the finding says holds, but nothing in the code shows that a request pays for it, so it is info and not counted as a problem. |

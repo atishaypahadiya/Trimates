@@ -1,0 +1,32 @@
+// The same fault many times over is one report, with every place it is in: a
+// reader who has judged the first has judged them all. Each place keeps its own
+// words and its own fix, under same.
+
+const TOLD = 8;
+
+const spot = (f) => { const l = f.where.locations[0]; return l.line ? `${l.file}:${l.line}` : l.file; };
+const nameOf = (f) => (f.erlang.table && f.erlang.index ? `${f.erlang.table}.${f.erlang.index.join(', ')}` : f.erlang.policy ? `${f.erlang.policy} on ${f.erlang.table}` : null);
+const placed = (f) => (nameOf(f) ? `${nameOf(f)} (${spot(f)})` : spot(f));
+
+export function gathered(findings) {
+  const by = new Map();
+  for (const f of findings) {
+    if (f.severity === 'info' || !f.where.locations?.length) continue;
+    const key = `${f.check}|${f.severity}|${f.rules.join()}`;
+    by.set(key, [...(by.get(key) ?? []), f]);
+  }
+  const instead = new Map();
+  for (const all of by.values()) {
+    if (all.length < 2) continue;
+    const [first, ...more] = all;
+    const told = more.slice(0, TOLD).map(placed).join(', ');
+    const whole = {
+      ...first,
+      message: `${first.message} The same is so at ${more.length} more ${more.length === 1 ? 'place' : 'places'}: ${told}${more.length > TOLD ? ' and others, each named with this report' : ''}.`,
+      where: { ...first.where, locations: [...first.where.locations, ...more.map((f) => f.where.locations[0])], ...(all.some((f) => f.where.endpoints) ? { endpoints: all.flatMap((f) => f.where.endpoints ?? []) } : {}) },
+      erlang: { ...first.erlang, same: more.map((f) => ({ fingerprint: f.fingerprint, message: f.message, locations: f.where.locations, ...(f.where.endpoints ? { endpoints: f.where.endpoints } : {}), ...(f.erlang.fix ? { fix: f.erlang.fix } : {}) })) },
+    };
+    for (const f of all) instead.set(f, f === first ? whole : null);
+  }
+  return findings.flatMap((f) => (instead.has(f) ? instead.get(f) ?? [] : [f]));
+}

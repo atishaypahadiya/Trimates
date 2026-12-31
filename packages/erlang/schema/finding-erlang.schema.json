@@ -9,6 +9,7 @@
   ],
   "additionalProperties": false,
   "properties": {
+    "same": { "type": "array", "minItems": 1, "description": "The other places of the project with the same fault, which are one report with this one: each as it would have been reported alone.", "items": { "type": "object", "required": ["fingerprint", "message", "locations"], "additionalProperties": false, "properties": { "fingerprint": { "type": "string", "minLength": 1 }, "message": { "type": "string", "minLength": 1 }, "locations": { "type": "array", "minItems": 1, "items": { "type": "object" } }, "endpoints": { "type": "array", "items": { "type": "object" } }, "fix": { "type": "object", "description": "As fix below, for this place." } } } },
     "strength": {
       "enum": [
         "MUST",

@@ -26,6 +26,7 @@ import { findingKey, type FindingTrail, recordedFindings, reuseProof, RUN_ID, RU
 import { type SavedRecipe, saveRecipes } from '../run/recipe-saved.js';
 import { saveStartCommand, saveStartCommands } from '../run/recipe.js';
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
+import type { Finding } from '../inspectors/types.js';
 import { FIX_PHASES, type LivePart, type PartResult, type Phase, PHASES, type ProvedFinding, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
 import { RUN_MINUTES } from '../run/vm.js';
 import { browserFolder, CHECKS_BUDGET_S, checksKey, judgeChecks, projectChecks } from '../run/project-checks.js';
@@ -437,9 +438,10 @@ async function crossCheck(runnable: Part[], results: Map<Inspector, PartResult>,
       else {
         // By check and file, since a fix moves the lines below it.
         const key = (f: { rule: string; file: string }) => `${f.rule}\u0000${f.file}`;
+        const each = (findings: Finding[]) => findings.flatMap((f) => [f, ...(f.places ?? []).map((p): Finding => ({ ...f, ...p, line: p.line }))]);
         const had = new Map<string, number>();
-        for (const f of before.findings) had.set(key(f), (had.get(key(f)) ?? 0) + 1);
-        const added = after.findings.filter((f) => {
+        for (const f of each(before.findings)) had.set(key(f), (had.get(key(f)) ?? 0) + 1);
+        const added = each(after.findings).filter((f) => {
           const n = had.get(key(f)) ?? 0;
           had.set(key(f), n - 1);
           return n <= 0;

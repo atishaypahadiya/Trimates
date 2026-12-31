@@ -33,6 +33,7 @@ import { describe } from '../lib/isolate.js';
 import { readSources } from './sources.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { byHand, TURNED_DOWN } from '../lib/doubt.js';
+import { gathered } from './gathered.js';
 import { unused } from './unused.js';
 import { start as startLeftOut, taken, sentence } from './left-out.js';
 import * as noTimeout from '../checks/no-timeout.js';
@@ -126,11 +127,12 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 
 // `only` limits the run to the named checks; `modules` replaces the list of
 // check modules (for controls); `weigh` false leaves out what turns a finding
-// into one to check by hand (lib/doubt.js), for tests of what a check reads. A
+// into one to check by hand (lib/doubt.js), for tests of what a check reads;
+// `each` true reports the same fault once for each place. A
 // check returns { findings, run, doubts?, incomplete? }, doubts a Map from a
 // fingerprint to why: any incomplete entry makes the report partial. An error that
 // escapes a check stops that check only; the report is partial and names it.
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS, weigh = true } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, weigh = true, each = !weigh } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -165,10 +167,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
       incomplete.push(...(r.incomplete ?? []));
     }
   } finally { leave(); }
+  const said = each ? findings : gathered(findings);
   const notJudged = taken();
   if (notJudged.length) run.notJudged = notJudged;
-  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
-  return report({ ...base, findings, run });
+  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });
+  return report({ ...base, findings: said, run });
 }
 
 // Error and warning fail a run; info never does.

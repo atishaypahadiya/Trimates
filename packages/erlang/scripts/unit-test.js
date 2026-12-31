@@ -1984,6 +1984,17 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('unused: the same words in the address of a route', said({ 'app/api/bench/route.ts': "export async function GET() { return Response.json(await (await fetch('https://pay.example/a')).json()); }\n" }), 'error');
 }
 
+// One report for the same fault in many places (lib/gathered.js).
+{
+  const call = (n) => `import express from 'express';\nexport const r${n} = express();\nr${n}.get('/a${n}', async (q, s) => s.json(await (await fetch('https://pay.example/${n}')).json()));\n`;
+  const files = { 'a.js': call(1), 'b.js': call(2), 'c.js': call(3) };
+  const found = (r) => r.findings.filter((f) => f.severity !== 'info');
+  const one = found(scanOf(subject(files), ['no-timeout'], true));
+  ok('gathered: the same fault at three places is one report that names them', one.length === 1 && / The same is so at 2 more places: b\.js:3, c\.js:3\.$/.test(one[0].message) && one[0].where.locations.map((l) => l.file).join() === 'a.js,b.js,c.js' && one[0].erlang.same.every((x) => x.fix && /has no timeout|no deadline/.test(x.message)), JSON.stringify(one.map((f) => f.message)));
+  const two = found(scanOf(subject({ ...files, 'd.js': `import express from 'express';\nimport pg from 'pg';\nconst db = new pg.Pool({ max: 5, statement_timeout: 1000, connectionTimeoutMillis: 1000 });\nexpress().get('/all', async (q, s) => { await db.query('insert into notes (a) values ($1)', [q.query.a]); s.json((await db.query('select * from notes')).rows); });\n` }), ['no-timeout', 'unbounded-query'], true));
+  ok('gathered: another fault is a report of its own', two.length === 2 && new Set(two.map((f) => f.check)).size === 2, two.map((f) => f.check).join());
+}
+
 // Drizzle (lib/drizzle.js).
 {
   const TABLES = "import { pgTable, text, integer, uuid, index, boolean, timestamp } from 'drizzle-orm/pg-core';\nexport const boats = pgTable('boats', { id: uuid('id').primaryKey(), hull: text('hull').unique(), harbourId: uuid('harbour_id').references(() => harbours.id), built: integer('built'), launchedAt: timestamp('launched_at'), afloat: boolean('afloat') });\nexport const harbours = pgTable('harbours', { id: uuid('id').primaryKey(), name: text('name') });\nexport const visits = pgTable('visits', { id: uuid('id').primaryKey(), userId: uuid('user_id'), boatId: uuid('boat_id').references(() => boats.id) }, (t) => [index('v').on(t.boatId)]);\n";

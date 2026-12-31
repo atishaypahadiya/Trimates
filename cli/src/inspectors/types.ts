@@ -18,6 +18,8 @@ export type Finding = {
   file: string;
   line?: number;
   message: string;
+  // The other places of the project with the same fault: the inspector makes one finding of them all.
+  places?: { file: string; line?: number }[];
   snippet?: string;
   // The routes it is on, as METHOD /route, when the report gives them beside a file: a fix run checks them
   // still answer.

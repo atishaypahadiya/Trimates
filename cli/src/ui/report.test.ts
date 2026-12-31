@@ -292,6 +292,13 @@ describe("a run's report", () => {
     expect(text(reportLines({ parts: [part], plan: PLAN }, 140, true)).filter((l) => /route check in/.test(l))).toHaveLength(31);
   });
 
+  it('counts and names every place of a fault that is one report', () => {
+    const one = (n: number) => k({ rule: 'error-detail', file: 'server/a.ts', line: 4, places: Array.from({ length: n }, (_, i) => ({ file: `server/b${i}.ts`, line: 7 })) });
+    const shown = (n: number) => text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [one(n)] }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
+    expect(shown(1)).toContain('server/a.ts:4; server/b0.ts:7');
+    expect(shown(12)).toContain('13 places in 13 files in server');
+  });
+
   it('gives each kind of finding one row, says how many places when they are many, and puts test files last', () => {
     const shown = text(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140));
     expect(shown[0]).toBe('● Kerckhoffs · 53 problems found by reading the code, and 1 in test files, none tried on the running app');

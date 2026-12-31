@@ -38,25 +38,36 @@ function madeAtRunTime(file, text) {
   return out;
 }
 
-export function unloaded(root) {
+// Who loads what: every file's text and importers, the paths made at run time,
+// the texts that load whole directories, and the texts that start programs.
+export function loadsOf(root) {
   const text = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return null; } };
+  const files = jsFiles(root);
+  const texts = new Map(files.map((f) => [f, text(f)]));
+  const importers = new Map(files.map((f) => [f, []]));
+  const byName = new Map();
+  for (const f of files) { const n = posix.basename(stem(f)); byName.set(n, [...(byName.get(n) ?? []), f]); }
+  for (const [f, t] of texts) for (const m of (t ?? '').matchAll(IMPORT)) {
+    const relative = m[1].startsWith('.');
+    const to = stem(relative ? posix.join(posix.dirname(f), m[1]) : m[1]);
+    // An alias is not resolved: any file of that name counts.
+    for (const g of byName.get(posix.basename(to)) ?? []) if (g !== f && (!relative || stem(g) === to)) importers.get(g).push(f);
+  }
+  const packages = walk(root, (n) => n === 'package.json').flatMap((f) => { try { return [JSON.parse(text(f))]; } catch { return []; } });
+  return { texts, importers, packages, made: [...texts].flatMap(([f, t]) => (t ? madeAtRunTime(f, t) : [])), loaders: [...texts.values()].filter((t) => t && LOADS_DIRECTORY.test(t)), manifests: walk(root, (n) => MANIFEST.test(n)).map(text), unread: [...texts.values()].includes(null) };
+}
+
+// What may name a file and is no program: a page with a script of its own, and
+// what tells people how to start things.
+const NAMES = /\.(?:vue|svelte|astro|html?|mdx?)$/;
+
+// servers: whether a file that starts a server of its own may be one that
+// nothing starts, where nothing names it either.
+export function unloaded(root, { servers = false } = {}) {
   let known = null;
-  const learn = () => {
-    const files = jsFiles(root);
-    const texts = new Map(files.map((f) => [f, text(f)]));
-    const importers = new Map(files.map((f) => [f, []]));
-    const byName = new Map();
-    for (const f of files) { const n = posix.basename(stem(f)); byName.set(n, [...(byName.get(n) ?? []), f]); }
-    for (const [f, t] of texts) for (const m of (t ?? '').matchAll(IMPORT)) {
-      const relative = m[1].startsWith('.');
-      const to = stem(relative ? posix.join(posix.dirname(f), m[1]) : m[1]);
-      // An alias is not resolved: any file of that name counts.
-      for (const g of byName.get(posix.basename(to)) ?? []) if (g !== f && (!relative || stem(g) === to)) importers.get(g).push(f);
-    }
-    return { texts, importers, made: [...texts].flatMap(([f, t]) => (t ? madeAtRunTime(f, t) : [])), loaders: [...texts.values()].filter((t) => t && LOADS_DIRECTORY.test(t)), manifests: walk(root, (n) => MANIFEST.test(n)).map(text), unread: [...texts.values()].includes(null) };
-  };
+  let told = null;
   return (file) => {
-    known ??= learn();
+    known ??= loadsOf(root);
     if (known.unread) return false;
     const seen = new Set([file]);
     let ends = 0;
@@ -66,11 +77,15 @@ export function unloaded(root) {
       const text = known.texts.get(f);
       const dir = posix.basename(posix.dirname(f));
       const named = quoted(posix.basename(stem(f)));
-      if (BY_PLACE.test(f) || STARTS.test(text) || known.made.some((loads) => loads(f))) return false;
+      if (BY_PLACE.test(f) || (servers ? /\bexport\s+default\b/ : STARTS).test(text) || known.made.some((loads) => loads(f))) return false;
       if (known.manifests.some((t) => t === null || new RegExp(`(?<![\\w-])${named}(?![\\w-])`).test(t))) return false;
       if (known.loaders.some((t) => new RegExp(`['"\`/]${quoted(dir)}['"\`/]`).test(t))) return false;
+      if (servers) {
+        told ??= walk(root, (n) => NAMES.test(n)).map((n) => { try { return decode(readFileSync(join(root, n))); } catch { return ''; } });
+        if (told.some((t) => new RegExp(`(?<![\\w-])${named}(?:\\.\\w+)?['"\`\\s]`).test(t) && t.includes(`/${posix.basename(stem(f))}`)) || known.manifests.some((t) => t.includes(`${dir}/*`))) return false;
+      }
       if (!by.length) {
-        if (!/\bexports\b|\bexport\b/.test(text)) return false;
+        if (!/\bexports\b|\bexport\b/.test(text) && !(servers && STARTS.test(text))) return false;
         ends++;
       }
       for (const g of by) seen.add(g);

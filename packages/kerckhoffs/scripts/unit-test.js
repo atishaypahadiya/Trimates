@@ -34,6 +34,7 @@ import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
 import { scan as scanned } from '../bin/kerckhoffs.js';
 import { TURNED_DOWN, turnDown } from '../lib/turned-down.js';
+import { gathered } from '../lib/gathered.js';
 import { weigh } from '../lib/app/weigh.js';
 import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
@@ -3741,6 +3742,26 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const next = (body) => ({ 'package.json': '{"dependencies":{"next":"15.1.0","resend":"4.0.0"}}', 'app/api/send/route.ts': `import { Resend } from 'resend';\nconst resend = new Resend(process.env.RESEND_API_KEY);\nexport async function POST(request: Request) {\n  const { to, subject, message } = await request.json();\n  ${body}\n  await resend.emails.send({ from: 'a@example.com', to, subject, html: message });\n  return Response.json({ ok: true });\n}\n` });
   says(C, 'a route of Next.js with Resend', next(''), 'problem');
   says(C, 'the same after a session is asked for', next("const session = await auth(); if (!session) return new Response('no', { status: 401 });"), 'by hand');
+}
+
+// The same fault in many places (lib/gathered.js).
+{
+  const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
+  const dir = join(UNIT, 'gathered');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{ "name": "a", "private": true, "type": "module", "dependencies": { "express": "5.2.0" } }\n');
+  const route = (n) => `import express from 'express';\nconst r${n} = express();\nr${n}.get('/a${n}', async (req, res) => { try { res.json(await run(req)); } catch (err) { res.status(500).json({ error: err.message }); } });\nr${n}.listen(${3000 + n});\n`;
+  for (const n of [1, 2, 3]) writeFileSync(join(dir, `s${n}.js`), route(n));
+  const said = (opts) => scan(dir, { only: ['error-detail'], ...opts }).findings;
+  const [one, ...rest] = said({ measured: true });
+  ok('gathered: one fault at three places is one report that names them', !rest.length && / The same is so at 2 more places: s2\.js:3, s3\.js:3\.$/.test(one.message) && one.where.locations.length === 3 && one.kerckhoffs.same.every((x) => x.fix && x.fingerprint) && !validate(schema, one.kerckhoffs).length, one?.message);
+  ok('gathered: what a check says of each place is still there for a test', said().length === 3);
+  const f = (check, file, more = {}, where = {}) => ({ check, severity: 'error', message: 'Said.', fingerprint: file, detection: ['static'], rules: ['X-1'], where: { locations: [{ file, line: 1 }], ...where }, kerckhoffs: { strength: 'MUST', cwe: [], top10: [], ...more } });
+  const count = (...fs) => gathered(fs).length;
+  ok('gathered: a secret, a route and another rule are reports of their own', count(f('secret-in-repo', 'a'), f('secret-in-repo', 'b')) === 2 && count(f('ssrf', 'a', {}, { endpoints: [{ method: 'GET', route: '/a' }] }), f('ssrf', 'b', {}, { endpoints: [{ method: 'GET', route: '/b' }] })) === 2 && count(f('x', 'a'), { ...f('x', 'b'), rules: ['X-2'] }) === 2 && count(f('x', 'a'), { ...f('x', 'b'), severity: 'info' }) === 2);
+  const adv = (name, severity) => f('dependency-advisory', `${name}.json`, { advisory: { package: name, version: '1.0.0', severity } });
+  const [worst] = gathered([adv('low', 'low'), adv('bad', 'critical')]);
+  ok('gathered: the most severe advisory speaks first, and the others are named', worst.fingerprint === 'bad.json' && worst.message.endsWith('1 more place: low 1.0.0 (low.json:1).'), worst.message);
 }
 
 // Checks measured as wrong in more than half of what was read (lib/turned-down.js).

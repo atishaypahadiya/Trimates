@@ -17,7 +17,7 @@ export type RunState = 'running' | 'finished' | 'stopped' | 'continued';
 // patch and patches name files under ~/.trimates/runs, as <run id>/fixes/… or <run id>/patches/….
 export type RecordFix = { state: 'fixed' | 'open'; attempts: number; reason?: string; reasons?: string[]; commit?: string; patch?: string; patches?: string[]; checked?: Checked };
 // live: seen only by the probe in the VM, so a read on this Mac does not find it again.
-export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; fix?: RecordFix };
+export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; app?: string; message: string; places?: { file: string; line?: number }[]; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; fix?: RecordFix };
 // proved: the VM's proof finished, so its findings' proof can be reused. control: what a fix run's reproofs
 // compare against, recorded by the proving VM. chain: the commits of the fixes that held, in order, and
 // fixHead the last of them, whether or not a branch was made.
@@ -62,6 +62,7 @@ const APP_DIR = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._@/-]{0,200}$/;
 const MAX_ROUTES = 20;
 const MAX_REASONS = 10;
 const MAX_MESSAGE = 600;
+const MAX_PLACES = 100;
 const MAX_REASON = 500;
 
 export const recordFile = (home: string, id: string) => join(home, 'runs', id, 'record.json');
@@ -104,7 +105,7 @@ function cappedFinding(f: RecordFinding): RecordFinding {
     ...(f.fix.reasons ? { reasons: f.fix.reasons.slice(-MAX_REASONS).map((r) => cap(r, MAX_REASON)) } : {}),
   };
   const proof: ProofState = f.proof.state === 'couldnt-test' || (f.proof.state === 'not-reproducible' && f.proof.reason) ? { ...f.proof, reason: cap(f.proof.reason!, MAX_REASON) } : f.proof;
-  return { ...f, rule: cap(f.rule, 200), file: cap(f.file, 500), message: cap(f.message, MAX_MESSAGE), proof, ...(f.routes ? { routes: routes(f.routes)! } : {}), ...(seen ? { seen } : {}), ...(fix ? { fix } : {}) };
+  return { ...f, rule: cap(f.rule, 200), file: cap(f.file, 500), message: cap(f.message, MAX_MESSAGE), ...(f.places ? { places: f.places.slice(0, MAX_PLACES).map((p) => ({ ...p, file: cap(p.file, 500) })) } : {}), proof, ...(f.routes ? { routes: routes(f.routes)! } : {}), ...(seen ? { seen } : {}), ...(fix ? { fix } : {}) };
 }
 
 // Read back as data from disk: each field checked, text made printable on one line and cut to size.
@@ -195,6 +196,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
   const seenList = where && Array.isArray(seen.seen) ? seen.seen.filter((r): r is string => typeof r === 'string' && KEY.test(r)).slice(0, MAX_ENDPOINTS) : undefined;
   const fix = fixOf(f.fix);
   const list = routeList(f.routes);
+  const places = Array.isArray(f.places) ? f.places.slice(0, MAX_PLACES).flatMap((p) => { const x = obj(p); const at = said(x.file, 500); return at ? [{ file: at, ...(count(x.line) && x.line ? { line: x.line } : {}) }] : []; }) : [];
   return {
     inspector: f.inspector as Inspector,
     rule,
@@ -203,6 +205,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
     ...(Number.isInteger(f.line) && (f.line as number) > 0 ? { line: f.line as number } : {}),
     ...(typeof f.app === 'string' && APP_DIR.test(f.app) ? { app: f.app } : {}),
     message: said(f.message, MAX_MESSAGE) ?? '',
+    ...(places.length ? { places } : {}),
     ...(list ? { routes: list } : {}),
     ...(f.live === true ? { live: true } : {}),
     proof,

@@ -223,6 +223,11 @@ describe('a Kerckhoffs check that did not run', () => {
     expect(parse({ notJudged: note }).notRun).toEqual({ what: 'routes', framework: 'Hono', app: 'apps/api', checks: 2 });
   });
 
+  it('keeps the other places of a fault that is one report', () => {
+    const at = (file: string, line: number) => ({ fingerprint: file, message: 'x', locations: [{ file, line, column: 3 }] });
+    expect(parse({ same: [at('a.js', 4), at('b.js', 9)] }).places).toEqual([{ file: 'a.js', line: 4 }, { file: 'b.js', line: 9 }]);
+  });
+
   it("is not one Kerckhoffs is unsure of, or took on the owner's word: those are for a person to look at", () => {
     expect(parse({ byHand: { framework: 'Hono', why: 'x' } })).toMatchObject({ look: 'by-hand' });
     expect(parse({ word: { says: 'public', route: 'GET /x', checks: [] } })).toMatchObject({ look: 'owner-word' });
