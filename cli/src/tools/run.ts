@@ -24,6 +24,7 @@ import { appName } from '../run/started-app.js';
 import { answersSaid, isServer, spokenOf, standsIn } from '../run/answered.js';
 import { type HandedFinding, readHanded } from '../run/handed.js';
 import { applyReady, readBeside } from '../run/ready.js';
+import { withoutAsked } from '../run/unasked.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { findingKey, type FindingTrail, recordedFindings, reuseProof, type RecordChange, RUN_ID, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
@@ -831,7 +832,7 @@ export const startRun: Tool = {
       if (!files) return;
       for (const inspector of ['kerckhoffs', 'erlang'] as const) {
         const p = results.get(inspector);
-        if (p && !p.couldntTest) results.set(inspector, { ...p, findings: (readBeside(p.findings, files, repo!.rel) as ProvedFinding[]).map(guided) });
+        if (p && !p.couldntTest) results.set(inspector, { ...p, findings: (readBeside(p.findings, files, repo!.rel) as ProvedFinding[]).map((f) => withoutAsked(inspector, guided(f))) });
       }
       const erlang = results.get('erlang');
       toRead = erlang && !erlang.couldntTest ? erlang.findings.filter((f) => f.ready && !f.look && !f.notRun) : [];

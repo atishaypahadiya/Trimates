@@ -1348,7 +1348,7 @@ describe('start_run on a repository with two apps', () => {
   // GPT review of e36bf4f6, finding 14: both apps' GET / shared one record, so each showed the other's patch.
   it('starts an app for what Erlang only read in it, and fixes it there', async () => {
     const line = 'require("http")';
-    const erlang = erlangReport([{ check: 'no-timeout', severity: 'warning', file: 'apps/web/server.js', line: 1, message: 'm' }]);
+    const erlang = erlangReport([{ check: 'pool-exhaustion', severity: 'warning', file: 'apps/web/server.js', line: 1, message: 'm' }]);
     erlang.findings[0]!.erlang.fix.edits = [{ file: 'apps/web/server.js', line: 1, column: 1, length: line.length, replace: `/* bounded */ ${line}` }];
     const { ctx, vms, project } = twoApps({ fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, erlang: { report: erlang, exit: 1, then: { file: 'apps/web/server.js', has: 'bounded', report: erlangReport([]) } } });
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
@@ -2170,8 +2170,21 @@ describe('start_run fixing what it proves', () => {
     expect(asked[0]!.reason).toContain('trimates.lock.json');
   });
 
-  // Erlang's own edit puts the timeout in; it reports the call no more once that is there.
-  const MENDS = { report: erlangReport([{ check: 'no-timeout', severity: 'warning', file: 'api/pay.js', line: 1, message: 'fetch has no timeout.' }]), exit: 1, then: { file: 'api/pay.js', has: 'AbortSignal', report: erlangReport([]) } };
+  // Erlang's own edit mends the call; it reports it no more once the edit's words are there.
+  const MENDS = { report: erlangReport([{ check: 'pool-exhaustion', severity: 'warning', file: 'api/pay.js', line: 1, message: 'fetch has no timeout.' }]), exit: 1, then: { file: 'api/pay.js', has: 'AbortSignal', report: erlangReport([]) } };
+
+  it('only tells of a finding whose edits change what somebody gets back, and asks no model for it', async () => {
+    for (const check of ['unbounded-query', 'no-timeout']) {
+      const report = erlangReport([{ check, severity: 'error', file: 'api/pay.js', line: 1, message: 'It reads without a bound.' }]);
+      const { ctx, project, head, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { erlang: { ...MENDS, report } });
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
+      expect(outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings.map((f) => [f.rule, f.fix])).toEqual([[check, undefined]]);
+      const branch = outcome.run!.plan.parts[0]!.branch!;
+      expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')[0]).toBe('Fix csp-missing in server.js:2');
+      expect(git(project, 'diff', '--name-only', head, branch, '--', 'api')).toBe('');
+      expect(fakes.calls()).toHaveLength(1);
+    }
+  });
 
   it('fixes what Erlang only read, on the same branch, says what was checked and never that it was proved', async () => {
     const { ctx, project, asked, home, fakes, vms, head } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { erlang: MENDS });
@@ -2179,7 +2192,7 @@ describe('start_run fixing what it proves', () => {
     const erlang = outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]!;
     expect([erlang.proof.state, erlang.fix]).toEqual(['couldnt-test', { state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', own: { passed: 0, unchecked: [], none: true } } }]);
     const branch = outcome.run!.plan.parts[0]!.branch!;
-    expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')).toEqual(['Fix csp-missing in server.js:2', 'Fix no-timeout in api/pay.js:1', 'Say how to check the locks']);
+    expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')).toEqual(['Fix csp-missing in server.js:2', 'Fix pool-exhaustion in api/pay.js:1', 'Say how to check the locks']);
     expect(git(project, 'show', `${branch}:api/pay.js`)).toContain('AbortSignal.timeout(10_000)');
     expect(fakes.calls()).toHaveLength(1);
     expect(vms).toHaveLength(3);
@@ -2189,7 +2202,7 @@ describe('start_run fixing what it proves', () => {
     expect(Object.fromEntries(asked[0]!.facts!)['Not proved']).toBe('the run may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for');
     expect(asked[0]!.reason).toContain("It may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for. Such a fix is kept only if Erlang no longer reports the problem, no inspector that reads the code reports anything new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, Claude Code is asked to fix that problem too.");
     expect(forModel).toContain("Fixes by Claude Code and the inspectors' own edits, on a new branch");
-    expect(forModel).toContain('- no-timeout at api/pay.js:1: fixed, found by reading and not proved: Erlang no longer reports it, and no inspector that reads the code reports anything new.');
+    expect(forModel).toContain('- pool-exhaustion at api/pay.js:1: fixed, found by reading and not proved: Erlang no longer reports it, and no inspector that reads the code reports anything new.');
     expect(forModel).toContain('The fixes for what was only read in the code are not proved; say so.');
     expect(forModel).toContain("No finding of Erlang's was proved or ruled out");
     const rec = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
@@ -2205,7 +2218,7 @@ describe('start_run fixing what it proves', () => {
   });
 
   it('leaves what Erlang read as it is when the edits do not take it away, and asks the model for it', async () => {
-    const { ctx, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }], 'no-timeout': [null, null] } }, { erlang: { ...MENDS, then: undefined } });
+    const { ctx, fakes } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }], 'pool-exhaustion': [null, null] } }, { erlang: { ...MENDS, then: undefined } });
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
     expect(outcome.run!.parts.map((p) => p.findings[0]!.fix?.state)).toEqual(['fixed', 'open']);
     expect(fakes.calls().length).toBeGreaterThan(1);
