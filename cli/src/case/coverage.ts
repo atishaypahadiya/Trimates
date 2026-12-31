@@ -49,29 +49,65 @@ const QUOTED = /(['"`])(\/[^'"`\s]*)\1/g;
 
 type Call = { file: string; line: number; exact: boolean; router: string };
 
+// What one list of files was already read for: a large app has hundreds of routes, and each asks the same of it.
+type Read = { text: string; mounts: { line: string; shapes: string[] }[]; imports: { from: string; names: string[] }[] };
+const readings = new WeakMap<Source, Read>();
+const callsSeen = new WeakMap<Source[], Map<string, Call[]>>();
+
+function readingOf(source: Source): Read {
+  const had = readings.get(source);
+  if (had) return had;
+  const { file, lines } = source;
+  const read: Read = {
+    text: lines.join('\n'),
+    mounts: lines.flatMap((line) => (/\.(?:use|route|register)\(/.test(line) ? [{ line, shapes: [...line.matchAll(QUOTED)].map((q) => `${shape(q[2]!)}/`) }] : [])).filter((m) => m.shapes.length),
+    imports: lines.flatMap((l) => {
+      const from = /(?:\bfrom\s*|\brequire\(\s*)['"](\.[^'"]+)['"]/.exec(l);
+      if (!from) return [];
+      return [{ from: bare(posix.join(posix.dirname(file), from[1]!)), names: (l.slice(0, from.index).match(/[\w$]+/g) ?? []).filter((w) => !['import', 'const', 'let', 'var', 'as', 'type', 'default'].includes(w)) }];
+    }),
+  };
+  readings.set(source, read);
+  return read;
+}
+
 // Where a path is given to a method, with types before it or on the next line too. route('/a', router) is left out:
 // it mounts a router and is no route itself.
 function callsOf(files: Source[], method: string, path: string): Call[] {
+  const seen = callsSeen.get(files) ?? new Map<string, Call[]>();
+  callsSeen.set(files, seen);
+  const key = `${method} ${path}`;
+  const had = seen.get(key);
+  if (had) return had;
   const m = method.toLowerCase();
   const call = new RegExp(`(\\w+)?\\s*\\.(${m}|all|on|route(?=\\([^,)]*\\)))(?:<[^()]*>)?\\(\\s*(['"\`])${escaped(path)}\\3|(?:method|url):[^\\n]*(['"\`])${escaped(path)}\\4`, 'g');
-  return files.flatMap(({ file, lines }) => {
-    const text = lines.join('\n');
+  const quoted = ["'", '"', '`'].map((q) => `${q}${path}${q}`);
+  const calls = files.flatMap((source) => {
+    const { text } = readingOf(source);
+    if (!quoted.some((q) => text.includes(q))) return [];
     return [...text.matchAll(call)].map((hit) => {
       const start = hit.index + (hit[1] ? hit[0].indexOf(hit[1]) : hit[0].length - hit[0].trimStart().length);
-      return { file, line: text.slice(0, start).split('\n').length, exact: hit[2] === m, router: hit[1] ?? '' };
+      return { file: source.file, line: text.slice(0, start).split('\n').length, exact: hit[2] === m, router: hit[1] ?? '' };
     });
   });
+  seen.set(key, calls);
+  return calls;
 }
 
 // Whether some line mounts this router at the end of what its own path leaves out.
 function mountedAt(files: Source[], call: Call, before: string): boolean {
-  return files.some(({ file, lines }) => {
-    const names = file === call.file ? [call.router] : lines.flatMap((l) => {
-      const from = /(?:\bfrom\s*|\brequire\(\s*)['"](\.[^'"]+)['"]/.exec(l);
-      if (!from || bare(posix.join(posix.dirname(file), from[1]!)) !== bare(call.file)) return [];
-      return (l.slice(0, from.index).match(/[\w$]+/g) ?? []).filter((w) => !['import', 'const', 'let', 'var', 'as', 'type', 'default'].includes(w));
+  const end = `${shape(before)}/`;
+  const own = bare(call.file);
+  return files.some((source) => {
+    const { mounts, imports } = readingOf(source);
+    const here = mounts.filter((m) => m.shapes.some((s) => end.endsWith(s)));
+    if (!here.length) return false;
+    const names = source.file === call.file ? [call.router] : imports.flatMap((i) => (i.from === own ? i.names : []));
+    return names.some((n) => {
+      if (!n) return false;
+      const given = new RegExp(`[(,\\s]${escaped(n)}\\s*[,)(]`);
+      return here.some((m) => given.test(m.line));
     });
-    return lines.some((l) => /\.(?:use|route|register)\(/.test(l) && names.some((n) => n && new RegExp(`[(,\\s]${escaped(n)}\\s*[,)(]`).test(l)) && [...l.matchAll(QUOTED)].some((q) => `${shape(before)}/`.endsWith(`${shape(q[2]!)}/`)));
   });
 }
 
