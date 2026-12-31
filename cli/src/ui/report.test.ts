@@ -250,6 +250,19 @@ describe("a run's report", () => {
     ]);
   });
 
+  it('says for each of the three what it did and did not do, in the same place, and one with nothing to look at without a cross', () => {
+    const plan = { ...PLAN, fix: false, parts: [{ inspector: 'kerckhoffs' as const, reads: 'the code at 1a2b3c4' }, { inspector: 'erlang' as const, reads: 'the code at 1a2b3c4' }, { inspector: 'itten' as const, reads: 'the page at http://localhost:5173/' }] };
+    const proved = k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, proof: { state: 'proved' } });
+    const second = (parts: PartResult[]) => parts.map((p) => text(reportLines({ parts: [p], plan }, 120))[1]);
+    expect(second([{ inspector: 'kerckhoffs', findings: [proved] }, { inspector: 'erlang', findings: [] }, { inspector: 'itten', findings: [] }])).toEqual([
+      '  Read the code at 1a2b3c4, and tried what it found on a running copy of the app.',
+      '  Read the code at 1a2b3c4. No load was sent to the app.',
+      '  Measured the page at http://localhost:5173/ on phone, tablet and desktop widths. No other page was opened.',
+    ]);
+    expect(second([{ inspector: 'kerckhoffs', findings: [k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2 })] }])).toEqual(['  Read the code at 1a2b3c4.']);
+    expect(text(reportLines({ parts: [{ inspector: 'itten', findings: [], couldntTest: 'this project has no page to look at', nothing: true }], plan }, 120))[0]).toBe('● Itten · this project has no page to look at');
+  });
+
   it('says a part that could not test at all, with its reason, and judges none of its findings', () => {
     const part: PartResult = { inspector: 'itten', findings: [k({ inspector: 'itten', rule: 'contrast', file: 'body', proof: { state: 'proved' } })], couldntTest: 'the dev server at localhost:3000 never answered' };
     const lines = reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 102);
@@ -292,11 +305,11 @@ describe("a run's report", () => {
     expect(text(reportLines({ parts: [part], plan: PLAN }, 140, true)).filter((l) => /route check in/.test(l))).toHaveLength(31);
   });
 
-  it('counts and names every place of a fault that is one report', () => {
-    const one = (n: number) => k({ rule: 'error-detail', file: 'server/a.ts', line: 4, places: Array.from({ length: n }, (_, i) => ({ file: `server/b${i}.ts`, line: 7 })) });
-    const shown = (n: number) => text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [one(n)] }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
-    expect(shown(1)).toContain('server/a.ts:4; server/b0.ts:7');
-    expect(shown(12)).toContain('13 places in 13 files in server');
+  it('counts a fault in many places once, and says apart the place that was proved', () => {
+    const at = (file: string, more: Partial<ProvedFinding> = {}) => k({ rule: 'error-detail', file, line: 4, joined: 'error-detail 0', ...more });
+    const shown = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [at('a.ts', { proof: { state: 'proved' } }), at('b.ts'), at('c.ts')] }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
+    expect(shown).toContain('proved 1 problem · 1 to review');
+    expect(shown).toMatch(/Proved[^]*a\.ts:4[^]*To review[^]*b\.ts:4; c\.ts:4/);
   });
 
   it('gives each kind of finding one row, says how many places when they are many, and puts test files last', () => {

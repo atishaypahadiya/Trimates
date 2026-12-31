@@ -107,18 +107,6 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(states(proveLive(report([{ check: 'object-ownership', severity: 'error', detection: ['static', 'live'], endpoints: GET }]), 1))).toEqual(['object-ownership proved']);
   });
 
-  it('proves a fault in many places by the one the VM saw, and rules it out only where every place is in the app that ran', () => {
-    const many = (places: string[], check = 'error-detail'): Finding => ({ rule: check, severity: 'medium', file: 'server.js', line: 2, message: `${check} found.`, places: places.map((file) => ({ file, line: 2 })) });
-    const seen = report([{ check: 'error-detail', detection: ['static'] }, { check: 'error-detail', detection: ['static', 'live'], file: 'b.js' }]);
-    expect(states(proveLive(seen, 1, [many(['b.js'])]))).toEqual(['error-detail proved']);
-    expect(states(proveLive(seen, 1, [many([])]))).toEqual([expect.stringMatching(/^error-detail couldnt-test/)]);
-    const clean = report([{ check: 'csp-missing', detection: ['config'], message: 'The project sets no Content-Security-Policy.' }], { live: RAN('csp-missing') });
-    const csp = (places: string[]) => ({ ...many(places, 'csp-missing'), message: 'The project sets no Content-Security-Policy.' });
-    const two: AppScope = { started: '', ownerOf: (file) => (file.startsWith('admin/') ? 'admin' : '') };
-    expect(states(proveLive(clean, 0, [csp(['b.js'])], two))).toEqual(['csp-missing not-reproducible']);
-    expect(states(proveLive(clean, 0, [csp(['admin/b.js'])], two))).toEqual([expect.stringMatching(/^csp-missing couldnt-test: .*not admin/)]);
-  });
-
   it('calls a finding left to a person a problem once the VM saw it, in its own words and at the severity it was seen at', () => {
     const byHand = (check: string, at: Partial<Finding> = {}): Finding => ({ rule: check, severity: 'info', file: 'server.js', line: 2, message: `Check by hand: ${check} found. This is not counted as a problem: 9 of 10 were wrong.`, look: 'by-hand', ...at });
     const json = report([

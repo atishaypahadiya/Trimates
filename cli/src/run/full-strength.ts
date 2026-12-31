@@ -1,8 +1,10 @@
-import { MADE_HERE, madeUpValue, type Service, VALUE_KINDS, valueAs } from './apps.js';
+import { MADE_HERE, madeUpValue, SECRET_ITSELF, type Service, VALUE_KINDS, valueAs } from './apps.js';
 import { aboveOf, type Node, programOf, walk } from './js-tree.js';
 import { asData } from '../tools/paths.js';
 import { secretSetting } from './recipe-model.js';
-import { type Files, MAX_CHARS, valuesShipped, word } from './shipped-settings.js';
+import { filesNamed, packagesOf } from './brought-in.js';
+import { type Files, MAX_CHARS, NOT_SHIPPED, valuesShipped, word } from './shipped-settings.js';
+import { isFunctionValue, isPlain, onlyElsewhere, type Parts, partsOf, pathsAsked, putOn } from './reached.js';
 import { strongValue } from './weakens.js';
 import { ROUTE_FREE } from './live-proof.js';
 import type { ProvedFinding } from './types.js';
@@ -16,14 +18,44 @@ import type { ProvedFinding } from './types.js';
 export type Doubt = { name: string; from: string };
 
 const SOURCE = /\.[cm]?[jt]sx?$/i;
-const TEST = /(?:^|\/)(?:__tests__|__mocks__|tests?|e2e|cypress|playwright)\/|\.(?:test|spec|stories|d)\.[cm]?[jt]sx?$/i;
+const TEST_FILE = /(?:^|\/)(?:__tests__|__mocks__|e2e|cypress|playwright)\/|\.(?:test|spec|stories|d)\.[cm]?[jt]sx?$/i;
+const TESTS = /(?:^|\/)tests?\//i;
+// An app about tests serves these by where they stand, and nothing brings them in.
+const SERVED = /(?:^|\/)(?:pages|routes)\/(?:.+\/)?tests?\/|(?:^|\/)app\/(?:.+\/)?tests?\/(?:.+\/)?(?:page|route|layout|template|default|loading|error)\.[jt]sx?$/i;
+const isTest = (f: string) => TEST_FILE.test(f) || (TESTS.test(f) && !SERVED.test(f));
 const MAX_FILES = 3000;
 const MAX_MENTIONS = 500;
 const MADE_UP = 'trimates-made-up-';
 
-export const sourcesOf = (files: Files) => files.files.filter((f) => SOURCE.test(f) && !TEST.test(f));
-const literal = (n: Node | undefined): string | undefined => (n?.type === 'StringLiteral' || n?.type === 'NumericLiteral' || n?.type === 'BooleanLiteral' ? String(n.value) : n?.type === 'TemplateLiteral' && n.quasis.length === 1 ? (n.quasis[0].value.cooked as string) : undefined);
-const nameOf = (n: Node | undefined): string | undefined => (n?.type === 'Identifier' ? (n.name as string) : n?.type === 'StringLiteral' ? (n.value as string) : undefined);
+const BRINGS = /\b(?:from|import|require|URL)\s*\(?\s*['"`]([^'"`\n]{1,300})['"`]/g;
+const bringing = (files: Files, by: string[], among: string[]) => {
+  const packages = packagesOf(files);
+  files.load?.(by);
+  return new Set(by.flatMap((f) => [...(files.read(f) ?? '').matchAll(BRINGS)].flatMap((m) => filesNamed(among, packages, f, m[1]!).filter((x) => x !== f))));
+};
+export const broughtIn = (files: Files) => bringing(files, sourcesOf(files), sourcesOf(files));
+const listed = new WeakMap<Files, string[]>();
+// The code of the app: without its tests, but for those that the rest of it brings in.
+export function sourcesOf(files: Files): string[] {
+  const had = listed.get(files);
+  if (had) return had;
+  const code = files.files.filter((f) => SOURCE.test(f));
+  const out = code.filter((f) => !isTest(f));
+  let left = code.filter(isTest);
+  if (left.length && out.length <= MAX_FILES) {
+    for (let next = out; next.length; ) {
+      const named = bringing(files, next, left);
+      next = [...named];
+      out.push(...next);
+      left = left.filter((f) => !named.has(f));
+    }
+  }
+  listed.set(files, out);
+  return out;
+}
+export const literal = (n: Node | undefined): string | undefined => (n?.type === 'StringLiteral' || n?.type === 'NumericLiteral' || n?.type === 'BooleanLiteral' ? String(n.value) : n?.type === 'TemplateLiteral' && n.quasis.length === 1 ? (n.quasis[0].value.cooked as string) : undefined);
+export const isMember = (n: Node | undefined): n is Node => /^(?:Optional)?MemberExpression$/.test(n?.type ?? '');
+export const nameOf = (n: Node | undefined): string | undefined => (n?.type === 'Identifier' ? (n.name as string) : n?.type === 'StringLiteral' ? (n.value as string) : undefined);
 const isFunction = (n: Node) => /Function|ObjectMethod|ClassMethod/.test(n.type);
 const names = (n: Node, name: string) => nameOf(n) === name || (n.type === 'TemplateElement' && word(name).test(n.value?.raw ?? '')) || (n.type === 'StringLiteral' && word(name).test(n.value));
 
@@ -48,7 +80,16 @@ function defaultAt(node: Node, above: Node[]): string | undefined {
   return undefined;
 }
 
-type Mention = { file: string; line: number; node: Node; above: Node[] };
+// The mode an app runs in goes by other names than NODE_ENV's: Express's app.get('env'), and import.meta.env.DEV.
+const MODE = /\bget\s*\(\s*['"`]env['"`]|\bsettings\b|\bimport\.meta\b/;
+function asksMode(n: Node, up: Node | undefined, over: Node | undefined): boolean {
+  if (literal(n) === 'env') return up?.type === 'CallExpression' && up.arguments[0] === n && nameOf(up.callee.property) === 'get';
+  if (nameOf(n) !== 'env' || !isMember(up) || up.property !== n) return false;
+  if (up.object.type === 'MetaProperty') return !(isMember(over) && over.object === up && !over.computed && !/^(?:PROD|DEV|MODE)$/.test(nameOf(over.property) ?? ''));
+  return nameOf(isMember(up.object) ? up.object.property : up.object) === 'settings';
+}
+
+export type Mention = { file: string; line: number; node: Node; above: Node[] };
 // Every place the code names a setting; unread: a file that does and could not be read.
 export function mentionsOf(files: Files, name: string): { all: Mention[]; unread?: string } {
   const all: Mention[] = [];
@@ -58,10 +99,11 @@ export function mentionsOf(files: Files, name: string): { all: Mention[]; unread
   for (const file of sources) {
     const text = files.read(file);
     if (text === undefined || text.length > MAX_CHARS) return { all, unread: file };
-    if (!word(name).test(text)) continue;
+    const mode = name === 'NODE_ENV' && MODE.test(text);
+    if (!mode && !word(name).test(text)) continue;
     const program = programOf(file, text);
     if (!program || !walk(program, (node, at) => {
-      if (!names(node, name)) return;
+      if (!names(node, name) && !(mode && asksMode(node, at.in?.node, at.in?.in?.node))) return;
       const above = all.length < MAX_MENTIONS ? aboveOf(at) : [];
       all.push({ file, line: node.loc?.start.line ?? above.at(-1)?.loc?.start.line ?? 0, node, above });
     })) return { all, unread: file };
@@ -73,9 +115,26 @@ const METHODS = /^(?:get|post|put|patch|delete|options|head|all|on|route)$/i;
 const parts = (path: string) => path.split('?')[0]!.split('/').filter(Boolean).map((p) => (/^[:{[*]/.test(p) ? '*' : p.toLowerCase()));
 // Whether a route written so in the code can be the one that was asked: a router may be mounted under any path.
 function mayBe(written: string, asked: string): boolean {
+  // A pattern may take in any path.
+  if (/[*(+?]/.test(written)) return true;
   const [w, a] = [parts(written), parts(asked.replace(/^\S+\s+/, ''))];
-  if (!w.length || w.length > a.length || w.at(-1) === '*' && w.length === 1) return true;
+  if (w.length > a.length) return false;
+  if (!w.length || w.at(-1) === '*' && w.length === 1) return true;
   return w.every((p, i) => { const q = a[a.length - w.length + i]!; return p === '*' || q === '*' || p === q; });
+}
+
+const CAST = /^(?:Number|parseInt|parseFloat|String|Boolean)$/;
+const turned = (n: Node) => n.type === 'CallExpression' && (CAST.test(nameOf(n.callee) ?? '') || (nameOf(n.callee.object) === 'JSON' && nameOf(n.callee.property) === 'stringify'));
+const isPort = (n: Node) => n.type !== 'ObjectExpression' && isPlain(n, turned);
+const SAYS = /^(?:log|info|warn|error|debug|trace|fatal|verbose|silly|notice|dir|table)$/;
+// What only says where the app listens, or what it writes in its log: the value itself, since a call beside it may make
+// the app of it.
+function onlySaid(call: Node, arg: Node, within: Node | undefined): boolean {
+  const { callee } = call;
+  const called = nameOf(isMember(callee) ? callee.property : callee);
+  if (called === 'listen' && isMember(callee) && isPort(arg)) return true;
+  if ((called === 'listen' || called === 'serve') && arg.type === 'ObjectExpression') return within?.type === 'ObjectProperty' && /^(?:port|host|hostname)$/.test(nameOf(within.key) ?? '') && isPort(within.value);
+  return isMember(callee) && /^(?:console|log|logger)$/.test(nameOf(callee.object) ?? '') && SAYS.test(called ?? '') && isPlain(arg, turned);
 }
 
 // A place that plainly has no part in how the routes asked were answered: the port it listens on, a line it logs, or
@@ -84,23 +143,33 @@ function outOfTheWay({ node, above }: Mention, routes: string[]): boolean {
   let within = false;
   for (let i = above.length - 1; i >= 0; i--) {
     const up = above[i]!;
-    if (up.type === 'CallExpression' && up.callee !== (above[i + 1] ?? node)) {
-      const callee = up.callee as Node;
-      const called = /MemberExpression$/.test(callee.type) ? nameOf(callee.property) : nameOf(callee);
-      const on = /MemberExpression$/.test(callee.type) ? nameOf(callee.object) : undefined;
-      if (!within && (called === 'listen' || (called === 'serve' && portOf(above.slice(i + 1))))) return true;
-      if (!within && /^(?:console|log|logger)$/.test(on ?? '')) return true;
-      const path = literal(up.arguments[0]);
-      if (within && METHODS.test(called ?? '') && path?.startsWith('/') && routes.length && !routes.some((r) => mayBe(path, r))) return true;
+    const at = above[i + 1] ?? node;
+    if (up.type === 'CallExpression' && up.callee !== at) {
+      if (!within && onlySaid(up, at, above[i + 2])) return true;
+      const on = isFunctionValue(at) ? putOn(up) : undefined;
+      if (on && routes.length && !routes.some((r) => mayBe(on[1], r))) return true;
     }
     if (isFunction(up)) within = true;
+    if (up.type === 'IfStatement' && up.test === at && isPlain(up.test) && onlyTells(up, node)) return true;
   }
-  return false;
+  return onlyTells(above.findLast((n) => n.type === 'IfStatement'), node, true);
 }
-const portOf = (above: Node[]) => above.some((n) => n.type === 'ObjectProperty' && /^(?:port|host|hostname)$/.test(nameOf(n.key) ?? ''));
+// if (!env.TOLD) { env.TOLD = '1'; console.warn(…) }: it decides on a line in the log and on itself.
+function onlyTells(on: Node | undefined, node: Node, inside = false): boolean {
+  if (!on || on.alternate) return false;
+  const body = (on.consequent.type === 'BlockStatement' ? on.consequent.body : [on.consequent]) as Node[];
+  const own = (n: Node) => /MemberExpression$/.test(n.type) && nameOf(n.property) === nameOf(node) && nameOf(node) !== undefined;
+  let sets = false;
+  const plain = body.every((s) => {
+    const e = s.type === 'ExpressionStatement' ? (s.expression as Node) : undefined;
+    if (e?.type === 'AssignmentExpression') return own(e.left) && literal(e.right) !== undefined && (sets ||= e.left.property === node || !inside, true);
+    return e?.type === 'CallExpression' && /MemberExpression$/.test(e.callee.type) && nameOf(e.callee.object) === 'console' && (e.arguments as Node[]).every((a) => literal(a) !== undefined);
+  });
+  return plain && (!inside || sets);
+}
 
 // Only says there is such a setting, as the key of a list of them; what is done with it stands where it is read.
-const onlyListed = ({ node, above }: Mention) => {
+export const onlyListed = ({ node, above }: Mention) => {
   const up = above.at(-1);
   if (up?.type === 'ObjectProperty' && up.key === node) return !above.some((n) => n.type === 'ObjectPattern');
   // X: process.env.X
@@ -111,16 +180,81 @@ const onlyListed = ({ node, above }: Mention) => {
 // A name in a message or a list says nothing of where its value goes.
 const isRead = ({ node, above }: Mention) => node.type === 'Identifier' || (node.type === 'StringLiteral' && /MemberExpression$/.test(above.at(-1)?.type ?? ''));
 
+// Where settings come from as they were given: process.env, Bun.env, import.meta.env.
+export const isGiven = (n: Node | undefined) => isMember(n) && nameOf(n.property) === 'env' && (n.object.type === 'MetaProperty' || /^(?:process|Bun)$/.test(nameOf(n.object) ?? ''));
+// Taken by its name off something else, as off the list that holds it.
+function takenOff({ node, above }: Mention): boolean {
+  const up = above.at(-1);
+  if (isMember(up) && up.property === node) return !isGiven(up.object);
+  return up?.type === 'ObjectProperty' && up.key === node && above.at(-2)?.type === 'ObjectPattern' && !isGiven(above.at(-3)?.init);
+}
+// GUEST_READS, by the name that a turned list gives it. Of one word, the name says too little.
+export const turnedName = (name: string) => (/[A-Z]_[A-Z]/.test(name) ? name.toLowerCase().replace(/_+(\w)/g, (_, c: string) => c.toUpperCase()) : undefined);
+
+// What is put on get answers a HEAD as well.
+const answers = (method: string, asked: string) => { const m = asked.split(' ')[0]!.toLowerCase(); return method === 'all' || !METHODS.test(m) || method === m || (method === 'get' && m === 'head'); };
+type Way = { asked: string[]; other: ReturnType<typeof onlyElsewhere> };
+const known = new WeakMap<Files, { parts?: Parts; by: Map<string, Way> }>();
+// asked: these routes with those that they ask in turn, none when that cannot be told. other: what only the rest leads to.
+function wayOf(files: Files, routes: string[]): Way {
+  let k = known.get(files);
+  if (!k) known.set(files, (k = { parts: partsOf(files, sourcesOf(files)), by: new Map() }));
+  if (!k.parts || !routes.length) return { asked: [], other: () => false };
+  const key = [...routes].sort().join('\n');
+  if (!k.by.has(key)) {
+    const asked = [...routes];
+    const isOther = (method: string, path: string) => !asked.some((r) => answers(method, r) && mayBe(path, r));
+    for (;;) {
+      const paths = pathsAsked(k.parts, isOther)?.map((p) => `ANY ${p}`);
+      const more = paths?.filter((p) => !asked.includes(p));
+      if (!more) asked.length = 0;
+      if (!more?.length) break;
+      asked.push(...more);
+    }
+    k.by.set(key, { asked, other: k.parts.blind || !asked.length ? () => false : onlyElsewhere(k.parts, isOther) });
+  }
+  return k.by.get(key)!;
+}
 // Why a setting may have had a part in the answer to these routes; undefined when it plainly had none.
 export function onTheWay(files: Files, name: string, routes: string[]): string | undefined {
   const { all, unread } = mentionsOf(files, name);
-  if (unread) return `Trimates could not read ${asData(unread)} to see where it is used`;
-  const used = all.filter((m) => !onlyListed(m));
+  const could = (what: string) => `Trimates could not read ${asData(what)} to see where it is used`;
+  if (unread) return could(unread);
   // NODE_ENV is set for the packages an app uses, so an app that never names it has no code of its own that asks.
-  if (!used.length) return name === 'NODE_ENV' ? undefined : 'Trimates found no place that says what it is used for';
-  const near = used.filter((x) => !outOfTheWay(x, routes));
+  if (!all.length && name === 'NODE_ENV') return undefined;
+  const list = all.find(onlyListed);
+  const turned = list && turnedName(name) ? mentionsOf(files, turnedName(name)!) : { all: [] };
+  if (turned.unread) return could(turned.unread);
+  const used = [...all, ...turned.all].filter((m) => !onlyListed(m));
+  if (!used.length && name !== 'NODE_ENV') return 'Trimates found no place that says what it is used for';
+  const { asked, other } = wayOf(files, routes);
+  const near = used.filter((x) => !outOfTheWay(x, asked) && !other(x.file, x.node));
   const m = near.find(isRead) ?? near[0];
-  return m && `${asData(m.file)}:${m.line} ${isRead(m) ? 'reads' : 'names'} it, which may be on the way of that request`;
+  if (m) return `${asData(m.file)}:${m.line} ${isRead(m) ? 'reads' : 'names'} it, which may be on the way of that request`;
+  return list && !used.some(takenOff) ? `${asData(list.file)}:${list.line} lists it, and no place takes it from there by a name Trimates knows` : undefined;
+}
+
+// Whether the app has this value when nobody sets it: only when every place that reads the setting falls back on the
+// same. A script's default is none of the app's.
+function fallsBackOn(files: Files, name: string, value: string): boolean {
+  const { all, unread } = mentionsOf(files, name);
+  if (unread) return false;
+  const holds = (n: Node, ok: (x: Node) => boolean) => { let found = false; return walk(n, (x) => void (found ||= ok(x))) && found; };
+  const gives = all.filter((m) => defaultAt(m.node, m.above) === value && !NOT_SHIPPED.test(m.file));
+  // A list hands on the default it gives, or the one it was given.
+  const byList = all.some((m) => onlyListed(m) && (gives.includes(m) || gives.some((g) => g.above.includes(m.above.at(-1)!))));
+  return gives.length > 0 && all.every((m) => {
+    const { node, above } = m;
+    const falls = defaultAt(node, above);
+    if (falls !== undefined) return falls === value;
+    const up = above.at(-1);
+    // A key with a written value gives the setting to something, and reads none.
+    if (up?.type === 'ObjectProperty' && up.key === node && above.at(-2)?.type !== 'ObjectPattern') return literal(up.value) !== undefined || holds(up.value, (x) => names(x, name) || /^(?:optional|nullish)$/.test(nameOf(x) ?? ''));
+    if (onlyListed(m) || takenOff(m)) return byList;
+    if (node.type === 'Identifier') return !(isMember(up) && up.property === node) && !(up?.type === 'ObjectProperty' && up.key === node);
+    // A name alone may be asked for by it; one in a sentence is not.
+    return !(isMember(up) && up.property === node) && (node.type === 'TemplateElement' ? node.value.raw : node.value) !== name;
+  });
 }
 
 // The settings whose values are neither the project's own for production, nor a default of its code.
@@ -129,7 +263,7 @@ export function doubtsOf(files: Files, dir: string, given: { name: string; value
   return given.flatMap(({ name, value, from }) => {
     if (value !== undefined) {
       if (valuesShipped(files, dir, name).has(value)) return [];
-      if (mentionsOf(files, name).all.some((m) => defaultAt(m.node, m.above) === value)) return [];
+      if (fallsBackOn(files, name, value)) return [];
     }
     return [{ name, from }];
   });
@@ -144,7 +278,7 @@ const BY_PACKAGE = new Set(['error-detail']);
 // names: the settings that say it, NODE_ENV among them; none when it is not for a setting.
 export type Held = ((rule: string, routes: string[], seen: boolean) => string | undefined) & { names?: (rule: string, routes: string[], seen: boolean) => string[] };
 // What a developer's command often leaves out of its own accord.
-const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf']);
+const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf', 'plan-page']);
 export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev = false): Held {
   const known = new Map<string, string | undefined>();
   const ask = (name: string, routes: string[]) => {
@@ -176,15 +310,32 @@ export function atFullStrength(findings: ProvedFinding[], routesOf: (i: number) 
   });
 }
 
+type Given = { env: Record<string, string>; services?: Service[]; shapes?: Record<string, unknown>; store?: { name: string }; mail?: { names: string[] } };
+function kindsOf(recipe: Given) {
+  const services = recipe.services ?? [];
+  return {
+    its: (n: string, v: string) => madeUpValue(n, services) !== madeUpValue(n, []) || services.some((s) => VALUE_KINDS.some((k) => k.startsWith(`${s}.`) && valueAs(k) === v)),
+    fixed: (n: string) => /^(?:PORT|HOST|HOSTNAME|NODE_ENV|NODE_CONFIG)$/.test(n),
+    // By its value too: a switch or a mode can be named like a secret (AUTH_MODE).
+    // JWT_SECRET is one all the same, and got no value of a switch.
+    secret: (n: string, v = (SECRET_ITSELF.test(n) ? undefined : strongValue(n)) ?? MADE_UP) => secretSetting(n) && (v.startsWith(MADE_UP) || recipe.shapes?.[n] !== undefined),
+  };
+}
 // The settings of a copy whose values are plain and not the VM's own services: a secret made up for the copy is as good
 // as the app's, and its databases are where they must be.
-export function givenOf(recipe: { env: Record<string, string>; services?: Service[]; shapes?: Record<string, unknown>; store?: { name: string } }, from: Record<string, string>, added: string[] = []): { name: string; value?: string; from: string }[] {
-  const services = recipe.services ?? [];
-  const its = (n: string, v: string) => madeUpValue(n, services) !== madeUpValue(n, []) || services.some((s) => VALUE_KINDS.some((k) => k.startsWith(`${s}.`) && valueAs(k) === v));
-  // By its value too: a switch or a mode can be named like a secret (AUTH_MODE).
-  const plain = (n: string, v = strongValue(n) ?? MADE_UP) => !/^(?:PORT|HOST|HOSTNAME|NODE_ENV|NODE_CONFIG)$/.test(n) && !(secretSetting(n) && (v.startsWith(MADE_UP) || recipe.shapes?.[n] !== undefined));
+export function givenOf(recipe: Given, from: Record<string, string>, added: string[] = []): { name: string; value?: string; from: string }[] {
+  const { its, fixed, secret } = kindsOf(recipe);
+  const plain = (n: string, v?: string) => !fixed(n) && !secret(n, v);
   const store = recipe.store?.name;
-  const given = Object.entries(recipe.env).filter(([n, v]) => plain(n, v) && !its(n, v)).map(([name, value]) => name === store ? { name, from: 'the address of a stand-in for its file store, run by Trimates' } : ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) || from[name] === MADE_HERE ? MADE_HERE : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
+  const services = recipe.services ?? [];
+  const mail = new Set(recipe.mail?.names);
+  const given = Object.entries(recipe.env).filter(([n, v]) => mail.has(n) || (plain(n, v) && !its(n, v))).map(([name, value]) => mail.has(name) ? { name, from: 'set for a stand-in for its mail server, run by Trimates' } : name === store ? { name, from: 'the address of a stand-in for its file store, run by Trimates' } : ({ name, value, from: recipe.shapes?.[name] || value === madeUpValue(name, services) || from[name] === MADE_HERE ? MADE_HERE : from[name] ? `from ${from[name]}` : 'chosen by a model' }));
   // What the VM gave it later stands in place of the recipe's, and only the setting's name is known here.
   return [...given.filter((g) => !added.includes(g.name)), ...added.filter((n) => plain(n) && !its(n, '')).map((name) => ({ name, from: MADE_HERE }))];
+}
+// The secrets made up for it, of which only that they are set at all can differ from the app's (set-at-all.ts).
+export function secretsOf(recipe: Given, added: string[] = []): string[] {
+  const { its, fixed, secret } = kindsOf(recipe);
+  const env = Object.entries(recipe.env).filter(([n, v]) => !added.includes(n) && !fixed(n) && secret(n, v) && !its(n, v)).map(([n]) => n);
+  return [...env, ...added.filter((n) => !fixed(n) && secret(n) && !its(n, ''))];
 }

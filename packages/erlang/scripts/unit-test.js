@@ -1958,6 +1958,11 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('unbounded-query: the catalogue is as long as the schema', said({ 'a.js': "import pg from 'pg';\nimport express from 'express';\nconst pool = new pg.Pool();\nconst app = express();\napp.get('/t', async (q, r) => r.json((await pool.query('select table_name from information_schema.tables')).rows));\n" }, 'unbounded-query'), 'silent');
   const sql = 'create table users (id serial primary key);\ncreate table todos (id serial primary key, user_id int references users (id));\n';
   is('missing-index: a foreign key nothing looks up by is by hand', said({ 'm/001.sql': sql, 'a.js': APP }, 'missing-index'), /^by hand: no query here/);
+  const many = (body, sqlText = sql) => said({ 'm/001.sql': sqlText, 'a.ts': body }, 'missing-index');
+  is('missing-index: parents deleted many at a time each scan the table', many('export const clear = (db, ids) => db.delete(users).where(inArray(users.id, ids));\n'), 'warning');
+  is('missing-index: so do those a statement deletes by a list', many("export const clear = (pool, ids) => pool.query('delete from users where id = any($1)', [ids]);\n"), 'warning');
+  is('missing-index: one parent deleted by its id is by hand', many('export const drop = (db, id) => db.delete(users).where(eq(users.id, id));\n'), /^by hand: no query here/);
+  is('missing-index: parents that only a seed clears are by hand', said({ 'm/001.sql': sql, 'a.js': APP, 'scripts/seed.ts': 'export const clear = (db, ids) => db.delete(users).where(inArray(users.id, ids));\n' }, 'missing-index'), /^by hand: no query here/);
   const CAR = "model User {\n  id String @id\n}\n"; const TRIP = "model Trip {\n  id String @id\n  userId String\n  user User @relation(fields: [userId], references: [id])\n}\n"; const HEAD = 'datasource db {\n  provider = "postgresql"\n}\n';
   const trips = `${APP}app.post('/t', async (q, r) => r.json(await prisma.trip.create({ data: q.body })));\napp.get('/t', async (q, r) => r.json(await prisma.trip.findMany({ where: { userId: q.query.u }, take: 20 })));\n`;
   is('missing-index: a Prisma schema in several files is read whole', said({ 'prisma/schema.prisma': HEAD, 'prisma/car/user.prisma': CAR, 'prisma/car/trip.prisma': TRIP, 'a.js': trips }, 'missing-index'), /^warning/);

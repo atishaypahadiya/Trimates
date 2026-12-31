@@ -104,8 +104,7 @@ function replyIn(text: string): { read: string[] } | { answers: unknown } | unde
 function together(findings: readonly Finding[], settled: (i: number) => boolean): number[][] {
   const groups = new Map<string, number[]>();
   findings.forEach((f, i) => {
-    // One doubt about one place would speak for all of them.
-    if (f.severity === 'info' || f.notRun || f.places || settled(i)) return;
+    if (f.severity === 'info' || f.notRun || settled(i)) return;
     const key = `${f.severity}\0${f.rule}\0${f.file}`;
     groups.set(key, [...(groups.get(key) ?? []), i]);
   });
@@ -137,7 +136,7 @@ export async function secondLook(o: {
   const looks: Look[] = o.findings.map((_, i) => {
     const proof = o.proofs?.[i];
     if (proof?.state === 'proved') return { proved: true };
-    return proof?.state === 'not-reproducible' ? { ruledOut: proof.reason ?? 'The app was started in a VM, and the probe for this ran and did not see it.' } : { notLooked: o.findings[i]!.places && o.findings[i]!.severity !== 'info' ? 'It is one report for many places.' : 'It is not a problem.' };
+    return proof?.state === 'not-reproducible' ? { ruledOut: proof.reason ?? 'The app was started in a VM, and the probe for this ran and did not see it.' } : { notLooked: 'It is not a problem.' };
   });
   const groups = together(o.findings, (i) => !('notLooked' in looks[i]!));
   for (const g of groups) for (const i of g) looks[i] = { notLooked: o.ask ? SAID.limit : 'No model is set.' };

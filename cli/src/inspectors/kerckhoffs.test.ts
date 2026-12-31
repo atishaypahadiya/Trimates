@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type FakeInspectorPlan, fakeInspector, report1 } from '../test/fake-inspectors.js';
 import { KERCKHOFFS, parseKerckhoffs, retellKerckhoffs } from './kerckhoffs.js';
+import { readReport } from './report.js';
 import { inspect } from './runner.js';
+import { countOf } from './types.js';
 
 const dirs: string[] = [];
 const temp = (name: string) => {
@@ -223,9 +225,18 @@ describe('a Kerckhoffs check that did not run', () => {
     expect(parse({ notJudged: note }).notRun).toEqual({ what: 'routes', framework: 'Hono', app: 'apps/api', checks: 2 });
   });
 
-  it('keeps the other places of a fault that is one report', () => {
-    const at = (file: string, line: number) => ({ fingerprint: file, message: 'x', locations: [{ file, line, column: 3 }] });
-    expect(parse({ same: [at('a.js', 4), at('b.js', 9)] }).places).toEqual([{ file: 'a.js', line: 4 }, { file: 'b.js', line: 9 }]);
+  it('takes a fault in many places apart, each in its own words, and counts it once', () => {
+    const at = (file: string, message: string, more = {}) => ({ fingerprint: file, message, locations: [{ file, line: 4, column: 3 }], ...more });
+    const one = { specialist: 'kerckhoffs', check: 'error-detail', severity: 'warning', message: 'a.js tells. The same is so at 2 more places: b.js:4, c.js:4.', where: { locations: [{ file: 'a.js', line: 2 }, { file: 'b.js', line: 4 }] }, kerckhoffs: { same: [at('b.js', 'b.js tells.'), at('c.js', 'c.js tells.', { endpoints: [{ method: 'GET', route: '/c' }] })] } };
+    const report = readReport(JSON.stringify({ schema: 'report/1', status: 'complete', findings: [one, { ...one, message: 'd.js tells.', where: { locations: [{ file: 'd.js', line: 1 }] }, kerckhoffs: {} }] }));
+    if ('error' in report) throw new Error(report.error);
+    expect(report.findings.map((f) => [f.file, f.line, f.message, f.routes, f.joined])).toEqual([
+      ['a.js', 2, 'a.js tells.', undefined, 'error-detail 0'],
+      ['b.js', 4, 'b.js tells.', undefined, 'error-detail 0'],
+      ['c.js', 4, 'c.js tells.', ['GET /c'], 'error-detail 0'],
+      ['d.js', 1, 'd.js tells.', undefined, undefined],
+    ]);
+    expect(countOf(report.findings).medium).toBe(2);
   });
 
   it("is not one Kerckhoffs is unsure of, or took on the owner's word: those are for a person to look at", () => {

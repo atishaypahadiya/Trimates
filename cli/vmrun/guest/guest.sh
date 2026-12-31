@@ -43,6 +43,8 @@ valid_recipe() {
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
+    and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
+    and (.mail == null or .mail == true)
     and (.store == null or (.store.port | type == "number" and . == floor and . > 1024 and . < 65536))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
@@ -238,6 +240,7 @@ provision() {
 
   useradd --create-home --shell /bin/bash "$APP_USER"
   useradd --create-home --shell /bin/bash "$PROBE_USER"
+  if [[ $(jq -r '.mail == true' "$R") == true ]]; then useradd --system --no-create-home --shell /usr/sbin/nologin postbox; fi
   if [[ $(jq -r '.browser != null or ((.github // []) | length > 0)' "$R") == true ]]; then useradd --home-dir /srv/browser --create-home --shell /bin/bash "$FETCH_USER"; fi
 
   # Squid wants a certificate to read the name a connection asks for. It signs nothing: no connection is ever opened up.
@@ -784,6 +787,27 @@ run_stage() {
       as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
     fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
+    # Last of all, since a claim may be that one request ends the app. As the probe's user, who may read the copy and
+    # write only its own folder. What the app was given says how a seed's account signs in, and whether it runs as in
+    # production.
+    if [[ $(recipe '.plans != null') == true && -s $OUT/.env-used ]]; then
+      local pfrom; pfrom=$(now_ms)
+      jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.own" && chown "$PROBE_USER" "$live.own" && chmod 0400 "$live.own"
+      # For claims about how the app starts, and that one request ends it: root's own, which the plans' program can only point at a part of a plan, in a
+      # folder the app's user cannot open. Its output goes nowhere, or the pipe this stage writes to would stay open.
+      local again=""
+      if jq -e '[.plans.plans[].parts[]? | select(.kind == "starts" or .kind == "again" or .kind == "breaks")] | length > 0' "$R" >/dev/null; then
+        install -d -o root -g "$PROBE_USER" -m 2750 /run/trimates
+        /usr/local/bin/node /opt/vmrun/restart.mjs "$live" "$OUT/.env-used" /run/trimates/again </dev/null >/dev/null 2>&1 &
+        again=$!
+        for _ in $(seq 50); do [[ ! -S /run/trimates/again ]] || break; sleep 0.1; done
+      fi
+      as_probe 540 /opt/vmrun/plan.mjs "$live.own" /srv/probe/plans.json || echo "guest: the trying of claims stopped" >&2
+      if [[ -n $again ]]; then kill "$again" 2>/dev/null || true; wait "$again" 2>/dev/null || true; fi
+      rm -f "$live.own"
+      jq -n --arg name plans --argjson ms "$(( $(now_ms) - pfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/plans.json ]]; then hidden_json /srv/probe/plans.json "$OUT/plans.json"; fi
+    fi
   fi
   # The end of what the app printed, only when the run says a model will read it for the next recipe, and hidden in
   # as every report is.
@@ -794,6 +818,7 @@ run_stage() {
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
   [[ -s $OUT/addresses.json ]] || echo 'null' > "$OUT/addresses.json"
+  [[ -s $OUT/plans.json ]] || echo 'null' > "$OUT/plans.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
@@ -815,7 +840,7 @@ run_stage() {
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.fonts
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used "$OUT"/.fonts
   chmod -R a+rX "$OUT"
 }
 

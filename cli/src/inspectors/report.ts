@@ -41,14 +41,6 @@ function routesOf(where: unknown, file: string): string[] {
   return [...new Set(out.filter((r) => ROUTE.test(r)))];
 }
 
-// Where else the same fault is (Kerckhoffs' and Erlang's same): each as the place it would have been reported at.
-const MAX_PLACES = 500;
-function placesOf(f: Record<string, unknown>): { file: string; line?: number }[] {
-  const ext = typeof f.specialist === 'string' && Object.hasOwn(f, f.specialist) ? (f[f.specialist] as Record<string, unknown> | undefined) : undefined;
-  if (!ext || !Array.isArray(ext.same)) return [];
-  return ext.same.slice(0, MAX_PLACES).flatMap((x) => placeOf(x) ?? []);
-}
-
 // An adapter's say in how one finding is read, given the finding as written: Kerckhoffs' findings about a
 // secret are told from their fields, never from its words.
 export type Shape = (written: Record<string, unknown>, finding: Finding) => Finding;
@@ -62,9 +54,26 @@ export function readFinding(v: unknown, shape?: Shape): Finding | undefined {
   const place = placeOf(f.where);
   if (!rule || !severity || !message || !place) return undefined;
   const routes = routesOf(f.where, place.file);
-  const places = placesOf(f);
-  const read = { rule, severity, ...place, message, ...(places.length ? { places } : {}), ...(routes.length ? { routes } : {}) };
+  const read = { rule, severity, ...place, message, ...(routes.length ? { routes } : {}) };
   return shape ? shape(f, read) : read;
+}
+
+// Kerckhoffs and Erlang make one finding of the same fault in many places, the others under same. Here each is
+// a finding of its own, in the words it was found with.
+const MAX_PLACES = 500;
+function apart(v: unknown): unknown[] {
+  const f = (v ?? {}) as Record<string, unknown>;
+  const ext = typeof f.specialist === 'string' && Object.hasOwn(f, f.specialist) ? (f[f.specialist] as Record<string, unknown> | undefined) : undefined;
+  if (!ext || !Array.isArray(ext.same) || typeof f.message !== 'string') return [v];
+  const { same, ...own } = ext;
+  return [
+    { ...f, message: f.message.replace(/ The same is so at \d+ more places?: [^]*$/, ''), [f.specialist as string]: own },
+    ...(same as unknown[]).slice(0, MAX_PLACES).map((x) => {
+      const { message, locations, endpoints, fix } = (x ?? {}) as Record<string, unknown>;
+      const { fix: _, ...rest } = own;
+      return { ...f, message, where: { locations, ...(endpoints ? { endpoints } : {}) }, [f.specialist as string]: { ...rest, ...(fix ? { fix } : {}) } };
+    }),
+  ];
 }
 
 // A report as written, or why it cannot be read. A finding that is not one is counted, not fatal.
@@ -83,10 +92,13 @@ export function readReport(json: string, shape?: Shape): Report | { error: strin
   if (!Array.isArray(o.findings)) return { error: 'the report has no findings list' };
   const findings: Finding[] = [];
   let unread = 0;
-  for (const f of o.findings) {
-    const read = readFinding(f, shape);
-    if (read) findings.push(read);
-    else unread++;
+  for (const [i, f] of o.findings.entries()) {
+    const places = apart(f);
+    for (const place of places) {
+      const read = readFinding(place, shape);
+      if (read) findings.push(places.length > 1 ? { ...read, joined: `${read.rule} ${i}` } : read);
+      else unread++;
+    }
   }
   return { status: o.status, ...(text(o.reason) ? { reason: text(o.reason)! } : {}), findings, unread };
 }

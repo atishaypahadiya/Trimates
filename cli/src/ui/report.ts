@@ -1,6 +1,6 @@
 import stringWidth from 'string-width';
 import type { Severity } from '../inspectors/types.js';
-import { bySeverity } from '../inspectors/types.js';
+import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { type ComparedSummary, leftToCheck, type Left, refusedSaid, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
@@ -141,18 +141,17 @@ function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean, 
     else rows.push({ severity: f.severity, title, placeIsPath: true, ...(detail ? { detail } : {}), findings: [f], ...(test ? { test } : {}) });
   }
   for (const r of rows) {
-    const at = r.findings.flatMap((f) => [{ file: f.file, line: f.line }, ...(f.places ?? [])]);
-    const files = [...new Set(at.map((f) => f.file))];
+    const files = [...new Set(r.findings.map((f) => f.file))];
     const named = files
       .map((file) => {
-        const lines = at.flatMap((f) => (f.file === file && f.line ? [f.line] : [])).sort((a, b) => a - b);
+        const lines = r.findings.flatMap((f) => (f.file === file && f.line ? [f.line] : [])).sort((a, b) => a - b);
         return `${printable(file)}${lines.length ? `:${lines.join(', ')}` : ''}`;
       })
       .join('; ');
     if (files.length === 1 || (files.length <= NAMED_FILES && stringWidth(named) <= NAMED_WIDTH)) r.place = named;
     else {
       const dir = commonDir(files);
-      r.place = `${s(at.length, 'place')} in ${files.length} files${dir ? ` in ${printable(dir)}` : ''}`;
+      r.place = `${s(r.findings.length, 'place')} in ${files.length} files${dir ? ` in ${printable(dir)}` : ''}`;
       r.placeIsPath = false;
     }
   }
@@ -237,10 +236,10 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   // An unfinished run's dot takes no colour: Kerckhoffs' own is green, which reads as done.
   const tint = color && !stopped ? { color } : {};
   const dot: Seg = { text: '● ', chrome: true, ...(stopped ? { dim: true } : tint) };
-  const n = (sec: Section) => sections.get(sec)?.length ?? 0;
+  const n = (sec: Section) => faultsIn(sections.get(sec) ?? []);
   if (part.unproved && !stopped) {
     const read = n('To review');
-    const inTests = sections.get('To review')?.filter((f) => TEST_FILE.test(f.file)).length ?? 0;
+    const inTests = read - faultsIn((sections.get('To review') ?? []).filter((f) => !TEST_FILE.test(f.file)));
     const where = !inTests ? `${s(read, 'problem')} found by reading the code` : read === inTests ? `${s(read, 'problem')} found in test files by reading the code` : `${s(read - inTests, 'problem')} found by reading the code, and ${inTests} in test files`;
     return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${where}, none tried on the running app` : ' found no problems by reading the code' }];
   }
@@ -265,8 +264,21 @@ function evidenceOf(f: ProvedFinding, inspector: string): string | undefined {
   return parts.length ? `${parts.join('; ')}.` : undefined;
 }
 
+// Said as it is: nothing went wrong, so no cross.
+const nothingLines = (part: PartResult, width: number): Line[] => wrap([{ text: '● ', chrome: true, dim: true }, { text: INSPECTORS[part.inspector].name, bold: true }, { text: ` · ${printable(part.couldntTest ?? '')}` }], width, [{ text: '  ', chrome: true }]);
+
+// What each inspector did and did not do, in the same place for all three, so a short part never reads as a full check.
+function didLine(part: PartResult, reads: string | undefined): string | undefined {
+  if (!reads) return undefined;
+  if (part.inspector === 'itten') return `Measured ${printable(reads)} on phone, tablet and desktop widths. No other page was opened.`;
+  if (part.inspector === 'erlang') return `Read ${printable(reads)}. No load was sent to the app.`;
+  const tried = part.findings.some((f) => f.proof.state !== 'couldnt-test' || f.fix);
+  return `Read ${printable(reads)}${tried ? ', and tried what it found on a running copy of the app' : ''}.`;
+}
+
 function partLines(part: PartResult, report: RunReport, width: number, expanded: boolean): Line[] {
   const name = INSPECTORS[part.inspector].name;
+  if (part.nothing) return nothingLines(part, width);
   if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
   const sections = new Map<Section, ProvedFinding[]>();
   for (const f of part.findings) {
@@ -297,7 +309,8 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
   // Wide when every row fits on one line; otherwise each place goes under its title.
   const wide = rows.every((r) => placeAt + stringWidth(r.place ?? '') <= width);
 
-  const out: Line[] = [...head];
+  const did = report.stopped ? undefined : didLine(part, report.plan?.parts.find((p) => p.inspector === part.inspector)?.reads);
+  const out: Line[] = [...head, ...(did ? wrap([{ text: did, dim: true }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]) : [])];
   for (const { app, bySection } of grouped) {
     for (const [sec, secRows] of bySection) {
       // With several apps what no one app holds has a heading of its own, so it is never read as the last app's.
@@ -398,6 +411,7 @@ export function reportLines(report: RunReport, width: number, expanded = false):
 export function progressLine(part: PartResult, doing: string | undefined, width: number): Line[] {
   const { name, color } = INSPECTORS[part.inspector];
   const tint = color ? { color } : {};
+  if (part.nothing) return nothingLines(part, width);
   if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
   const issues = part.findings.filter((f) => !f.notRun && !f.look).length;
   const practice = part.findings.filter((f) => f.look === 'good-practice').length;

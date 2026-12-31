@@ -91,6 +91,15 @@ export function looksUp(files, tables, column) {
   return false;
 }
 
+// Whether the app deletes rows of a table many at a time: each of them scans
+// a table that refers to it with no index.
+export function removesMany(files, tables) {
+  const names = [...new Set(tables.filter(Boolean).flatMap((t) => [t, camel(t), snake(t), t[0].toLowerCase() + t.slice(1)]))].map(escape).join('|');
+  const many = new RegExp(`\\.(?:${names})\\s*\\.\\s*deleteMany\\s*\\(|\\bdelete\\(\\s*(?:\\w+\\.)?(?:${names})\\s*\\)\\s*\\.\\s*where\\([^;]{0,200}?\\binArray\\(|\\bfrom\\(\\s*['"\`](?:${names})['"\`]\\s*\\)\\s*\\.\\s*delete\\([^;]{0,200}?\\.in\\(|\\bdelete\\s+from\\s+["\`]?(?:\\w+["\`]?\\.["\`]?)?(?:${names})\\b[^;]{0,200}?(?:\\bin\\s*\\(|=\\s*any\\b)`, 'i');
+  for (const [rel, text] of files) if (!onlyPrepares(rel) && many.test(text)) return true;
+  return false;
+}
+
 // A list that is written in the code, which no use of the app makes longer.
 function written(cx, e, depth = 0) {
   const t = unwrap(e);

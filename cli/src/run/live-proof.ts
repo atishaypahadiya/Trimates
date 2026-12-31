@@ -47,7 +47,6 @@ function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
 
 const onlyLive = (e: Entry) => e.detection.every((d) => d === 'live');
 const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file === b.file && a.line === b.line;
-const oneOf = (a: Entry['place'], b: Finding) => samePlace(a, b) || !!b.places?.some((p) => samePlace(a, { ...b, ...p, line: p.line }));
 
 // Kerckhoffs ran in the VM on the same commit, its static checks and its live probe together, and wrote one
 // report: a static finding the probe confirmed carries detection "live", and what the probe saw on its own
@@ -198,11 +197,9 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   const seenOf = new Map<Finding, string[]>();
   const levelOf = new Map<Finding, Severity>();
   const proofOf = (h: Finding): ProofState => {
-    // Of a fault in many places, the one the probe saw in the app it asked speaks for them.
-    const owns = entries.filter((e) => !onlyLive(e) && oneOf(e.place, h));
-    const own = owns.find((e) => e.detection.includes('live') && !otherApp({ ...h, file: e.place.file }, scope)) ?? owns.find((e) => samePlace(e.place, h)) ?? owns[0];
-    const elsewhere = otherApp(own ? { ...h, file: own.place.file } : h, scope);
+    const elsewhere = otherApp(h, scope);
     if (elsewhere) return { state: 'couldnt-test', reason: elsewhere };
+    const own = entries.find((e) => !onlyLive(e) && samePlace(e.place, h));
     if (!own) return { state: 'couldnt-test', reason: 'the copy in the VM has no git history or .env files, and Kerckhoffs did not find it there' };
     if (own.detection.includes('live')) {
       levelOf.set(h, own.finding.severity);
@@ -224,9 +221,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and Kerckhoffs' live report does not say that route was probed without gaps` };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule} that needs no route or signed-in caller` };
-    // Not seen in this app says nothing of a place in another.
-    const beyond = (h.places ?? []).flatMap((p) => otherApp({ ...h, file: p.file }, scope) ?? [])[0];
-    const gap = beyond ?? gapFor(h.rule, read) ?? notRun(h.rule, read) ?? unasked(h);
+    const gap = gapFor(h.rule, read) ?? notRun(h.rule, read) ?? unasked(h);
     return gap ? { state: 'couldnt-test', reason: gap } : { state: 'not-reproducible' };
   };
 
@@ -251,12 +246,11 @@ export type Reproof = { state: 'fixed'; checked: Checked } | { state: 'still'; r
 // the same check on no route, or undefined when the report does not say, or not all of them.
 function provedAt(was: Live, t: Finding): string[] | undefined {
   const seenLive = (e: Entry) => e.detection.includes('live');
-  const owns = was.entries.filter((e) => !onlyLive(e) && oneOf(e.place, t));
-  const own = owns.find((e) => samePlace(e.place, t)) ?? owns[0];
+  const own = was.entries.find((e) => !onlyLive(e) && samePlace(e.place, t));
   const alone = was.entries.find((e) => onlyLive(e) && e.place.rule === t.rule && e.place.file === t.file);
   // A static finding the probe proved by seeing its check live elsewhere is on the routes it saw it on.
   const sameCheck = was.entries.filter((e) => onlyLive(e) && e.place.rule === t.rule);
-  const from = owns.some(seenLive) ? owns.filter(seenLive) : own && sameCheck.length ? sameCheck : alone ? [alone] : [];
+  const from = own && seenLive(own) ? [own] : own && sameCheck.length ? sameCheck : alone ? [alone] : [];
   return !from.length || from.some((e) => e.cut) ? undefined : [...new Set(from.flatMap((e) => e.routes))];
 }
 
