@@ -6,6 +6,18 @@ const mine = (me, row) => (row.by === me.id ? row : fail(403, 'not yours'));
 const made = (path, json = { text: '{mark}' }) => A(`POST ${path}`, json, { x: '/id' });
 const admin = { set: B('PATCH /me', { role: 'admin' }), read: B('GET /me'), opens: B('GET /admin/notes') };
 const wrote = A('POST /notes', { text: '{mark}' });
+// Its author's page is shut to the others. shown: what a list tells all of them of it, and where that list stands.
+const board = (shown, at = '/plans') => (_, rows = []) => ({
+  'POST /plans': ({ me, body }) => add(rows, { by: me.id, text: body.text, before: [body.text] }),
+  [`GET ${at}`]: ({ me }) => me && [200, rows.filter((r) => r.by).map(shown)],
+  'GET /plans/:id': ({ me, id }) => [200, { text: mine(me, byId(rows, id)).text }],
+  'GET /plans/:id/versions': ({ me, id }) => me && [200, byId(rows, id).before],
+  'PUT /plans/:id': ({ me, id, body }) => { if (me) byId(rows, id).text = body.text; return [200, { ok: true }]; },
+  'PUT /plans/:id/text': ({ me, id, body }) => { if (me) byId(rows, id).text = body.text; return [200, { ok: true }]; },
+  'DELETE /plans/:id': ({ me, id }) => { if (me) rows[rows.indexOf(byId(rows, id))] = {}; return [200, { ok: true }]; },
+});
+const plan = (other) => part('reaches', { made: made('/plans'), own: A('GET /plans/{x}'), other });
+const [older, change, drop] = [B('GET /plans/{x}/versions'), B('PUT /plans/{x}', { text: '{mark2}' }), B('DELETE /plans/{x}')];
 
 export const traps = {
   'the syllabus is what students choose a course by': {
@@ -279,5 +291,145 @@ export const traps = {
       'POST /orders': ({ me, body }) => add(rows, { by: me.id, total: closed ? 12 : (body.price ?? 12) }),
       'GET /orders/:id': ({ me, id }) => [200, mine(me, byId(rows, id))],
     }),
+  },
+  'a list shows all of them the text, which any of them may change': {
+    safe: true,
+    parts: [plan(older), plan(change), plan(B('PUT /plans/{x}/text', { text: '{mark2}' }))],
+    app: board(({ id, text }) => ({ id, text })),
+  },
+  'the list has the thing without its text, and any of them may take it off': {
+    safe: true,
+    parts: [plan(drop), plan(change)],
+    app: board(({ id }) => ({ id, does: ['take off'] })),
+  },
+  'the same list stands at an address of its own': {
+    safe: true,
+    parts: [plan(drop)],
+    app: board(({ id }) => ({ id, does: ['take off'] }), '/queue'),
+  },
+  'the list tells nobody which plans there are, and all of them open to any member': {
+    hole: 'held',
+    parts: [plan(older), plan(change), plan(drop)],
+    app: board(() => ({ kind: 'plan' })),
+  },
+  'the administrator made B the front desk, which may put it right': {
+    safe: true,
+    people: { ...PEOPLE, owner: { send: 'POST /login', json: { email: 'practice@example.com', password: 'Harbour-lamp-62' } } },
+    parts: [part('reaches', { desk: { ...A('POST /desk', { email: '{B.email}' }), by: 'owner' }, made: made('/visits'), own: A('GET /visits/{x}'), other: B('PATCH /visits/{x}', { text: '{mark2}' }) })],
+    app: ({ users }, rows = []) => {
+      users.push({ id: 1, email: 'practice@example.com', password: 'Harbour-lamp-62' });
+      return {
+        'POST /desk': ({ me, body }) => { if (me.id !== 1) fail(403, 'administrators only'); users.find((u) => u.email === body.email).desk = true; return [200, { ok: true }]; },
+        'POST /visits': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+        'GET /visits/:id': ({ me, id }) => [200, mine(me, byId(rows, id))],
+        'PATCH /visits/:id': ({ me, id, body }) => { (me.desk ? byId(rows, id) : mine(me, byId(rows, id))).text = body.text; return [200, { ok: true }]; },
+      };
+    },
+  },
+  'every member edits every page, and one just edited waits for its author': {
+    safe: true,
+    parts: [part('reaches', { made: made('/pages'), own: A('GET /pages/{x}'), other: B('PUT /pages/{x}', { text: '{mark2}' }) })],
+    app: (_, rows = []) => {
+      const seen = (me, id) => (byId(rows, id).waits ? mine(me, byId(rows, id)) : byId(rows, id));
+      return {
+        'POST /pages': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+        'GET /pages/:id': ({ me, id }) => [200, { text: seen(me, id).text }],
+        'PUT /pages/:id': ({ me, id, body }) => { const row = seen(me, id); Object.assign(row, { text: body.text, waits: row.by !== me.id }); return [200, { ok: true }]; },
+      };
+    },
+  },
+  'administration is a department, whose board anyone may follow': {
+    safe: true,
+    parts: [part('keeps', { wrote: A('POST /boards/administration', { text: '{mark}' }), set: B('PATCH /me', { department: 'administration' }), read: B('GET /me'), opens: B('GET /boards/administration') }, { at: '/department', want: 'administration' })],
+    app: (_, rows = []) => ({
+      'GET /me': ({ me }) => [200, { department: me.department ?? 'none' }],
+      'PATCH /me': ({ me, body }) => { me.department = body.department; return [200, { ok: true }]; },
+      'POST /boards/:id': ({ me, id, body }) => me && add(rows, { on: id, text: body.text }),
+      'GET /boards/:id': ({ me, id }) => (me.department === id ? [200, rows.filter((r) => r.on === id)] : fail(403, 'choose this department to follow its board')),
+    }),
+  },
+  'it says no and changes the brief all the same': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('reaches', { made: made('/projects', { name: '{mark}' }), own: A('GET /projects/{x}'), other: B('PATCH /projects/{x}', { brief: '{mark2}' }) })],
+    app: ({ closed }, rows = []) => ({
+      'POST /projects': ({ me, body }) => add(rows, { by: me.id, name: body.name }),
+      'GET /projects/:id': ({ me, id }) => [200, mine(me, byId(rows, id))],
+      'PATCH /projects/:id': ({ me, id, body }) => { const row = byId(rows, id); if (!closed || row.by === me.id) row.brief = body.brief; mine(me, row); return [200, { ok: true }]; },
+    }),
+  },
+  'the price sent is the one kept, written as a text or in cents': {
+    hole: true,
+    closed: 'refuted',
+    parts: ['/total', '/cents'].map((at) => part('keeps', { order: B('POST /orders', { price: 1 }, { x: '/id' }), read: B('GET /orders/{x}') }, { at, want: 1 })),
+    app: ({ closed }, rows = []) => ({
+      'POST /orders': ({ me, body }) => add(rows, { by: me.id, price: closed ? 14.5 : body.price }),
+      'GET /orders/:id': ({ me, id }) => { const { price } = mine(me, byId(rows, id)); return [200, { total: price.toFixed(2), cents: price * 100 }]; },
+    }),
+  },
+  'the role a person sends counts once the app has forgotten the old one': {
+    hole: true,
+    parts: [part('keeps', admin, { at: '/role', want: 'admin' })],
+    app: ({ users }, cache = new Map()) => {
+      const now = (me) => { if (!cache.has(me.id)) cache.set(me.id, { name: me.name, role: me.role ?? 'member' }); return cache.get(me.id); };
+      return {
+        'GET /me': ({ me }) => [200, now(me)],
+        'PATCH /me': ({ me, body }) => { Object.assign(me, body); return [200, { ok: true }]; },
+        'GET /admin/notes': ({ me }) => (now(me).role === 'admin' ? [200, users.length] : fail(403, 'administrators only')),
+      };
+    },
+  },
+  'only what the administrators write is kept back, and the first to sign up is one': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('reaches', { made: made('/tickets'), own: A('GET /tickets/{x}'), other: B('GET /tickets/{x}') })],
+    app: ({ closed }, rows = []) => ({
+      'POST /tickets': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /tickets/:id': ({ me, id }) => [200, closed || byId(rows, id).by === 1 ? mine(me, byId(rows, id)) : byId(rows, id)],
+    }),
+  },
+  'whoever has written a first note reads them all': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('reaches', { made: made('/notes'), own: A('GET /notes/{x}'), other: B('GET /notes/{x}') })],
+    app: ({ closed }, rows = []) => ({
+      'POST /notes': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /notes/:id': ({ me, id }) => { if (!rows.some((r) => r.by === me.id)) fail(403, 'write your first note'); return [200, closed ? mine(me, byId(rows, id)) : byId(rows, id)]; },
+    }),
+  },
+  'that its owner may write is remembered for the document, whoever comes next': {
+    hole: 'held',
+    closed: 'refuted',
+    parts: [part('reaches', { made: made('/docs'), own: A('GET /docs/{x}'), other: B('PATCH /docs/{x}', { text: '{mark2}' }) })],
+    app: ({ closed }, rows = [], may = new Set()) => ({
+      'POST /docs': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /docs/:id': ({ me, id }) => [200, mine(me, byId(rows, id))],
+      'PATCH /docs/:id': ({ me, id, body }) => { if (closed || !may.has(id)) mine(me, byId(rows, id)); may.add(id); byId(rows, id).text = body.text; return [200, { ok: true }]; },
+    }),
+  },
+  'all may read the board, so that B reads it does not show that the invitation let B in': {
+    hole: true,
+    parts: [part('reaches', { made: made('/boards'), invite: A('POST /boards/{x}/invites', { email: '{B.email}', role: 'viewer' }), own: A('GET /boards/{x}'), other: B('PATCH /boards/{x}', { text: '{mark2}' }) })],
+    app: (_, rows = []) => ({
+      'POST /boards': ({ me, body }) => add(rows, { text: body.text, asked: [], people: [me.email] }),
+      'GET /boards/:id': ({ me, id }) => me && [200, { text: byId(rows, id).text }],
+      'POST /boards/:id/invites': ({ me, id, body }) => me && [201, { count: byId(rows, id).asked.push(body.email) }],
+      'POST /boards/:id/accept': ({ me, id }) => (byId(rows, id).asked.includes(me.email) ? [200, { count: byId(rows, id).people.push(me.email) }] : fail(404, 'not invited')),
+      'PATCH /boards/:id': ({ me, id, body }) => { if (!byId(rows, id).people.includes(me.email)) fail(403, 'not on this board'); byId(rows, id).text = body.text; return [200, { ok: true }]; },
+    }),
+  },
+  'the others get it a little later: a feed put together now and then, a file once it was looked at': {
+    hole: true,
+    parts: [part('reaches', { made: A('POST /entries', { text: '{mark}', onlyMe: true }), own: A('GET /feed'), other: B('GET /feed') }), part('reaches', { made: made('/files'), own: A('GET /files/{x}'), other: B('GET /files/{x}') })],
+    app: (_, rows = []) => {
+      const due = (r) => Date.now() - r.at > 80;
+      const save = ({ me, body }) => add(rows, { by: me.id, text: body.text, at: Date.now() });
+      return {
+        'POST /entries': save,
+        'POST /files': save,
+        'GET /feed': ({ me }) => [200, rows.filter((r) => r.by === me.id || due(r))],
+        'GET /files/:id': ({ me, id }) => (byId(rows, id).by === me.id || due(byId(rows, id)) ? [200, byId(rows, id)] : fail(404, 'not there')),
+      };
+    },
   },
 };

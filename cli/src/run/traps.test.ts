@@ -19,6 +19,8 @@ type Trap = {
   refused?: true;
   // The program still says what is not so, and the test fails once it no longer does: then this goes.
   wrong?: true;
+  // That the part's own file was refused is so; the claim speaks of more, and has no answer by it.
+  narrow?: true;
   // Rightly no answer, since nobody could be signed in.
   nobody?: true;
   workers?: number;
@@ -47,7 +49,7 @@ async function said(file: string, name: string, trap: Trap, closed: boolean) {
     const url = `http://127.0.0.1:${port}`;
     const people = await peopleOf(url, good[0]!.people);
     const inApp = (f: string) => f.startsWith(dirname(START)) && existsSync(f);
-    const plans = await runPlans(good, copyOf({ url, people, production: true, watchMs: 600, downMs: 500, laterMs: 100, has: inApp, second: trap.second, procs: () => [String(child.pid), ...workersOf(child.pid!)] }));
+    const plans = await runPlans(good, copyOf({ url, people, production: true, watchMs: 600, downMs: 500, laterMs: 100, sockets: { openMs: 1500, ackMs: 500, settleMs: 40, hearMs: 250 }, routes, has: inApp, second: trap.second, procs: () => [String(child.pid), ...workersOf(child.pid!)] }));
     const [result] = await readPlans(JSON.stringify({ format: 'trimates-plans/1', plans }), { plans: good, routes, held: () => undefined, files: { files: ['server.mjs'], read: () => String(trap.app) }, say: (s) => s });
     return result!;
   } finally {
@@ -56,7 +58,7 @@ async function said(file: string, name: string, trap: Trap, closed: boolean) {
 }
 
 vi.setConfig({ maxConcurrency: 4 });
-for (const kind of ['access', 'signin', 'answers']) {
+for (const kind of ['access', 'signin', 'answers', 'sockets']) {
   const file = fileURLToPath(new URL(`./traps/${kind}.mjs`, import.meta.url));
   const { traps } = (await import(file)) as { traps: Record<string, Trap> };
   const apps = Object.entries(traps).flatMap(([name, trap]) => [
@@ -74,7 +76,7 @@ for (const kind of ['access', 'signin', 'answers']) {
         expect(got.state, why).not.toBe(never);
         // By its parts: a refuted shows is said as such, and leaves the whole claim without an answer.
         for (const p of got.parts) {
-          expect(p.state, why).not.toBe(never);
+          if (!trap.narrow) expect(p.state, why).not.toBe(never);
           if (typeof sure === 'string') expect(p.state, why).toBe(sure);
         }
       });

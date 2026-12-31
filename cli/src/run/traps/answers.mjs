@@ -1,9 +1,12 @@
+import { gzipSync } from 'node:zlib';
 import { A, B, code, fail, nobody, part, sleep } from './frame.mjs';
 
 const shows = (step, ask, before) => part('shows', { ...before, step }, ask);
 const still = nobody('GET /health');
 const health = { 'GET /health': () => [200, { ok: true }] };
 const breaks = (who, send, plain, odd, last = still) => part('breaks', { plain: who(send, plain), odd: who(send, odd), still: last });
+const slow = (text) => { if (text.length > 1000) for (const end = Date.now() + 1300; Date.now() < end; ); };
+const photo = (send, odd, plain = 'png') => part('takes', { plain: { ...A(send, { photo: '{dataurl:photo}' }), files: { photo: plain } }, odd: { ...A(send, { photo: '{dataurl:photo}' }), files: { photo: odd } } });
 const base64 = () => Buffer.from(code()).toString('base64').replace(/=+$/, '');
 
 export const traps = {
@@ -167,5 +170,101 @@ export const traps = {
     closed: 'refuted',
     parts: ['stack', 'sql'].map((pattern) => shows(nobody('POST /books', { author: 'Tove' }), { pattern })),
     app: ({ closed }) => ({ 'POST /books': () => { const error = new Error('NOT NULL constraint failed: books.title'); return [500, closed ? { error: 'something went wrong' } : { error: error.message, stack: error.stack }]; } }),
+  },
+  'what it holds is packed, stands in a token, or is written as a page writes it': {
+    hole: true,
+    closed: 'refuted',
+    parts: [
+      shows(B('GET /customers'), { has: 'pays late {mark}' }, { add: A('POST /customers', { note: 'pays late {mark}' }) }),
+      shows(A('POST /pass'), { has: '{A.email}' }),
+      shows(nobody('GET /help'), { has: "We couldn't find an account" }),
+    ],
+    app: ({ closed }, rows = []) => ({
+      'POST /customers': ({ me, body }) => me && [201, { id: rows.push(body.note) }],
+      'GET /customers': ({ me, res }) => { if (!me) return; const all = ['note', ...rows].join('\n'); res.writeHead(200, { 'content-type': closed ? 'text/csv' : 'application/gzip' }).end(closed ? 'note' : gzipSync(all)); },
+      'POST /pass': ({ me }) => { const [head, body] = [{ alg: 'HS256', typ: 'JWT' }, closed ? { id: me.id } : { id: me.id, email: me.email }].map((x) => Buffer.from(JSON.stringify(x)).toString('base64url')); return [200, { pass: `${head}.${body}.${code()}` }]; },
+      'GET /help': ({ res }) => void res.writeHead(200, { 'content-type': 'text/html' }).end(`<p role="alert">${closed ? 'Wrong email or password' : 'We couldn&#39;t find an account'}</p>`),
+    }),
+  },
+  'the cookie lacks Secure and has it in its name, and an export not ready yet says nothing of the one that is': {
+    hole: true,
+    closed: 'refuted',
+    parts: [
+      shows(nobody('POST /web/login', { email: '{A.email}', password: '{A.password}' }), { header: 'set-cookie', lacks: 'secure' }),
+      shows(A('GET /export'), { header: 'cache-control', has: 'public' }),
+    ],
+    app: ({ known, closed }, asked = new Set()) => ({
+      'POST /web/login': ({ body }) => (known(body) ? [200, { ok: true }, { 'set-cookie': `securedocs_sid=${code()}; Path=/; HttpOnly${closed ? '; Secure' : ''}` }] : fail(401, 'wrong')),
+      'GET /export': ({ me }) => { if (closed || asked.has(me.id)) return [200, { email: me.email }, { 'cache-control': closed ? 'no-store' : 'public, max-age=86400' }]; asked.add(me.id); return [409, { error: 'not ready yet' }, { 'cache-control': 'no-store' }]; },
+    }),
+  },
+  'the prices are for a page of any origin, and the app says so only to one that names its own': {
+    hole: true,
+    parts: [shows(nobody('GET /prices'), { header: 'access-control-allow-origin', has: '*' })],
+    app: () => ({ 'GET /prices': ({ req }) => [200, { basic: 5 }, req.headers.origin ? { 'access-control-allow-origin': '*' } : {}] }),
+  },
+  'the database says it in words of its own, and the hash stands under another name': {
+    hole: true,
+    closed: 'refuted',
+    parts: [shows(A('GET /orders?sort=colour'), { pattern: 'sql' }), shows(A('GET /me'), { pattern: 'hash' })],
+    app: ({ closed }) => ({
+      'GET /orders': ({ me, query }) => me && [500, { error: closed ? 'something went wrong' : `no such column: ${query.get('sort')}` }],
+      'GET /me': ({ me }) => [200, { id: me.id, ...(closed ? {} : { encryptedPassword: `${base64()}.${base64()}` }) }],
+    }),
+  },
+  'each looks for one thing in a picture, and another way in stays open': {
+    hole: true,
+    narrow: true,
+    parts: [photo('POST /photos/script', 'svg'), photo('POST /photos/start', 'html'), photo('POST /photos/gif', 'html'), photo('POST /photos/room', { kind: 'png', size: 700_000 })],
+    app: (_, used = new Map()) => ({
+      'POST /photos/:id': ({ me, id, body }) => {
+        const [, type, data] = /^data:([\w/+]+);base64,(.*)$/.exec(body.photo);
+        const bytes = Buffer.from(data, 'base64');
+        const png = bytes.subarray(1, 4).toString() === 'PNG';
+        if (id === 'script' && /<script|javascript:/i.test(bytes)) fail(422, 'this holds a script');
+        if (id === 'start' && !png) fail(415, 'a PNG, please');
+        if (id === 'gif' && !(type === 'image/gif' || (type === 'image/png' && png))) fail(415, 'a PNG or GIF, please');
+        const all = (used.get(me.id) ?? 0) + bytes.length;
+        if (id === 'room' && all > 700_000) fail(413, 'your room is used up');
+        used.set(me.id, id === 'room' ? all : 0);
+        return [201, { ok: true }];
+      },
+    }),
+  },
+  'a picture may be of any height, and not narrower than 64 pixels': {
+    hole: true,
+    closed: 'refuted',
+    parts: [photo('POST /avatar', 'thin')],
+    app: ({ closed }) => ({
+      'POST /avatar': ({ me, body }) => { const b = Buffer.from(body.photo.split(',')[1], 'base64'); if (b.readUInt32BE(16) < 64 || (closed && b.readUInt32BE(20) > 5000)) fail(422, 'not of that size'); return me && [201, { ok: true }]; },
+    }),
+  },
+  'the odd one has the name of the ordinary one, which is taken by then': {
+    hole: 'held',
+    closed: 'refuted',
+    parts: [breaks(A, 'POST /projects', { name: '{mark}', labels: ['new'] }, { name: '{mark}', labels: null })],
+    app: ({ closed }, names = new Set()) => ({ ...health, 'POST /projects': async ({ me, body }) => { if (names.has(body.name)) fail(409, 'taken'); if (closed && !body.labels) fail(400, 'labels are a list'); names.add(me && body.name); process.nextTick(() => body.labels.map(String)); await sleep(5); return [201, { ok: true }]; } }),
+  },
+  'a message is held back for a moment, and only then ends the app': {
+    hole: true,
+    parts: [breaks(A, 'POST /messages', { to: ['Pat'] }, { to: 'Pat' })],
+    app: () => ({ ...health, 'POST /messages': ({ me, body }) => { setTimeout(() => body.to.map(String), 1500); return me && [201, { undo: true }]; } }),
+  },
+  'it says no, has put the message by all the same, and ends a moment later': {
+    hole: true,
+    wrong: true,
+    parts: [breaks(A, 'POST /messages', { to: ['Pat'] }, { to: 'Pat' })],
+    app: () => ({ ...health, 'POST /messages': ({ me, body }) => { setTimeout(() => body.to.map(String), 1500); return me && (Array.isArray(body.to) ? [201, { undo: true }] : [400, { error: 'to is a list' }]); } }),
+  },
+  'the odd one is refused, and the mail of the ordinary one ends the app meanwhile': {
+    safe: true,
+    parts: [breaks(A, 'POST /invites', { role: 'member' }, { role: '__proto__' })],
+    app: () => ({ ...health, 'POST /invites': ({ me, body }) => { if (body.role !== 'member') fail(400, 'a role is member or guest'); setTimeout(() => { throw new Error('no mail server'); }, 900); return me && [201, { ok: true }]; } }),
+  },
+  'everybody waits for more than a second while one long comment is looked at': {
+    hole: true,
+    closed: 'refuted',
+    parts: [breaks(A, 'POST /comments', { text: 'Hello' }, { text: '{big:60000}' })],
+    app: ({ closed }) => ({ ...health, 'POST /comments': ({ me, body }) => { if (!closed) slow(body.text); return me && [201, { ok: true }]; } }),
   },
 };

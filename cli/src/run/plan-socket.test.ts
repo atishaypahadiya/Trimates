@@ -365,6 +365,20 @@ describe('an odd message', () => {
   });
 });
 
+describe('a board that one odd move breaks', () => {
+  const move = (id: string, on: string, by: string, column: string | null) => ({ id, by, on, send: 'EMIT move', args: [{ column }], ack: true });
+  it('is seen broken by the others, though the next ordinary move mends it', async () => {
+    let column: string | null = 'todo';
+    const board: App = { on: (_p, e, [m], ack) => { if (e === 'move') column = m.column; ack(column === null ? { error: 'something went wrong' } : { column }); } };
+    const part = {
+      kind: 'breaks',
+      steps: [sock('s', 'A'), sock('theirs', 'B'), move('plain', 's', 'A', 'todo'), move('odd', 's', 'A', null), { id: 'other', by: 'B', on: 'theirs', send: 'EMIT board', args: [], ack: true }, { id: 'still', by: 'nobody', send: 'GET /' }],
+      ask: { plain: 'plain', odd: 'odd', still: 'still', other: 'other' },
+    };
+    expect(await tried(board, part)).toMatchObject({ state: 'seen', facts: { others: true } });
+  });
+});
+
 describe('a plan with a socket', () => {
   const swap = (id: string, more: object, ask: object = {}) => checkPlan({ id: 't', claim: 'c', parts: [{ ...HEARS, steps: HEARS.steps.map((s) => (s.id === id ? { ...s, ...more } : s)), ask: { ...HEARS.ask, ...ask } }] }, ROUTES);
   it.each([

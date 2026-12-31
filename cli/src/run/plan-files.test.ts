@@ -188,6 +188,11 @@ describe('a file that comes back as a page', () => {
     let title = '';
     expect(await tried((c) => { title ||= c.fields.title ?? ''; return c.say(200, { id: 1, title }); }, page('svg', { form: { title: '{mark}' } }))).toMatchObject({ state: 'none' });
   });
+  it('is no answer where its script runs cut off from the app, or stands under a policy the page itself names', async () => {
+    expect(await tried(store({ headers: { 'content-security-policy': 'sandbox allow-scripts' } }), page('html'))).toMatchObject({ state: 'none' });
+    const head = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'">';
+    expect(await tried(store({ change: (b) => Buffer.from(head + b) }), page('html'))).toMatchObject({ state: 'none' });
+  });
   it('is asked only after a page was sent', () => expect(check(page('png'))).toMatch(/svg or html/));
   it.each<[string, IncomingHttpHeaders, boolean | undefined]>([
     ['a page', { 'content-type': 'text/html; charset=utf-8' }, true],
