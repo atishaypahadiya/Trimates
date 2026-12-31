@@ -3,8 +3,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { trimatesHome } from './config/store.js';
 import { detectInspectors, INSPECTORS, notReady } from './inspectors/index.js';
-import { inspect } from './inspectors/runner.js';
-import { heldInReport, LOCK_FILE, readLock, type ReadLock } from './run/lock.js';
+import { inspect, reportText } from './inspectors/runner.js';
+import { heldIn } from './run/held.js';
+import { LOCK_FILE, readLock, type ReadLock } from './run/lock.js';
 import { partResult } from './run/proof.js';
 
 type Asked = { folder: string; env: NodeJS.ProcessEnv; home: string; trimatesHome: string; bundled?: string };
@@ -27,16 +28,18 @@ export async function checkLocks(o: Asked): Promise<LocksChecked> {
       const mine = read.filter((l) => l.by === adapter.id);
       if (!mine.length) return { lines: [`${adapter.name}: no locks.`], broken: 0, unsure: 0 };
       const at = found.find((f) => f.id === adapter.id);
-      const part = at?.status === 'found' ? partResult(adapter.id as ReadLock['by'], await inspect({ adapter, path: at.path!, target: o.folder, env: o.env, home: o.home, trimatesHome: o.trimatesHome }).done) : undefined;
+      let report: string | undefined;
+      const part = at?.status === 'found' ? partResult(adapter.id as ReadLock['by'], await inspect({ adapter, path: at.path!, target: o.folder, env: o.env, home: o.home, trimatesHome: o.trimatesHome, onReport: (json) => void (report = json) }).done) : undefined;
       const lost = part ? (part.couldntTest ?? (part.partial && `${adapter.name} read only part of the code: ${part.partial}`)) : notReady(adapter, at);
       const broken: string[] = [];
       const unsure: string[] = [];
       for (const l of mine) {
-        const held = heldInReport(l, part?.findings ?? []);
-        const why = away(o.folder, l) ?? lost ?? (held.state === 'unsure' ? `${adapter.name} says that it did not judge it` : undefined);
+        const held = report === undefined ? undefined : heldIn(report, l);
+        const file = reportText(l.file, o.env);
+        const why = away(o.folder, l) ?? lost ?? (held?.state === 'holds' ? undefined : held?.state === 'unsure' ? held.why : `${adapter.name} gave no report`);
         // Seen in a part of the code, it is there, whatever else was left unread.
-        if (held.state === 'broken') broken.push(`  ${l.check} is back in ${l.file}${held.line ? `, line ${held.line}` : ''}`);
-        else if (why) unsure.push(`  ${l.check} in ${l.file}: ${why}`);
+        if (held?.state === 'broken') broken.push(`  ${l.check} is back in ${file}${held.line ? `, line ${held.line}` : ''}`);
+        else if (why) unsure.push(`  ${l.check} in ${file}: ${why}`);
       }
       const n = (count: number, one: string, more: string) => (count ? [`${count} ${count === 1 ? one : more}`] : []);
       const holds = mine.length - broken.length - unsure.length;
@@ -59,10 +62,9 @@ function away(folder: string, l: ReadLock): string | undefined {
   const config = `${l.by}.config.json`;
   let exclude: unknown;
   try {
-    exclude = (JSON.parse(readFileSync(join(folder, config), 'utf8')) as { exclude?: unknown } | null)?.exclude;
-  } catch {
-    // None there, or one the tool itself refuses and says so.
-    return undefined;
+    exclude = (JSON.parse(readFileSync(join(folder, config), 'utf8').replace(/^\uFEFF/, '')) as { exclude?: unknown } | null)?.exclude;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : `${config} could not be read, and it may leave it out`;
   }
   const out = (Array.isArray(exclude) ? exclude : []).some((e) => {
     const p = typeof e === 'string' ? e.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '') : '';

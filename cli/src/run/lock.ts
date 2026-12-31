@@ -150,15 +150,6 @@ export async function lockedPlan(plan: unknown, id: string): Promise<{ plan: Loc
   return why ? { refused: why } : { plan: kept };
 }
 
-// What a tool's report says of a lock: broken where it reports the check in the file again. unsure: it says that it did not
-// judge this check, or not all in this file, so that finding nothing there says nothing.
-type Reported = { rule: string; file: string; line?: number; notRun?: unknown };
-export function heldInReport(l: { check: string; file: string }, found: Reported[]): { state: 'holds' | 'unsure' } | { state: 'broken'; line?: number } {
-  const back = found.find((f) => !f.notRun && f.rule === l.check && f.file === l.file);
-  if (back) return { state: 'broken', ...(back.line ? { line: back.line } : {}) };
-  return { state: found.some((f) => f.notRun && (f.rule === l.check || f.file === l.file)) ? 'unsure' : 'holds' };
-}
-
 const readKey = (l: ReadLock) => JSON.stringify([l.file, l.by, l.check]);
 const tryKey = (l: Try) => JSON.stringify([l.app ?? '', l.by, l.check, l.plan.people ?? null, l.plan.parts]);
 const byKey = <T>(list: T[], key: (l: T) => string) => [...new Map(list.map((l) => [key(l), l])).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, l]) => l);

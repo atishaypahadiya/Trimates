@@ -5,9 +5,10 @@ import type { Located } from '../inspectors/types.js';
 import { accountsFor, betterAuthAt } from '../run/accounts.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { type Reading, type ReadFinding, readingOf, tallyKey } from '../run/fix-loop.js';
+import { heldIn } from '../run/held.js';
 import type { HandedFinding } from '../run/handed.js';
 import { INSPECTORS } from '../ui/theme.js';
-import { heldInReport, isCheck, isFile, isLockPath, keepsAll, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, SAYS_SUBJECT, type Try, withLines } from '../run/lock.js';
+import { isCheck, isFile, isLockPath, keepsAll, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, SAYS_SUBJECT, type Try, withLines } from '../run/lock.js';
 import { type Plan, type PlanResult, readPlans } from '../run/plan.js';
 import type { RecordChange } from '../run/record.js';
 import type { RunWorktree } from '../run/types.js';
@@ -35,7 +36,7 @@ type Asked = {
   changes: RecordChange[];
   // What the tools that read code said of the commit before any fix, and what they say of the checkout as it stands.
   first: Reading;
-  readAgain: (by: Reader[]) => Promise<{ found: ReadFinding[]; partial?: string } | { error: string }>;
+  readAgain: (by: Reader[]) => Promise<{ found: ReadFinding[]; partial?: string; reports: Map<string, string> } | { error: string }>;
   provings: Proving[];
   handed: HandedFinding[];
   routes: string[];
@@ -161,10 +162,11 @@ async function readLocks(open: RecordChange[], o: Asked): Promise<Map<RecordChan
     const tool = INSPECTORS[m.inspector].name;
     if (!again || 'error' in again) return `the code could not be read again: ${again?.error ?? 'nothing read it'}`;
     if (again.partial !== undefined) return `only part of the code was read again: ${again.partial}`;
-    const held = heldInReport({ check: m.rule, file: m.file }, found!.filter((f) => f.inspector === m.inspector));
-    if (held.state === 'broken') return `${tool} still reports this check in that file after the fix`;
+    const report = again.reports.get(m.inspector);
+    const held = report === undefined ? undefined : heldIn(report, { check: m.rule, file: m.file });
+    if (held?.state === 'broken') return `${tool} still reports this check in that file after the fix`;
     // A check that did not run finds nothing, which is no sign of a fix.
-    if (held.state === 'unsure' || [...after!.silent].some(([k, n]) => k.startsWith(`${m.inspector}\u0000`) && n > (o.first.silent.get(k) ?? 0))) return `${tool} did not judge all of the code after the fix`;
+    if (held?.state !== 'holds' || [...after!.silent].some(([k, n]) => k.startsWith(`${m.inspector}\u0000`) && n > (o.first.silent.get(k) ?? 0))) return `${tool} did not judge all of the code after the fix`;
     return undefined;
   };
   return new Map(

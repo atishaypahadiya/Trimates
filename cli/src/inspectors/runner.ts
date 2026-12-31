@@ -33,6 +33,8 @@ export type InspectRequest = {
   timeoutMs?: number;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
+  // The report as it was written, with nothing hidden: for what judges by it, and never for a screen, a record or a model.
+  onReport?: (json: string) => void;
   // When target is a run's worktree, or a folder in one: git's record of it and the repository's own .git,
   // which it may read for history and write to neither, and the checkout's top, whose .git leads to them.
   worktree?: Pick<RunWorktree, 'gitDir' | 'commonDir'> & { path?: string };
@@ -228,6 +230,7 @@ export function inspect(request: InspectRequest): Inspection {
   });
   const result = run.done.then((r): InspectorResult => {
     const report = readReportFile(out);
+    if (report.report !== undefined) request.onReport?.(report.report);
     rmSync(outDir, { recursive: true, force: true });
     // Held lines are as printed: each is retold and hidden here, with what the run made known, before any is read.
     const shown = (findings: Finding[], hide: (s: string) => string) => {

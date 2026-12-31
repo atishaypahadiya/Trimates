@@ -218,7 +218,7 @@ async function fixerFor(input: Record<string, unknown>, root: string, id: string
   return { agent, name, path, who, branch: fixBranch(id), patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches') };
 }
 
-function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, shown: string, ctx: ToolContext): Promise<InspectorResult> {
+function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, shown: string, ctx: ToolContext, onReport?: (json: string) => void): Promise<InspectorResult> {
   const { done } = ctx.inspectors!.runs.inspect(
     {
       adapter: part.adapter,
@@ -231,6 +231,7 @@ function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, show
       trimatesHome: ctx.inspectors!.trimatesHome,
       timeoutMs: ctx.inspectors!.timeoutMs,
       signal: ctx.signal,
+      ...(onReport ? { onReport } : {}),
     },
     shown,
     undefined,
@@ -477,17 +478,18 @@ export type FixRecord = { rule: string; where: string; checked: Checked };
 const STEERS = new Set(['erlang.config.json', 'kerckhoffs.config.json', 'kerckhoffs.brief.json', 'itten.system.json', 'itten.config.json']);
 
 // The code read again, as the checkout stands, by each inspector that read it before the fixes; base: the commit they read.
-async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree, folder: string, base: string, scope: string, ctx: ToolContext): Promise<{ found: ReadFinding[]; partial?: string } | { error: string }> {
+async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree, folder: string, base: string, scope: string, ctx: ToolContext): Promise<{ found: ReadFinding[]; partial?: string; reports: Map<string, string> } | { error: string }> {
   const changed = await changedSince(wt, base, { home: ctx.home, signal: ctx.signal });
   if ('error' in changed) return changed;
   const steers = changed.files.find((f) => STEERS.has(foldName(f.split('/').at(-1)!)));
   if (steers) return { error: `a change of this run touches ${steers}, which tells an inspector what to report` };
   const readers = runnable.filter((p) => !p.page && before.some((b) => b.inspector === p.inspector && !b.couldntTest));
-  const parts = await Promise.all(readers.map(async (p) => partResult(p.inspector, await inspectIn(p, folder, wt, `${scope} with the fixes`, ctx))));
+  const reports = new Map<string, string>();
+  const parts = await Promise.all(readers.map(async (p) => partResult(p.inspector, await inspectIn(p, folder, wt, `${scope} with the fixes`, ctx, (json) => void reports.set(p.inspector, json)))));
   const lost = parts.find((p) => p.couldntTest);
   if (lost) return { error: `${INSPECTORS[lost.inspector].name} could not be run again: ${lost.couldntTest}` };
   const partial = parts.flatMap((p) => (p.partial ? [`${INSPECTORS[p.inspector].name}: ${p.partial}`] : [])).join('; ');
-  return { found: parts.flatMap((p) => p.findings), ...(partial ? { partial } : {}) };
+  return { found: parts.flatMap((p) => p.findings), reports, ...(partial ? { partial } : {}) };
 }
 
 // The other inspectors, on the fixed checkout: Erlang reads the code again when the fixes changed any, and
