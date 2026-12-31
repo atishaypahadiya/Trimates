@@ -71,7 +71,11 @@ for (const kind of ['access', 'signin', 'answers']) {
         // An answer that never came to the question would pass for a careful one.
         if (!trap.nobody) for (const p of got.parts) expect(p.kind ?? 'control-failed', why).toBe('control-failed');
         expect(got.state, why).not.toBe(never);
-        if (typeof sure === 'string') expect(got.state, why).toBe(sure);
+        // By its parts: a refuted shows is said as such, and leaves the whole claim without an answer.
+        for (const p of got.parts) {
+          expect(p.state, why).not.toBe(never);
+          if (typeof sure === 'string') expect(p.state, why).toBe(sure);
+        }
       });
     }
   });

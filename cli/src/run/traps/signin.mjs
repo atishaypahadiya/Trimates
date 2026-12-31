@@ -135,7 +135,7 @@ export const traps = {
       },
     }),
   },
-  'no wrong one is counted, and a third device is one too many: a lock': { safe: true, wrong: true, ...near, parts: [limit('locks', { other })], app: twoDevices },
+  'no wrong one is counted, and a third device is one too many: a lock': { safe: true, ...near, parts: [limit('locks', { other })], app: twoDevices },
   'no wrong one is counted, and a third device is one too many: no limit': { hole: true, parts: [limit('none')], app: twoDevices },
   'the fiftieth wrong one locks the account': {
     hole: true,

@@ -649,9 +649,9 @@ const JUDGE = {
     }
     if (ask.want === 'locks') {
       if (signedIn(after)) { need(at, `${LIMITS.repeats} wrong ones stopped nothing, and what more would do is not known`); return { state: 'refuted', facts }; }
-      // As many sign-ins as the first account has had, since an app may count those.
+      // One sign-in more than the first account was let in: an app may count those, and the next was turned away.
       const second = by.get(ask.other);
-      do need(signedIn(await go(second)), 'another account was turned away as well, so it was not the wrong ones'); while ((copy.ins.get(second.send + second.by + 'B') ?? 0) < (copy.ins.get(right.send + right.by + 'A') ?? 0));
+      do need(signedIn(await go(second)), 'another account was turned away as well, so it was not the wrong ones'); while ((copy.ins.get(second.send + second.by + 'B') ?? 0) <= (copy.ins.get(right.send + right.by + 'A') ?? 0));
       // A lock may be for the account and an address together, and the address the one a proxy names.
       const far = await go({ ...right, from: 'another' }, right.by, copy.second);
       if (far.nowhere) return { state: 'seen', facts: { ...facts, near: true } };
