@@ -132,8 +132,8 @@ describe('start_run', () => {
       ]);
       expect(outcome).toMatchObject({ verb: 'Ran', target: 'a report-only run', summary: '1 high, 1 medium' });
       expect(forModel).toMatch(/^Report-only run on ~\/shop, read-only\./);
-      expect(forModel).toContain("Every security finding (Kerckhoffs) is couldn't test: proving on a copy of the app is not available here.");
-      expect(forModel).toContain(`No load finding (Erlang) was proved or ruled out: ${STATIC_REASON}.`);
+      expect(forModel).toContain("Every finding of the security check (Kerckhoffs) is couldn't test: proving on a copy of the app is not available here.");
+      expect(forModel).toContain(`No finding of the load check (Erlang) was proved or ruled out: ${STATIC_REASON}.`);
     }
   });
 
@@ -872,7 +872,7 @@ describe('start_run proving on a copy', () => {
       ['csp-missing', { state: 'proved' }],
       ['rls-disabled', { state: 'couldnt-test', reason: 'Trimates has no live probe for rls-disabled' }],
     ]);
-    expect(forModel).toContain("The security findings (Kerckhoffs), each with its proof, for what the user asks next; none that is not proved is confirmed:\n- csp-missing at server.js:2, seen live on GET /: proved\n- rls-disabled at api/db.sql:2: couldn't test: Trimates has no live probe for rls-disabled");
+    expect(forModel).toContain("The findings of the security check (Kerckhoffs), each with its proof, for what the user asks next; none that is not proved is confirmed:\n- csp-missing at server.js:2, seen live on GET /: proved\n- rls-disabled at api/db.sql:2: couldn't test: Trimates has no live probe for rls-disabled");
     expect(forModel).toContain('The user already sees the report Trimates drew of this run, finding by finding: do not repeat it. Under it, say at most three sentences: what changed for the app, and the one thing to look at next. No counts, no list of findings, no branch name.');
     expect(forModel).not.toMatch(/report each|Report each/);
     expect(readdirSync(runs(home))).toEqual([]);
@@ -2217,7 +2217,7 @@ describe('start_run fixing what it proves', () => {
     expect(forModel).toContain("Fixes by Claude Code and Trimates' own edits, on a new branch");
     expect(forModel).toContain('- pool-exhaustion at api/pay.js:1: fixed, found by reading and not proved: Trimates, reading the code again, no longer finds it and finds nothing new.');
     expect(forModel).toContain('The fixes for what was only read in the code are not proved; say so.');
-    expect(forModel).toContain("No load finding (Erlang) was proved or ruled out");
+    expect(forModel).toContain("No finding of the load check (Erlang) was proved or ruled out");
     const rec = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
     expect(rec.changes!.map((c) => [c.mends[0]!.inspector, c.held, c.before.how, c.after?.found])).toEqual([['kerckhoffs', true, 'probe', false], ['erlang', true, 'reading', false]]);
     expect(rec.findings.find((f) => f.inspector === 'erlang')!.fix).toMatchObject({ state: 'fixed', commit: git(project, 'rev-parse', `${branch}~1`), checked: { read: 'erlang' } });

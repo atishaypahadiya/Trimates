@@ -252,15 +252,15 @@ const PROOF_WORD = { proved: 'proved', 'not-reproducible': 'not reproducible', '
 // share a state and a reason, finding by finding when they do not.
 function proofFor(p: PartResult): string | undefined {
   if (p.couldntTest || !p.findings.length) return undefined;
-  const { name, trade } = INSPECTORS[p.inspector];
+  const check = checksNamed([p.inspector]);
   const say = (f: PartResult['findings'][number]) => (f.proof.state === 'couldnt-test' ? `couldn't test: ${f.proof.reason}` : PROOF_WORD[f.proof.state]);
   const all = new Set(p.findings.map(say));
   if (all.size === 1) {
     const one = [...all][0]!;
-    if (one === `couldn't test: ${STATIC_REASON}`) return `No ${trade} finding (${name}) was proved or ruled out: ${STATIC_REASON}. Each is "couldn't test".`;
-    return `Every ${trade} finding (${name}) is ${one}.`;
+    if (one === `couldn't test: ${STATIC_REASON}`) return `No finding of ${check} was proved or ruled out: ${STATIC_REASON}. Each is "couldn't test".`;
+    return `Every finding of ${check} is ${one}.`;
   }
-  return [`The ${trade} findings (${name}), each with its proof, for what the user asks next; none that is not proved is confirmed:`, ...p.findings.slice(0, 50).map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}${f.seen?.length ? `, seen live on ${f.seen.join(', ')}` : ''}: ${say(f)}`)].join('\n');
+  return [`The findings of ${check}, each with its proof, for what the user asks next; none that is not proved is confirmed:`, ...p.findings.slice(0, 50).map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}${f.seen?.length ? `, seen live on ${f.seen.join(', ')}` : ''}: ${say(f)}`)].join('\n');
 }
 
 // What the model hears: what the run read and left out, each part as run_inspector would say it, and what was

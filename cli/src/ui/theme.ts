@@ -6,17 +6,17 @@ export const ERROR = '#F85149'; // errors and removals; always with ✗ or -, ne
 // Each inspector's identity, from the logo's dots, only on its name, face and dot. Kerckhoffs's
 // green and Erlang's red are the logo's deeper shades, apart from the brighter success and error.
 export type Inspector = 'itten' | 'kerckhoffs' | 'erlang';
-export const INSPECTORS: Record<Inspector, { name: string; trade: string; color: string | undefined }> = {
-  itten: { name: 'Itten', trade: 'design', color: undefined }, // the first dot takes the terminal's foreground, as in the header
-  kerckhoffs: { name: 'Kerckhoffs', trade: 'security', color: '#1F8F52' },
-  erlang: { name: 'Erlang', trade: 'load', color: '#C1282D' },
+export const INSPECTORS: Record<Inspector, { name: string; label: string; check: string; color: string | undefined }> = {
+  itten: { name: 'Itten', label: 'design (Itten)', check: 'the design check', color: undefined }, // the first dot takes the terminal's foreground, as in the header
+  kerckhoffs: { name: 'Kerckhoffs', label: 'security (Kerckhoffs)', check: 'the security check', color: '#1F8F52' },
+  erlang: { name: 'Erlang', label: 'load (Erlang)', check: 'the load check', color: '#C1282D' },
 };
 
 // Trimates is the one who finds, tries, fixes and asks: a name is only ever a label on one of its checks.
-const tradeOf = (check: { id: string; name: string }) => (Object.hasOwn(INSPECTORS, check.id) ? INSPECTORS[check.id as Inspector].trade : undefined);
-export const tradeNamed = (i: Inspector) => `${INSPECTORS[i].trade} (${INSPECTORS[i].name})`;
-export const theCheck = (check: { id: string; name: string }) => `the ${tradeOf(check) ?? check.name} check`;
-export const checkNamed = (check: { id: string; name: string }) => (tradeOf(check) ? `${theCheck(check)} (${check.name})` : theCheck(check));
+const known = (id: string) => (Object.hasOwn(INSPECTORS, id) ? INSPECTORS[id as Inspector] : undefined);
+export const tradeNamed = (i: Inspector) => INSPECTORS[i].label;
+export const theCheck = (check: { id: string; name: string }) => known(check.id)?.check ?? `the ${check.name} check`;
+export const checkNamed = (check: { id: string; name: string }) => (known(check.id) ? `${theCheck(check)} (${check.name})` : theCheck(check));
 export function checksNamed(ids: Inspector[]): string {
   if (ids.length === 1) return checkNamed({ id: ids[0]!, name: INSPECTORS[ids[0]!].name });
   return ids.length ? `the ${ids.slice(0, -1).map(tradeNamed).join(', ')} and ${tradeNamed(ids.at(-1)!)} checks` : '';

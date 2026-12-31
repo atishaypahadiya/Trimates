@@ -1,5 +1,5 @@
 import type { InspectorResult } from '../inspectors/types.js';
-import { INSPECTORS, type Inspector } from '../ui/theme.js';
+import { capital, INSPECTORS, type Inspector } from '../ui/theme.js';
 import type { PartResult, ProvedFinding } from './types.js';
 
 export const STATIC_REASON = 'proving it needs a running copy of the app, which comes in a later version';
@@ -10,7 +10,7 @@ function cutShort(inspector: Inspector, result: InspectorResult): string | undef
   if (result.status !== 'error' && !result.ended) return undefined;
   const said = result.error?.trim();
   if (said) return said;
-  const name = `The ${INSPECTORS[inspector].trade} check`;
+  const name = capital(INSPECTORS[inspector].check);
   if (result.ended === 'stopped') return `${name} was stopped before it finished.`;
   if (result.ended === 'timedOut') return `${name} ran out of time before it finished.`;
   return `${name} did not finish, so nothing it found can be relied on.`;
