@@ -142,4 +142,21 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `shown.what` | string | yes |  |  |
 | `shown.value` | number | yes |  |  |
 | `shown.scale` | array of number | yes |  |  |
+| `fix` | object |  |  | On a finding about a whole app: the edits that settle it, in one shared place of the project's own source, to a value the app has already or a number a rule asks for. |
+| `fix.kind` | "auto" | yes |  |  |
+| `fix.edits` | array of object | yes | minItems 1; maxItems 40 |  |
+| `fix.edits[].file` | string | yes |  |  |
+| `fix.edits[].line` | integer | yes | minimum 1 |  |
+| `fix.edits[].column` | integer | yes | minimum 1 |  |
+| `fix.edits[].length` | integer | yes | minimum 0 |  |
+| `fix.edits[].replace` | string | yes |  |  |
+| `offer` | object |  |  | On a finding about a whole app: edits that settle it but may also change places that were fine, so they are the owner's to take. note says how many. |
+| `offer.edits` | array of object | yes | minItems 1; maxItems 40 |  |
+| `offer.edits[].file` | string | yes |  |  |
+| `offer.edits[].line` | integer | yes | minimum 1 |  |
+| `offer.edits[].column` | integer | yes | minimum 1 |  |
+| `offer.edits[].length` | integer | yes | minimum 0 |  |
+| `offer.edits[].replace` | string | yes |  |  |
+| `offer.note` | string | yes |  |  |
+| `unready` | string |  |  | On a finding about a whole app: why it brings no edit, in one clause. |
 | `broken` | array |  |  |  |

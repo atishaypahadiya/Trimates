@@ -38,6 +38,7 @@
     "test:health": "node scripts/health-test.js",
     "test:neighbours": "node scripts/neighbours-test.js",
     "test:app": "node scripts/app-test.js",
+    "test:app-fix": "node scripts/app-fix-test.js",
     "test:clicks": "node scripts/clicks-test.js",
     "test:exit": "node scripts/exit-test.js",
     "test:mutation": "node scripts/mutation-test.js",

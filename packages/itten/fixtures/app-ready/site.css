@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --ink: #1f2430;
+  --faint: rgba(31, 36, 48, 0.42);
+  --brand: #6d28d9;
+}
+
+* { box-sizing: border-box; margin: 0; }
+body { font: 16px/24px Arial, sans-serif; color: var(--ink); background: #fff; }
+button { border: 0; font-family: inherit; }
+main { padding: 24px; }
+h1 { font-size: 28px; line-height: 36px; }
+h2 { font-size: 20px; line-height: 28px; }
+.card { width: 480px; max-width: 100%; }
+
+.label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+.act {
+  display: inline-block;
+  padding: 8px 1rem;
+  border: 0;
+  font: 14px/20px Arial, sans-serif;
+  color: var(--ink);
+  background: #e5e7eb;
+}
+
+.act-line {
+  border: 1px solid #6b7280;
+  background: #fff;
+}

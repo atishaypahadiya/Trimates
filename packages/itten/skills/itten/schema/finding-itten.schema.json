@@ -417,6 +417,31 @@
         "scale": { "type": "array", "items": { "type": "number" } }
       }
     },
+    "fix": {
+      "type": "object",
+      "description": "On a finding about a whole app: the edits that settle it, in one shared place of the project's own source, to a value the app has already or a number a rule asks for.",
+      "required": ["kind", "edits"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["auto"] },
+        "edits": { "type": "array", "minItems": 1, "maxItems": 40, "items": { "type": "object", "required": ["file", "line", "column", "length", "replace"], "additionalProperties": false, "description": "Replace length UTF-16 code units at a 1-based line and column of file, relative to the project folder.", "properties": { "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 }, "column": { "type": "integer", "minimum": 1 }, "length": { "type": "integer", "minimum": 0 }, "replace": { "type": "string" } } } }
+      }
+    },
+    "offer": {
+      "type": "object",
+      "description": "On a finding about a whole app: edits that settle it but may also change places that were fine, so they are the owner's to take. note says how many.",
+      "required": ["edits", "note"],
+      "additionalProperties": false,
+      "properties": {
+        "edits": { "type": "array", "minItems": 1, "maxItems": 40, "items": { "type": "object", "required": ["file", "line", "column", "length", "replace"], "additionalProperties": false, "description": "Replace length UTF-16 code units at a 1-based line and column of file, relative to the project folder.", "properties": { "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 }, "column": { "type": "integer", "minimum": 1 }, "length": { "type": "integer", "minimum": 0 }, "replace": { "type": "string" } } } },
+        "note": { "type": "string", "minLength": 1 }
+      }
+    },
+    "unready": {
+      "type": "string",
+      "minLength": 1,
+      "description": "On a finding about a whole app: why it brings no edit, in one clause."
+    },
     "broken": {
       "type": "array"
     }

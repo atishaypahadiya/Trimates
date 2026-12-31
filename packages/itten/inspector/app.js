@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
+import { fieldText } from './ready.js';
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
@@ -70,7 +71,7 @@ async function whyOf(src, sel, prop, cache, classesUp) {
   if (!INHERITED.has(prop) || (!own && (m.matchedCSSRules ?? []).some((r) => r.rule.origin === 'user-agent' && r.rule.style.cssProperties.some((p) => setters(prop).includes(p.name))))) return null;
   for (const [i, up] of (m.inherited ?? []).entries()) {
     const w = winner(up.matchedCSSRules ?? [], up.inlineStyle, setters(prop));
-    if (w && !passes(w)) return { ...w, prop, inherited: true, classes: await classesUp(i + 1) };
+    if (w && !passes(w)) return { ...w, prop, inherited: true, by: own?.selector ?? null, classes: await classesUp(i + 1) };
   }
   return null;
 }
@@ -228,7 +229,7 @@ export function judge(pages, code = null) {
     const m = mainCause(small, 'font-size', (c) => c.why?.font), got = [...by(small, (c) => c.font)].sort((a, b) => b[1].length - a[1].length);
     say('field-text-phone', 90, { head: `Tapping ${small.length === fields.length ? 'any field' : `a field like ${called(small[0].name, 'the first')}`} on an iPhone zooms the page in.`, count: small.length, pages: pagesOf(small), elements: elements(small), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: got[0][0], scale: [IOS_ZOOMS_UNDER] },
       message: `${small.length === fields.length ? `All ${plural(fields.length, 'field')}` : `${small.length} of ${plural(fields.length, 'field')}`} on the phone ${small.length === 1 ? 'has' : 'have'} text of ${and(got.map(([v]) => `${v}`))} px, ${where(small)}. An iPhone does it for every field under 16 px.`,
-      change: 'Set the text of fields to 16 px on touch screens.' });
+      change: 'Set the text of fields to 16 px on touch screens.', fix: code && fieldText(code, small, IOS_ZOOMS_UNDER, classIn) });
   }
 
   // --- labels joined to nothing
@@ -431,17 +432,22 @@ export const TITLES = {
 };
 
 function written(f, n) {
-  const { check, severity, key, head, message, count, pages, elements, cause, change, shown, at } = f;
+  const { check, severity, key, head, message, count, pages, elements, cause, change, shown, at, fix } = f;
   const out = toFinding({
     id: `i${String(n + 1).padStart(3, '0')}`, fingerprint: `${check}|app${key ? `|${key}` : ''}`, check, severity, message, elements, count,
     seen: { light: `${PHONE}, ${DESK}` }, first: 'app', title: TITLES[check], rule: 'The app\'s own measures', crops: [], head, pages, change,
     ...(cause ? { cause: Object.fromEntries(['kind', 'name', 'file', 'line', 'places', 'share', 'others'].filter((k) => cause[k] !== undefined).map((k) => [k, cause[k]])) } : {}),
     ...(shown ? { shown } : {}), ...(n >= MOST ? { below: true } : {}),
+    ...(fix?.edits ? { fix: { kind: 'auto', edits: fix.edits } } : fix?.offer ? { offer: { edits: fix.offer, note: fix.note } } : fix?.none ? { unready: fix.none } : {}),
   }, at ?? pages[0]);
   if (cause?.file) out.where = { locations: [{ file: cause.file, line: cause.line }], ...out.where };
   return out;
 }
 
+const readySaid = ({ fix, offer, unready }) => {
+  const at = (edits) => and([...new Set(edits.map((e) => `${e.file}:${e.line}`))]);
+  return fix ? ` An edit is ready in ${at(fix.edits)}.` : offer ? ` On offer in ${at(offer.edits)}: ${offer.note}.` : unready ? ` No edit is ready: ${unready}.` : '';
+};
 const told = (report) => report.findings.filter((f) => !f.itten.below);
 function page(report) {
   const smaller = report.findings.filter((f) => f.itten.below);
@@ -449,7 +455,7 @@ function page(report) {
   return [
     '# The app\'s own measures', '',
     `${plural(report.read.length, 'page')} read at ${PHONE} and ${DESK} px.${report.reason ? ` ${upper(short(report.reason))}.` : ''}`, '',
-    ...(report.findings.length ? told(report).flatMap((f, i) => [`${i + 1}. **${f.itten.head}**${f.message.slice(f.itten.head.length)} ${f.itten.change}`]) : ['Nothing strays.']), '',
+    ...(report.findings.length ? told(report).flatMap((f, i) => [`${i + 1}. **${f.itten.head}**${f.message.slice(f.itten.head.length)} ${f.itten.change}${readySaid(f.itten)}`]) : ['Nothing strays.']), '',
     ...(smaller.length ? ['## Smaller things, in full in app.json', '', ...smaller.map((f) => `- ${f.itten.head}`), ''] : []),
     '## What it uses', '',
     ...line('Button heights', m.buttonHeights), ...line('Field heights', m.fieldHeights), ...line('Text in fields on the phone', m.fieldText), ...line('Text sizes', m.textSizes), ...line('Button corners', m.corners), ...line('Text colours', m.textColours, ''), '',

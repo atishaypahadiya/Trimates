@@ -86,6 +86,8 @@
 //   looks like one (scripts/neighbours-test.js);
 // - a cause planted across the pages of an app is missed, told twice or laid
 //   to the wrong line, or its clean twin is reported (scripts/app-test.js);
+// - the edit an app's finding brings does not settle it, brings another, or
+//   moves what the finding does not name (scripts/app-fix-test.js);
 // - skills/itten does not match the repository's protocol, inspector,
 //   schemas and lockfile, its SKILL.md breaks the Agent Skills
 //   specification, or a copy of it does not run on its own
@@ -521,6 +523,12 @@ try {
   for (const f of await appTest()) fail('App', f);
 } catch (e) {
   fail('App', `the app test could not run: ${e.message.split('\n')[0]}`);
+}
+try {
+  const { run: appFixTest } = await import('./app-fix-test.js');
+  for (const f of await appFixTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the test of an app's edits could not run: ${e.message.split('\n')[0]}`);
 }
 
 // -------------------------------------------------------- Moving background

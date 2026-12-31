@@ -111,9 +111,20 @@ export function openSource(root) {
     return /^\s*[,\]]/.test(between) && ((NAMED.test(first) && /:\s*$/.test(second)) || (NAMED.test(second) && /:\s*$/.test(first)) || (/&&\s*$/.test(first) && /&&\s*$/.test(second)));
   };
 
+  // The style file a build starts from, which holds what the app adds to its utility classes.
+  const entries = files.filter((f) => f.style && /@tailwind\s+utilities|@import\s+(url\()?['"]tailwindcss/.test(f.text));
+  const shared = (a, b) => { const [x, y] = [a.split('/'), b.split('/')]; let n = 0; while (n < x.length - 1 && x[n] === y[n]) n++; return n; };
+
   const clean = (s) => s.replace(/\[data-v-[\w-]+\]/g, '').replace(/\s+/g, ' ').trim();
   return {
     files: files.length,
+    all: files,
+    file: (name) => files.find((f) => f.file === name) ?? null,
+    // With several apps in one project, the one nearest to the files asked about. Null when two are as near.
+    entry(near = []) {
+      const got = entries.map((f) => ({ f, n: Math.max(0, ...near.map((x) => shared(f.file, x))) })).sort((a, b) => b.n - a.n);
+      return got.length && (got.length === 1 || got[0].n > got[1].n) ? got[0].f : null;
+    },
     see(page, lists, ids = []) {
       const on = shownBy.get(page) ?? new Map();
       shownBy.set(page, on);
