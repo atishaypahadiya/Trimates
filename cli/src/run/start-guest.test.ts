@@ -293,6 +293,11 @@ describe('what the app needed, from its log', () => {
     expect(shapesFrom('[lurker] fatal unhandledRejection: Error: LURKER_APNS_KEY must be a value starting with -----BEGIN, or that value base64-encoded')).toEqual([['LURKER_APNS_KEY', 'pem']]);
     expect(shapesFrom('Error: TENANT_ID must be a valid UUID\nWEBHOOK_URL must be a URL')).toEqual([['TENANT_ID', 'uuid'], ['WEBHOOK_URL', 'url']]);
     expect(shapesFrom('the key must be long')).toEqual([]);
+    // plainspace's own words, and those of safe-client-gateway.
+    expect(shapesFrom('Error: MAIL_ENC_KEY must decode to exactly 32 bytes (got 55)')).toEqual([['MAIL_ENC_KEY', 'base64:32']]);
+    expect(shapesFrom('APP_KEY must be 32 bytes, base64 encoded\nDATA_KEY must be a 16-byte hex string\nRAW_KEY must be exactly 32 bytes long\nHEX_KEY must be exactly 64 hex characters')).toEqual([['APP_KEY', 'base64:32'], ['DATA_KEY', 'hex:16'], ['RAW_KEY', 'text:32'], ['HEX_KEY', 'hex:32']]);
+    expect(shapesFrom('Configuration is invalid: SES_FROM Invalid email address; SITE: Invalid url; A_ID must be a valid email')).toEqual([['A_ID', 'email'], ['SES_FROM', 'email'], ['SITE', 'url']]);
+    expect(shapesFrom('BODY must be at most 900 bytes\nBODY_LIMIT must be less than 32 bytes')).toEqual([]);
     // One of a fixed list, where the app's message names it: zod, joi, envalid.
     expect(shapesFrom("STORAGE_PROVIDER: Invalid enum value. Expected 'local' | 's3', received 'trimates-made-up-x'")).toEqual([['STORAGE_PROVIDER', 'one-of:local']]);
     expect(shapesFrom('ValidationError: "MODE" must be one of [blue, green]')).toEqual([['MODE', 'one-of:blue']]);

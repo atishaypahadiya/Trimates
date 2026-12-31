@@ -281,7 +281,13 @@ export function shapesFrom(log) {
   const found = new Map();
   for (const line of log.replace(ANSI, '').split('\n').filter((l) => l.length <= 2000)) {
     for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must (?:be|start with)[^.\n]{0,80}?-----BEGIN/g)) found.set(m[1], 'pem');
-    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:an? )?(?:valid )?(UUID|URL|uuid|url|[Nn]umber)\b/g)) found.set(m[1], m[2].toLowerCase());
+    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:an? )?(?:valid )?(UUID|URL|uuid|url|[Nn]umber|email)\b/g)) found.set(m[1], m[2].toLowerCase());
+    for (const m of line.matchAll(/\b([A-Z][A-Z0-9_]{1,63})\b["'`]?:? [Ii]nvalid (email|url|URL|uuid|UUID)\b/g)) found.set(m[1], m[2].toLowerCase());
+    // How a key is written is said with its length, or not at all, and then the text itself is that long.
+    const bytes = /\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must (be|decode to) (?:an? )?(?:exactly )?(\d{1,3})[- ]bytes?\b(.{0,60})/.exec(line);
+    if (bytes) found.set(bytes[1], `${/\bhex/i.test(bytes[4]) ? 'hex' : bytes[2] !== 'be' || /base64/i.test(bytes[4]) ? 'base64' : 'text'}:${bytes[3]}`);
+    const hex = /\b([A-Z][A-Z0-9_]{1,63})\b["'`]? must be (?:an? )?(?:exactly )?(\d{2,3})[- ]hex(?:adecimal)? (?:char|digit)/.exec(line);
+    if (hex && Number(hex[2]) % 2 === 0) found.set(hex[1], `hex:${Number(hex[2]) / 2}`);
     // One of a fixed list, where the message names the list: the first value in it. zod, joi and envalid say so.
     const listed = /\b([A-Z][A-Z0-9_]{1,63})\b["'`]?:? .{0,80}?Expected ['"]([^'"]{1,64})['"] \|/.exec(line) ?? /["'`]([A-Z][A-Z0-9_]{1,63})["'`] must be one of \[\s*["']?([^,\]"'\s]{1,64})/.exec(line) ?? /env var ([A-Z][A-Z0-9_]{1,63})\b.{0,160}?not in choices \[\s*["']?([^,\]"'\s]{1,64})/.exec(line);
     if (listed && ONE_OF.test(listed[2])) found.set(listed[1], `one-of:${listed[2]}`);
