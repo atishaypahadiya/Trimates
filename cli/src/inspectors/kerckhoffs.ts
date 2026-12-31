@@ -37,7 +37,7 @@ export const KERCKHOFFS: InspectorAdapter = {
 
 // The checks whose findings are about a secret it read, for when its report cannot be read and only what it
 // printed is left; a report says so of each finding itself, with secret or basis.
-const SECRET_CHECKS = new Set(['secret-in-repo', 'secret-in-history', 'secret-in-bundle', 'secret-public-prefix', 'google-api-key', 'live-key-in-tests']);
+export const SECRET_CHECKS = new Set(['secret-in-repo', 'secret-in-history', 'secret-in-bundle', 'secret-public-prefix', 'google-api-key', 'live-key-in-tests']);
 const ISSUER = /^[a-z0-9][a-z0-9-]{0,29}$/;
 const KIND = /^[A-Za-z0-9 ()',.-]{1,60}$/;
 const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,99}$/;

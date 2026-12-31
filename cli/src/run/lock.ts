@@ -14,14 +14,16 @@ const READERS = ['kerckhoffs', 'erlang'] as const;
 const MAX_LOCKS = 500;
 const MAX_TEXT = 1_000_000;
 
+const CHECK = /^[a-z0-9][a-z0-9-]{0,59}$/;
+export const isCheck = (v: unknown): v is string => typeof v === 'string' && CHECK.test(v);
+
 export type ReadLock = { by: (typeof READERS)[number]; check: string; file: string };
 export type LockPlan = Omit<Plan, 'claim' | 'at' | 'partly'>;
 // app: the folder of the app it is sent to, where a project holds several.
 export type Try = { by: (typeof READERS)[number]; check: string; app?: string; plan: LockPlan };
 export type Lock = { read: ReadLock[]; tries: Try[] };
 
-const CHECK = /^[a-z0-9][a-z0-9-]{0,59}$/;
-const isFile = (v: unknown): v is string => isPath(v) && v.split('/').every((p) => p !== '' && p !== '.' && p !== '..');
+export const isFile = (v: unknown): v is string => isPath(v) && v.split('/').every((p) => p !== '' && p !== '.' && p !== '..');
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const isReader = (v: unknown): v is ReadLock['by'] => READERS.includes(v as ReadLock['by']);
 
@@ -162,11 +164,11 @@ export async function readLock(text: string): Promise<{ lock: Lock } | { wrong: 
   if (r.read.length + r.tries.length > MAX_LOCKS) return { wrong: `it holds more than ${MAX_LOCKS} locks` };
   for (const [i, v] of r.read.entries()) {
     const l = obj(v);
-    if (!only(l, ['by', 'check', 'file']) || !isReader(l.by) || typeof l.check !== 'string' || !CHECK.test(l.check) || !isFile(l.file)) return { wrong: `entry ${i + 1} of read is not a tool, a check and a file` };
+    if (!only(l, ['by', 'check', 'file']) || !isReader(l.by) || !isCheck(l.check) || !isFile(l.file)) return { wrong: `entry ${i + 1} of read is not a tool, a check and a file` };
   }
   for (const [i, v] of r.tries.entries()) {
     const l = obj(v);
-    if (!only(l, ['by', 'check', 'app', 'plan']) || !isReader(l.by) || typeof l.check !== 'string' || !CHECK.test(l.check) || !(l.app === undefined || l.app === '' || isFile(l.app))) return { wrong: `entry ${i + 1} of tries is not a tool, a check and a plan` };
+    if (!only(l, ['by', 'check', 'app', 'plan']) || !isReader(l.by) || !isCheck(l.check) || !(l.app === undefined || l.app === '' || isFile(l.app))) return { wrong: `entry ${i + 1} of tries is not a tool, a check and a plan` };
     const why = await planFault(l.plan);
     if (why) return { wrong: `the plan in entry ${i + 1} of tries is refused: ${why}` };
   }

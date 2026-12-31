@@ -253,6 +253,12 @@ describe('the changes of a run', () => {
     expect(back([change, offer])).toEqual([change, { kind: 'offer', held: false, mends: change.mends, patch: change.patch, before: change.before, may: offer.may }]);
   });
 
+  it('say whether the fix is locked, or why not', () => {
+    const locked = { ...change, lock: { read: true as const, try: 'the copy with the fix taken back did not show it' } };
+    expect(back([locked])).toEqual([locked]);
+    expect(back([{ ...change, lock: { read: false, try: 7 } }, { ...change, lock: 'x' }])).toEqual([change, change]);
+  });
+
   it('are left out one by one when they do not read back, and are not needed by a record from before', () => {
     expect(back([change, { ...change, kind: 'wish' }, { ...change, mends: [] }, { ...change, before: { how: 'guess', found: true } }, { ...change, may: [{ route: 'GET /', part: 'all' }] }])).toEqual([change]);
     expect(back(undefined)).toBeUndefined();

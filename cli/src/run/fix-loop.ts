@@ -195,11 +195,11 @@ type Target = { findings: Finding[]; at: number[]; ready?: ReadyEdit[]; readied?
 // How many of each check's findings a reading has in each file: a fix moves the lines below it, so a line tells nothing.
 type Tally = Map<string, number>;
 // silent: what each check did not run on. Where that grows, finding nothing says nothing.
-type Reading = { found: Tally; silent: Tally };
+export type Reading = { found: Tally; silent: Tally };
 // reason is for the person's record and can hold an inspector's own words; retry goes to the model, so it is a RETRY one.
 type Not = { reason: string; retry: string };
 const same = (retry: string): Not => ({ reason: retry, retry });
-const tallyKey = (f: ReadFinding) => `${f.inspector}\u0000${f.rule}\u0000${f.file}`;
+export const tallyKey = (f: { inspector: Inspector; rule: string; file: string }) => `${f.inspector}\u0000${f.rule}\u0000${f.file}`;
 const tallyOf = (found: ReadFinding[]): Tally => {
   const out: Tally = new Map();
   for (const f of found) if (!f.notRun) out.set(tallyKey(f), (out.get(tallyKey(f)) ?? 0) + 1);
@@ -216,6 +216,7 @@ const silentOf = (found: ReadFinding[]): Tally => {
   }
   return out;
 };
+export const readingOf = (found: ReadFinding[]): Reading => ({ found: tallyOf(found), silent: silentOf(found) });
 const addedTo = (was: Tally, now: Tally) => [...now].find(([k, n]) => n > (was.get(k) ?? 0))?.[0];
 const addedSaid = (key: string) => {
   const [tool, rule, file] = key.split('\u0000') as [Inspector, string, string];
@@ -318,7 +319,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const r = steps.read ? await steps.read() : { error: 'nothing here reads the code' };
     if ('error' in r) return r;
     if (r.partial !== undefined) return { error: `only part of the code was read: ${r.partial}` };
-    const reading = { found: tallyOf(r.found), silent: silentOf(r.found) };
+    const reading = readingOf(r.found);
     first ??= reading;
     readAt = { head, reading };
     return reading;

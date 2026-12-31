@@ -12,7 +12,7 @@ import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js'
 import { countOf, countsText, type Finding, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
 import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
-import { fixLoop, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
+import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
 import { besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, readSaid, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
@@ -40,7 +40,9 @@ import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
-import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
+import { lockFixes } from './locks.js';
+import { LOCK_FILE } from '../run/lock.js';
+import { asData, holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
 const DECLINED = 'The user said no to the run. Stop here and wait for them to say what to do instead.';
@@ -112,7 +114,7 @@ export const VM_SIZE = '2 CPUs and 4 GiB';
 
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
-async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = [], handed?: string): Promise<'yes' | ToolOutcome> {
+async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = [], handed?: string, tries = false): Promise<'yes' | ToolOutcome> {
   // Named wherever the person decides: this run may change code for what nobody has shown to be a problem.
   const unproved = fixing !== undefined && parts.some((p) => !p.cannot && p.inspector === 'erlang');
   const proving = provings[0];
@@ -126,7 +128,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
   const timed = home ? vmMinutes(home) : undefined;
   const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
-  const howLong = timed && fixing ? `about ${minutes(timed.minutes)} for each VM, one to prove${several ? ' each app' : ''} and up to ${MAX_VMS} more to check ${several ? 'its' : 'the'} fixes${checked ? `, and up to ${minutes(CHECKS_BUDGET_S / 60)} more in each for the project's own tests and CI steps` : ''}` : timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)})`;
+  const howLong = timed && fixing ? `about ${minutes(timed.minutes)} for each VM, one to prove${several ? ' each app' : ''} and up to ${MAX_VMS} more to check ${several ? 'its' : 'the'} fixes${tries ? ', and two more to try the locks' : ''}${checked ? `, and up to ${minutes(CHECKS_BUDGET_S / 60)} more in each for the project's own tests and CI steps` : ''}` : timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)})`;
   const reading = parts.filter((p) => !p.cannot && !p.page).map((p) => p.adapter.name);
   const page = parts.find((p) => !p.cannot && p.page);
   const who = fixing && `${fixing.who.name} <${fixing.who.email}>`;
@@ -170,7 +172,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         ? `${vm.why}${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
         : '',
       fixing
-        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Where an inspector wrote the edits for a finding itself, Trimates puts those in first, without asking ${fixing.name}.${unproved ? ` It may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for. Such a fix is kept only if Erlang no longer reports the problem, no inspector that reads the code reports anything new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, ${fixing.name} is asked to fix that problem too.` : ''}${handed ? ` What check ${handed} found guides the fixes; the run proves it again itself.` : ''} Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more${several ? ` for each app` : ''}. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
+        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Where an inspector wrote the edits for a finding itself, Trimates puts those in first, without asking ${fixing.name}.${` Each fix that holds may get a lock, in its own commit: a line in ${LOCK_FILE} that says which mistake it mended and where, so that it is seen if it comes back.${tries ? ' For the locks that are requests to the app, two more VMs try them, one without the fixes and one with them.' : ''}`}${unproved ? ` It may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for. Such a fix is kept only if Erlang no longer reports the problem, no inspector that reads the code reports anything new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, ${fixing.name} is asked to fix that problem too.` : ''}${handed ? ` What check ${handed} found guides the fixes; the run proves it again itself.` : ''} Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more${several ? ` for each app` : ''}. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
         : '',
     ]
       .filter(Boolean)
@@ -639,7 +641,7 @@ export const startRun: Tool = {
     // What a check handed over guides the fixes and proves nothing: this run proves again what it can.
     const handedId = fix ? str(input.handed) : undefined;
     if (handedId !== undefined && !RUN_ID.test(handedId)) return fail('handed is the id a check gave when it handed over what it found.');
-    const got = handedId && repo && trimatesHome ? readHanded(trimatesHome, handedId, repo.head, repo.rel) : undefined;
+    const got = handedId && repo && trimatesHome ? await readHanded(trimatesHome, handedId, repo.head, repo.rel) : undefined;
     const handed = got && 'findings' in got ? got : undefined;
     const id = shortId();
     const reads = (p: Part): string => (p.page ? `the page at ${p.page.url}` : `the code at ${short(repo!.head)}`);
@@ -703,7 +705,7 @@ export const startRun: Tool = {
       ...parts.filter((p) => p.cannot && !p.nothing).map((p) => `run ${p.adapter.name}: ${p.cannot}`),
       ...(plan.unread ? [`read ${names(unreadSaid(plan.unread))}`] : []),
       ...(kerckhoffs && !proving && noProof ? [`try what it finds on a running app: ${noProof}`] : []),
-    ], handed && handedId);
+    ], handed && handedId, handed?.findings.some((f) => f.plan && requested.includes(f.inspector)));
     if (yes !== 'yes') return yes;
     // The run's record, kept from here to its end; a run on a page alone has no commit to keep it by.
     let record: RunRecord | undefined;
@@ -780,6 +782,7 @@ export const startRun: Tool = {
     const shown: string[] = [...shownLater];
     if (got && 'error' in got) shown.push(`${got.error[0]!.toUpperCase()}${got.error.slice(1)}, so this run uses only what it finds itself.`);
     if (handed?.dropped) shown.push(`${handed.dropped} of the findings check ${handedId} handed over could not be read, so ${handed.dropped === 1 ? 'it was' : 'they were'} left out.`);
+    for (const p of handed?.plansRefused ?? []) shown.push(`The requests check ${handedId} handed over for ${asData(p.rule)} at ${asData(p.file)} were left out: ${asData(p.why)}.`);
     const strays = handed?.findings.filter((h) => !requested.includes(h.inspector)).length ?? 0;
     if (strays) shown.push(`Of what check ${handedId} handed over, ${strays} ${strays === 1 ? 'finding is' : 'findings are'} of an inspector that is not in this run.`);
     let wt: RunWorktree | undefined;
@@ -844,6 +847,20 @@ export const startRun: Tool = {
     const besidesFor = (reading: ProvedFinding[], wt: RunWorktree, folder: string, base: string): Besides => {
       const before = [...results.values()];
       return { reading, routes, read: () => readAgain(runnable, before, wt, folder, base, scope, ctx) };
+    };
+
+    // The locks go in last, so that no fix is judged with one there, and each into the commit of its fix.
+    let first: Reading | undefined;
+    const withLocks = async (wt: RunWorktree, folder: string, head: string, hide: (s: string) => string): Promise<string> => {
+      if (!first || ctx.signal.aborted) return head;
+      const before = [...results.values()];
+      const readBy = (by: Inspector[]) => readAgain(runnable.filter((p) => by.includes(p.inspector)), before, wt, folder, repo!.head, scope, ctx);
+      const put = await lockFixes({ wt, base: repo!.head, head, folder, rel: repo!.rel, chain, changes, first, readAgain: readBy, provings, handed: handed?.findings ?? [], routes, located, hide, ctx });
+      changes = put.changes;
+      chain = chain.map((c) => put.moved.get(c) ?? c);
+      for (const [key, t] of trails) if (t.commit && put.moved.has(t.commit)) trails.set(key, { ...t, commit: put.moved.get(t.commit)! });
+      fixNotes.push(...put.notes);
+      return put.head;
     };
 
     // Several apps: each finding goes to the app whose folder holds it, and each app with findings is started in a
@@ -940,6 +957,7 @@ export const startRun: Tool = {
       results.set('kerckhoffs', current());
       compared = mergeCompared(comparisons, [...provings.filter((p) => !checkedApps.has(p)).map((p) => p.app!.dir), ...beside]);
       if (head === base) return;
+      head = await withLocks(wt, folder, head, (s) => [...hides.values()].reduce((t, h) => h(t), s));
       fixHead = head;
       // Each app's fixes were reproved in its own VM before the next app's were made, so with fixes in more than
       // one app no single VM ran the branch as it ends.
@@ -999,6 +1017,7 @@ export const startRun: Tool = {
           if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
         }),
       );
+      first = readingOf([...results.values()].flatMap((p) => p.findings));
       prepare();
       const read = results.get('kerckhoffs');
       if (read && !read.couldntTest && (read.findings.length || toRead.length) && !ctx.signal.aborted) {
@@ -1092,6 +1111,7 @@ export const startRun: Tool = {
               patched = fixed.result.outcomes.some((o) => o.state === 'open' && o.patches.length > 0);
             }
             fixHead = fixed?.result.head ?? (carried.length || carriedRead.length ? fixWt?.head : undefined);
+            if (fixed && fixHead) fixHead = await withLocks(wt, inCheckout!, fixHead, hide);
             // This run's reproofs judge only the fixes it made, so a fix carried from the run it continues could
             // be undone by one made on top of it unseen: such a branch is never called proved as a whole.
             const tipProof: BranchProof = !carried.length && !carriedRead.length && fixed?.result.head ? branchProofOf([fixed.result.proof], beside) : 'not-reproved';
@@ -1139,7 +1159,7 @@ export const startRun: Tool = {
     // What a check found and this run did not is told, as what it is: seen once, elsewhere, and not proved here.
     for (const p of handed ? results.values() : []) {
       const extra = handed!.findings.filter((h) => h.inspector === p.inspector && !p.findings.some((f) => alike(h, f)));
-      if (extra.length && !p.couldntTest) results.set(p.inspector, { ...p, findings: [...p.findings, ...extra.map(({ ready: _, ...h }): ProvedFinding => ({ ...h, proof: { state: 'couldnt-test', reason: `check ${handedId} found it, and this run did not find it again` } }))] });
+      if (extra.length && !p.couldntTest) results.set(p.inspector, { ...p, findings: [...p.findings, ...extra.map(({ ready: _, plan: _p, ...h }): ProvedFinding => ({ ...h, proof: { state: 'couldnt-test', reason: `check ${handedId} found it, and this run did not find it again` } }))] });
     }
     const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? notRun(p));
     const stoppedIn = now;

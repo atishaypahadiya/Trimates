@@ -1,6 +1,6 @@
 import type { RunRecord } from '../run/record.js';
 import { randomBytes } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -1963,7 +1963,7 @@ describe('start_run fixing what it proves', () => {
     expect(git(project, 'show', `${branch}:server.js`)).toBe(`${HEADER_SET}const http = require("http")`);
     expect(asked[0]!.reason).toContain('Where an inspector wrote the edits for a finding itself, Trimates puts those in first, without asking Claude Code.');
     const rec = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
-    expect(rec.changes).toEqual([{ kind: 'fix', held: true, mends: [{ inspector: 'kerckhoffs', rule: 'csp-missing', file: 'server.js', line: 2 }], commit: git(project, 'rev-parse', branch), patch: `${rec.id}/fixes/1-csp-missing.patch`, before: { how: 'probe', found: true, answers: [{ route: 'GET /', status: 200 }] }, after: { how: 'probe', found: false, answers: [{ route: 'GET /', status: 200 }] } }]);
+    expect(rec.changes).toEqual([{ kind: 'fix', held: true, mends: [{ inspector: 'kerckhoffs', rule: 'csp-missing', file: 'server.js', line: 2 }], commit: git(project, 'rev-parse', branch), patch: `${rec.id}/fixes/1-csp-missing.patch`, before: { how: 'probe', found: true, answers: [{ route: 'GET /', status: 200 }] }, after: { how: 'probe', found: false, answers: [{ route: 'GET /', status: 200 }] }, lock: { read: 'Kerckhoffs still reports this check in that file after the fix' } }]);
   });
 
   it('asks the model once the edits did not hold, with why', async () => {
@@ -1972,6 +1972,114 @@ describe('start_run fixing what it proves', () => {
     expect(outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['fixed']);
     expect(fakes.calls()).toHaveLength(1);
     expect(`${fakes.calls()[0]!.argv.join(' ')}\n${fakes.calls()[0]!.stdin}`).toContain('An earlier attempt did not hold: the live probe still saw it');
+  });
+
+  const lockAt = (project: string, ref: string, path = 'trimates.lock.json') => {
+    const r = spawnSync('git', ['show', `${ref}:${path}`], { cwd: project, env: plainEnv, encoding: 'utf8' });
+    return r.status === 0 ? (JSON.parse(r.stdout) as { read: object[]; tries: { plan: { id: string } }[] }) : undefined;
+  };
+  const recordIn = (home: string, id: string) => JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8')) as RunRecord;
+  const READS_CSP = { report: withEdits().report, exit: 1, then: { file: 'server.js', has: 'Content-Security-Policy', report: report1([]) } };
+
+  it('locks a fix in its own commit once the tool that reported it reports it no more', async () => {
+    const { ctx, project, home, head } = fixSetup({ fixes: {} }, { kerckhoffs: READS_CSP });
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    const branch = outcome.run!.plan.parts[0]!.branch!;
+    const rec = recordIn(home, outcome.run!.plan.id);
+    const fix = rec.changes![0]!.commit!;
+    expect(lockAt(project, fix)).toEqual({ format: 'trimates-lock/1', read: [{ by: 'kerckhoffs', check: 'csp-missing', file: 'server.js' }], tries: [] });
+    expect(git(project, 'show', '--name-only', '--format=%s', fix).split('\n').filter(Boolean)).toEqual(['Fix csp-missing in server.js:2', 'server.js', 'trimates.lock.json']);
+    expect(git(project, 'rev-parse', `${fix}~1`)).toBe(head);
+    expect(rec.changes![0]!.lock).toEqual({ read: true });
+    expect(rec.findings[0]!.fix!.commit).toBe(fix);
+    expect(rec.chain).toEqual([fix]);
+    expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', rec.id, 'branch.json'), 'utf8'))).toMatchObject({ commit: git(project, 'rev-parse', branch), proof: 'proved' });
+    expect(forModel).toContain('trimates.lock.json');
+  });
+
+  it('writes no lock for a fix the tool still reports by reading, keeps the fix, and says so in the record', async () => {
+    const { ctx, project, home } = fixSetup({ fixes: {} }, { kerckhoffs: withEdits() });
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(outcome.run!.parts[0]!.findings[0]!.fix?.state).toBe('fixed');
+    expect(lockAt(project, outcome.run!.plan.parts[0]!.branch!)).toBeUndefined();
+    expect(recordIn(home, outcome.run!.plan.id).changes![0]!.lock).toEqual({ read: 'Kerckhoffs still reports this check in that file after the fix' });
+  });
+
+  it('adds to the locks that are there, and leaves a lock file that is wrong as it is', async () => {
+    const had = { format: 'trimates-lock/1', read: [{ by: 'erlang', check: 'no-timeout', file: 'a.js' }], tries: [] };
+    const files = (lock: string) => ({ 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n', 'trimates.lock.json': lock });
+    const good = fixSetup({ fixes: {} }, { kerckhoffs: READS_CSP, files: files(JSON.stringify(had)) });
+    const one = await start(good.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(lockAt(good.project, one.outcome.run!.plan.parts[0]!.branch!)!.read).toEqual([had.read[0], { by: 'kerckhoffs', check: 'csp-missing', file: 'server.js' }]);
+    const wrong = fixSetup({ fixes: {} }, { kerckhoffs: READS_CSP, files: files('{"format":"trimates-lock/1"}') });
+    const two = await start(wrong.ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(two.outcome.run!.parts[0]!.findings[0]!.fix?.state).toBe('fixed');
+    expect(lockAt(wrong.project, two.outcome.run!.plan.parts[0]!.branch!)).toEqual({ format: 'trimates-lock/1' });
+    expect(two.forModel).toContain('trimates.lock.json is wrong');
+  });
+
+  // What a check handed over: the plan that showed the missing header, tried on both copies.
+  const PLAN = { id: 'p', claim: 'words of a model', parts: [{ kind: 'shows', steps: [{ id: 'page', by: 'nobody', send: 'GET /' }], ask: { step: 'page', header: 'content-security-policy', lacks: 'default-src' } }] };
+  const withPlan = (judge: (fixed: boolean) => string, over: { error?: string } = {}) => {
+    const made = fixSetup({ fixes: {} }, { kerckhoffs: withEdits() });
+    const found = [{ inspector: 'kerckhoffs' as const, rule: 'csp-missing', severity: 'medium' as const, file: 'server.js', line: 2, message: 'm', plan: PLAN }];
+    writeHanded(join(made.home, '.trimates'), 'abcdefgh', { commit: made.head, repo: made.project, rel: '', findings: found as never }, (s) => s, {});
+    const { run } = made.ctx.inspectors!.prover!;
+    const tried: { sha: string; control: boolean; checks: boolean; plans: { id: string }[] }[] = [];
+    made.ctx.inspectors!.prover!.run = async (r) => {
+      const out = await run(r);
+      if (!r.plans) return out;
+      const { server } = made.vms.at(-1)!;
+      tried.push({ sha: r.sha, control: !!r.control, checks: !!r.checks, plans: r.plans.plans });
+      if (over.error) return { error: over.error };
+      return { ...out, plans: JSON.stringify({ format: 'trimates-plans/1', plans: r.plans.plans.map((p) => ({ id: p.id, parts: [{ state: judge(server.includes('Content-Security-Policy')), facts: { status: 200, shown: true }, sent: [{ id: 'page' }] }] })) }) };
+    };
+    return { ...made, tried };
+  };
+
+  it('locks a fix with the plan that showed it, when the copy without the fix shows it and the one with it does not', async () => {
+    const { ctx, project, home, head, tried, asked } = withPlan((fixed) => (fixed ? 'refuted' : 'held'));
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true, handed: 'abcdefgh' });
+    const rec = recordIn(home, outcome.run!.plan.id);
+    expect(tried.map((t) => [t.sha === head, t.control, t.checks])).toEqual([[true, false, false], [false, false, false]]);
+    const lock = lockAt(project, rec.changes![0]!.commit!)!;
+    expect(lock.tries).toEqual([{ by: 'kerckhoffs', check: 'csp-missing', plan: { id: 'csp-missing-1', parts: PLAN.parts } }]);
+    expect(JSON.stringify([lock, forModel])).not.toContain('words of a model');
+    expect(rec.changes![0]!.lock).toMatchObject({ try: true });
+    expect(asked[0]!.reason).toContain('two more VMs');
+  });
+
+  it.each([
+    ['shows it on neither copy', () => 'refuted', {}, 'the copy with the fix taken back did not show it'],
+    ['shows it on both', () => 'held', {}, 'the copy with the fix in place still showed it'],
+    ['cannot be made', () => 'held', { error: 'no room for a VM' }, 'the two copies could not both be tried: '],
+  ])('keeps the fix and writes no such lock when the pair %s', async (_what, judge, over, why) => {
+    const { ctx, project, home, tried } = withPlan(judge, over);
+    const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true, handed: 'abcdefgh' });
+    expect(outcome.run!.parts[0]!.findings[0]!.fix?.state).toBe('fixed');
+    expect(tried.length).toBeLessThanOrEqual(2);
+    expect(lockAt(project, outcome.run!.plan.parts[0]!.branch!)).toBeUndefined();
+    const { lock } = recordIn(home, outcome.run!.plan.id).changes![0]!;
+    expect(lock!.try).toContain(why);
+    expect(forModel).toContain(why);
+  });
+
+  it('tells which requests of a check it left out, and why', async () => {
+    const made = fixSetup({ fixes: {} }, { kerckhoffs: READS_CSP });
+    const real = { parts: [{ ...PLAN.parts[0]!, steps: [{ id: 'page', by: 'nobody', send: 'GET /?who=mara%40made-up-shop.dev' }] }] };
+    writeHanded(join(made.home, '.trimates'), 'abcdefgh', { commit: made.head, repo: made.project, rel: '', findings: [{ inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'server.js', line: 2, message: 'm', plan: real }] as never }, (s) => s, {});
+    const { outcome, forModel } = await start(made.ctx, { inspectors: ['kerckhoffs'], fix: true, handed: 'abcdefgh' });
+    expect(forModel).toContain('The requests check abcdefgh handed over for');
+    expect(forModel).not.toContain('made-up-shop');
+    expect(made.asked[0]!.reason).not.toContain('two more VMs');
+    expect(recordIn(made.home, outcome.run!.plan.id).changes![0]!.lock).toEqual({ read: true });
+  });
+
+  it('names no further VM in the question when there is no plan to try', async () => {
+    const { ctx, asked } = fixSetup({ fixes: {} }, { kerckhoffs: READS_CSP });
+    await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(JSON.stringify(asked[0])).not.toMatch(/more VMs? (?:try|tries)/);
+    expect(asked[0]!.reason).toContain('trimates.lock.json');
   });
 
   // Erlang's own edit puts the timeout in; it reports the call no more once that is there.

@@ -7,21 +7,23 @@ import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { commitFiles } from './commit-files.js';
 import { KEY } from './control.js';
+import { isCheck, lockedPlan, type LockPlan } from './lock.js';
 import { readBeside } from './ready.js';
 import { MAX_FINDINGS, MAX_MESSAGE, MAX_ROUTES, RUN_ID, writePrivate } from './record.js';
 
 // What a check found, in ~/.trimates/runs/<id>/handed.json, for a run that fixes to take up. The run changes code by it,
 // so it is read as strictly as a VM's answer: a finding with anything in it that is not known is left out, and counted.
 // It says nothing of proof: the run proves each finding again in a VM of its own, and what was seen and the edits only
-// guide the fix. One it cannot prove again is treated as found by reading, and never called proved.
+// guide the fix. One it cannot prove again is treated as found by reading, and never called proved. plan: the requests that
+// showed it, from which its lock is made once it is mended; it is held to all a plan in a lock is held to.
 
 const FORMAT = 'trimates-handed/1';
 const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOOKS = ['by-hand', 'owner-word', 'good-practice'] as const;
-const FIELDS = ['inspector', 'rule', 'severity', 'file', 'line', 'message', 'routes', 'look', 'sort', 'shown', 'cause', 'ready'] as const;
+const FIELDS = ['inspector', 'rule', 'severity', 'file', 'line', 'message', 'routes', 'look', 'sort', 'shown', 'cause', 'ready', 'plan'] as const;
 
-export type HandedFinding = { inspector: Inspector } & Omit<Finding, 'snippet' | 'notRun'>;
-export type Handed = { findings: HandedFinding[]; dropped: number };
+export type HandedFinding = { inspector: Inspector; plan?: LockPlan } & Omit<Finding, 'snippet' | 'notRun'>;
+export type Handed = { findings: HandedFinding[]; dropped: number; plansRefused?: { rule: string; file: string; why: string }[] };
 
 export const handedFile = (home: string, id: string) => join(home, 'runs', id, 'handed.json');
 
@@ -70,6 +72,13 @@ function readyOf(v: unknown): Finding['ready'] {
   return edits?.every((e) => 'create' in e || e.was) ? edits : undefined;
 }
 
+// None of the model's words on the way, and nothing more judged here: the reader refuses it, and tells.
+function planText(v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  const { claim: _claim, at: _at, partly: _partly, ...plan } = obj(v);
+  return JSON.stringify(plan);
+}
+
 function findingOf(v: unknown): HandedFinding | undefined {
   const f = obj(v);
   const [rule, file] = [said(f.rule, 200), said(f.file, 500)];
@@ -111,14 +120,16 @@ export function writeHanded(home: string, id: string, found: { commit: string; r
   const findings = besides.flatMap((f) => {
     const { inspector, severity, line, look, sort, shown, cause, ready } = f;
     const routes = f.routes?.filter((r) => KEY.test(r)).slice(0, MAX_ROUTES);
-    return findingOf({ inspector, severity, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(line !== undefined ? { line } : {}), ...(routes?.length ? { routes } : {}), ...(look ? { look } : {}), ...(sort ? { sort } : {}), ...(shown ? { shown } : {}), ...(cause ? { cause } : {}), ...(ready && textsOf(ready).every((t) => clean(t) === t) ? { ready } : {}) }) ?? [];
+    const found = findingOf({ inspector, severity, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(line !== undefined ? { line } : {}), ...(routes?.length ? { routes } : {}), ...(look ? { look } : {}), ...(sort ? { sort } : {}), ...(shown ? { shown } : {}), ...(cause ? { cause } : {}), ...(ready && textsOf(ready).every((t) => clean(t) === t) ? { ready } : {}) });
+    const plan = found && planText(f.plan);
+    return found ? [{ ...found, ...(plan && clean(plan) === plan ? { plan: JSON.parse(plan) as LockPlan } : {}) }] : [];
   }).slice(0, MAX_FINDINGS);
   const error = writePrivate(home, id, 'handed.json', JSON.stringify({ format: FORMAT, commit: found.commit, rel: found.rel, findings }));
   return error ? { error } : { written: findings.length, dropped: problems.length - findings.length };
 }
 
-// rel: the folder this run is on, as writeHanded has it.
-export function readHanded(home: string, id: string, commit: string, rel: string): Handed | { error: string } {
+// rel: the folder this run is on, as writeHanded has it. A plan that is refused leaves its finding as it is, and is told.
+export async function readHanded(home: string, id: string, commit: string, rel: string): Promise<Handed | { error: string }> {
   if (!RUN_ID.test(id)) return { error: `${oneLine(id).slice(0, 40)} is not a run id` };
   let text: string;
   try {
@@ -135,6 +146,15 @@ export function readHanded(home: string, id: string, commit: string, rel: string
   if (r.format !== FORMAT || !only(r, ['format', 'commit', 'rel', 'findings']) || typeof r.commit !== 'string' || !COMMIT.test(r.commit) || !isRel(r.rel) || !Array.isArray(r.findings)) return { error: `what run ${id} handed over could not be read` };
   if (r.commit !== commit) return { error: `what run ${id} handed over was found at ${r.commit.slice(0, 7)}, not at ${oneLine(commit).slice(0, 7)}` };
   if (r.rel !== rel) return { error: `what run ${id} handed over was found in another folder, ${r.rel || 'the top of the repository'}` };
-  const findings = r.findings.slice(0, MAX_FINDINGS).flatMap((f) => findingOf(f) ?? []);
-  return { findings, dropped: r.findings.length - findings.length };
+  const findings: HandedFinding[] = [];
+  const plansRefused: NonNullable<Handed['plansRefused']> = [];
+  for (const v of r.findings.slice(0, MAX_FINDINGS)) {
+    const f = findingOf(v);
+    if (!f) continue;
+    const given = obj(v).plan;
+    const plan = given === undefined ? undefined : isCheck(f.rule) ? await lockedPlan(given, f.rule) : { refused: 'its check has no plain name' };
+    if (plan && 'refused' in plan) plansRefused.push({ rule: f.rule, file: f.file, why: plan.refused });
+    findings.push(plan && 'plan' in plan ? { ...f, plan: plan.plan } : f);
+  }
+  return { findings, dropped: r.findings.length - findings.length, ...(plansRefused.length ? { plansRefused } : {}) };
 }
