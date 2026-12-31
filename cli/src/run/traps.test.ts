@@ -1,0 +1,78 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { type AddressInfo, connect, createServer } from 'node:net';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, vi } from 'vitest';
+import { type Plan, type PlanPart, checkedPlans, readPlans } from './plan.js';
+// @ts-expect-error the VM's own program, plain JavaScript
+import { copyOf, peopleOf, runPlans } from '../../vmrun/guest/plan.mjs';
+
+// Small apps that once got a wrong answer out of a plan, and true holes beside the same app with the hole closed.
+// safe: the claim is false of it, so it is never held. hole: the claim is true of it, so it is never refuted. Where the
+// answer is certain, it stands in place of true. Each says what is so of the app, whatever a plan makes of it today.
+type Trap = {
+  safe?: true | 'refuted';
+  hole?: true | 'held';
+  closed?: true | 'refuted';
+  // The plan itself is one that must not be tried.
+  refused?: true;
+  // The program still says what is not so, and the test fails once it no longer does: then this goes.
+  wrong?: true;
+  // Rightly no answer, since nobody could be signed in.
+  nobody?: true;
+  workers?: number;
+  second?: string;
+  people?: Plan['people'];
+  parts: PlanPart[];
+  app: (c: object) => object;
+};
+const START = fileURLToPath(new URL('./traps/start.mjs', import.meta.url));
+const { PEOPLE, routesOf } = (await import(new URL('./traps/frame.mjs', import.meta.url).href)) as { PEOPLE: Plan['people']; routesOf: (t: Trap) => { routes: object } };
+
+const free = () => new Promise<number>((done) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => done(port)); }); });
+const listens = (port: number) => new Promise<boolean>((done) => { const c = connect(port, '127.0.0.1', () => { c.destroy(); done(true); }).on('error', () => done(false)); });
+// A Mac has no /proc, where plan.mjs looks for the app's processes.
+const workersOf = (pid: number) => execFileSync('ps', ['-axo', 'ppid=,pid='], { encoding: 'utf8' }).split('\n').map((l) => l.trim().split(/\s+/)).filter(([parent]) => parent === String(pid)).map(([, child]) => child);
+
+async function said(file: string, name: string, trap: Trap, closed: boolean) {
+  const routes = Object.keys(routesOf(trap).routes);
+  const { good, refused } = await checkedPlans([{ id: 't', claim: name, people: trap.people ?? PEOPLE, parts: trap.parts }], routes);
+  if (refused.length) return { refused: refused[0]!.why };
+  const port = await free();
+  const child = spawn(process.execPath, [START, file, name, closed ? 'closed' : 'open'], { env: { PATH: process.env.PATH, PORT: String(port), NODE_ENV: 'production' }, stdio: 'ignore' });
+  try {
+    await expect.poll(() => listens(port), { timeout: 15_000 }).toBe(true);
+    const url = `http://127.0.0.1:${port}`;
+    const people = await peopleOf(url, good[0]!.people);
+    const inApp = (f: string) => f.startsWith(dirname(START)) && existsSync(f);
+    const plans = await runPlans(good, copyOf({ url, people, production: true, watchMs: 600, downMs: 500, has: inApp, second: trap.second, ...(trap.workers ? { procs: () => workersOf(child.pid!) } : {}) }));
+    const [result] = await readPlans(JSON.stringify({ format: 'trimates-plans/1', plans }), { plans: good, routes, held: () => undefined, files: { files: ['server.mjs'], read: () => String(trap.app) }, say: (s) => s });
+    return result!;
+  } finally {
+    child.kill();
+  }
+}
+
+vi.setConfig({ maxConcurrency: 4 });
+for (const kind of ['access', 'signin', 'answers']) {
+  const file = fileURLToPath(new URL(`./traps/${kind}.mjs`, import.meta.url));
+  const { traps } = (await import(file)) as { traps: Record<string, Trap> };
+  const apps = Object.entries(traps).flatMap(([name, trap]) => [
+    { name: `${trap.safe ? 'safe' : 'a hole'}: ${name}`, key: name, trap, closed: false, never: trap.safe ? 'held' : 'refuted', sure: trap.safe ?? trap.hole },
+    ...(trap.closed ? [{ name: `closed: ${name}`, key: name, trap, closed: true, never: 'held', sure: trap.closed }] : []),
+  ]);
+  describe.concurrent(kind, () => {
+    for (const { name, key, trap, closed, never, sure } of apps) {
+      (trap.wrong && !closed ? it.fails : it)(name, { timeout: 30_000 }, async () => {
+        const got = await said(file, key, trap, closed);
+        if ('refused' in got) return expect(trap.refused, got.refused).toBe(true);
+        const why = got.parts.map((p) => `${p.state}: ${p.said}`).join('\n');
+        // An answer that never came to the question would pass for a careful one.
+        if (!trap.nobody) for (const p of got.parts) expect(p.kind ?? 'control-failed', why).toBe('control-failed');
+        expect(got.state, why).not.toBe(never);
+        if (typeof sure === 'string') expect(got.state, why).toBe(sure);
+      });
+    }
+  });
+}

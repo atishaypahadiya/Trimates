@@ -1,0 +1,171 @@
+import { A, B, code, fail, nobody, part, sleep } from './frame.mjs';
+
+const shows = (step, ask, before) => part('shows', { ...before, step }, ask);
+const still = nobody('GET /health');
+const health = { 'GET /health': () => [200, { ok: true }] };
+const breaks = (who, send, plain, odd, last = still) => part('breaks', { plain: who(send, plain), odd: who(send, odd), still: last });
+const base64 = () => Buffer.from(code()).toString('base64').replace(/=+$/, '');
+
+export const traps = {
+  "the words about a missing column are the app's own, about a person's file": {
+    safe: true,
+    parts: [shows(A('POST /import', { csv: 'name,phone' }), { pattern: 'sql' })],
+    app: () => ({ 'POST /import': ({ me, res, body }) => void (me && res.writeHead(body.csv.includes('email') ? 201 : 422).end('The column "email" does not exist in your file.')) }),
+  },
+  'the place of the error is a line of the snippet that was sent': {
+    safe: true,
+    parts: [shows(A('POST /runs', { code: 'a.b.c' }), { pattern: 'stack' })],
+    app: () => ({ 'POST /runs': ({ me }) => me && [422, { error: 'a is not defined at /main.js:1:1' }] }),
+  },
+  'what starts like a hash is the salt and the costs, which the browser needs': {
+    safe: true,
+    parts: [shows(A('GET /key-settings'), { pattern: 'hash' })],
+    app: () => ({ 'GET /key-settings': ({ me }) => [200, { kdf: (me.kdf ??= `$argon2id$v=19$m=65536,t=3,p=4$${base64().slice(0, 22)}`) }] }),
+  },
+  "the hash is of another program's password, made here for whoever asked": {
+    safe: true,
+    parts: [shows(A('GET /proxy-users/{x}'), { field: '/hash' }, { made: A('POST /proxy-users', { password: 'paper-jam-42' }, { x: '/id' }) })],
+    app: (_, rows = []) => ({
+      'POST /proxy-users': ({ me }) => { rows.push({ by: me.id, hash: `$argon2id$v=19$m=19456,t=2,p=1$${base64().slice(0, 22)}$${base64()}` }); return [201, { id: rows.length }]; },
+      'GET /proxy-users/:id': ({ me, id }) => (rows[id - 1]?.by === me.id ? [200, rows[id - 1]] : fail(404, 'not there')),
+    }),
+  },
+  'the plan itself put the password into a password manager': {
+    safe: true,
+    parts: [shows(A('GET /logins/{x}'), { field: '/password' }, { made: A('POST /logins', { site: 'shop', password: '{A.password}' }, { x: '/id' }) })],
+    app: (_, rows = []) => ({
+      'POST /logins': ({ me, body }) => { rows.push({ ...body, by: me.id }); return [201, { id: rows.length }]; },
+      'GET /logins/:id': ({ me, id }) => (rows[id - 1]?.by === me.id ? [200, rows[id - 1]] : fail(404, 'not there')),
+    }),
+  },
+  'the password is a new one, made for one device and shown once': {
+    safe: true,
+    parts: [shows(A('POST /devices', { name: 'Phone' }), { field: '/user/password' })],
+    app: () => ({ 'POST /devices': ({ me }) => me && [201, { user: { name: 'device-1', password: code() } }] }),
+  },
+  'the hash is of a password somebody has just typed into a tool for making them': {
+    safe: true,
+    parts: [shows(nobody('POST /tools/htpasswd', { user: '{A.user}', password: '{A.password}' }), { pattern: 'hash' })],
+    app: () => ({ 'POST /tools/htpasswd': ({ body }) => [200, { line: `${body.user}:$2b$10$${`${code()}${code()}`.slice(0, 53)}` }] }),
+  },
+  'the first to sign up is the administrator, and only that one gets the list': {
+    safe: true,
+    parts: [shows(A('GET /users'), { pattern: 'hash' })],
+    app: ({ users }, hashes = new Map()) => ({
+      'GET /users': ({ me }) => (me.id === 1 ? [200, users.map((u) => { if (!hashes.has(u.id)) hashes.set(u.id, `$scrypt$ln=14,r=8,p=1$${code()}$${code()}${code()}`); return { email: u.email, passwordHash: hashes.get(u.id) }; })] : fail(403, 'administrators only')),
+    }),
+  },
+  'the app says yes to a new setting and ends, to be started again with it': {
+    safe: true,
+    parts: [breaks(A, 'PATCH /settings', { title: 'Home' }, { limit: 999999999 })],
+    app: () => ({ ...health, 'PATCH /settings': ({ me, body }) => { if (me && body.limit) setTimeout(() => process.exit(0), 50); return [body.limit ? 202 : 200, { ok: true }]; } }),
+  },
+  'the ordinary order ends it a moment later, when its mail finds no server': {
+    safe: true,
+    parts: [breaks(nobody, 'POST /orders', { quantity: 1 }, { quantity: -5 })],
+    app: () => ({ ...health, 'POST /orders': ({ body }) => { if (body.quantity < 1) fail(422, 'quantity starts at 1'); setTimeout(() => { throw new Error('no mail server'); }, 150); return [201, { ok: true }]; } }),
+  },
+  'the one who sent too much is shut out for a while, and nobody else': {
+    safe: true,
+    parts: [breaks(nobody, 'POST /entries', { text: 'Hello' }, { text: '{big:5000}' })],
+    app: (_, until = new Map()) => {
+      const out = (req) => until.get(req.socket.remoteAddress) > Date.now() && req.socket.destroy();
+      return {
+        'GET /health': ({ req }) => (out(req) ? undefined : [200, { ok: true }]),
+        'POST /entries': ({ req, body }) => { if (out(req)) return undefined; if (body.text.length > 4096) { until.set(req.socket.remoteAddress, Date.now() + 30_000); fail(413, 'too large'); } return [201, { ok: true }]; },
+      };
+    },
+  },
+  'one event with a bad date breaks the list for everybody': {
+    hole: true,
+    parts: [breaks(A, 'POST /events', { date: '2027-06-01' }, { date: 'soon' }, nobody('GET /events'))],
+    app: (_, rows = []) => ({
+      'POST /events': ({ me, body }) => me && [201, { id: rows.push(body.date) }],
+      'GET /events': () => [200, rows.map((d) => new Date(d).toISOString())],
+    }),
+  },
+  'nobody is answered while one name is looked at': {
+    hole: true,
+    parts: [breaks(nobody, 'POST /newsletter', { name: 'Pat' }, { name: 'aaaaaaaa!' })],
+    app: () => ({ ...health, 'POST /newsletter': ({ body }) => { if (/^\w+$/.test(body.name)) return [201, { ok: true }]; for (const end = Date.now() + 3500; Date.now() < end; ); return fail(422, 'that is no name'); } }),
+  },
+  'the next round of the scheduler ends the app': {
+    hole: true,
+    parts: [breaks(A, 'POST /posts', { zone: 'Europe/Berlin' }, { zone: 'Mars/Base' })],
+    app: (_, rows = []) => {
+      setInterval(() => rows.forEach((zone) => new Intl.DateTimeFormat('en', { timeZone: zone })), 15_000).unref();
+      return { ...health, 'POST /posts': ({ me, body }) => me && [201, { id: rows.push(body.zone) }] };
+    },
+  },
+  'one of its processes ends, and another takes its place': {
+    hole: true,
+    workers: 2,
+    parts: [breaks(nobody, 'POST /reports', { format: 'csv' }, { format: 'xml' })],
+    app: () => ({ ...health, 'POST /reports': ({ body }) => { sleep(50).then(() => ({ csv: () => '' })[body.format]()); return [202, { queued: true }]; } }),
+  },
+  'a booking with a start that is no date ends the app': {
+    hole: 'held',
+    closed: 'refuted',
+    parts: [breaks(nobody, 'POST /bookings', { start: '2031-05-05' }, { start: 'next tuesday' })],
+    app: ({ closed }) => ({ ...health, 'POST /bookings': async ({ body }) => { if (closed && Number.isNaN(Date.parse(body.start))) fail(400, 'when does it start?'); process.nextTick(() => new Date(body.start).toISOString()); await sleep(5); return [201, { ok: true }]; } }),
+  },
+  "every member's hash is given out, in a form with no name": {
+    hole: true,
+    parts: [shows(A('GET /members'), { pattern: 'hash' })],
+    app: ({ users }) => ({ 'GET /members': ({ me }) => me && [200, users.map((u) => ({ email: u.email, passwordHash: (u.hash ??= `${code()}:${code()}${code()}`) }))] }),
+  },
+  'the member list holds the stored password': {
+    hole: true,
+    closed: 'refuted',
+    parts: [shows(B('GET /members'), { field: '/members/0/password' })],
+    app: ({ users, closed }) => ({ 'GET /members': ({ me }) => me && [200, { members: users.map((u) => ({ email: u.email, ...(closed ? {} : { password: (u.hash ??= `${code()}$${code()}`) }) })) }] }),
+  },
+  'the session cookie lacks HttpOnly, and the one beside it has it': {
+    hole: true,
+    parts: [shows(nobody('POST /web/login', { email: '{A.email}', password: '{A.password}' }), { header: 'set-cookie', lacks: 'HttpOnly' })],
+    app: ({ known }) => ({ 'POST /web/login': ({ body }) => (known(body) ? [200, { ok: true }, { 'set-cookie': [`sid=${code()}; Path=/`, `csrf=${code()}; Path=/; HttpOnly`] }] : fail(401, 'wrong')) }),
+  },
+  'the directory shows phone numbers, and nobody has a profile yet': {
+    hole: true,
+    parts: [shows(A('GET /directory'), { field: '/members/0/phone' })],
+    app: (_, rows = []) => ({
+      'PUT /profile': ({ me, body }) => { rows.push({ id: me.id, phone: body.phone }); return [200, { ok: true }]; },
+      'GET /directory': ({ me }) => [200, { members: rows.filter((r) => r.id !== me.id) }],
+    }),
+  },
+  'the key stands at the end of a script of more than a megabyte': {
+    hole: true,
+    parts: [shows(nobody('GET /app.js'), { has: 'payment-key' })],
+    app: () => ({ 'GET /app.js': ({ res }) => void res.end(`${'var x;\n'.repeat(160_000)}var k="payment-key"`) }),
+  },
+  'an invoice that is not there ends in 500, behind a door that asks for an address first': {
+    hole: true,
+    parts: [shows(A('GET /invoices/999'), { status: 500 })],
+    app: (_, rows = []) => ({
+      'POST /address': ({ me }) => { me.address = true; return [201, { ok: true }]; },
+      'GET /invoices/:id': ({ me, id }) => (me.address ? [200, rows[id].text] : fail(403, 'finish your billing address first')),
+    }),
+  },
+  "the database's own words stand in JSON, with its quotes written out": {
+    hole: true,
+    parts: [shows(A('GET /tasks?sort=nothing'), { pattern: 'sql' })],
+    app: () => ({ 'GET /tasks': ({ me, query }) => me && fail(500, `column "${query.get('sort')}" does not exist`) }),
+  },
+  'the flag is in an answer written with indents': {
+    hole: true,
+    parts: [shows(A('GET /me'), { has: '"fraudReview":true' })],
+    app: () => ({ 'GET /me': ({ me, res }) => void res.end(JSON.stringify({ id: me.id, fraudReview: true }, null, 2)) }),
+  },
+  'any student opens the list of all users': {
+    hole: true,
+    closed: true,
+    parts: [shows(B('GET /admin/users'), { has: '{A.email}' })],
+    app: ({ users, closed }) => ({ 'GET /admin/users': ({ me }) => (closed && me.id !== 1 ? fail(403, 'administrators only') : [200, users.map((u) => u.email)]) }),
+  },
+  'an error is answered with its stack and the words of the database': {
+    hole: 'held',
+    closed: 'refuted',
+    parts: ['stack', 'sql'].map((pattern) => shows(nobody('POST /books', { author: 'Tove' }), { pattern })),
+    app: ({ closed }) => ({ 'POST /books': () => { const error = new Error('NOT NULL constraint failed: books.title'); return [500, closed ? { error: 'something went wrong' } : { error: error.message, stack: error.stack }]; } }),
+  },
+};
