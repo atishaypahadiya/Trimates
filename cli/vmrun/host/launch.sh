@@ -113,6 +113,7 @@ limactl copy "$here/../guest/restart.mjs" "$name:/opt/vmrun/in/restart.mjs" >>"$
 limactl copy "$here/../guest/files.mjs" "$name:/opt/vmrun/in/files.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/forms.mjs" "$name:/opt/vmrun/in/forms.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/lasts.mjs" "$name:/opt/vmrun/in/lasts.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/hashes.mjs" "$name:/opt/vmrun/in/hashes.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/socket.mjs" "$name:/opt/vmrun/in/socket.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/mongo.mjs" "$name:/opt/vmrun/in/mongo.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/store.mjs" "$name:/opt/vmrun/in/store.mjs" >>"$log" 2>&1
@@ -131,6 +132,7 @@ guest install -m 0644 /opt/vmrun/in/restart.mjs /opt/vmrun/restart.mjs
 guest install -m 0644 /opt/vmrun/in/files.mjs /opt/vmrun/files.mjs
 guest install -m 0644 /opt/vmrun/in/forms.mjs /opt/vmrun/forms.mjs
 guest install -m 0644 /opt/vmrun/in/lasts.mjs /opt/vmrun/lasts.mjs
+guest install -m 0644 /opt/vmrun/in/hashes.mjs /opt/vmrun/hashes.mjs
 guest install -m 0644 /opt/vmrun/in/socket.mjs /opt/vmrun/socket.mjs
 guest install -m 0644 /opt/vmrun/in/mongo.mjs /opt/vmrun/mongo.mjs
 guest install -m 0644 /opt/vmrun/in/store.mjs /opt/vmrun/store.mjs

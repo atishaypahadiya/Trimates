@@ -122,7 +122,6 @@ export const traps = {
   },
   ...Object.fromEntries([['before a second message', 400], ['after a second message', 900]].map(([when, ms]) => [`a socket that says nothing is closed ${when}, signed out or not`, {
     hole: true,
-    ...(ms > 500 ? { wrong: true } : {}),
     parts: [arrives({ heard: B(LIVE), may: A('OPEN /wall?token={my.token}'), does: said, door: B('GET /messages'), ends: B('POST /logout') })],
     app: ({ sessions, sockets }) => ({ ...chat(sockets), ...logout(sessions), 'OPEN /live': ({ me, accept }) => { const ws = accept({ of: me }); setTimeout(() => ws.close(4408), ms); }, 'OPEN /wall': enters }),
   }])),
@@ -153,6 +152,19 @@ export const traps = {
       'OPEN /board': ({ me, accept }) => void accept({ of: me, board: true }),
       'POST /jobs': ({ me, body }) => me && [201, { id: rows.push(body.courier) }],
       'PATCH /jobs/:id': ({ me, id, body }) => { for (const ws of sockets) { if (ws.board || ws.of.email === rows[id - 1]) ws.say({ type: 'note', note: body.note }); if (ws.board) ws.say({ type: 'status', status: body.status }); } return me && [200, { ok: true }]; },
+    }),
+  },
+  'only the team one names is looked at, and not whether the room is of it': {
+    hole: true,
+    parts: [arrives({
+      team: A('POST /teams', {}, { t: '/id' }), room: A('POST /teams/{t}/rooms', {}, { r: '/id' }), may: A(LIVE), heard: B(LIVE),
+      w1: { ...A('MESSAGE', { team: '{t}', room: '{r}' }), on: 'may' }, w2: { ...B('MESSAGE', { team: '{t}', room: '{r}' }), on: 'heard' }, does: A('POST /rooms/{r}', { text: '{mark}' }),
+    })],
+    app: ({ sockets }, teams = [], rooms = []) => ({
+      'OPEN /live': ({ me, accept }) => { const ws = accept({ of: me }); ws.hears = (m) => { if (teams[m.team - 1] === me.id) ws.room = String(m.room); }; },
+      'POST /teams': ({ me }) => [201, { id: teams.push(me.id) }],
+      'POST /teams/:id/rooms': ({ me, id }) => me && [201, { id: rooms.push(id) }],
+      'POST /rooms/:id': ({ me, id, body }) => { for (const ws of sockets) if (ws.room === id) ws.say({ from: me.id, text: body.text }); return [201, { ok: true }]; },
     }),
   },
 };

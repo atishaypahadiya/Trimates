@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
+import { bcrypt } from '../../vmrun/guest/hashes.mjs';
+// @ts-expect-error the VM's own program, plain JavaScript
 import { build, checkPlan, copyOf, peopleOf, runPlans, send, socketOf } from '../../vmrun/guest/plan.mjs';
 
 type Step = Record<string, unknown>;
@@ -60,7 +62,7 @@ async function notes(holes: Holes = {}) {
     if (path === '/seller' || path === '/admin') return say(roles.get(me) === path.slice(1) ? 200 : 403);
     if (path === '/me' && holes.roles) return say(200, { role: roles.get(me) });
     if (path === '/me' && holes.stack) return say(500, { error: 'Error: x\n    at run (/srv/app/server.js:3:9)' });
-    if (path === '/me') return say(200, { email: me, ...(holes.hash ? { password: `$2b$10$${String(me).replace(/\W/g, '').repeat(53).slice(0, 53)}` } : {}) });
+    if (path === '/me') return say(200, { email: me, ...(holes.hash ? { password: bcrypt(users.get(me), `$2b$04$${'a'.repeat(21)}e`) } : {}) });
     if (path === '/notes' && q.method === 'POST') {
       if (typeof b.text !== 'string') return holes.crash ? (app.server.close(), app.server.closeAllConnections()) : say(400);
       rows.push({ id: rows.length + 1, by: me, text: holes.field ? '' : b.text });
@@ -255,8 +257,8 @@ describe('a claim tried on the copy', () => {
     expect(await tried(LIMIT, { noLimit: true })).toMatchObject({ state: 'seen', facts: { times: 40 } });
     expect(await tried(LIMIT)).toMatchObject({ state: 'refuted', facts: { at: 11 } });
   });
-  it('that anyone can lock an account, and not that the address was stopped', async () => {
-    expect(await tried(LOCKS)).toMatchObject({ state: 'held' });
+  it('that anyone can lock an account, for how long nobody can say, and not that the address was stopped', async () => {
+    expect(await tried(LOCKS)).toMatchObject({ state: 'seen', facts: { watched: 300 } });
     expect(await tried(LOCKS, { address: true })).toMatchObject({ state: 'none', kind: 'control-failed' });
   });
   it('that anyone can lock the owner out, whose password is a setting', async () => {
@@ -267,7 +269,7 @@ describe('a claim tried on the copy', () => {
     const p = { ...plan(part), people: { ...PEOPLE, owner } };
     expect(checkPlan(p, ROUTES)).toBeUndefined();
     const people = await peopleOf(app.url, p.people, undefined, { ADMIN_PASSWORD: 'made-up' });
-    expect((await runPlans([p], copyOf({ url: app.url, people, downMs: 300, second: '127.0.0.1' })))[0].parts[0]).toMatchObject({ state: 'held' });
+    expect((await runPlans([p], copyOf({ url: app.url, people, downMs: 300, second: '127.0.0.1' })))[0].parts[0]).toMatchObject({ state: 'seen', facts: { watched: 300 } });
   });
   it('that one request ends the app', async () => {
     expect(await tried(BREAKS, { crash: true })).toMatchObject({ state: 'held', facts: { down: true, up: false } });

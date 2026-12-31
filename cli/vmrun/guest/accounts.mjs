@@ -51,10 +51,10 @@ export function send(base, { method = 'GET', path, body, session }) {
   });
 }
 
-export function person(which) {
+export function person(which, at = 'example.com') {
   const tag = `${which}${randomBytes(5).toString('hex')}`;
   // Some apps take no more than 16 characters.
-  return { email: `trimates-${tag}@example.com`, user: `trimates${tag}`, password: `Aa1!${randomBytes(6).toString('hex')}` };
+  return { email: `trimates-${tag}@${at}`, user: `trimates${tag}`, password: `Aa1!${randomBytes(6).toString('hex')}` };
 }
 
 // What each kind of field is given, the next one where the app did not take the first. A field of any other name is not
@@ -266,6 +266,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   let why = signUp.length ? undefined : 'the app has no route that signs up, as far as Trimates read';
   let found = [];
   let way;
+  let another;
   for (const path of signUp) {
     went.add(`POST ${path}`);
     const [a, b] = [person('a'), person('b')];
@@ -280,7 +281,10 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     const fields = first.fields ?? SIGN_UP;
     const second = await fits(url, path, fields, b);
     const t = await two(second.fields || no ? [a, b] : [a], fields);
-    if (t.got.length > found.length) [found, way] = [t.got, 'sign-up'];
+    if (t.got.length > found.length) {
+      [found, way] = [t.got, 'sign-up'];
+      another = async (p) => ((await fits(url, path, fields, p)).r?.status ? (await enter(url, signIn, p, fields, doors, went)).session : undefined);
+    }
     if (found.length === 2) break;
     why ??= t.why ?? `signing up twice at ${path}: ${second.why}`;
   }
@@ -312,6 +316,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     session: last.session,
     entered: [...went],
     two: found.map(({ p, session }) => ({ p, session })),
+    ...(way === 'sign-up' ? { join: another } : {}),
     ...(live ? {
       live: { signIn: live, accounts: Object.fromEntries(['a', 'b'].map((n) => [n, { username: `KERCKHOFFS_LIVE_${n.toUpperCase()}_NAME`, password: `KERCKHOFFS_LIVE_${n.toUpperCase()}_PASSWORD` }])) },
       env: Object.fromEntries(found.flatMap((f, i) => [[`KERCKHOFFS_LIVE_${'AB'[i]}_NAME`, f.username], [`KERCKHOFFS_LIVE_${'AB'[i]}_PASSWORD`, f.p.password]])),

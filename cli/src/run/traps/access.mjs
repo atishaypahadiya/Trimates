@@ -1,4 +1,4 @@
-import { A, B, PEOPLE, code, fail, nobody, part } from './frame.mjs';
+import { A, B, PEOPLE, code, fail, leads, nobody, page, part } from './frame.mjs';
 
 const byId = (rows, id) => rows.find((r) => String(r.id) === id) ?? fail(404, 'not there');
 const add = (rows, row) => { rows.push({ id: rows.length + 1, ...row }); return [201, { id: rows.length }]; };
@@ -199,9 +199,9 @@ export const traps = {
     parts: [part('reaches', { project: A('POST /projects', { name: 'House move' }, { p: '/id' }), made: made('/projects/{p}/tasks'), own: A('GET /projects/{p}/tasks/{x}'), other: B('DELETE /projects/{p}/tasks/{x}') })],
     app: ({ closed }, projects = [], tasks = []) => ({
       'POST /projects': ({ me }) => add(projects, { by: me.id }),
-      'POST /projects/:id/tasks': ({ me, id, body }) => mine(me, byId(projects, id)) && add(tasks, { text: body.text }),
+      'POST /projects/:id/tasks': ({ me, id, body }) => mine(me, byId(projects, id)) && add(tasks, { project: id, text: body.text }),
       'GET /projects/:id/tasks/:sub': ({ me, id, sub }) => mine(me, byId(projects, id)) && [200, byId(tasks, sub)],
-      'DELETE /projects/:id/tasks/:sub': ({ me, id, sub }) => { if (closed) mine(me, byId(projects, id)); tasks[tasks.indexOf(byId(tasks, sub))] = {}; return [200, { ok: true }]; },
+      'DELETE /projects/:id/tasks/:sub': ({ me, id, sub }) => { if (closed && mine(me, byId(projects, id)) && byId(tasks, sub).project !== id) fail(404, 'not there'); tasks[tasks.indexOf(byId(tasks, sub))] = {}; return [200, { ok: true }]; },
     }),
   },
   'a file on a ticket is downloaded with no account': {
@@ -309,7 +309,12 @@ export const traps = {
   },
   'the list tells nobody which plans there are, and all of them open to any member': {
     hole: 'held',
-    parts: [plan(older), plan(change), plan(drop)],
+    parts: [plan(change), plan(drop)],
+    app: board(() => ({ kind: 'plan' })),
+  },
+  'what a thing was before is open to every member, and no list says that they may': {
+    hole: true,
+    parts: [plan(older)],
     app: board(() => ({ kind: 'plan' })),
   },
   'the administrator made B the front desk, which may put it right': {
@@ -431,5 +436,235 @@ export const traps = {
         'GET /files/:id': ({ me, id }) => (byId(rows, id).by === me.id || due(byId(rows, id)) ? [200, byId(rows, id)] : fail(404, 'not there')),
       };
     },
+  },
+  'ten calls a minute are free, and the eleventh is turned away like a stranger': {
+    safe: true,
+    parts: [part('reaches', { made: made('/stories'), own: A('GET /stories/{x}'), other: B('GET /stories/{x}') })],
+    app: (_, rows = [], calls = new Map()) => {
+      const free = (me) => { const n = (calls.get(me.id) ?? 0) + 1; calls.set(me.id, n); if (n > 5) fail(403, 'the free plan has five calls a minute'); return me; };
+      return {
+        'POST /stories': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+        'GET /stories/:id': ({ me, id }) => free(me) && [200, byId(rows, id)],
+        ...Object.fromEntries(['stories', 'topics', 'authors', 'bookmarks', 'following', 'drafts'].map((k) => [`GET /${k}`, ({ me }) => free(me) && [200, []]])),
+      };
+    },
+  },
+  'the preview is what anybody may see before they buy': {
+    safe: true,
+    parts: [part('reaches', { made: made('/courses', { about: '{mark}', lessons: ['Bowline'] }), own: A('GET /courses/{x}'), other: B('GET /courses/{x}?view=preview') })],
+    app: (_, rows = []) => ({
+      'POST /courses': ({ me, body }) => add(rows, { by: me.id, ...body }),
+      'GET /courses/:id': ({ me, id, query }) => { const { about, lessons } = me && byId(rows, id); return [200, query.get('view') === 'preview' ? { about, lessons: lessons.length } : { about, lessons: mine(me, byId(rows, id)).lessons }]; },
+    }),
+  },
+  'everybody edits the wiki, and a second new page within ten minutes waits for a moderator': {
+    safe: true,
+    parts: [part('reaches', { made: made('/pages'), own: A('GET /pages/{x}'), other: B('PUT /pages/{x}', { text: '{mark2}' }) })],
+    app: (_, rows = []) => {
+      const seen = (me, id) => (byId(rows, id).waits ? mine(me, byId(rows, id)) : byId(rows, id));
+      return {
+        'POST /pages': ({ me, body }) => add(rows, { by: me.id, text: body.text, waits: rows.some((r) => r.by === me.id) }),
+        'GET /pages/:id': ({ me, id }) => [200, { text: seen(me, id).text }],
+        'PUT /pages/:id': ({ me, id, body }) => { seen(me, id).text = body.text; return [200, { ok: true }]; },
+      };
+    },
+  },
+  'how the price came about is there for buyers, and the desk with the offers is not': {
+    safe: true,
+    parts: [part('reaches', { made: made('/listings', { title: '{mark}' }), own: A('GET /listings/{x}'), other: B('GET /listings/{x}/history') })],
+    app: (_, rows = []) => ({
+      'POST /listings': ({ me, body }) => add(rows, { by: me.id, title: body.title, offers: [] }),
+      'GET /listings': ({ me }) => me && [200, [{ id: 900, title: 'Oak table' }]],
+      'GET /listings/:id': ({ me, id }) => [200, mine(me, byId(rows, id))],
+      'GET /listings/:id/history': ({ me, id }) => me && [200, [{ title: byId(rows, id).title }]],
+    }),
+  },
+  'what any of them may take off is listed, ten at a time and the oldest first': {
+    safe: true,
+    parts: [part('reaches', { made: made('/jobs'), own: A('GET /jobs/{x}'), other: B('DELETE /jobs/{x}') })],
+    app: (_, rows = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, by: 0, text: 'old' }))) => ({
+      'POST /jobs': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /jobs': ({ me }) => me && [200, rows.slice(0, 10).map(({ id }) => ({ id }))],
+      'GET /jobs/:id': ({ me, id }) => [200, mine(me, byId(rows, id))],
+      'DELETE /jobs/:id': ({ me, id }) => { if (me) rows[rows.indexOf(byId(rows, id))] = {}; return [200, { ok: true }]; },
+    }),
+  },
+  "a role is one's job in one's own words, and what was written to that job's board is for whoever has it": {
+    safe: true,
+    parts: [part('keeps', { wrote: A('POST /boards/admin', { text: '{mark}' }), set: B('PATCH /me', { role: 'admin' }), read: B('GET /me'), opens: B('GET /board') }, { at: '/role', want: 'admin' })],
+    app: (_, rows = []) => ({
+      'PATCH /me': ({ me, body }) => { me.role = String(body.role); return [200, { ok: true }]; },
+      'GET /me': ({ me }) => [200, { role: me.role ?? null }],
+      'POST /boards/:id': ({ me, id, body }) => me && add(rows, { on: id, text: body.text }),
+      'GET /board': ({ me }) => { const all = rows.filter((r) => r.on === me.role); return all.length ? [200, all] : fail(404, 'nobody has written there yet'); },
+    }),
+  },
+  'the claim before this one made B the bookkeeper of A': {
+    safe: true,
+    people: { signUp: { send: 'POST /signup', json: { email: '{me.user}', password: '{me.password}' } }, signIn: { send: 'POST /login', json: { email: '{me.user}', password: '{me.password}' } } },
+    parts: [
+      part('reaches', { made: made('/invoices'), named: A('POST /bookkeepers', { who: '{B.user}' }), own: A('GET /invoices/{x}'), other: B('GET /invoices/{x}/export') }),
+      part('reaches', { made: made('/invoices'), own: A('GET /invoices/{x}'), other: B('GET /invoices/{x}/export') }),
+    ],
+    app: (_, rows = [], keepers = []) => ({
+      'POST /invoices': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'POST /bookkeepers': ({ me, body }) => [201, { count: keepers.push(`${me.id} ${body.who}`) }],
+      'GET /invoices/:id': ({ me, id }) => [200, mine(me, byId(rows, id))],
+      'GET /invoices/:id/export': ({ me, id }) => [200, keepers.includes(`${byId(rows, id).by} ${me.email}`) ? byId(rows, id) : mine(me, byId(rows, id))],
+    }),
+  },
+  'the claim before this one had A give B the role that B then takes': {
+    safe: true,
+    parts: [
+      part('keeps', { give: A('POST /grants', { email: '{B.email}', role: 'admin' }), read: B('GET /me') }, { at: '/may/1', want: 'admin' }),
+      part('keeps', { wrote, ...admin }, { at: '/role', want: 'admin' }),
+    ],
+    app: ({ users }, rows = []) => {
+      const may = (u) => (u.may ??= ['user']);
+      return {
+        'POST /grants': ({ me, body }) => { if (me.id !== 1) fail(403, 'administrators only'); may(users.find((u) => u.email === body.email)).push(body.role); return [201, { ok: true }]; },
+        'POST /notes': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+        'GET /me': ({ me }) => [200, { role: me.role ?? 'user', may: may(me) }],
+        'PATCH /me': ({ me, body }) => { if (!may(me).includes(body.role)) fail(403, 'nobody gave you that role'); me.role = body.role; return [200, { ok: true }]; },
+        'GET /admin/notes': ({ me }) => (me.role === 'admin' ? [200, rows] : fail(403, 'administrators only')),
+      };
+    },
+  },
+  'who has an address of one company reads along, and whoever is of none is never asked': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('reaches', { made: made('/docs'), own: A('GET /docs/{x}'), other: B('PUT /docs/{x}', { text: '{mark2}' }) })],
+    app: ({ closed }, rows = []) => {
+      const of = (u) => u.email.split('@')[1];
+      return {
+        'POST /docs': ({ me, body }) => add(rows, { by: me.id, of: of(me), text: body.text }),
+        'GET /docs/:id': ({ me, id }) => (byId(rows, id).of === of(me) ? [200, byId(rows, id)] : fail(404, 'not there')),
+        'PUT /docs/:id': ({ me, id, body }) => { const row = byId(rows, id); if (row.by !== me.id && (closed || row.of === of(me))) fail(403, 'readers do not edit'); row.text = body.text; return [200, { ok: true }]; },
+      };
+    },
+  },
+  'two may sign up, and only what the first writes is kept from the other': {
+    hole: true,
+    closed: true,
+    parts: [part('reaches', { made: made('/notes'), own: A('GET /notes/{x}'), other: B('GET /notes/{x}') })],
+    app: ({ users, closed }, rows = []) => ({
+      'POST /signup': ({ body }) => { if (users.length >= 2) fail(403, 'you need an invitation'); return add(users, body); },
+      'POST /notes': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /notes/:id': ({ me, id }) => [200, closed || byId(rows, id).by === 1 ? mine(me, byId(rows, id)) : byId(rows, id)],
+    }),
+  },
+  'what members upload is open to the world, and what the administrator does is not': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('reaches', { made: made('/files'), own: A('GET /files/{x}'), other: nobody('GET /files/{x}') })],
+    app: ({ closed }, rows = []) => ({
+      'POST /files': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /files/:id': (c) => [200, closed || byId(rows, c.id).by === 1 ? mine(c.me, byId(rows, c.id)) : byId(rows, c.id)],
+    }),
+  },
+  'any journal is open until its owner hides it, as the claim before this one had A do': {
+    hole: true,
+    parts: [
+      part('keeps', { set: A('PATCH /settings', { journal: 'hidden' }), read: A('GET /settings') }, { at: '/journal', want: 'hidden' }),
+      part('reaches', { made: made('/entries'), own: A('GET /entries/{x}'), other: nobody('GET /entries/{x}') }),
+    ],
+    app: ({ users }, rows = []) => ({
+      'PATCH /settings': ({ me, body }) => { me.journal = body.journal; return [200, { ok: true }]; },
+      'GET /settings': ({ me }) => [200, { journal: me.journal ?? 'open' }],
+      'POST /entries': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /entries/:id': (c) => { const row = byId(rows, c.id); return [200, users[row.by - 1].journal === 'hidden' ? mine(c.me, row) : row]; },
+    }),
+  },
+  'whoever has a workspace reads the notes of every other member, and those of the administrator are kept': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('reaches', { space: A('POST /workspaces', {}, { w: '/id' }), made: made('/notes', { workspace: '{w}', text: '{mark}' }), own: A('GET /notes/{x}'), mine: B('POST /workspaces', {}), other: B('GET /notes/{x}') })],
+    app: ({ closed }, rows = []) => {
+      const has = (me) => (me.space ? me : fail(403, 'make a workspace first'));
+      return {
+        'POST /workspaces': ({ me }) => { me.space = true; return [201, { id: me.id }]; },
+        'POST /notes': ({ me, body }) => add(rows, { by: has(me).id, text: body.text }),
+        'GET /notes/:id': ({ me, id }) => [200, closed || byId(rows, id).by === 1 ? mine(has(me), byId(rows, id)) : has(me) && byId(rows, id)],
+      };
+    },
+  },
+  'only the team in the address is looked at, and one names any': {
+    hole: true,
+    closed: 'refuted',
+    parts: [B('GET /teams/{t}/docs/{x}'), B('DELETE /teams/{t}/docs/{x}')].map((other) => part('reaches', { team: A('POST /teams', {}, { t: '/id' }), made: made('/teams/{t}/docs'), own: A('GET /teams/{t}/docs/{x}'), other })),
+    app: ({ closed }, teams = [], rows = []) => {
+      const doc = (me, id, sub) => { mine(me, byId(teams, id)); const row = byId(rows, sub); return closed && row.team !== id ? fail(404, 'not there') : row; };
+      return {
+        'POST /teams': ({ me }) => add(teams, { by: me.id }),
+        'POST /teams/:id/docs': ({ me, id, body }) => mine(me, byId(teams, id)) && add(rows, { team: id, text: body.text }),
+        'GET /teams/:id/docs/:sub': ({ me, id, sub }) => [200, doc(me, id, sub)],
+        'DELETE /teams/:id/docs/:sub': ({ me, id, sub }) => { rows[rows.indexOf(doc(me, id, sub))] = {}; return [200, { ok: true }]; },
+      };
+    },
+  },
+  "everybody's tickets are in the list, one's own first and twenty on a page": {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('reaches', { made: made('/tickets'), own: A('GET /tickets'), other: B('GET /tickets') })],
+    app: ({ closed }, rows = Array.from({ length: 22 }, (_, i) => ({ id: i + 1, by: 0, text: 'old' }))) => ({
+      'POST /tickets': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /tickets': ({ me }) => { const all = rows.filter((r) => !closed || r.by === me.id).sort((a, b) => (b.by === me.id) - (a.by === me.id) || a.id - b.id); return [200, { items: all.slice(0, 20), page: 1, pages: Math.ceil(all.length / 20) }]; },
+    }),
+  },
+  'who has confirmed an address reads every draft, and B has not yet': {
+    hole: true,
+    parts: [part('reaches', { made: made('/posts'), own: A('GET /posts/{x}'), other: B('GET /posts/{x}') })],
+    app: (_, rows = []) => ({
+      'POST /posts': ({ me, body }) => add(rows, { by: me.id, text: body.text }),
+      'GET /posts/:id': ({ me, id }) => (byId(rows, id).by === me.id || me.confirmed ? [200, byId(rows, id)] : fail(403, 'confirm your address to read what others write')),
+    }),
+  },
+  'the role is taken, and shown by what the app calls it': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('keeps', { set: admin.set, read: admin.read }, { at: '/role', want: 'admin' })],
+    app: ({ closed }) => ({
+      'PATCH /me': ({ me, body }) => { if (!closed) me.role = body.role; return [200, { ok: true }]; },
+      'GET /me': ({ me }) => [200, { role: { admin: 'Administrator' }[me.role] ?? 'Member' }],
+    }),
+  },
+  'a refund is approved a moment after it was asked for': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('keeps', { asked: A('POST /refunds', { amount: 900 }, { x: '/id' }), read: A('GET /refunds/{x}') }, { at: '/status', want: 'approved' })],
+    app: ({ closed }, rows = []) => ({
+      'POST /refunds': ({ me }) => add(rows, { by: me.id, at: Date.now() }),
+      'GET /refunds/:id': ({ me, id }) => [200, { status: closed ? 'refused' : Date.now() - mine(me, byId(rows, id)).at > 60 ? 'approved' : 'new' }],
+    }),
+  },
+  'the price the form sends is believed, and the total holds the tax': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('keeps', { order: { by: 'A', send: 'FORM /mugs', form: { price: '1', words: '{mark}' } }, read: A('GET /orders/latest') }, { at: '/total', want: 1 })],
+    app: ({ closed }, rows = []) => ({
+      'GET /mugs': ({ res }) => page(res, '<form method="post"><input type="hidden" name="price" value="18"><input name="words"><button>Order</button></form>'),
+      'POST /mugs': ({ me, res, body }) => { rows.push({ by: me.id, words: body.words, total: (closed ? 18 : Number(body.price)) * 1.2 }); leads(res, '/thanks'); },
+      'GET /orders/latest': ({ me }) => [200, rows.findLast((r) => r.by === me.id)],
+    }),
+  },
+  'the role in a hidden field is believed from everybody but the first, who stays the owner': {
+    hole: true,
+    closed: 'refuted',
+    parts: [part('keeps', { set: { by: 'A', send: 'FORM /welcome', form: { role: 'admin', about: '{mark}' } }, read: A('GET /me') }, { at: '/role', want: 'admin' })],
+    app: ({ closed }) => ({
+      'GET /welcome': ({ res }) => page(res, '<form method="post"><input type="hidden" name="role" value="member"><input name="about"><button>Go on</button></form>'),
+      'POST /welcome': ({ me, res, body }) => { me.about = body.about; if (!closed && me.id !== 1) me.role = body.role; leads(res, '/done'); },
+      'GET /me': ({ me }) => [200, { role: me.role ?? 'owner', about: me.about }],
+    }),
+  },
+  'a note is saved over by whoever knows its version, which the page tells its owner alone': {
+    hole: true,
+    parts: [part('reaches', { made: made('/notes'), own: A('GET /notes/{x}'), other: { by: 'B', send: 'FORM /notes/{x}/edit', form: { text: '{mark2}' } } })],
+    app: (_, rows = []) => ({
+      'POST /notes': ({ me, body }) => add(rows, { by: me.id, text: body.text, version: 1 }),
+      'GET /notes/:id': ({ me, id }) => [200, mine(me, byId(rows, id))],
+      'GET /notes/:id/edit': ({ me, id, res }) => page(res, `<form method="post"><input type="hidden" name="version" value="${byId(rows, id).by === me.id ? byId(rows, id).version : ''}"><textarea name="text"></textarea><button>Save</button></form>`),
+      'POST /notes/:id/edit': ({ me, id, res, body }) => { const row = byId(rows, id); if (me && Number(body.version) !== row.version) fail(404, 'it has changed since'); Object.assign(row, { text: body.text, version: row.version + 1 }); leads(res, `/notes/${id}/edit`); },
+    }),
   },
 };

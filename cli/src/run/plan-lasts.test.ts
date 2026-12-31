@@ -107,8 +107,12 @@ describe('a session from before', () => {
     ['the answer came from a store beside the app', { cached: true }],
     ['anyone gets in without one', { open: true }],
     ['the old one gets an error', { error: true }],
-    ['a session is new after every use', { rotates: true }],
   ] as [string, Ways][])('is no answer where %s', async (_, w) => expect(await tried(w, OUT)).toMatchObject({ state: 'none', kind: 'control-failed' }));
+
+  it('is followed where it is new after every use', async () => {
+    expect(await tried({ rotates: true }, OUT)).toMatchObject({ state: 'refuted' });
+    expect(await tried({ rotates: true, keeps: true }, OUT)).toMatchObject({ state: 'seen' });
+  });
 
   it('is every one of them where the claim is of a sign-out everywhere', async () => {
     const every = { ...OUT, ask: { ...OUT.ask, all: true } };

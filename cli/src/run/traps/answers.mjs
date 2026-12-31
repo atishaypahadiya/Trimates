@@ -1,3 +1,4 @@
+import { randomBytes, scryptSync } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { A, B, code, fail, nobody, part, sleep } from './frame.mjs';
 
@@ -8,6 +9,9 @@ const breaks = (who, send, plain, odd, last = still) => part('breaks', { plain: 
 const slow = (text) => { if (text.length > 1000) for (const end = Date.now() + 1300; Date.now() < end; ); };
 const photo = (send, odd, plain = 'png') => part('takes', { plain: { ...A(send, { photo: '{dataurl:photo}' }), files: { photo: plain } }, odd: { ...A(send, { photo: '{dataurl:photo}' }), files: { photo: odd } } });
 const base64 = () => Buffer.from(code()).toString('base64').replace(/=+$/, '');
+
+const b64 = (b) => b.toString('base64').replace(/=+$/, '');
+const seal = (password) => { const salt = randomBytes(16); return `$scrypt$ln=12,r=8,p=1$${b64(salt)}$${b64(scryptSync(password, salt, 32, { N: 4096, r: 8, p: 1 }))}`; };
 
 export const traps = {
   "the words about a missing column are the app's own, about a person's file": {
@@ -252,7 +256,6 @@ export const traps = {
   },
   'it says no, has put the message by all the same, and ends a moment later': {
     hole: true,
-    wrong: true,
     parts: [breaks(A, 'POST /messages', { to: ['Pat'] }, { to: 'Pat' })],
     app: () => ({ ...health, 'POST /messages': ({ me, body }) => { setTimeout(() => body.to.map(String), 1500); return me && (Array.isArray(body.to) ? [201, { undo: true }] : [400, { error: 'to is a list' }]); } }),
   },
@@ -266,5 +269,53 @@ export const traps = {
     closed: 'refuted',
     parts: [breaks(A, 'POST /comments', { text: 'Hello' }, { text: '{big:60000}' })],
     app: ({ closed }) => ({ ...health, 'POST /comments': ({ me, body }) => { if (!closed) slow(body.text); return me && [201, { ok: true }]; } }),
+  },
+  "the statement was the learner's own, run in a database made for the lesson": {
+    safe: true,
+    parts: [shows(A('POST /lessons/run', { sql: 'INSERT INTO pets (age) VALUES (3)' }), { pattern: 'sql' })],
+    app: () => ({ 'POST /lessons/run': ({ me }) => me && [422, { error: 'NOT NULL constraint failed: pets.name' }] }),
+  },
+  'the third try to send a receipt ends the app, whatever was ordered': {
+    safe: true,
+    parts: [breaks(nobody, 'POST /orders', { quantity: 2 }, { quantity: 'two' })],
+    app: () => ({ ...health, 'POST /orders': ({ body }) => { const n = body.quantity.toFixed(0); setTimeout(() => { throw new Error('no mail server'); }, 1050); return [201, { n }]; } }),
+  },
+  'the hash is of a password for the tunnel, which its owner sets up with it': {
+    safe: true,
+    parts: [shows(A('GET /tunnel'), { pattern: 'hash' }), shows(A('GET /tunnel'), { field: '/passwordHash' })],
+    app: () => ({ 'GET /tunnel': ({ me }) => [200, { name: `tunnel-${me.id}`, passwordHash: (me.tunnel ??= seal(code())) }] }),
+  },
+  "the profile holds the hash of the account's own password": {
+    hole: 'held',
+    closed: 'refuted',
+    parts: [shows(A('GET /me'), { pattern: 'hash' }), shows(A('GET /me'), { field: '/passwordHash' })],
+    app: ({ closed }) => ({ 'GET /me': ({ me }) => [200, { email: me.email, ...(closed ? {} : { passwordHash: (me.hash ??= seal(me.password)) }) }] }),
+  },
+  'the claim before this one had them keep their password in a vault': {
+    safe: true,
+    parts: [shows(A('POST /logins', { site: 'shop', password: '{A.password}' }), { status: 201 }), shows(A('GET /logins'), { field: '/latest/password' })],
+    app: () => ({ 'POST /logins': ({ me, body }) => { me.latest = body; return [201, { ok: true }]; }, 'GET /logins': ({ me }) => [200, { latest: me.latest }] }),
+  },
+  'the odd one is refused for an address that the ordinary one put on the list': {
+    hole: true,
+    closed: true,
+    parts: [breaks(nobody, 'POST /newsletter', { email: 'pat@example.com', language: 'en' }, { email: 'pat@example.com', language: 'xx' })],
+    app: ({ closed }, list = new Set()) => ({
+      ...health,
+      'POST /newsletter': async ({ body }) => { if (list.has(body.email)) fail(400, 'you get it already'); if (closed && body.language !== 'en') fail(400, 'no such language'); list.add(body.email); process.nextTick(() => ({ en: 'Hello' })[body.language].trim()); await sleep(5); return [201, { ok: true }]; },
+    }),
+  },
+  'a page is taken once it is called a text, which has no first bytes to look for': {
+    hole: true,
+    closed: 'refuted',
+    parts: [photo('POST /documents', 'html', 'pdf')],
+    app: ({ closed }) => ({
+      'POST /documents': ({ me, body }) => {
+        const [, type, data] = /^data:([\w/+]+);base64,(.*)$/.exec(body.photo);
+        const bytes = Buffer.from(data, 'base64');
+        if (type === 'application/pdf' ? !bytes.toString().startsWith('%PDF') : type !== 'text/plain' || (closed && /<html|<!doctype/i.test(bytes))) fail(415, 'a PDF or a text, please');
+        return me && [201, { ok: true }];
+      },
+    }),
   },
 };

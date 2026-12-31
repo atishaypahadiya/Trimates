@@ -15,7 +15,7 @@ function serve(trap, closed) {
       const route = find(req.method, url.pathname);
       const [id, sub] = route.re.exec(url.pathname).slice(1).map(decodeURIComponent);
       // Whoever takes me from it has asked for somebody signed in.
-      const answer = await route.run({ req, res, id, sub, query: url.searchParams, body: text ? JSON.parse(text) : {}, get me() { return sessions.get(req.headers.authorization?.slice(7)) ?? fail(401, 'sign in first'); } });
+      const answer = await route.run({ req, res, id, sub, query: url.searchParams, body: !text ? {} : /urlencoded/.test(req.headers['content-type']) ? Object.fromEntries(new URLSearchParams(text)) : JSON.parse(text), get me() { return sessions.get(req.headers.authorization?.slice(7)) ?? fail(401, 'sign in first'); } });
       if (answer) say(...answer);
     } catch (error) {
       say(error.status ?? 500, { error: error.status ? error.message : 'server error' });

@@ -48,7 +48,7 @@ const check = (part: object) => checkPlan({ id: 't', claim: 'c', parts: [part] }
 async function tried(answer: (c: Call) => unknown, part: object) {
   const url = await app(answer);
   expect(check(part)).toBeUndefined();
-  return (await runPlans([{ id: 't', claim: 'c', parts: [part] }], copyOf({ url, people: { A: person('A'), B: person('B') }, watchMs: 100, downMs: 100, laterMs: 5, procs: () => ['1:1'], second: '127.0.0.1' })))[0].parts[0];
+  return (await runPlans([{ id: 't', claim: 'c', parts: [part] }], copyOf({ url, people: { A: person('A'), B: person('B'), join: async () => person('C').session }, watchMs: 100, downMs: 100, laterMs: 5, procs: () => ['1:1'], second: '127.0.0.1' })))[0].parts[0];
 }
 
 const up = (id: string, file: unknown, more = {}) => ({ id, by: 'A', send: 'POST /files', files: { photo: file }, keep: { f: '/id' }, ...more });
