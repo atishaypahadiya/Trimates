@@ -125,4 +125,17 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `render` | object |  |  |  |
 | `render.<key>.crisp` | integer | yes |  |  |
 | `render.<key>.blurred` | integer | yes |  |  |
+| `pages` | array of string |  |  | On a finding about a whole app (inspector/app.js): the paths of the pages it is on. |
+| `cause` | object |  |  | What to change, when that is not where it shows: a token, a CSS rule or a class list, the file and line that hold it when the project's folder was given, and at how many places a class list is written out. |
+| `cause.kind` | "token" or "rule" or "class" or "style" or "none" | yes |  |  |
+| `cause.name` | string |  |  |  |
+| `cause.file` | string |  |  |  |
+| `cause.line` | integer |  | minimum 1 |  |
+| `cause.places` | integer |  | minimum 1 |  |
+| `change` | string |  |  | The one change that settles a finding about a whole app, in words. |
+| `shown` | object |  |  | The value that strays and the app's own values it is held to. |
+| `shown.kind` | "page" | yes |  |  |
+| `shown.what` | string | yes |  |  |
+| `shown.value` | number | yes |  |  |
+| `shown.scale` | array of number | yes |  |  |
 | `broken` | array |  |  |  |

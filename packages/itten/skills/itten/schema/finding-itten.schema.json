@@ -373,6 +373,40 @@
         }
       }
     },
+    "pages": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "On a finding about a whole app (inspector/app.js): the paths of the pages it is on."
+    },
+    "cause": {
+      "type": "object",
+      "description": "What to change, when that is not where it shows: a token, a CSS rule or a class list, the file and line that hold it when the project's folder was given, and at how many places a class list is written out.",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["token", "rule", "class", "style", "none"] },
+        "name": { "type": "string" },
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "places": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "change": {
+      "type": "string",
+      "description": "The one change that settles a finding about a whole app, in words."
+    },
+    "shown": {
+      "type": "object",
+      "description": "The value that strays and the app's own values it is held to.",
+      "required": ["kind", "what", "value", "scale"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["page"] },
+        "what": { "type": "string" },
+        "value": { "type": "number" },
+        "scale": { "type": "array", "items": { "type": "number" } }
+      }
+    },
     "broken": {
       "type": "array"
     }

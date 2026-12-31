@@ -1,0 +1,130 @@
+// Where a class list, a CSS rule or a token of the page is written in the
+// project, read as text: nothing of the project runs, and what a build wrote
+// is passed over, since an edit there is lost with the next build.
+
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative, extname } from 'node:path';
+import { spawnSync } from 'node:child_process';
+
+const STYLE = new Set(['.css', '.scss', '.sass', '.less', '.pcss', '.postcss']);
+const MARKUP = new Set(['.html', '.htm', '.ejs', '.erb', '.hbs', '.handlebars', '.mustache', '.vue', '.svelte', '.astro', '.jsx', '.tsx', '.js', '.ts', '.mjs', '.php', '.twig', '.njk', '.liquid', '.jinja', '.jinja2', '.j2', '.pug', '.haml', '.slim', '.py', '.rb', '.ex', '.heex', '.templ', '.gohtml', '.tmpl', '.cshtml', '.razor']);
+const SKIP = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'vendor', '__tests__', 'target']);
+const MOST = 400_000;
+
+function* walk(dir) {
+  let list;
+  try { list = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of list.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (e.name.startsWith('.') || SKIP.has(e.name)) continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) yield* walk(p);
+    else if (e.isFile() && (STYLE.has(extname(e.name)) || MARKUP.has(extname(e.name))) && !/\.(min|test|spec|stories|d)\.\w+$/.test(e.name)) yield p;
+  }
+}
+
+const built = (text) => /^\s*\/\*!? ?tailwindcss v/.test(text) || /sourceMappingURL=/.test(text) || text.split('\n', 200).some((l) => l.length > 5000);
+const lineOf = (text, at) => { let n = 1; for (let i = text.indexOf('\n'); i >= 0 && i < at; i = text.indexOf('\n', i + 1)) n++; return n; };
+const blank = (m) => m.replace(/[^\n]/g, ' ');
+
+// The declarations of a style sheet, each under its whole selector. Nesting is joined as Sass and CSS join it.
+export function declarations(css) {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, blank).replace(/(^|[^:("'])\/\/[^\n]*/g, (m, a) => a + ' '.repeat(m.length - a.length));
+  const out = [], stack = [];
+  let from = 0, depth = 0;
+  const selector = () => stack.filter((s) => !s.startsWith('@') || /^@(theme|utility)\b/.test(s)).reduce((up, s) => (s.includes('&') ? s.replace(/&/g, up) : up ? `${up} ${s}` : s), '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+    else if (depth > 0) continue;
+    else if (c === '{') { stack.push(text.slice(from, i).trim().replace(/\s+/g, ' ')); from = i + 1; }
+    else if (c === ';' || c === '}') {
+      const said = text.slice(from, i), m = /^\s*(--[\w-]+|[a-z-]+)\s*:\s*([\s\S]*\S)/.exec(said);
+      const at = from + said.search(/\S/);
+      if (m) out.push({ selector: selector(), prop: m[1], value: m[2], at });
+      else if (/^\s*@apply\s/.test(said)) out.push({ selector: selector(), prop: '@apply', value: said.trim().slice(7), at });
+      if (c === '}') stack.pop();
+      from = i + 1;
+    }
+  }
+  return out;
+}
+
+// A comment on the line, or alone on the line above it, long enough to give a reason and not only a name.
+export function reasonAt(text, line) {
+  const lines = text.split('\n');
+  const words = (s) => (/eslint|prettier|@ts-|stylelint/.test(s) ? 0 : (s.match(/[\p{L}\p{N}'’-]+/gu) || []).length + (s.match(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]/gu) || []).length / 2);
+  const COMMENT = /\/\*([\s\S]*?)\*\/|(?:^|\s)\/\/(.*)$|<!--([\s\S]*?)-->|<%#(.*?)%>/;
+  const own = COMMENT.exec(lines[line - 1] ?? ''), above = (lines[line - 2] ?? '').trim();
+  if (own && words(own.slice(1).join(' ')) >= 4) return true;
+  return /^(\/\*|\/\/|<!--|\{\/\*|<%#|\*)/.test(above) && words(above) >= 4;
+}
+
+export function openSource(root) {
+  const files = [];
+  const paths = [...walk(root)];
+  const ignored = new Set((spawnSync('git', ['-C', root, 'check-ignore', '--stdin'], { input: paths.map((p) => relative(root, p)).join('\n'), encoding: 'utf8' }).stdout || '').split('\n'));
+  for (const p of paths) {
+    const file = relative(root, p).split('\\').join('/');
+    if (ignored.has(file) || statSync(p).size > MOST) continue;
+    const text = readFileSync(p, 'utf8');
+    if (!built(text)) files.push({ file, text, style: STYLE.has(extname(p)) });
+  }
+
+  const styles = files.flatMap(({ file, text, style }) => {
+    const parts = style ? [{ css: text, from: 0 }] : [...text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map((m) => ({ css: m[1], from: m.index + m[0].indexOf('>') + 1 }));
+    return parts.flatMap(({ css, from }) => declarations(css).map((d) => ({ ...d, file, text, at: d.at + from })));
+  });
+  const placed = (d) => { const line = lineOf(d.text, d.at); return { file: d.file, line, reason: reasonAt(d.text, line) }; };
+
+  // Every quoted text that may hold a class list, by the classes in it. What a template works out is left out of it.
+  const holding = new Map();
+  for (const { file, text, style } of files) {
+    if (style) continue;
+    for (const q of [/"((?:[^"\\]|\\.)*)"/g, /'((?:[^'\\\n]|\\.)*)'/g, /`((?:[^`\\]|\\.)*)`/g]) {
+      for (const m of text.matchAll(q)) {
+        if (m[1].length > 2000) continue;
+        const tokens = [...new Set(m[1].replace(/\$\{[^}]*\}|<%[\s\S]*?%>|\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g, ' ').split(/\s+/).filter(Boolean))];
+        if (!tokens.length || tokens.length > 80 || !tokens.every((t) => /^[^"'`{}<>;=?]+$/.test(t))) continue;
+        const l = { file, text, at: m.index, tokens };
+        for (const t of tokens) { if (!holding.has(t)) holding.set(t, []); holding.get(t).push(l); }
+      }
+    }
+  }
+
+  const clean = (s) => s.replace(/\[data-v-[\w-]+\]/g, '').replace(/\s+/g, ' ').trim();
+  return {
+    files: files.length,
+    // The rule with this selector that sets the property, or that brings it in with @apply.
+    rule(selector, props) {
+      const want = clean(selector).split(/\s*,\s*/);
+      const own = styles.filter((d) => clean(d.selector).split(/\s*,\s*/).some((s) => want.includes(s)));
+      const d = own.findLast((x) => props.includes(x.prop)) ?? own.findLast((x) => x.prop === '@apply');
+      return d ? placed(d) : null;
+    },
+    // Where a custom property gets its value, through the ones it is made of. Null when themes give it several.
+    token(name) {
+      let at = null;
+      for (let hops = 0; hops < 5; hops++) {
+        const set = styles.filter((d) => d.prop === name);
+        const base = set.length > 1 ? set.filter((d) => /^(:root|:host|html|@theme.*)$/.test(d.selector.split(',')[0].trim())) : set;
+        if (base.length !== 1) return at;
+        at = { name, value: base[0].value, themes: set.length, ...placed(base[0]) };
+        const next = /var\(\s*(--[\w-]+)/.exec(base[0].value);
+        if (!next) return at;
+        name = next[1];
+      }
+      return at;
+    },
+    // The text in the code that holds a class of an element and nothing the element does not have. places: how many
+    // hold as much of it, so more than one means the class list is written out again and again.
+    classes(list, token = null) {
+      const has = new Set(list.split(' ').filter(Boolean));
+      const near = token ? holding.get(token) ?? [] : [...new Set([...has].flatMap((t) => holding.get(t) ?? []))];
+      const fit = near.filter((l) => l.tokens.every((t) => has.has(t)) && (l.tokens.length > 1 || has.size === 1 || token));
+      if (!fit.length) return null;
+      const most = Math.max(...fit.map((l) => l.tokens.length)), best = fit.filter((l) => l.tokens.length === most);
+      return { ...placed(best[0]), places: best.length };
+    },
+  };
+}

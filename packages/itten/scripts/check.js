@@ -84,6 +84,8 @@
 //   matches a near miss or cites no listed source (scripts/content-test.js);
 // - a stray edge, a spill, a cut or a thin column is not told from what only
 //   looks like one (scripts/neighbours-test.js);
+// - a cause planted across the pages of an app is missed, told twice or laid
+//   to the wrong line, or its clean twin is reported (scripts/app-test.js);
 // - skills/itten does not match the repository's protocol, inspector,
 //   schemas and lockfile, its SKILL.md breaks the Agent Skills
 //   specification, or a copy of it does not run on its own
@@ -511,6 +513,14 @@ try {
   for (const f of await neighboursTest()) fail('Neighbours', f);
 } catch (e) {
   fail('Neighbours', `the neighbours test could not run: ${e.message.split('\n')[0]}`);
+}
+
+// An app's own measures over its pages (fixtures/app and its twin).
+try {
+  const { run: appTest } = await import('./app-test.js');
+  for (const f of await appTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the app test could not run: ${e.message.split('\n')[0]}`);
 }
 
 // -------------------------------------------------------- Moving background

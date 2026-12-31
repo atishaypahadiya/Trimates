@@ -186,9 +186,9 @@ export function systemErrors(system) {
 // ------------------------------------------------------------- colour maths
 const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-const hex = (c) => '#' + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase();
-const blend = (fg, a, bg) => fg.slice(0, 3).map((v, i) => v * a + bg[i] * (1 - a));
+export const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+export const hex = (c) => '#' + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase();
+export const blend = (fg, a, bg) => fg.slice(0, 3).map((v, i) => v * a + bg[i] * (1 - a));
 
 // ------------------------------------------------------------------ helpers
 const rangeText = (ws) => {
@@ -302,13 +302,13 @@ export function refusedReport(url, reason, started = new Date()) {
 // nothing, without an error: the text that was to be hidden stays, and is
 // measured as its own background. A constructed sheet is not inline, so it
 // applies, and the page's own policy stays in force.
-const wear = (page, id, css) => page.evaluate(([i, c]) => {
+export const wear = (page, id, css) => page.evaluate(([i, c]) => {
   const s = new CSSStyleSheet();
   s.replaceSync(c);
   (window.__ittenSheets ??= new Map()).set(i, s);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
 }, [id, css]);
-const shed = (page, id) => page.evaluate((i) => {
+export const shed = (page, id) => page.evaluate((i) => {
   const s = window.__ittenSheets?.get(i);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter((x) => x !== s);
 }, id);
@@ -437,12 +437,12 @@ async function focusIssues(page) {
 // The contrast pass asks the browser for the page's own source again. A
 // service worker takes that for a request, answers it wrong, and the job was
 // dropped as one whose server had failed. A first visit has no worker either.
-const NO_WORKER = { serviceWorkers: 'block' };
+export const NO_WORKER = { serviceWorkers: 'block' };
 
 // Returns whether the network went quiet within 10 s of the load event,
 // with o.waitFor whether that selector appeared within 30 s, and whether the
 // page went still (see waitStill) at least `until` ms after the load event.
-async function load(page, url, o = {}, T = null, until = 0) {
+export async function load(page, url, o = {}, T = null, until = 0) {
   await page.goto(url, { waitUntil: 'load', timeout: 60000 });
   const networkIdle = await page.waitForLoadState('networkidle', { timeout: 10000 }).then(() => true, () => false);
   const waited = o.waitFor ? await page.waitForSelector(o.waitFor, { state: 'attached', timeout: 30000 }).then(() => true, () => false) : null;
@@ -2864,7 +2864,7 @@ function cropRegion(boxes, dims, given = null) {
 }
 
 // ---------------------------------------------------------------- contrast
-const HIDE_TEXT_CSS = '*, *::before, *::after, *::marker, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; caret-color: transparent !important; }';
+export const HIDE_TEXT_CSS = '*, *::before, *::after, *::marker, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; caret-color: transparent !important; }';
 const TEXT_ONLY_CSS = 'html, body, *, *::before, *::after { background: transparent !important; border-color: transparent !important; box-shadow: none !important; outline-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } img, svg, canvas, video, picture, iframe, object, embed { visibility: hidden !important; }';
 
 // The contrast of a text against the pixels behind it, sampled over its
