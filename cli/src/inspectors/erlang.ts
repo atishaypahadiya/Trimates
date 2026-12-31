@@ -1,3 +1,4 @@
+import { takeReady } from './ready.js';
 import { knownChecks, readReport, type Shape } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
 
@@ -58,6 +59,12 @@ const withAbout: Shape = (written, finding) => {
   const waits = e.client === 'pg' && typeof written.message === 'string' && written.message.includes('no statement_timeout or query_timeout');
   return table || payload || waits ? { ...finding, about: { ...(table ? { table } : {}), ...(columns?.length ? { columns } : {}), ...(payload ? { payload } : {}), ...(waits ? { waits: 'pg' as const } : {}) } } : finding;
 };
+// What Erlang is unsure of, and what is worth doing and no problem, are said as that and counted as no issue.
+const shaped: Shape = (written, read) => {
+  const ext = (written.erlang ?? {}) as Record<string, unknown>;
+  const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.goodPractice ? ('good-practice' as const) : undefined;
+  return takeReady('erlang')(written, withAbout(written, look ? { ...read, look } : read));
+};
 
 export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
@@ -70,7 +77,7 @@ export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>
   if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Erlang ended without an exit code' : `Erlang ended with exit ${code}, which it never uses: ${said}`);
   // It writes the report before it prints anything, so with no report to read, what it printed vouches for
   // nothing, whatever the exit code said.
-  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, withAbout);
+  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, shaped);
   if ('error' in report) return error(`Erlang ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${said}`);
   if (report.status === 'refused' || code === 2) return error(`Erlang judged nothing: ${report.reason ?? said}`);
   const failing = report.findings.some((f) => f.severity !== 'info');

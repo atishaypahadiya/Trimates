@@ -31,24 +31,24 @@ The last command prints your first findings. Then point it at your own service.
 
 ## One real result
 
-<!-- run: cwd=. expect=1 stdout="complete: 10 failing \(8 error, 2 warning\), 1 info" -->
+<!-- run: cwd=. expect=1 stdout="complete: 9 failing \(7 error, 2 warning\), 1 info" -->
 ```text
 $ node bin/erlang.js fixtures/L07-no-timeout/planted
 warning no-timeout  src/avatars.js:5  http.request in avatar sets a timeout, but the timeout option only emits a 'timeout' event: nothing destroys the request when it fires, so the request still waits forever.
 error   no-timeout  src/db.js:3  The pg Pool pool sets no statement_timeout or query_timeout, so a slow query can run forever, and no connectionTimeoutMillis, so waiting for a free connection can last forever; pg's default for each is no timeout.
 error   no-timeout  src/geo.js:5  https.get in lookup has no deadline: no signal, no timeout, and no setTimeout on the request.
 error   no-timeout  src/inventory.js:6  stockLevel calls fetchJson with no signal, so the fetch in it (src/http.js:3) has no deadline.
-error   no-timeout  src/payments.js:5  fetch in charge has no deadline: no signal is passed, and Node's fetch never times out a whole request by itself.
-error   no-timeout  src/quotes.js:5  fetch in getQuote has no deadline: no signal is passed, and Node's fetch never times out a whole request by itself.
+error   no-timeout  src/payments.js:5  fetch in charge has no deadline: no signal is passed, and Node's fetch never times out a whole request by itself. The same is so at 1 more place: src/quotes.js:5.
 error   no-timeout  src/rates.js:7  got in rate has no timeout; got sets none by default.
 info    no-timeout  src/search.js:6  Whether this fetch call in search has a deadline is unknown: its options or signal come from code Erlang cannot read.
 error   no-timeout  src/shipping.js:6  axios.get in track has no timeout; axios's default is 0, which never times out.
 warning no-timeout  src/thumbnails.js:6  https.get in thumbnail sets a timeout, but the timeout option only emits a 'timeout' event, and its handler (src/thumbnails.js:7) does not destroy or abort the request, so the request still waits forever.
 error   no-timeout  src/clients.ts:3  The axios instance billing has no timeout (axios's default is 0, none), and the call on it sets none: src/invoices.ts:4.
-complete: 10 failing (8 error, 2 warning), 1 info. Report: dist/reports/planted/report.json
+Not judged: 4 places no request was seen to run: a job, a script, or a handler Erlang did not find (name it under handlers in erlang.config.json): src/invoices.ts:9, src/quotes.js:10, src/rates.js:4 and 1 more.
+complete: 9 failing (7 error, 2 warning), 1 info. Report: dist/reports/planted/report.json
 ```
 
-The output of `node bin/erlang.js fixtures/L07-no-timeout/planted`, run from a checkout of tag v0.1.0 on 26 November 2026. The command exited with code 1. The subject is the planted twin of Erlang's own fixture for missing timeouts.
+The output of `node bin/erlang.js fixtures/L07-no-timeout/planted`, run from a checkout of this repository on 31 December 2026. The command exited with code 1. The subject is the planted twin of Erlang's own fixture for missing timeouts.
 
 ## Part of a set
 

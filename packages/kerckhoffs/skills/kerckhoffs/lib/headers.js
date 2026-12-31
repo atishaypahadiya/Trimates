@@ -105,6 +105,8 @@ const literal = (t) => (t?.type === 'str' ? t.value : t?.type === 'tpl' && !t.ho
 
 function nextConfig(p, file, tokens) {
   for (let i = 0; i < tokens.length; i++) {
+    // const name = enforce ? 'Content-Security-Policy' : '...-Report-Only'
+    if (literal(tokens[i])?.toLowerCase() === 'content-security-policy' && (isPunct(tokens[i - 1], '?') || isPunct(tokens[i - 1], ':') && !isName(tokens[i - 2], 'key'))) p.partly.push({ name: 'content-security-policy', file, line: tokens[i].line });
     if (isName(tokens[i], 'source') && isPunct(tokens[i + 1], ':') && literal(tokens[i + 2]) !== null) {
       const scope = literal(tokens[i + 2]);
       p.anchors.push({ file, line: tokens[i].line, via: 'next.config headers()', scope });
@@ -173,6 +175,17 @@ function named(p, file, tokens) {
 
 const HEADER_NAME = /^(?:x-[a-z0-9-]+|content-security-policy(?:-report-only)?|strict-transport-security|referrer-policy|server|permissions-policy|cross-origin-[a-z-]+|access-control-[a-z-]+|cache-control)$/;
 
+// A server that sends JSON, or files out of a folder of uploads, and no page.
+const UPLOADS = /upload|image|photo|avatar|attachment|thumbnail/i;
+function onlyFiles(p, tokens) {
+  const texts = tokens.map((t) => (t.type === 'str' || t.type === 'tpl' ? t.value : ''));
+  const page = texts.some((t) => /text\/html|<!doctype html|\.html?$/i.test(t)) || tokens.some((t, i) => t.type === 'name' && isPunct(tokens[i + 1], '(') && ['render', 'sendFile', 'serveStatic', 'sirv'].includes(t.value));
+  if (page) return {};
+  const folders = tokens.flatMap((t, i) => (isName(t, 'static') && isName(tokens[i - 2], 'express') && isPunct(tokens[i + 1], '(') ? [tokens.slice(i + 2, closing(tokens, i + 1)).map((x) => String(x.value)).join(' ')] : []));
+  if (folders.length) return folders.every((f) => UPLOADS.test(f)) ? { sends: 'hands out a folder of uploads' } : {};
+  return texts.some((t) => /^application\/json/i.test(t)) && !tokens.some((t) => isName(t, 'express')) ? { sends: 'answers JSON' } : {};
+}
+
 function serverCode(p, file, tokens, nodeHttp) {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -181,7 +194,7 @@ function serverCode(p, file, tokens, nodeHttp) {
     if ((t.value === 'express' && !isPunct(tokens[i - 1], '.')) || (t.value === 'createServer' && nodeHttp)) {
       p.server = true;
       if (t.value === 'express') p.express = p.express ?? { file, line: t.line, column: t.column };
-      if (!p.anchors.some((a) => a.via === 'server' && a.file === file)) p.anchors.push({ file, line: t.line, via: 'server', local: onlyHere(tokens) });
+      if (!p.anchors.some((a) => a.via === 'server' && a.file === file)) p.anchors.push({ file, line: t.line, via: 'server', local: onlyHere(tokens), ...onlyFiles(p, tokens) });
     }
     // app.use(helmet({ ... })), and Fastify's app.register(helmet, { ... })
     const registered = t.value === 'register' && isPunct(tokens[i - 1], '.') && /helmet/i.test(tokens[i + 2]?.value ?? '') && tokens[i + 2].type === 'name';

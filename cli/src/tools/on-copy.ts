@@ -17,7 +17,7 @@ import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
 import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
-import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf } from '../run/full-strength.js';
+import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf, MADE_UP } from '../run/full-strength.js';
 import { maybeUnset } from '../run/set-at-all.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
 import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
@@ -34,7 +34,7 @@ import { failed } from './fs.js';
 import { asData, oneLine } from './paths.js';
 import type { Prover, ToolContext } from './types.js';
 import { BUN_PINNED, MONGO_PINNED } from '../run/node-major.js';
-import { type AccountsInput, type AccountsMade, readAccounts } from '../run/accounts.js';
+import { type AccountsInput, type AccountsMade, readAccounts, withFirstAdmin } from '../run/accounts.js';
 import { type Counted, type CountInput, readCount } from '../run/count.js';
 import { needsMail, recipeForPlans } from '../run/mail.js';
 import { type Plan, type PlanResult, type PlansInput, checkedPlans, readPlans } from '../run/plan.js';
@@ -225,7 +225,14 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const bundle = join(out, 'repo.bundle');
   const bundled = await bundleRunWorktree(wt, bundle, { home: ctx.home, signal: ctx.signal });
   if ('error' in bundled) return bundled;
-  const guessed = proving.recipe ?? guessRecipe(folder, proving.start);
+  const usual = proving.recipe ?? guessRecipe(folder, proving.start);
+  const signs = plans?.accounts ?? people;
+  const forPlans = plans || signs?.codes ? recipeForPlans(usual, commitFiles(wt.path, at.head) ?? { files: [], read: () => undefined }, plans?.plans ?? [], Boolean(signs?.codes)) : undefined;
+  // Plans of a check say themselves what was not tried for want of its mail.
+  if (forPlans?.why && name.startsWith('locks-')) return { error: `the app cannot be given the mail they need: ${forPlans.why}` };
+  const before = forPlans?.recipe ?? usual;
+  // Both the app and what signs in on it read these.
+  const guessed = withFirstAdmin(before, signs?.admin);
   // Only what the question named: a fix can change the lockfile.
   const named = (recipe: AppRecipe): AppRecipe => {
     const { github: all, ...rest } = recipe;
@@ -237,7 +244,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   let checksBegan: number | undefined;
   const onStage = (s: VmStage) => {
     if (s === 'checks' || s === 'count') checksBegan ??= Date.now();
-    proving.step?.(`${of}${s === 'probe' && name !== 'proof' ? (name.startsWith('again-') ? 'asking the copy again' : name.startsWith('plans-') ? 'trying the problems' : 'checking the fix') : STEP_SAID[s]}`);
+    proving.step?.(`${of}${s === 'probe' && name.startsWith('locks-') ? 'trying the locks' : s === 'probe' && name !== 'proof' ? (name.startsWith('again-') ? 'asking the copy again' : name.startsWith('plans-') ? 'trying the problems' : 'checking the fix') : STEP_SAID[s]}`);
   };
   // A fix run's proving VM also reads what the app ships, for a fix that writes a Content-Security-Policy.
   const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, guessed.install) : undefined;
@@ -292,7 +299,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   }
   if (r.fonts) proving.fonts = true;
   if (name === 'proof') proving.answered = answerOf(proving, commitFiles(wt.path, at.head), folder, rel, r);
-  proving.invented = inventedIn(proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
+  proving.invented = inventedIn(signs?.admin ? guessed : proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
   // Node gave up for want of memory.
   if (!r.report && r.probeExit === 134) return { error: `the app answered, but Kerckhoffs ran out of memory reading the project in the VM` };
   if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
@@ -307,7 +314,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
 // The address of a database of the VM's own is no such value.
 function inventedIn(recipe: AppRecipe, added: string[] = [], chosen: string[] = []): string[] {
   const services = recipe.services ?? [];
-  const made = Object.entries(recipe.env).filter(([n, v]) => v === madeUpValue(n, services) && v === madeUpValue(n, []));
+  const made = Object.entries(recipe.env).filter(([n, v]) => v.startsWith(MADE_UP) || (v === madeUpValue(n, services) && v === madeUpValue(n, [])));
   return [...new Set([...made.map(([n]) => n), ...Object.keys(recipe.shapes ?? {}), ...chosen.filter((n) => Object.hasOwn(recipe.env, n)), ...added])].sort();
 }
 
@@ -496,7 +503,8 @@ function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: 
   const ours = { files: files.files.filter((f) => !others.some((d) => f.startsWith(`${d}/`))), read: files.read, load: files.load };
   return { ours, production, given, doubts: [...doubtsOf(ours, dir, given), ...(proving.recipe ? maybeUnset(ours, dir, secretsOf(proving.recipe, added)) : [])] };
 }
-function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, dir: string): Held {
+export const appFolderOf = (proving: Proving, rel: string) => proving.app?.dir ?? rel;
+export function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, dir: string): Held {
   const files = commitFiles(wt.path, copy.head);
   if (!files) return () => "git could not give the files that say whether its settings are the app's";
   const { ours, doubts, production } = doubtsAbout(proving, files, dir, copy.added);

@@ -49,6 +49,19 @@ function onlyAsked(path, from = 0) {
   }
   return false;
 }
+// error = `No order ${id}`; res.send({ error }): the last thing done to the name
+// before it is read, with nothing waited for in between.
+function justWritten(path, name) {
+  for (let i = path.length - 2; i >= 0 && !isFn(path[i]); i--) {
+    if (!Array.isArray(path[i].body)) continue;
+    for (const s of path[i].body.slice(0, Math.max(0, path[i].body.indexOf(path[i + 1]))).reverse()) {
+      const set = s.type === 'ExpressionStatement' ? s.expression : null;
+      if (set?.type === 'AssignmentExpression' && set.operator === '=' && set.left.name === name) return written(set.right);
+      if (some(s, (w) => w.type === 'AwaitExpression' || w.type === 'AssignmentExpression' && names(w.left).includes(name))) return false;
+    }
+  }
+  return false;
+}
 const uses = (node, wanted, path = []) => {
   const at = [...path, node];
   if (reads(node, path.at(-1)) && wanted.has(node.name)) return onlyAsked(at) ? [] : [at];
@@ -88,11 +101,25 @@ function boundIn(name, path, from) {
 // which is 'maybe' unless every caller in the file writes the text there.
 const ERRORISH = /^(?:e|ex|exc|err|error|cause|reason|exception)$|(?:Err|Error|Exception)$/;
 const errorIn = (a) => some(a, (w) => w.type === 'Identifier' && ERRORISH.test(w.name) || isMember(w) && ['message', 'stack', null].includes(keyOf(w)));
+// new Problem(error.status === 429 ? 429 : 400, 'Try again') asks and does not tell.
+// With `cleaned`, what goes through a function named for taking things out is left aside.
+const errorTold = (n, path = [], cleaned = false) => { if (cleaned && isCall(n) && CLEANS.test(bare(n.callee).name ?? '')) return false; const at = [...path, n]; return (reads(n, path.at(-1)) && ERRORISH.test(n.name) || isMember(n) && ['message', 'stack', null].includes(keyOf(n))) && !onlyAsked(at) || kids(n).some((k) => errorTold(k, at, cleaned)); };
+const CLEANS = /^(?:sanitize|sanitise|redact|scrub|mask)/i;
+// catch (e) { throw new Problem(400, e.message); } around a call of a function of
+// the project's, with nothing waited for: no database and no service answers there.
+function ownCheck(program, path) {
+  const i = path.findLastIndex((n) => n.type === 'CatchClause');
+  const tried = i > 0 ? path[i - 1].block : null;
+  if (!tried) return false;
+  const ours = new Set(program.body.flatMap((s) => (s.type === 'ImportDeclaration' && /^[.@~#]\.?\//.test(s.source.value) ? s.specifiers.map((q) => q.local.name) : [])));
+  let calls = 0;
+  return !some(tried, (n) => n.type === 'AwaitExpression' || n.type === 'NewExpression' || isCall(n) && (calls++, !ours.has(bare(n.callee).name))) && calls > 0;
+}
 function repeats(program, name) {
   const out = new Set();
   const visit = (n, path) => {
     if (n.type === 'NewExpression' && bare(n.callee).name === name) for (const a of n.arguments) {
-      if (errorIn(a)) out.add('text');
+      if (errorTold(a)) out.add(ownCheck(program, path) || !errorTold(a, [], true) ? 'maybe' : 'text');
       else if (bare(a).type === 'Identifier' && !writtenByAll(program, [...path, n], bare(a).name)) out.add('maybe');
     }
     for (const k of kids(n)) visit(k, [...path, n]);
@@ -345,6 +372,32 @@ export class ErrorText {
     });
   }
 
+  // reply(res, 'No such order') into (res, error) => res.json({ error }): a
+  // parameter that shares its name with what is caught elsewhere in the file.
+  // true where every call gives a text written here, a text where none was seen
+  // to give an error, null where one does or where no call was found.
+  handedIn(file, program, path, name, fn) {
+    const at = path.lastIndexOf(fn);
+    const called = fn.id?.name ?? (path[at - 1]?.type === 'VariableDeclarator' ? path[at - 1].id.name : null);
+    const i = fn.params.findIndex((p) => p.name === name);
+    if (!called || i < 0) return null;
+    if (writtenByAll(program, path, name)) return true;
+    let calls = 0;
+    const filled = (p, of) => some(p, (w) => w.type === 'VariableDeclarator' && names(w.id).includes(of) && !!w.init && errorIn(w.init) || w.type === 'AssignmentExpression' && names(w.left).includes(of) && errorIn(w.right));
+    for (const f of this.files) {
+      if (!this.text(f).includes(called)) continue;
+      const p = this.program(f);
+      if (!p) return null;
+      const gives = some(p, (n) => {
+        if (!isCall(n) || (bare(n.callee).name ?? bare(n.callee).property?.name) !== called || f !== file && this.called(f, bare(n.callee)).fn !== fn) return false;
+        calls++;
+        return n.arguments.slice(0, i + 1).some((a) => a.type === 'SpreadElement') || !!n.arguments[i] && (errorIn(n.arguments[i]) || some(n.arguments[i], (w) => w.type === 'Identifier' && filled(p, w.name)));
+      });
+      if (gives) return null;
+    }
+    return calls ? `it is what ${called}() is handed as ${name}, and no call was seen to hand it a caught error` : null;
+  }
+
   isCaught(name, path) {
     for (let i = path.length - 1; i >= 0; i--) {
       const n = path[i];
@@ -392,8 +445,9 @@ export class ErrorText {
       } else return this.filled(asked, path, from, b);
     }
     if (!caught.has(n.name)) return undefined;
-    if (onlyAsked(path)) return true;
-    let doubt = null;
+    if (onlyAsked(path) || justWritten(path, n.name)) return true;
+    let doubt = b?.how === 'param' ? this.handedIn(file, program, path, n.name, b.node) : null;
+    if (doubt === true) return true;
     for (let i = path.length - 1; i > 0 && path[i].start >= from; i--) {
       const call = path[i - 1];
       if (!isCall(call) || call.start < from || !call.arguments.includes(path[i]) || path[i] !== n && !(isMember(path[i]) && path[i].object === n)) continue;

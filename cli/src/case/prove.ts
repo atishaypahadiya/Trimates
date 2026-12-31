@@ -7,7 +7,7 @@ import { appName } from '../run/started-app.js';
 import type { ProvedFinding, RunWorktree } from '../run/types.js';
 import { type Proving, proveOnCopy, shareOut, shownAsOnMac } from '../tools/on-copy.js';
 import type { ToolContext } from '../tools/types.js';
-import { accountsFor, accountsSaid, betterAuthAt, type AccountsMade } from '../run/accounts.js';
+import { accountsFor, accountsIn, accountsSaid, type AccountsMade } from '../run/accounts.js';
 import { commitFiles } from '../run/commit-files.js';
 import { behindSignIn, type Counted, judgeCount, routesToAsk, waitsForQueries } from '../run/count.js';
 
@@ -51,10 +51,10 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
   const counts: { counted?: Counted; copy: number; elsewhere?: ProbeRun['elsewhere']; why?: string }[] = [];
   const committed = commitFiles(wt.path, wt.head);
   const files = committed?.files ?? [];
-  const betterAuth = committed ? betterAuthAt(committed) : [];
+  const signs = committed ? accountsIn(committed) : {};
   for (const p of order) {
     const at = p.app?.dir ?? rel;
-    const people = accountsFor(routes, files.filter((f) => !at || f.startsWith(`${at}/`)), betterAuth);
+    const people = accountsFor(routes, files.filter((f) => !at || f.startsWith(`${at}/`)), signs);
     const mine: Numbered[] = groups ? (groups.get(p.app!.dir) ?? []) : findings;
     const app = several ? { app: appName(p.app!.dir) } : {};
     if (ctx.signal.aborted) {

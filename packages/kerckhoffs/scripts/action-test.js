@@ -76,8 +76,8 @@ writeFileSync(join(clean, 'README.md'), '# Notes\n\nA page with nothing to judge
 writeFileSync(join(clean, 'math.js'), 'export const add = (a, b) => a + b;\n');
 
 let r = run('planted', planted);
-ok('planted twin: the step fails, with 3 errors and exit-code 1 in the outputs', r.code === 1 && r.output.errors === '3' && r.output['exit-code'] === '1' && r.output.status === 'complete', JSON.stringify(r.output));
-ok('planted twin: the summary names each error and says the step failed', (r.summary.match(/^- \*\*error\*\* jwt\\-unverified:/gm) ?? []).length === 3 && r.summary.includes('The step failed'), r.summary);
+ok('planted twin: the step fails, with an error for each of its two faults and exit-code 1 in the outputs', r.code === 1 && r.output.errors === '2' && r.output['exit-code'] === '1' && r.output.status === 'complete', JSON.stringify(r.output));
+ok('planted twin: the summary names each error and says the step failed', (r.summary.match(/^- \*\*error\*\* jwt\\-unverified:/gm) ?? []).length === 2 && r.summary.includes('The step failed'), r.summary);
 ok('planted twin: the report path is given and exists', r.output['report-path'] && existsSync(r.output['report-path']));
 r = run('planted-never', planted, { KERCKHOFFS_FAIL_ON: 'never' });
 ok('planted twin with fail-on never: the step passes', r.code === 0 && r.output['exit-code'] === '1', JSON.stringify(r.output));

@@ -309,7 +309,7 @@ describe('a claim tried on the copy', () => {
     const people = await peopleOf(app.url, p.people, undefined, { ADMIN_PASSWORD: 'made-up' });
     expect((await runPlans([p], copyOf({ url: app.url, people, downMs: 300, second: '127.0.0.1', apart: () => true })))[0].parts[0]).toMatchObject({ state: 'seen', facts: { watched: 300 } });
   });
-  it('that one request ends the app', { timeout: 30_000 }, async () => {
+  it('that one request ends the app', async () => {
     expect(await tried(BREAKS, { crash: true })).toMatchObject({ state: 'held', facts: { down: true, up: false } });
     expect(await tried(BREAKS, { crash: true }, { restart: undefined })).toMatchObject({ state: 'seen', facts: { down: true, untied: true } });
     expect(await tried(BREAKS)).toMatchObject({ state: 'refuted' });

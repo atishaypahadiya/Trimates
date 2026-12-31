@@ -3,7 +3,7 @@ import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
 import { type Finding, SEVERITIES, type Severity } from '../inspectors/types.js';
-import { type Changes, type Checked, checkedOf, judgeControl, MAX_ENDPOINTS, type Plan, policyCheck, POLICY_RULES } from './control.js';
+import { type Beside, type Changes, type Checked, checkedOf, judgeControl, MAX_ENDPOINTS, type Plan, policyCheck, POLICY_RULES } from './control.js';
 import type { Load, Use } from './page-loads.js';
 import type { Production } from './production-headers.js';
 import type { ProofState, ProvedFinding } from './types.js';
@@ -280,7 +280,7 @@ export function seenLive(before: string, targets: Finding[], text: (s: string) =
 // another route is not taken for fixed. plans[i] says what checks targets[i]; with none, it is never fixed.
 // Every other route is judged by the fix loop, for the whole round.
 // before: the report that proved targets, or what a run's record kept of it, one for each target.
-export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined; loads?: Load[]; uses?: Use[]; unread?: string[] }): Reproof[] | { error: string } {
+export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined; may?: Beside[]; loads?: Load[]; uses?: Use[]; unread?: string[] }): Reproof[] | { error: string } {
   const was = typeof before === 'string' ? readLive(before, 0, text) : undefined;
   const kept = typeof before === 'string' ? [] : before;
   if (was && 'error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };
@@ -298,7 +298,7 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
     if (moved) return { state: 'still', reason: `the live probe now sees it on ${moved.routes.find((r) => !before.has(r))}, where it did not before` };
     const plan = control?.plans[i];
     if (!plan) return { state: 'unsure', reason: 'nothing recorded how its routes answered before the fix, so Trimates could not tell whether the app still works' };
-    const judged = judgeControl(plan, control!.changes, control!.loads);
+    const judged = judgeControl(plan, control!.changes, control!.loads, control!.may);
     if (judged) return judged;
     if (!now.probed) return { state: 'unsure', reason: 'the Kerckhoffs in the VM does not say which checks it ran on which routes, so not seeing it there proves nothing' };
     for (const r of plan.routes) {

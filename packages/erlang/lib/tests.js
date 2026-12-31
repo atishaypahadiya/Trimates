@@ -43,7 +43,7 @@ function imported(rel, text, files) {
 
 // The files a package.json starts: its main, and what its scripts run, less
 // the scripts that run the tests.
-function started(root, rels) {
+export function started(root, rels) {
   const out = new Set();
   const seen = new Set();
   for (const rel of rels) {

@@ -11,7 +11,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import { pathToFileURL } from 'node:url';
-import { accounts, person, tokenIn } from './accounts.mjs';
+import { accounts, originsIn, person, tokenIn } from './accounts.mjs';
 import { asFile, fileFault, holdsOf, leaves, makeFile, multipart, ORDINARY, PAGES, runsAsPage, scriptOf, SIZE } from './files.mjs';
 import { checkForm, formOf, jar, letsIn, onForm } from './forms.mjs';
 import { isHashOf } from './hashes.mjs';
@@ -266,6 +266,8 @@ function checkPart(part, routes, kept0, where) {
 // of its own, as an identity number with a check digit.
 const ME = /\{me\.(email|user|phone|digits|name|password)\}/g;
 const TWO = /\{two:([\w .@+-]{1,60})\|([\w .@+-]{1,60})(?:\|([\w .@+-]{1,60}))?\}/g;
+// What stands in a plan for a value the program fills in, for whoever has to tell it from a value written out.
+export const GRAMMAR = { WORD, FIXED, ME, TWO, mailKept, NEW };
 // people: how this app signs up and signs in, where the names of its routes do not say it.
 function checkPeople(p, routes) {
   if (p === undefined) return;
@@ -1560,7 +1562,7 @@ export async function peopleOf(url, how, input, env = {}, mail = undefined) {
     }
   }
   if (!out.A && input) {
-    const got = await accounts({ url, dir: '/srv/app', ...input });
+    const got = await accounts({ url, dir: '/srv/app', ...input, env, box: mail, origins: originsIn(url, env) });
     out.way = got.said.way;
     out.entered = got.entered;
     if (got.join) out.join = got.join;

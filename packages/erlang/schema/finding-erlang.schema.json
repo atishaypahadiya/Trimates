@@ -9,6 +9,7 @@
   ],
   "additionalProperties": false,
   "properties": {
+    "same": { "type": "array", "minItems": 1, "description": "The other places of the project with the same fault, which are one report with this one: each as it would have been reported alone.", "items": { "type": "object", "required": ["fingerprint", "message", "locations"], "additionalProperties": false, "properties": { "fingerprint": { "type": "string", "minLength": 1 }, "message": { "type": "string", "minLength": 1 }, "locations": { "type": "array", "minItems": 1, "items": { "type": "object" } }, "endpoints": { "type": "array", "items": { "type": "object" } }, "fix": { "type": "object", "description": "As fix below, for this place." } } } },
     "strength": {
       "enum": [
         "MUST",
@@ -41,6 +42,10 @@
       "additionalProperties": false,
       "properties": { "why": { "type": "string", "minLength": 1, "description": "What the code does not show, in one clause." } },
       "description": "What the finding says holds, but nothing in the code shows that a request pays for it, so it is info and not counted as a problem."
+    },
+    "goodPractice": {
+      "const": true,
+      "description": "On an info finding: worth doing, and not a problem where it is not done."
     },
     "unresolved": {
       "const": true,

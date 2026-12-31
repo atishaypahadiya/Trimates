@@ -1,4 +1,5 @@
 import { routesOf } from '../run/control.js';
+import { takeReady } from './ready.js';
 import { FINDING_LINE, findingsFromOutput, knownChecks, readReport } from './report.js';
 import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type NotRun, type Parsed, type RunOutput } from './types.js';
 
@@ -36,7 +37,7 @@ export const KERCKHOFFS: InspectorAdapter = {
 
 // The checks whose findings are about a secret it read, for when its report cannot be read and only what it
 // printed is left; a report says so of each finding itself, with secret or basis.
-const SECRET_CHECKS = new Set(['secret-in-repo', 'secret-in-history', 'secret-in-bundle', 'secret-public-prefix', 'google-api-key', 'live-key-in-tests']);
+export const SECRET_CHECKS = new Set(['secret-in-repo', 'secret-in-history', 'secret-in-bundle', 'secret-public-prefix', 'google-api-key', 'live-key-in-tests']);
 const ISSUER = /^[a-z0-9][a-z0-9-]{0,29}$/;
 const KIND = /^[A-Za-z0-9 ()',.-]{1,60}$/;
 const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,99}$/;
@@ -111,6 +112,13 @@ export function shapeSecret(written: Record<string, unknown>, read: Finding): Fi
   return out;
 }
 
+// For the report of this Mac's own run. shapeSecret alone also reads the one a VM wrote, which ran the code under test, so
+// no edit is taken from there. Nor is one for a secret: rotating it is the person's, and an edit could quote it.
+const shapeOwn = (written: Record<string, unknown>, read: Finding): Finding => {
+  const f = shapeSecret(written, read);
+  return isSecret(read.rule, record(written.kerckhoffs)) ? f : takeReady('kerckhoffs')(written, f);
+};
+
 // Where each secret is, for Trimates to read and hide: the place a finding about one gives.
 export function locatedIn(report: string): Located[] {
   let r: unknown;
@@ -179,7 +187,7 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
   if (code === 70) return error(`Kerckhoffs failed (exit 70); ${SEE_OUTPUT}.`);
   if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Kerckhoffs ended without an exit code' : `Kerckhoffs ended with exit ${code}, which it never uses; ${SEE_OUTPUT}.`);
 
-  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, shapeSecret);
+  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, shapeOwn);
   if ('error' in report) {
     if (code === 2) return error(`Kerckhoffs refused the scan, and ${report.error}; ${SEE_OUTPUT}.`);
     // What it printed still says what it found; the exit code says whether that is all of it.

@@ -101,6 +101,11 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `word.name` | `string` | no |  |
 | `word.why` | `string` | no |  |
 | `word.checks` | array of `string` | no | The checks that would have reported the route. |
+| `same` | array of `object` | no | The other places of the project with the same fault, which are one report with this one: each as it would have been reported alone. |
+| `same[].fingerprint` | `string` | yes |  |
+| `same[].message` | `string` | yes |  |
+| `same[].locations` | array of `object` | yes |  |
+| `same[].fix` | `object` | no | As fix below, for this place. |
 | `strength` | `"MUST"`, `"SHOULD"`, `"MAY"` | yes | From the rule, as written in reference/. A waiver can lower severity; it cannot change strength. |
 | `cwe` | array of `string` | yes |  |
 | `asvs` | array of `string` | no |  |

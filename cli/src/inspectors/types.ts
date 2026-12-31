@@ -18,6 +18,9 @@ export type Finding = {
   file: string;
   line?: number;
   message: string;
+  // Set on the places an inspector reports as one fault, alike on each of them. Each is proved and fixed on its
+  // own, since what was seen at one place says nothing of the others; only the counts take them as one.
+  joined?: string;
   snippet?: string;
   // The routes it is on, as METHOD /route, when the report gives them beside a file: a fix run checks them
   // still answer.
@@ -30,7 +33,53 @@ export type Finding = {
   // Info the inspector wants a person to look at: a finding it is not sure of, what it took on the owner's word,
   // or what is worth doing and no problem where it is not done.
   look?: 'by-hand' | 'owner-word' | 'good-practice';
+  sort?: Sort;
+  shown?: Shown;
+  // Where to change it, when that is not where it shows.
+  cause?: { file: string; line: number };
+  // The inspector's own edits that mend it: all of them go in, or none.
+  ready?: ReadyEdit[];
 };
+
+// What works but is done in a riskier way, or is not there at all, is never called a hole.
+export const SORTS = ['hole', 'crash', 'slow', 'riskier', 'missing', 'stray'] as const;
+export type Sort = (typeof SORTS)[number];
+
+// What must come once a finding is mended, where no one status says it.
+export const MUST = {
+  'turned-away': 'the app must turn this request away, and neither show nor change anything for it',
+  'same-answer': 'the app must answer the same whether or not the address has an account',
+  stops: 'the app must stop wrong sign-ins before it has taken this many',
+  'goes-on': 'the app must refuse this request itself and go on answering others',
+  'not-shown': 'the answer must come without what was seen in it',
+  'file-refused': 'the app must refuse this file',
+  'not-kept': 'the app must not keep what this request sent',
+  'session-over': 'a session that was ended must open nothing any more',
+  'not-heard': 'this message must not arrive at this socket',
+  'own-value': 'the app must work this value out from its own data, whatever the request says',
+  'needs-setting': 'the app must refuse to start without this setting, and say which one',
+  'no-more': 'starting the app again must add nothing to what is there',
+} as const;
+export type Must = keyof typeof MUST;
+export const ASKERS = ['nobody', 'A', 'B', 'owner'] as const;
+export const COUNTED = ['statements', 'writes', 'calls'] as const;
+export const MEASURED = ['font-size', 'line-height', 'letter-spacing', 'line-length', 'contrast', 'target-size', 'border-radius', 'gap', 'row-gap', 'column-gap', 'width', 'height', ...(['margin', 'padding'] as const).flatMap((p) => [p, `${p}-top`, `${p}-right`, `${p}-bottom`, `${p}-left`] as const)] as const;
+
+// What was seen on the copy, as facts and never as words: it goes to the fixer as sentences of Trimates' own, so the
+// app under test, its answers and the inspectors' reports have no field here to speak through.
+export type Shown =
+  | { kind: 'answer'; who: (typeof ASKERS)[number]; route: string; came: number | 'none'; must: { status: number } | { is: Must } }
+  // A setting that is missing is on no route; every other sentence says where.
+  | { kind: 'answer'; who: (typeof ASKERS)[number]; route?: undefined; came: number | 'none'; must: { is: 'needs-setting' } }
+  | { kind: 'count'; route: string; of: (typeof COUNTED)[number]; one: { rows: number; number: number }; many: { rows: number; number: number } }
+  | { kind: 'page'; what: (typeof MEASURED)[number]; value: number; scale: number[] };
+
+// digest: of the whole file. lines: every line the edit touches, whole, and once when no other place in the file read
+// the same, which is what lets the place be found again after an earlier fix has moved it.
+export type Was = { digest: string; lines?: string; once?: true };
+// The edit unit the three inspectors share (packages/*/lib/fix.js, packages/itten/inspector/edits.js), with what stood
+// there when it was read. line and column count from 1, column and length in UTF-16 units, after a byte order mark.
+export type ReadyEdit = { file: string; line: number; column: number; length: number; replace: string; was?: Was } | { create: string; content: string } | { remove: string; was?: Was };
 
 export type NotRun = { what: 'routes'; framework: string; app?: string; checks?: number; left?: number } | { what: 'advisories'; packages: number };
 
@@ -102,6 +151,8 @@ export type InspectorAdapter = {
   programs?(input: { env: NodeJS.ProcessEnv; home: string; code: string }): string[];
   // Variables that send what it would write outside its report into scratch, the run's own folder.
   envFor?(scratch: string): Record<string, string>;
+  // How long a run may take, where the shared limit is too short for it.
+  timeoutMs?: number;
   // What a run leaves unchecked by design, for the model to pass on.
   scope?: string;
   // The arguments for one read-only run on target ('.', the folder it runs in, which is folder), writing its
@@ -118,9 +169,11 @@ export const noCounts = (): Counts => ({ critical: 0, high: 0, medium: 0, low: 0
 
 export function countOf(findings: Finding[]): Counts {
   const counts = noCounts();
-  for (const f of findings) counts[f.severity]++;
+  for (const severity of SEVERITIES) counts[severity] = faultsIn(findings.filter((f) => f.severity === severity));
   return counts;
 }
+
+export const faultsIn = (findings: Finding[]): number => new Set(findings.map((f) => f.joined ?? f)).size;
 
 // Most severe first, then by file and line, so the same report always reads the same way.
 export function bySeverity(findings: Finding[]): Finding[] {

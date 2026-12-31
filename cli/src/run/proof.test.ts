@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { countOf, type Finding, type InspectorResult } from '../inspectors/types.js';
-import { partResult, STATIC_REASON } from './proof.js';
+import { PAGE_REASON, partResult, STATIC_REASON } from './proof.js';
 
 const leak: Finding = { rule: 'hardcoded-secret', severity: 'high', file: 'src/config.ts', line: 12, message: 'A key is written into the code.', snippet: 'const key = "sk_…"' };
 const contrast: Finding = { rule: 'contrast', severity: 'medium', file: 'GET /orders', message: 'Text is too faint to read.' };
@@ -110,6 +110,7 @@ describe('partResult', () => {
   });
 
   it('gives the static reason in plain words', () => {
+    expect(partResult('itten', { status: 'findings', ms: 1, raw: [], counts: { critical: 0, high: 1, medium: 0, low: 0, info: 0 }, findings: [leak] }).findings[0]!.proof).toEqual({ state: 'couldnt-test', reason: PAGE_REASON });
     expect(STATIC_REASON).toMatch(/\S/);
     expect(STATIC_REASON.trim()).toBe(STATIC_REASON);
   });

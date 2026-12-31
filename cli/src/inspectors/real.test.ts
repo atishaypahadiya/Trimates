@@ -72,7 +72,7 @@ describe.skipIf(!REAL)('the real Kerckhoffs', () => {
 
     expect(snapshot(project)).toEqual(before);
     expect(existsSync(reports) ? readdirSync(reports).sort() : []).toEqual(reportsBefore);
-  }, 60_000);
+  });
 });
 
 describe.skipIf(!REAL)('the real Itten', () => {
@@ -154,7 +154,7 @@ describe.skipIf(!REAL)('the real Erlang', () => {
 
     expect(snapshot(project)).toEqual(before);
     expect(reportsIn(checkout)).toEqual(reportsBefore);
-  }, 60_000);
+  });
 
   it('names the key and the file of a direct database connection in a .env.example holding secrets, and none of their values', async () => {
     const { path, env } = await erlang();
@@ -181,5 +181,5 @@ describe.skipIf(!REAL)('the real Erlang', () => {
     const direct1 = r.findings.find((f) => f.rule === 'pool-sizing' && f.message.includes('POSTGRES_URL_NON_POOLING'));
     expect(direct1?.message).toContain("POSTGRES_URL_NON_POOLING is Supabase's direct connection ([hidden], port 5432), in .env.example");
     for (const value of values) expect(JSON.stringify(r) + lines.join('\n')).not.toContain(value);
-  }, 60_000);
+  });
 });

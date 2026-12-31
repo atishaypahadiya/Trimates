@@ -32,8 +32,9 @@ const LOW_SELECTIVITY_SQL = /^(bool|boolean)$/;
 //   provider, files }, sqlFiles }
 // table: { name, kind, file, line, columns: Map(col -> { type, line,
 //   column, low }), indexes: [{ cols, unique, file, line }], fks: [{ cols,
-//   ref, file, line, column }], policies: [{ name, file, line, column, using,
-//   check }] (SQL), closeLine? (Prisma), map? }
+//   ref, file, line, column }], policies: [{ name, file, line, column,
+//   command, roles, restrictive, using, check }] (SQL), closeLine? (Prisma),
+//   map? }
 // A policy's using and check are { raw, text, file, at } or null: the
 // expression as written, the same with comments and strings blanked, the
 // file it is in (an ALTER POLICY's, when one replaced it), and at(offset),
@@ -222,7 +223,10 @@ function parseSql(raw, file, tables) {
       t.policies[had] = { ...old, using: using ?? old.using, check: check ?? old.check };
       continue;
     }
-    const made = { name: policy, file, ...at(m.index), using, check };
+    const head = low.slice(start, end).split(/\b(?:using|with\s+check)\s*\(/)[0];
+    const command = /\bfor\s+(all|select|insert|update|delete)\b/.exec(head)?.[1] ?? 'all';
+    const roles = (/\bto\s+([\w"\s,]+)$/.exec(head.trim())?.[1] ?? 'public').replace(/"/g, '').split(',').map((r) => r.trim());
+    const made = { name: policy, file, ...at(m.index), command, roles, restrictive: /\bas\s+restrictive\b/.test(head), using, check };
     if (had >= 0) t.policies[had] = made; else t.policies.push(made);
   }
 }

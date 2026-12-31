@@ -4,8 +4,10 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { mkdtemp } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import { secretName } from '../tools/paths.js';
+import { foldName, secretByAnySpelling } from '../tools/paths.js';
 import { gitEnv, KILL_GRACE_MS, killGroup, partialCloneNote } from '../tools/shell.js';
+import { commitFiles } from './commit-files.js';
+import { isLockPath } from './lock.js';
 import { probeRepo } from './repo.js';
 import type { RunWorktree } from './types.js';
 
@@ -489,7 +491,9 @@ export async function commitRunWorktree(wt: RunWorktree, base: string, message: 
   if (staged.stopped) return { error: staged.stopped };
   if (staged.code !== 0) return { error: `git could not list the change: ${firstLine(staged.stderr)}` };
   if (!staged.stdout) return { unchanged: true };
-  const inIndex = await strayInIndex(wt, base, options);
+  // Only Trimates writes it, once the lock was seen to catch: an attempt that could would lock what nobody tried, or unlock.
+  const lock = staged.stdout.split('\0').find((f) => f && isLockPath(f));
+  const inIndex = lock !== undefined ? `${lock} is written by Trimates alone` : await strayInIndex(wt, base, options);
   if (inIndex) {
     await inCheckout(wt, ['reset', '--quiet', '--', '.'], options);
     return { error: inIndex };
@@ -541,6 +545,82 @@ export async function rebuildRunWorktree(wt: RunWorktree, base: string, keep: st
   return 'error' in at ? at : { ...at, kept, dropped };
 }
 
+// Files of Trimates' own written into the commits they belong to. add is given the files of each commit, by their exact paths, and
+// gives the whole text of each file; last is one more commit after them, for what belongs to none.
+export type Added = Record<string, string>;
+type Reader = (path: string) => string | undefined;
+export async function sealRunWorktree(wt: RunWorktree, base: string, chain: { commit: string; add: (read: Reader) => Added }[], last: { message: string; add: (read: Reader) => Added } | undefined, options: WorktreeOptions = {}): Promise<{ head: string; kept: string[]; last?: string } | { error: string }> {
+  const start = await rebuildRunWorktree(wt, base, [], options);
+  if ('error' in start) return start;
+  // A link in a file's place, or on the way to it, could lead a write out of the checkout.
+  const plainAt = (path: string): 'file' | 'none' | 'other' => {
+    let at = wt.path;
+    const parts = path.split('/');
+    for (const [i, part] of parts.entries()) {
+      at = join(at, part);
+      const st = lstatSync(at, { throwIfNoEntry: false });
+      if (!st) return i === parts.length - 1 ? 'none' : 'other';
+      if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return 'other';
+    }
+    return 'file';
+  };
+  // From git's tree: the file system could open another file under this name. A file that is there and cannot be read is a
+  // fault, never an empty one: what it holds would be written over.
+  const filesOf = async (add: (read: Reader) => Added): Promise<{ files: Added } | { error: string }> => {
+    const at = await headOfRunWorktree(wt, options);
+    if ('error' in at) return at;
+    const tree = commitFiles(wt.path, at.head);
+    if (!tree) return { error: 'git could not give the files of the commit' };
+    const unread: string[] = [];
+    const files = add((path) => {
+      const text = tree.read(path);
+      if (text === undefined && tree.files.includes(path)) unread.push(path);
+      return text;
+    });
+    return unread.length ? { error: `git could not give ${unread[0]} as it stands` } : { files };
+  };
+  const put = async (files: Added): Promise<string | undefined> => {
+    for (const [path, text] of Object.entries(files)) {
+      if (plainAt(path) === 'other') return `${path} is not a plain file`;
+      writeFileSync(join(wt.path, path), text);
+    }
+    const added = await inCheckout(wt, ['add', '--force', '--', ...Object.keys(files).map((f) => `:(top,literal)${f}`)], options);
+    return added.code === 0 ? undefined : (added.stopped ?? `git could not take in the file: ${firstLine(added.stderr)}`);
+  };
+  const commit = async (args: string[]): Promise<{ commit: string } | { error: string }> => {
+    const made = await inCheckout(wt, [...UNSIGNED, 'commit', '--quiet', '--no-verify', ...args], options);
+    if (made.code !== 0) return { error: made.stopped ?? `git could not commit it: ${firstLine(made.stderr)}` };
+    const at = await headOfRunWorktree(wt, options);
+    return 'error' in at ? at : { commit: at.head };
+  };
+  const kept: string[] = [];
+  for (const c of chain) {
+    const picked = await inCheckout(wt, [...UNSIGNED, 'cherry-pick', '--allow-empty', c.commit], options);
+    if (picked.code !== 0) {
+      await inCheckout(wt, ['cherry-pick', '--abort'], options);
+      return { error: picked.stopped ?? `${c.commit.slice(0, 7)} no longer applied` };
+    }
+    const added = await filesOf(c.add);
+    if ('error' in added) return added;
+    const { files } = added;
+    const fault = Object.keys(files).length ? await put(files) : undefined;
+    if (fault) return { error: fault };
+    const made = Object.keys(files).length ? await commit(['--amend', '--no-edit']) : await headOfRunWorktree(wt, options);
+    if ('error' in made) return made;
+    kept.push('commit' in made ? made.commit : made.head);
+  }
+  const after = last ? await filesOf(last.add) : { files: {} };
+  if ('error' in after) return after;
+  const { files } = after;
+  if (last && Object.keys(files).length) {
+    const fault = await put(files);
+    const made = fault ? { error: fault } : await commit(['--message', last.message]);
+    return 'error' in made ? made : { head: made.commit, kept, last: made.commit };
+  }
+  const at = await headOfRunWorktree(wt, options);
+  return 'error' in at ? at : { head: at.head, kept };
+}
+
 // A branch in the person's repository at commit, for the fixes that held; never one that is there already.
 export async function branchFromRunWorktree(wt: RunWorktree, name: string, commit: string, options: WorktreeOptions = {}): Promise<{ branch: string } | { error: string }> {
   if (!asMade(wt)) return NOT_AS_MADE;
@@ -582,15 +662,15 @@ export async function strayInIndex(wt: RunWorktree, base: string, options: Workt
   const before = treeEntries(was.stdout);
   for (const [path, entry] of treeEntries(now.stdout)) {
     const parts = path.split('/');
-    if (parts.some((p) => p.toLowerCase() === '.git')) return `${path} is a git folder or file inside the checkout`;
+    if (parts.some((p) => foldName(p) === '.git')) return `${path} is a git folder or file inside the checkout`;
     const old = before.get(path);
     if (old?.mode === entry.mode && old.id === entry.id) continue;
     if (entry.mode === '120000') return `${path} is a link the commit did not have`;
     if (entry.mode === '160000') return `${path} is a nested repository the commit did not have`;
-    if (GIT_FILES.has(parts[parts.length - 1]!.toLowerCase())) return `${path} changes how git treats the files, which a fix has no need to do`;
-    if (!old && parts.some(secretName)) return `${path} is named as a credential, and the commit did not have it`;
+    if (GIT_FILES.has(foldName(parts[parts.length - 1]!))) return `${path} changes how git treats the files, which a fix has no need to do`;
+    if (!old && parts.some(secretByAnySpelling)) return `${path} is named as a credential, and the commit did not have it`;
   }
-  for (const path of before.keys()) if (GIT_FILES.has(path.split('/').pop()!.toLowerCase()) && !treeEntries(now.stdout).has(path)) return `${path} was taken out, which changes how git treats the files`;
+  for (const path of before.keys()) if (GIT_FILES.has(foldName(path.split('/').pop()!)) && !treeEntries(now.stdout).has(path)) return `${path} was taken out, which changes how git treats the files`;
   return undefined;
 }
 
@@ -613,14 +693,14 @@ export async function strayInRunWorktree(wt: RunWorktree, base: string, options:
       if (++seen > MAX_ENTRIES) return `the checkout holds more than ${MAX_ENTRIES} files and folders, too many to check`;
       const path = rel ? `${rel}/${entry.name}` : entry.name;
       if (path === '.git') continue;
-      if (entry.name.toLowerCase() === '.git') return `${path} is a git folder or file inside the checkout`;
+      if (foldName(entry.name) === '.git') return `${path} is a git folder or file inside the checkout`;
       const was = tracked.get(path);
       if (entry.isSymbolicLink()) {
         if (was?.mode !== '120000' || blobId(readlinkSync(join(dir, entry.name))) !== was.id) return `${path} is a link the commit did not have`;
         continue;
       }
       if (!entry.isFile() && !entry.isDirectory()) return `${path} is neither a file nor a folder`;
-      if (secretName(entry.name) && !was) return `${path} is named as a credential, and the commit did not have it`;
+      if (secretByAnySpelling(entry.name) && !was) return `${path} is named as a credential, and the commit did not have it`;
       if (entry.isDirectory()) {
         const inner = walk(join(dir, entry.name), path);
         if (inner) return inner;

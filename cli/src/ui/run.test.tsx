@@ -45,7 +45,7 @@ function app(columns: number, delayMs = 0, script: FakeBrainScript = running()) 
   return { s, r: renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44), fake };
 }
 
-describe('a report-only run on the screen', { timeout: 30_000 }, () => {
+describe('a report-only run on the screen', () => {
   for (const columns of [60, 80, 120])
     it(`asks first, in a line each for the folder, what it reads, runs, changes and costs, then shows the plan and each part's result, at ${columns} columns`, async () => {
       const { r, fake } = app(columns);
@@ -81,7 +81,7 @@ describe('a report-only run on the screen', { timeout: 30_000 }, () => {
     });
 });
 
-describe('a report-only run as it goes', { timeout: 30_000 }, () => {
+describe('a report-only run as it goes', () => {
   for (const columns of [60, 80, 120])
     it(`shows the plan while the inspector reads, then the plan and its result once, at ${columns} columns`, async () => {
       const { r, fake } = app(columns, 1500);

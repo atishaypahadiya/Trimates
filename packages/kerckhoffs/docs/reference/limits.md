@@ -56,6 +56,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `DEEP` | `6` |  |
 | `MANY` | `200` |  |
 
+## lib/gathered.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `TOLD` | `8` |  |
+
 ## lib/git.js
 
 | Constant | Value | Comment in the source |

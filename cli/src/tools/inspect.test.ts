@@ -1,3 +1,4 @@
+import { ITTEN } from '../inspectors/itten.js';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -245,7 +246,7 @@ describe('run_inspector with itten', () => {
           always: "Yes, and don't ask again for Itten on http://localhost:5173 in this session",
         },
       ]);
-      expect(fake.calls()[0]!.argv.slice(0, 2)).toEqual(['http://localhost:5173/', '--fast']);
+      expect(fake.calls()[0]!.argv.slice(0, 2)).toEqual(['http://localhost:5173/', '--no-engines']);
       expect(fake.calls()[0]!.cwd).toBe(project);
       expect(outcome).toMatchObject({ verb: 'Ran', target: 'Itten', inspector: 'itten', summary: expect.stringMatching(/^1 high, 1 medium · \d+\.\ds$/) });
     }
@@ -356,13 +357,14 @@ describe('run_inspector with itten', () => {
     expect(k.fake!.calls()).toEqual([]);
   });
 
-  it('tells the model what it found by selector, what the fast tier leaves out, and what the fence blocked', async () => {
+  it('tells the model what it found by selector, what it leaves out, and what the fence blocked', async () => {
     const { ctx } = setupItten({ report: PAGE, exit: 1 }, 'auto');
     const { outcome, forModel } = await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
     expect(outcome.findings!.map((f) => `${f.rule} ${f.file}`)).toEqual(['overflow body > div.hero', 'spacing-scale body > h1']);
     const lines = forModel.split('\n');
     expect(lines[0]).toMatch(/^Itten scanned http:\/\/localhost:5173\/, read-only, in \d+\.\ds: 1 high, 1 medium\.$/);
-    expect(lines[1]).toBe("Itten's fast tier: layout, spacing, type and line checks at 320, 768 and 1440 px in Chromium. Contrast, fonts, motion, 200% text and other browsers were not checked.");
+    expect(lines[1]).toBe(ITTEN.scope);
+    expect(ITTEN.scope).toContain('Nothing on the page was clicked');
     expect(lines[2]).toMatch(/^The browser could reach port 5173 on this computer and nothing else/);
     expect(lines.slice(3)).toEqual(['Findings, most severe first:', 'high overflow body > div.hero: Sticks out 193 px past the right edge; the page scrolls sideways (WCAG 1.4.10, LAY-03).', 'medium spacing-scale body > h1: 21.44 px is fractional; used 2 times as margin-top, margin-bottom.']);
   });
