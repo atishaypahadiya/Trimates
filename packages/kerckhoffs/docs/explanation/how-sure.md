@@ -37,6 +37,8 @@ On 26 December 2026, 624 public projects were scanned, and readers who hadn't wo
 
 `secret-in-repo` is to check by hand where only a variable's name says the value is a secret, and where a key is in a test, an example, a script or a document. A key in the code or in an environment file is still a problem.
 
+What a file reports is to check by hand where nothing starts or imports it. So are `error-detail`, `costly-unlimited` and `auth-rate-limit` in an app that refuses each request not sent to localhost, `csp-missing` where nobody signs in and nothing can be changed, and `secret-in-url` where the link is signed for one file or used once.
+
 A finding seen on the running app, by `--live` or in a Trimates run, is still a problem. The other checks were right more often, or too few of their reports were read to say.
 
 ## Good practice

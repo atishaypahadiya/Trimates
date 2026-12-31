@@ -38,6 +38,7 @@ import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
 import { atStake } from '../lib/stake.js';
+import { ownComputer } from '../lib/own-computer.js';
 import { unused } from '../lib/unused.js';
 import { gathered } from '../lib/gathered.js';
 import { gather } from '../lib/app/notes.js';
@@ -210,12 +211,14 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
 function lower(root, findings) {
   const nobody = unused(root);
   const stake = atStake(root);
+  const owner = ownComputer(root);
   for (const f of findings) {
     if (f.severity === 'info' || f.detection.includes('live')) continue;
     const why = nobody(f);
     if (why) aside(f, why);
     // csp-missing|<project>|...
     else if (f.check === 'csp-missing' && !stake(f.fingerprint.split('|')[1])) aside(f, 'nobody was seen to sign in there, and nothing that its pages change or drive, so a script that got in would find little to take');
+    else if (owner(f)) aside(f, 'the app refuses each request that was not sent to localhost, so who calls it is whoever runs it');
   }
   return together(findings);
 }

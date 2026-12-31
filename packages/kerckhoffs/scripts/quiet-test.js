@@ -253,6 +253,26 @@ for (const [name, code, quiet, file = 'src/links.js'] of [
   ['the web key of a Firebase app', "const config = JSON.parse(text);\nconst apiKey = config.client?.[0]?.api_key?.[0]?.current_key;\nexport const ask = (path) => fetch(`https://firestore.googleapis.com/v1/${path}?key=${apiKey}`);", /key of a Firebase app/],
   ['another key out of a file', "const config = JSON.parse(text);\nconst apiKey = config.service.current_key;\nexport const ask = (path) => fetch(`https://a.example/v1/${path}?key=${apiKey}`);", 'a problem'],
 ]) CASES.push(['secret-in-url', name, code, quiet, file]);
+const nextApp = (proxy, guard) => ({
+  'package.json': '{"name":"a","scripts":{"start":"next start"},"dependencies":{"next":"16.0.0"}}',
+  ...(proxy ? { 'proxy.ts': proxy } : {}),
+  ...(guard ? { 'lib/guard.ts': guard } : {}),
+  'app/api/a/route.ts': "import { db } from '../../../lib/db';\nexport async function GET() { try { return Response.json(await db.all()); } catch (err) { return Response.json({ error: err.message }, { status: 500 }); } }",
+});
+const inFront = (matcher) => `import { NextResponse } from 'next/server';\nimport { check } from './lib/guard';\nexport function proxy(req) { const verdict = check({ host: req.headers.get('host') }); if (!verdict.ok) return NextResponse.json({ error: 'No' }, { status: 403 }); return NextResponse.next(); }\nexport const config = { matcher: ['${matcher}'] };`;
+const guardOf = (names, first = '') => `const NAMES = new Set([${names}]);\nconst isOwn = (host: string | null) => host !== null && NAMES.has(host);\nexport function check(req: { host: string | null }) { ${first}if (!isOwn(req.host)) return { ok: false }; return { ok: true }; }`;
+const EVERY = '/((?!_next/static).*)';
+const local = (front) => `import express from 'express';\nimport db from './db.js';\nconst app = express();\n${front}\napp.get('/a', async (req, res) => { try { res.json(await db.all()); } catch (err) { res.status(500).json({ error: err.message }); } });\napp.listen(3000, '127.0.0.1');`;
+for (const [name, code, quiet, file] of [
+  ['a proxy refuses every host but this computer', nextApp(inFront(EVERY), guardOf("'localhost', '127.0.0.1'")), 'by hand', 'app/api/a/route.ts'],
+  ['no proxy stands in front', nextApp(null), 'a problem', 'app/api/a/route.ts'],
+  ['another host is let in as well', nextApp(inFront(EVERY), guardOf("'localhost', 'shop.example'")), 'a problem', 'app/api/a/route.ts'],
+  ['the proxy stands before the pages alone', nextApp(inFront('/((?!api|_next/static).*)'), guardOf("'localhost'")), 'a problem', 'app/api/a/route.ts'],
+  ['a request with a key is let in from anywhere', nextApp(inFront(EVERY), guardOf("'localhost'", 'if (req.key) return { ok: true }; ')), 'a problem', 'app/api/a/route.ts'],
+  ['the server refuses every host but this computer', local("app.use((req, res, next) => { if (req.hostname !== 'localhost') return res.status(403).end(); next(); });"), 'by hand', 'src/app.js'],
+  ['the server listens on this computer alone, as behind a proxy', local(''), 'a problem', 'src/app.js'],
+  ['this computer is let past the check', local("app.use((req, res, next) => { if (req.hostname === 'localhost') return next(); return signedIn(req, res, next); });"), 'a problem', 'src/app.js'],
+]) CASES.push(['error-detail', name, code, quiet, file]);
 const bearer = (first) => `import express from 'express';\nimport jwt from 'jsonwebtoken';\n${first}\nconst app = express();\napp.use(express.json());\napp.delete('/orders/:id', async (req, res) => { const user = jwt.verify(req.headers.authorization, process.env.S); await db.order.deleteMany({ where: { id: req.params.id, userId: user.id } }); res.end(); });\napp.listen(3000);`;
 CASES.push(['csrf', 'a package for cookies is taken in and never used', bearer("import cookieSession from 'cookie-session';"), 'nothing to ask', 'src/app.js']);
 CASES.push(['csrf', 'the same package is used', "import express from 'express';\nimport cookieSession from 'cookie-session';\nconst app = express();\napp.use(express.urlencoded({ extended: true }));\napp.use(cookieSession({ keys: [process.env.K], sameSite: 'none' }));\napp.post('/a', async (req, res) => { if (!req.session.user) return res.status(401).end(); await db.order.create({ data: { userId: req.session.user } }); res.end(); });\napp.listen(3000);", 'by hand', 'src/app.js']);
