@@ -169,6 +169,13 @@ describe('three looks that write as they go', () => {
     expect(r.notes).toHaveLength(1);
   });
 
+  it('takes a last note of many problems whole, without another turn', async () => {
+    const many = Array.from({ length: 43 }, (_, i) => problem(1, i + 1));
+    const r = await run(scripted((t) => (t.round === 0 ? [read(1)] : t.round === 1 ? [{ tool: 'note', input: { problems: many, done: true } }] : ['One turn too many.'])));
+    expect(r.notes).toHaveLength(3 * 43);
+    expect(r.looks.map((l) => l.turns)).toEqual([2, 2, 2]);
+  });
+
   it('asks once for what was said and not noted', async () => {
     const brain = scripted((t) => {
       if (t.look !== 1) return ['Done.'];
