@@ -3759,6 +3759,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const f = (check, file, more = {}, where = {}) => ({ check, severity: 'error', message: 'Said.', fingerprint: file, detection: ['static'], rules: ['X-1'], where: { locations: [{ file, line: 1 }], ...where }, kerckhoffs: { strength: 'MUST', cwe: [], top10: [], ...more } });
   const count = (...fs) => gathered(fs).length;
   ok('gathered: a secret, a route and another rule are reports of their own', count(f('secret-in-repo', 'a'), f('secret-in-repo', 'b')) === 2 && count(f('ssrf', 'a', {}, { endpoints: [{ method: 'GET', route: '/a' }] }), f('ssrf', 'b', {}, { endpoints: [{ method: 'GET', route: '/b' }] })) === 2 && count(f('x', 'a'), { ...f('x', 'b'), rules: ['X-2'] }) === 2 && count(f('x', 'a'), { ...f('x', 'b'), severity: 'info' }) === 2);
+  const tokens = scan(join(ROOT, 'fixtures', 'jwt-unverified', 'vulnerable'), { only: ['jwt-unverified'], measured: true }).findings;
+  ok('gathered: two faults of one check are two reports', tokens.length === 2 && !/same is so/.test(tokens.find((x) => /ignoreExpiration/.test(x.message)).message) && / 1 more place: /.test(tokens.find((x) => /jwt\.decode/.test(x.message)).message), tokens.map((x) => x.message).join('; '));
   const adv = (name, severity) => f('dependency-advisory', `${name}.json`, { advisory: { package: name, version: '1.0.0', severity } });
   const [worst] = gathered([adv('low', 'low'), adv('bad', 'critical')]);
   ok('gathered: the most severe advisory speaks first, and the others are named', worst.fingerprint === 'bad.json' && worst.message.endsWith('1 more place: low 1.0.0 (low.json:1).'), worst.message);

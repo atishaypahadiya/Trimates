@@ -13,6 +13,22 @@ const RANK = ['critical', 'high', 'moderate', 'medium', 'low'];
 const worst = (a, b) => RANK.indexOf(a.kerckhoffs.advisory?.severity) - RANK.indexOf(b.kerckhoffs.advisory?.severity);
 const placed = (f) => (nameOf(f) ? `${nameOf(f)} (${spot(f)})` : spot(f));
 
+// One check may find several faults: a token whose expiry is ignored, and one
+// that is never verified. Two reports are of one fault where most of what they
+// say is in the same words, as names and places are few among them.
+const ALIKE = 0.6;
+const wordsOf = (f) => new Set(f.message.replace(/\S*[/\d_`]\S*/g, ' ').toLowerCase().match(/[a-z']{2,}/g) ?? []);
+const close = (a, b) => { const both = [...a].filter((w) => b.has(w)).length; return both >= ALIKE * (a.size + b.size - both); };
+function alike(all) {
+  const out = [];
+  for (const f of all) {
+    const words = wordsOf(f);
+    const one = out.find((g) => nameOf(f) || close(g.words, words));
+    if (one) one.all.push(f); else out.push({ words, all: [f] });
+  }
+  return out.map((g) => g.all);
+}
+
 export function gathered(findings) {
   const by = new Map();
   for (const f of findings) {
@@ -21,7 +37,7 @@ export function gathered(findings) {
     by.set(key, [...(by.get(key) ?? []), f]);
   }
   const instead = new Map();
-  for (const all of by.values()) {
+  for (const all of [...by.values()].flatMap(alike)) {
     if (all.length < 2) continue;
     const [first, ...more] = [...all].sort(worst);
     const told = more.slice(0, TOLD).map(placed).join(', ');

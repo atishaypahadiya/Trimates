@@ -289,7 +289,8 @@ function reachOf(toks, i, root, afterQuery) {
     if (typeof use === 'string') return [use];
     if (followed.has(use.made ?? use.name)) return [];
     followed.add(use.made ?? use.name);
-    return [...usesOf(whereSeen(root, use.made), use.name)].flatMap(follow);
+    const here = [...usesOf(whereSeen(root, use.made), use.name)];
+    return (here.length ? here : [...usesOf(root, use.name)]).flatMap(follow);
   };
   const uses = follow(useAt(toks, a, close));
   if (uses.includes('url')) return 'url';
