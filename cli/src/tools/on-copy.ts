@@ -28,7 +28,7 @@ import type { VmFailure, VmMade, VmResult, VmStage } from '../run/vm.js';
 import { type CheckResult, CHECKS_BUDGET_S, type ProjectCheck, projectChecks } from '../run/project-checks.js';
 import { bundleRunWorktree, headOfRunWorktree } from '../run/worktree.js';
 import { failed } from './fs.js';
-import { oneLine } from './paths.js';
+import { asData, oneLine } from './paths.js';
 import type { Prover, ToolContext } from './types.js';
 import { BUN_PINNED, MONGO_PINNED } from '../run/node-major.js';
 
@@ -292,9 +292,9 @@ function inventedIn(recipe: AppRecipe, added: string[] = [], chosen: string[] = 
 export const inventedSaid = (names: string[]) => `Trimates made up the value of ${names.length === 1 ? 'one setting' : `${names.length} settings`}: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ` and ${names.length - 8} more` : ''}`;
 
 // Which address its code names, for an app that stopped for want of the internet: the VM reads no more than that it did.
-const withReach = (said: string, reaches: Reach[] | undefined): string => {
+export const withReach = (said: string, reaches: Reach[] | undefined): string => {
   if (!reaches?.length || !/cut off from (?:it|the internet)\b/.test(said)) return said;
-  const shown = reaches.slice(0, 3).map((r) => `${r.host} (${r.file}:${r.line})`);
+  const shown = reaches.slice(0, 3).map((r) => `${asData(r.host)} (${asData(r.file)}:${r.line})`);
   return `${said}; its code names ${shown.join(', ')}${reaches.length > shown.length ? ` and ${reaches.length - shown.length} more` : ''}`;
 };
 

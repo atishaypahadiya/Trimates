@@ -20,7 +20,7 @@ type Read = { optional: boolean; required?: boolean; type?: string; min?: number
 const NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
 const LIBRARY = /['"](?:zod(?:\/[\w-]+)?|envalid|joi|@hapi\/joi|@sinclair\/typebox|typebox|@t3-oss\/env-[\w-]+|class-validator)['"]/;
 const MAX_CHARS = 512 * 1024;
-const PLAIN_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/;
+export const PLAIN_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/;
 
 const bare = (n: Node | undefined): Node | undefined => (n && /^(?:TSAsExpression|TSSatisfiesExpression|TSNonNullExpression|ParenthesizedExpression)$/.test(n.type) ? bare(n.expression as Node) : n);
 const text = (n: Node | undefined) => (n?.type === 'StringLiteral' ? (n.value as string) : n?.type === 'TemplateLiteral' && n.quasis.length === 1 ? (n.quasis[0].value.cooked as string) : undefined);

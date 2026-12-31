@@ -71,6 +71,11 @@ export function holdsSecrets(dir: string, home = homedir()): boolean {
 // A path or name can hold anything but NUL, a new line included. Where one goes into what the model reads as
 // instructions, each control character becomes ?, so it stays one line and cannot start a line of its own.
 export const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?');
+// The same for a name put inside a quoted or longer sentence: it cannot close the quotes, nor fill the line.
+export const asData = (text: string, most = 120) => {
+  const said = oneLine(text).replaceAll('"', "'");
+  return said.length > most ? `${said.slice(0, most - 1)}…` : said;
+};
 
 export function tidy(path: string, home = homedir()): string {
   return within(path, home) ? `~${path.slice(home.length)}` : path;

@@ -1,5 +1,6 @@
 import { madeUpValue, type Service, VALUE_KINDS, valueAs } from './apps.js';
 import { aboveOf, type Node, programOf, walk } from './js-tree.js';
+import { asData } from '../tools/paths.js';
 import { secretSetting } from './recipe-model.js';
 import { type Files, MAX_CHARS, valuesShipped, word } from './shipped-settings.js';
 import { strongValue } from './weakens.js';
@@ -113,13 +114,13 @@ const isRead = ({ node, above }: Mention) => node.type === 'Identifier' || (node
 // Why a setting may have had a part in the answer to these routes; undefined when it plainly had none.
 export function onTheWay(files: Files, name: string, routes: string[]): string | undefined {
   const { all, unread } = mentionsOf(files, name);
-  if (unread) return `Trimates could not read ${unread} to see where it is used`;
+  if (unread) return `Trimates could not read ${asData(unread)} to see where it is used`;
   const used = all.filter((m) => !onlyListed(m));
   // NODE_ENV is set for the packages an app uses, so an app that never names it has no code of its own that asks.
   if (!used.length) return name === 'NODE_ENV' ? undefined : 'Trimates found no place that says what it is used for';
   const near = used.filter((x) => !outOfTheWay(x, routes));
   const m = near.find(isRead) ?? near[0];
-  return m && `${m.file}:${m.line} ${isRead(m) ? 'reads' : 'names'} it, which may be on the way of that request`;
+  return m && `${asData(m.file)}:${m.line} ${isRead(m) ? 'reads' : 'names'} it, which may be on the way of that request`;
 }
 
 // The settings whose values are neither the project's own for production, nor a default of its code.
@@ -161,7 +162,7 @@ export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev
     }
     for (const d of doubts) {
       const why = ask(d.name, routes);
-      if (why) return `its ${d.name} is ${d.from}, not from the project's production files or its code, and ${why}`;
+      if (why) return `its ${d.name} is ${asData(d.from)}, not from the project's production files or its code, and ${why}`;
     }
     return undefined;
   };
