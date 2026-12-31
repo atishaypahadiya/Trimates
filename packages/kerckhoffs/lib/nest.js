@@ -51,40 +51,52 @@ const valuesOf = (all, name) => {
   }
   return out;
 };
-const traced = (all, value, seen) => {
+const traced = (all, value) => {
   let v = value;
   while (isName(v[0], 'await') || isPunct(v[0], '(') && closing(v, 0) === v.length - 1) v = isName(v[0], 'await') ? v.slice(1) : v.slice(1, -1);
   const chain = [];
   let k = 0;
   for (; v[k]?.type === 'name'; k += 2) { chain.push(v[k].value); if (!dot(v[k + 1])) break; }
   if (!chain.length) return false;
-  if (k >= v.length - 1) return isUser(all, chain, seen) || valuesOf(all, chain[0]).length > 0 && heldBy(all, chain[0], seen);
+  if (k >= v.length - 1) return isUser(all, chain) || valuesOf(all, chain[0]).length > 0 && heldBy(all, chain[0]);
   if (!isPunct(v[k + 1], '(')) return false;
   const last = chain.at(-1);
+  // What follows the call may take a part of its answer; an ?? or a catch may
+  // put something else in its place.
+  const end = closing(v, k + 1);
+  if (end < 0 || !v.slice(end + 1).every((t, i) => (i % 2 ? t.type === 'name' : dot(t)))) return false;
   if (READS.test(last) || last === 'verify' && JWT.test(chain.at(-2) ?? '')) return true;
   // A lookup, by nothing but what was traced.
-  if (closing(v, k + 1) !== v.length - 1) return false;
+  if (end !== v.length - 1) return false;
   const by = v.slice(k + 2, -1);
   if (by.some((t) => isPunct(t, '=>') || isPunct(t, '...') || isName(t, 'function'))) return false;
   const roots = by.flatMap((t, i) => (t.type === 'name' && !dot(by[i - 1]) && !isPunct(by[i + 1], ':') && !isName(t, ['true', 'false', 'null', 'undefined']) ? [i] : []));
-  return roots.length > 0 && roots.every((i) => { const c = [by[i].value]; for (let q = i + 1; dot(by[q]); q += 2) c.push(by[q + 1]?.value); return isUser(all, c, seen) || heldBy(all, c[0], seen); });
+  return roots.length > 0 && roots.every((i) => { const c = [by[i].value]; for (let q = i + 1; dot(by[q]); q += 2) c.push(by[q + 1]?.value); return isUser(all, c) || heldBy(all, c[0]); });
 };
-const heldBy = (all, name, seen) => {
-  if (seen.has(name)) return false;
-  const values = valuesOf(all, name);
-  return values.length > 0 && values.every((v) => traced(all, v, new Set([...seen, name])));
+// Each name is settled once, and one that is still being settled is not held:
+// names made from each other would otherwise be followed along every path.
+const HELD = new WeakMap();
+const heldBy = (all, name) => {
+  if (!HELD.has(all)) HELD.set(all, new Map());
+  const known = HELD.get(all);
+  if (!known.has(name)) {
+    known.set(name, false);
+    const values = valuesOf(all, name);
+    known.set(name, values.length > 0 && values.every((v) => traced(all, v)));
+  }
+  return known.get(name);
 };
 const isRequest = (all, name) => { const values = valuesOf(all, name); return values.length ? values.every((v) => v.length === 1 && REQUEST.test(v[0].value) || isPunct(v.at(-1), ')') && isPunct(v.at(-2), '(') && isName(v.at(-3), 'getRequest')) : REQUEST.test(name); };
-export const isUser = (all, chain, seen = new Set()) => {
+export const isUser = (all, chain) => {
   const at = chain.findIndex((w) => /^(?:user|currentUser)$/i.test(w));
   if (at < 0) return false;
-  if (at === 1) return isRequest(all, chain[0]) || heldBy(all, chain[0], seen);
+  if (at === 1) return isRequest(all, chain[0]) || heldBy(all, chain[0]);
   if (at > 1) return false;
   // const { user } = req, or of context.switchToHttp().getRequest().
   const values = valuesOf(all, chain[0]);
-  const taken = all.some((t, k) => isName(t, ['const', 'let', 'var']) && isPunct(all[k + 1], '{') && all.slice(k + 2, closing(all, k + 1)).some((q, i, w) => isName(q, chain[0]) && !isPunct(w[i - 1], ':')));
+  const taken = all.some((t, k) => isName(t, ['const', 'let', 'var']) && isPunct(all[k + 1], '{') && parts(all, k + 1, closing(all, k + 1)).some(([a]) => isName(all[a], chain[0]) && !isPunct(all[a + 1], ':')));
   if (taken && values.length === 1 && (values[0].length === 1 && isRequest(all, values[0][0].value) || isPunct(values[0].at(-1), ')') && isPunct(values[0].at(-2), '(') && isName(values[0].at(-3), 'getRequest'))) return true;
-  return heldBy(all, chain[0], seen);
+  return heldBy(all, chain[0]);
 };
 const whereOf = (ctx, i) => `${ctx.file}:${ctx.tokens[i].line}`;
 
@@ -276,20 +288,31 @@ class Nest {
     const session = pieces.some((all) => all.some((t, k) => {
       if (t.type !== 'name') return false;
       if (/^session$/i.test(t.value) && dot(all[k - 1])) return isRequest(all, all[k - 2]?.value);
-      // auth.verify(req.cookies.sid): the cookie or the token itself is verified.
-      if (/^verify$/.test(t.value) && isPunct(all[k + 1], '(') && !/csrf|xsrf|captcha|otp|code/i.test(all[k - 2]?.value ?? '') && all.slice(k + 2, closing(all, k + 1)).some((x, i, w) => isName(x, ['cookies', 'authorization']) && dot(w[i - 1]))) return true;
       let q = k;
       while (dot(all[q + 1]) && all[q + 2]?.type === 'name') q += 2;
       return isPunct(all[q + 1], '(') && (/jwt|session/i.test(t.value) || /^(?:isAuthenticated|authenticate|passport)$/i.test(t.value));
     }));
-    const person = session || !shared && said.some((w) => /^verify(?:Async|(?:Id|Access|User|Session|Auth)?Token)$/.test(w))
+    // auth.verify(req.cookies.sid): the cookie or the token itself is verified.
+    const verified = pieces.some((all) => all.some((t, k) => isName(t, 'verify') && isPunct(all[k + 1], '(') && !/csrf|xsrf|captcha|otp|code|key|secret|signature|hmac|hook/i.test(all[k - 2]?.value ?? '') && all.slice(k + 2, closing(all, k + 1)).some((x, i, w) => isName(x, ['cookies', 'authorization']) && dot(w[i - 1]))));
+    const person = session || !shared && (verified || said.some((w) => /^verify(?:Async|(?:Id|Access|User|Session|Auth)?Token)$/.test(w)))
       || pieces.some((all) => all.some((t, k) => isPunct(t, '!') && isUser(all, this.nameAt({ tokens: all }, k + 1))));
     // Asks for proof of something else than who it is: a person at a screen, a form of our own.
     const other = said.some((w) => /captcha|turnstile|csrf|xsrf/i.test(w));
     const sent = said.some((w) => /^(?:authorization|bearer|headers?|x-[\w-]+)$/i.test(w));
     const key = said.some((w) => /secret|api_?-?key|shared_?key|_token$|token$|timingSafeEqual/i.test(w));
     const limits = said.some((w) => /TOO_MANY|TooMany|429|rate_?limit|throttl/i.test(w));
-    const by = this.letsNobodyBy(ctx, can.body);
+    // (await verify(token)) ?? req.headers: something else may take its place.
+    const replaced = pieces.some((all) => all.some((t, k) => {
+      if (t.type !== 'name' || !(READS.test(t.value) || t.value === 'verify') || !isPunct(all[k + 1], '(')) return false;
+      let from = k;
+      while (dot(all[from - 1])) from -= 2;
+      // !verify(token) || ... is a condition, and puts nothing in its place.
+      if (isPunct(all[from - 1], '!') || isName(all[from - 1], 'await') && isPunct(all[from - 2], '(') && isPunct(all[from - 3], '!')) return false;
+      let q = closing(all, k + 1) + 1;
+      while (isPunct(all[q], ')')) q++;
+      return ['??', '||'].some((p) => isPunct(all[q], p)) && !isName(all[q + 1], ['null', 'undefined', 'false']);
+    }));
+    const by = replaced ? null : this.letsNobodyBy(ctx, can.body);
     const is = onSuper && base ? base.is : !refuses || by === true ? 'other' : by === null ? 'unknown' : shared && !session ? 'key' : other ? 'unknown' : person ? 'caller' : sent && key ? 'key' : limits ? 'other' : 'unknown';
     return { is, opened: [...marks.opened, ...(onSuper && base ? base.opened : [])], asked: marks.asked };
   }

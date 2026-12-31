@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { scan } from '../bin/kerckhoffs.js';
 import { routeTable } from '../checks/live.js';
-import { matches } from '../lib/nest.js';
+import { isUser, matches } from '../lib/nest.js';
+import { tokenize } from '../lib/js.js';
 import { enter, leave } from '../lib/scope.js';
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), 'kerckhoffs-routes-')));
@@ -270,6 +271,9 @@ reads('nest: a prefix that is not in the code leaves no address to ask', {
   asks('a header that is only called a session is no sign-in', "const id = req.headers['x-session-user']; if (!id) throw new UnauthorizedException(); return true;", false, 'unread');
   asks('a cookie that is verified is a sign-in', "const name = await this.auth.verify(req.cookies?.['sid']); if (!name) throw new UnauthorizedException(); return true;", true);
   asks('a csrf cookie that is verified is none', "if (!this.csrf.verify(req.cookies['xsrf'])) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('nor a user taken from inside the body', "const { body: { user } } = req; if (!user) throw new UnauthorizedException(); return true;", false, 'unread');
+  asks('nor one with a header to fall back on', "const data = (await this.sessions.jwtVerify(t)) ?? req.headers; const user = await this.users.byId(data.sub); if (!user) throw new UnauthorizedException(); return true;".replace('this.sessions.', 'this.keys.').replace('jwtVerify', 'verifySession'), false, 'unread');
+  asks('a key that is verified and compared is a key', "const key = req.headers.authorization; if (!this.apiKeys.verify(req.headers.authorization) || !timingSafeEqual(key, process.env.API_SECRET)) throw new UnauthorizedException(); return true;", false, 'key');
   asks('a user behind a verified token is one', "const token = req.headers.authorization; const payload = await this.jwt.verifyAsync(token); const user = await this.users.byId(payload.sub); if (!user) throw new UnauthorizedException(); return true;", true);
   asks('a missing token taken straight from the request', "const token = tokenOf(context.switchToHttp().getRequest()); if (!token) return true; await this.jwt.verifyAsync(token).catch(() => { throw new UnauthorizedException(); }); return true;", false);
   asks('a missing token compared with undefined', "const token = req.cookies.token; if (token === undefined) return true; if (!(await this.jwt.verifyAsync(token))) throw new UnauthorizedException(); return true;", false);
@@ -370,6 +374,13 @@ reads('openapi: a document in a file of its own, and one whose servers the code 
   'other/index.js': SET("'./paths'", 'doc()') + "function doc() { const d = load(readFileSync('api.yml', 'utf8')); d.servers = config.servers; return d; }\n",
   'other/paths/b.js': 'export const get = (req, res) => res.end();\n',
 }, ['GET /yaml/a']);
+
+{
+  const names = Array.from({ length: 60 }, (_, i) => `const a${i} = await f(a${i + 1}, a${i + 1}, a${i + 2});`).join(' ');
+  const began = Date.now();
+  isUser(tokenize(`${names} const user = await f(a0);`), ['user']);
+  say('nest: names made from each other end', Date.now() - began < 2000, `${Date.now() - began} ms`);
+}
 
 rmSync(ROOT, { recursive: true, force: true });
 console.log(failed ? `routes-test: ${failed} failed` : `routes-test: ${n} passed`);
