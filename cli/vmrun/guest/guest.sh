@@ -142,6 +142,16 @@ dns_closed() {
   rm -rf "$d"
 }
 
+# A large build needs more than the VM's memory, and the kernel kills it. Allocated and not written: the image on the
+# Mac grows only by what is really swapped, 4 GiB at most, inside the disk the VM has always been given. What of a
+# project's secrets is swapped here is in this image already, in its clone; it is root's alone, and goes with the VM.
+SWAP=/opt/vmrun/swap
+add_swap() {
+  # Closed to others before it holds anything. One half made is taken away: it would only cost the project its disk.
+  { install -m 0600 /dev/null "$SWAP" && fallocate -l 4G "$SWAP" && mkswap "$SWAP" >/dev/null && swapon "$SWAP"; } ||
+    { rm -f "$SWAP"; echo "guest: no swap could be made, so a large build may be stopped for want of memory" >&2; }
+}
+
 provision() {
   mkdir -p /opt/vmrun/tools
   export DEBIAN_FRONTEND=noninteractive
@@ -827,7 +837,7 @@ project_checks() {
 
 valid_recipe
 case $stage in
-  provision) mkdir -p "$OUT"; : > "$OUT/.phases"; phase provision provision ;;
+  provision) mkdir -p "$OUT"; : > "$OUT/.phases"; phase swap add_swap; phase provision provision ;;
   seal) seal ;;
   tool) tool ;;
   # What the project's own programs print goes to the launcher's log on the Mac.

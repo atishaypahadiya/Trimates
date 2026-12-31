@@ -66,6 +66,28 @@ describe("the proving VM's settings", () => {
     expect(asApp).toContain('npm_config_nodedir=/usr/local');
   });
 
+  it('makes its swap as root before anything else, closed to others from the start, and goes on without it when it cannot', () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toContain('phase swap add_swap; phase provision provision ;;');
+    const fn = guest.match(/^add_swap\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const dir = mkdtempSync(join(tmpdir(), 'trimates-swap-'));
+    const swap = join(dir, 'swap');
+    const add = (fails = '') => {
+      const tools = ['fallocate', 'mkswap', 'swapon'].map((t) => `${t}() { echo "${t} $* $(ls -l "$SWAP" | cut -c1-10)" >&2; ${t === fails ? 'return 1' : 'true'}; }`).join('\n');
+      return spawnSync('bash', ['-c', `set -euo pipefail\nSWAP=${swap}\n${tools}\n${fn}\nadd_swap\n[[ -e $SWAP ]] && echo made || echo none`], { encoding: 'utf8' });
+    };
+    expect(add()).toMatchObject({ status: 0, stdout: 'made\n', stderr: `fallocate -l 4G ${swap} -rw-------\nmkswap ${swap} -rw-------\nswapon ${swap} -rw-------\n` });
+    for (const tool of ['fallocate', 'mkswap', 'swapon']) {
+      const r = add(tool);
+      expect(r).toMatchObject({ status: 0, stdout: 'none\n' });
+      expect(r.stderr).toContain('no swap could be made');
+    }
+    rmSync(dir, { recursive: true });
+    // The disk the VM is given, and what must be free on the Mac, are as they were.
+    expect(read('host/lima.yaml')).toMatch(/^disk: "20GiB"$/m);
+    expect(read('host/shared-machine.sh')).toContain('VMRUN_MIN_FREE_GIB:-15');
+  });
+
   it("puts pnpm and yarn on every script's path at provision, before any project code and as root's", () => {
     const provision = read('guest/guest.sh').match(/^provision\(\) \{\n(?:.*\n)*?\}$/m)![0];
     const at = provision.indexOf('corepack enable --install-directory /usr/local/bin pnpm yarn');
