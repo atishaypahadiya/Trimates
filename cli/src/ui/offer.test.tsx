@@ -13,7 +13,7 @@ const REQUEST: OfferRequest = {
   at: 1,
   of: 3,
   unasked: 0,
-  facts: [['Changes', 'A list shows at most 200 rows.'], ['Why', 'One request can ask for the whole table.'], ['Files', 'api/list.js'], ['Edits by', 'Erlang']],
+  facts: [['Changes', 'A list shows at most 200 rows.'], ['Why', 'One request can ask for the whole table.'], ['Files', 'api/list.js'], ['Edits by', 'Erlang'], ['Tried', 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code']],
   diff: [{ path: 'api/list.js', hunks: [{ oldStart: 1, newStart: 1, lines: [{ type: '-', text: 'const n = q.n;' }, { type: '+', text: 'const n = Math.min(q.n, 200);' }] }] }],
 };
 const TITLE = 'Offer 1 of 3: change what your users get?';
@@ -27,7 +27,7 @@ describe('the question for an offer', () => {
   for (const columns of [60, 80, 120])
     it(`says what changes, why and where, and the key for each answer, at ${columns} columns`, async () => {
       const frame = await shows(box(REQUEST, columns).r, TITLE);
-      for (const said of ['Changes', 'Why', 'Files', 'Edits by', 't to take it', 'l to leave it', 'r to leave all the rest', 'ctrl+o for the diff']) expect(frame).toContain(said);
+      for (const said of ['Changes', 'Why', 'Files', 'Edits by', 'Tried', 't to take it', 'l to leave it', 'r to leave all the rest', 'ctrl+o for the diff']) expect(frame).toContain(said);
       expect(frame).not.toContain('Math.min');
       expect(frame.split('\n').every((l) => [...l.trimEnd()].length <= columns)).toBe(true);
     });
@@ -67,7 +67,8 @@ describe('the question for an offer', () => {
     r.stdin.write('\x0f');
     const open = await shows(r, 'line number 0;');
     expect(open).not.toContain('line number 79;');
-    expect(open.trimEnd().split('\n').length).toBeLessThanOrEqual(30);
+    expect(open.trimEnd().split('\n').length).toBeLessThanOrEqual(25);
+    expect(open).toContain('t to take it');
     for (let i = 0; i < 90; i++) r.stdin.write('\x1b[B');
     await shows(r, 'line number 79;');
     expect(said).toEqual([]);

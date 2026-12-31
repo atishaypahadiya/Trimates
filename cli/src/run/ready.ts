@@ -15,13 +15,15 @@ const CI = /(?:^|\/)(?:\.github\/(?:workflows|actions)|\.circleci|\.buildkite|\.
 
 const pathOf = (e: ReadyEdit) => ('create' in e ? e.create : 'remove' in e ? e.remove : e.file);
 
+export const holdsCredentials = (path: string): boolean => path.toLowerCase().split('/').some((p) => secretName(p) || p.startsWith('.env') || p.endsWith('.env'));
+
 function refusedPath(path: string): string | undefined {
   const at = asData(path);
   // The disk folds case, so .GIT is .git.
   const parts = path.toLowerCase().split('/');
   if (path.includes('\\') || parts.some((p) => p === '' || p === '.' || p === '..')) return `${at} is not a path inside the checkout`;
   if (parts.some((p) => GIT.has(p))) return `${at} is git's own, which no fix changes`;
-  if (parts.some((p) => secretName(p) || p.startsWith('.env') || p.endsWith('.env'))) return `${at} is named as one that holds credentials`;
+  if (holdsCredentials(path)) return `${at} is named as one that holds credentials`;
   if (parts.includes('node_modules')) return `${at} is in an installed package`;
   if (parts.some((p) => OUTPUT.has(p))) return `${at} is build output, which the next build writes again`;
   if (parts.includes('.claude')) return `${at} is a coding agent's settings`;
