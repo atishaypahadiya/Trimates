@@ -61,6 +61,7 @@ export function makeReader(at: string, hide: (text: string) => string) {
       for (let i = from; i <= to; i++) if (!seen.has(i)) return false;
       return true;
     },
+    shownOf: (file: string) => shown.get(file)?.size ?? 0,
     // Undefined when the place stands: the lines were shown in this conversation and hold what is quoted.
     doubt(p: Place): string | undefined {
       if (!this.sawLines(p.file, p.from, p.to)) return `you have not read ${p.file} lines ${p.from} to ${p.to}`;

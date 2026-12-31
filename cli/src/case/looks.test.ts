@@ -155,6 +155,44 @@ describe('three looks that write as they go', () => {
   });
 });
 
+describe('what a look begins with, and what nobody read', () => {
+  const firsts = async (how: 'same' | 'orders' | 'told', files = FILES) => {
+    const asks: string[] = [];
+    const brain = scripted((t) => {
+      if (t.tools.includes('group')) return [{ tool: 'group', input: { same: [] } }];
+      if (t.round) return ['Done.'];
+      asks[t.look - 1] = (t.messages[0] as { content: string }).content;
+      return [read(1), note(problem(t.look, t.look))];
+    });
+    return { asks, r: await run(brain, { how, at: folder(files) }) };
+  };
+
+  it('names in the report the files that no look read, and those read in part', async () => {
+    const { r } = await firsts('same', { ...FILES, 'src/f1.js': 'a\n'.repeat(700) });
+    expect(looksText(r)).toContain('Not read: 5 of 6 files of code. Nothing above speaks for them: src/f2.js, src/f3.js');
+    expect(looksText(r)).toContain('Read only in part: src/f1.js.');
+  });
+
+  it('gives three looks the same words, or other files to begin with, or what was found so far', async () => {
+    const same = (await firsts('same')).asks;
+    expect(new Set(same).size).toBe(1);
+    expect(same[0]).toBe("Check this app's security, load and design.");
+    const WEB = { ...FILES, 'src/api.js': "app.get('/a', a);", 'src/db.js': 'db.query(x)', 'src/P.jsx': '<p/>' };
+    const orders = (await firsts('orders', WEB)).asks;
+    expect(orders.map((a) => /^- (.*)$/m.exec(a)?.[1])).toEqual(['src/api.js', 'src/db.js', 'src/P.jsx']);
+    const told = (await firsts('told')).asks;
+    expect(told[0]).not.toContain('Look 1 saw');
+    expect(told[2]).toContain('Look 1 saw that f1');
+    expect(told[2]).toContain('Look 2 saw that f2');
+  });
+
+  it('says of an app that is too large what to read first', async () => {
+    const { asks } = await firsts('same', { ...FILES, 'src/api.js': "app.get('/a', a);", 'src/big.js': 'x'.repeat(450_000) });
+    expect(asks[0]).toContain('larger than you can read in full');
+    expect(/^- (.*)$/m.exec(asks[0]!)?.[1]).toBe('src/api.js');
+  });
+});
+
 describe('the writer, who can only group', () => {
   const notes = [1, 2, 3].flatMap((look) => [1, 2].map((n) => ({ ...problem(look, n, look === 2 ? { sure: false } : {}), look, n: (look - 1) * 2 + n })));
 
