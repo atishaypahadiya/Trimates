@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Finding } from '../inspectors/types.js';
+import type { Finding, RoutesFollowed } from '../inspectors/types.js';
 import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
@@ -117,6 +117,49 @@ export function routesOf(report: string | undefined): string[] {
   const listed = record(record(r).kerckhoffs).routes;
   if (!Array.isArray(listed)) return [];
   return [...new Set(listed.slice(0, 500).map((x) => `${record(x).method} ${record(x).path}`).filter((k) => KEY.test(k)))];
+}
+
+// How many routes the report lists, or undefined for one that does not say.
+export function routeCount(report: string | undefined): number | undefined {
+  try {
+    const { routes: listed, routesTotal } = record(record(JSON.parse(report ?? '')).kerckhoffs);
+    if (Number.isSafeInteger(routesTotal) && (routesTotal as number) > 0) return routesTotal as number;
+    return Array.isArray(listed) ? new Set(listed.map((x) => `${record(x).method} ${record(x).path}`)).size : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The routes written in the code with no one address to ask, 0 where the report names none.
+export function apartOf(report: string | undefined): number {
+  try {
+    const { routesApart } = record(record(JSON.parse(report ?? '')).kerckhoffs);
+    return Number.isSafeInteger(routesApart) && (routesApart as number) > 0 ? (routesApart as number) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function followedOf(report: string | undefined): RoutesFollowed | undefined {
+  try {
+    const { of, toTheEnd, withDoubt } = record(record(record(JSON.parse(report ?? '')).kerckhoffs).routesFollowed) as RoutesFollowed;
+    return [of, toTheEnd, withDoubt].every((n) => Number.isSafeInteger(n) && n >= 0) && withDoubt <= toTheEnd && toTheEnd <= of ? { of, toTheEnd, withDoubt } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The top of a report says how much of the app was looked at: no problem on no routes is not a good result, and
+// neither is none on routes that were not followed.
+export function routesSaid(n: number, followed?: RoutesFollowed, apart = 0): string {
+  if (!n && apart) return `It saw ${apart} route${apart === 1 ? '' : 's'} in the code, and no address it could ask ${apart === 1 ? 'it' : 'them'} at. There may be more that it can’t see.`;
+  if (!n) return 'It saw no routes in the code, so if this app answers requests, none of them was checked.';
+  const seen = `It saw ${n} route${n === 1 ? '' : 's'} in the code`;
+  const more = `${apart ? `${apart} more ${apart === 1 ? 'has' : 'have'} no address it could ask. ` : ''}There may be more that it can’t see.`;
+  if (!followed?.of) return `${seen}. How far it could follow ${n === 1 ? 'it' : 'them'} isn’t known. ${more}`;
+  const { of, toTheEnd, withDoubt } = followed;
+  const doubt = withDoubt ? `, ${withDoubt === toTheEnd ? (withDoubt === 1 ? '' : 'each ') : `${withDoubt} of those `}with a step it couldn’t read in full` : '';
+  return `${seen} and followed ${toTheEnd === n ? (n === 1 ? 'it' : 'all of them') : toTheEnd || 'none'} to the end${doubt}.${of < n ? ` How far it could follow ${n - of} of them isn’t known.` : ''} ${more}`;
 }
 
 // A served-dotfiles fix is meant to change its own routes' answers (to 404 or 403), so they are never compared.

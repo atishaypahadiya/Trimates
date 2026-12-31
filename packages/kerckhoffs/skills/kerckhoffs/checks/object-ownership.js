@@ -25,7 +25,7 @@
 // names the caller for something else is left to a person. lib/routes.js says
 // which routes are not read.
 
-import { notReadFindings } from '../lib/route-frameworks.js';
+import { notReadFindings, untoldFindings } from '../lib/route-frameworks.js';
 import { projectOf } from '../lib/refs.js';
 import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } from '../lib/routes.js';
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
@@ -46,6 +46,7 @@ import { byHand } from '../lib/by-hand.js';
 import { callsIn, follower } from '../lib/follow.js';
 import { boundTo, NOT_BUILT, asksWho, behind, callerKnown, layersBefore, layersOn, notBuilt, settledFor } from '../lib/guards.js';
 import { expressRoutes, madeActions } from '../lib/handlers.js';
+import { asksAbout, stagesOf } from '../lib/nest-handlers.js';
 import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
 import { aside, Quiet } from '../lib/quiet.js';
 import { adminFor, askedByOwner, bestOf, eachFrom, everyPlace, heldByLayers, heldToThem } from '../lib/proofs.js';
@@ -1200,6 +1201,7 @@ export function run(root) {
     return peers.get(r.file) ? { at: shown?.at ?? r.handler.to, what: 'bills', field: null, about: '' } : null;
   };
   const byAction = new Map();
+  const untold = [];
   // Who may do it in the group, and whether the guard was shown the same thing.
   const standing = (r, at, uses, ctx, layer, given) => {
     const { tokens, file } = at;
@@ -1264,11 +1266,19 @@ export function run(root) {
     const made = madeActions(follow, home);
     byAction.set(file, [...routes.filter((r) => r.kind === 'action' && r.handler), ...made.map((m) => m.r)]);
     for (const { r, layer, given } of made) standing(r, home, uses, home, layer, given);
-    for (const { r, ctx, other } of expressRoutes(follow, home, routes)) {
-      if (!other && r.handler && standing(r, ctx, uses, home, null, null) || !r.handler?.req) continue;
+    const said = new Set();
+    const asks = new Set();
+    for (const { r, ctx, other } of expressRoutes(follow, home, routes).flatMap((one) => {
+      if (one.r.kind !== 'nest') return [one];
+      const stages = stagesOf(follow, one.ctx, one.r);
+      if (asksAbout(stages)) asks.add(`${one.r.method} ${one.r.path}`);
+      return stages;
+    })) {
+      if (r.kind === 'nest' && said.has(`${r.method} ${r.path}`)) continue;
+      if (!r.stage && !other && r.handler && standing(r, ctx, uses, home, null, null) || !r.handler?.req) continue;
       // A handler in another file most often asks whose record it is after the
       // read, or in a service it hands the caller to: too often to say here.
-      if (ctx !== home || !routes.some((q) => q.call === r.call && q.handler)) continue;
+      if (!r.stage && (ctx !== home || !routes.some((q) => q.call === r.call && q.handler))) continue;
       const { tokens } = ctx;
       const { from, to, req } = r.handler;
       const g = guardAt(tokens, from, to);
@@ -1301,6 +1311,9 @@ export function run(root) {
       const asked = settledFor(follow, ctx, from, change, isId);
       quiet.sign(asked === 'yes', 'something that is handed the id and the caller is asked first, and that it refuses the wrong one was not followed to the end');
       quiet.sign(namesCaller(tokens, from, to, req), 'the handler names who is calling, and whether the record is held to them was not followed');
+      // As for a handler of Express in another file: the service it hands the
+      // caller to, or a role it asks for, most often settles whose record it is.
+      if (r.kind === 'nest' && asks.has(`${r.method} ${r.path}`)) { untold.push({ r, file }); said.add(`${r.method} ${r.path}`); continue; }
       const read = ids.get(access.id);
       const layers = r.kind ? [] : [...layersOn(follow, home, r), ...layersBefore(follow, home, r, uses)];
       if (!r.kind) follow.outside(file, (l) => { layers.push(l); return false; });
@@ -1311,6 +1324,7 @@ export function run(root) {
       if (read.line !== access.line) locations.push({ file: ctx.file, line: read.line, ...(read.column ? { column: read.column } : {}) });
       const verb = { GET: 'reads', DELETE: 'deletes' }[r.method] ?? 'changes';
       report({ method: r.method, path: r.path, file }, { read: { field: read.field, file: ctx.file, line: read.line }, verb, table, column: cols?.find((c) => OWNER.test(c)) }, { file: ctx.file, line: access.line }, locations);
+      said.add(`${r.method} ${r.path}`);
       if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
       else if (asked === 'maybe') byHand(findings.at(-1), 'something that is handed the id and the caller is asked first, and its code is not here to read');
       quiet.tell(findings.at(-1));
@@ -1332,6 +1346,7 @@ export function run(root) {
     report(r, { read: { field: id.src.path.at(-1), ...at }, verb, table: op.table, column: cols?.find((c) => OWNER.test(c)) }, e, [place(e), ...(at.line === e.line && at.file === e.file ? [] : [at])]);
     return true;
   }, null, REASONS));
+  findings.push(...untoldFindings(CHECK, meta, untold, 'reach a record by an id from the request, and read who is calling or ask for a role on the way: whether that holds the record to its owner was not followed to the end'));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes reach records by an id from the request without checking the owner'));
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

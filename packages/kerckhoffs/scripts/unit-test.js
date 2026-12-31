@@ -839,12 +839,13 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a route that could not be read is named and sent nothing', p.notes.some((n) => /server\.js:5\) is not sent anything: /.test(n)), p.notes.join('; '));
   }
   {
-    // An Express router hung under another path than its file says. Express
-    // answers the path as written with its own 404, which is not the handler's.
+    // An Express app served under another path than its file says, by what
+    // stands in front of it. Express answers the path as written with its own
+    // 404, which is not the handler's.
     const one = join(UNIT, 'live-express-mounted');
     mkdirSync(one, { recursive: true });
     writeFileSync(join(one, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"5.2.1"}}\n');
-    writeFileSync(join(one, 'server.js'), "const router = require('express').Router();\nrouter.post('/host/:host', async (req, res) => { await db.query('update hosts set seen = now() where id = $1', [req.params.host]); res.json({}); });\nrouter.delete('/orders/:id', async (req, res) => { const { rowCount } = await db.query('delete from orders where id = $1', [req.params.id]); if (!rowCount) return res.status(404).json({ error: 'no such order' }); res.json({}); });\nrouter.post('/login', async (req, res) => { const user = await users.check(req.body.email, req.body.password); if (!user) return res.status(401).json({ error: 'wrong' }); req.session.user = user.id; res.json({}); });\nmodule.exports = router;\n");
+    writeFileSync(join(one, 'server.js'), "const router = require('express')();\nrouter.post('/host/:host', async (req, res) => { await db.query('update hosts set seen = now() where id = $1', [req.params.host]); res.json({}); });\nrouter.delete('/orders/:id', async (req, res) => { const { rowCount } = await db.query('delete from orders where id = $1', [req.params.id]); if (!rowCount) return res.status(404).json({ error: 'no such order' }); res.json({}); });\nrouter.post('/login', async (req, res) => { const user = await users.check(req.body.email, req.body.password); if (!user) return res.status(401).json({ error: 'wrong' }); req.session.user = user.id; res.json({}); });\nmodule.exports = router;\n");
     const express = createServer((req, res) => {
       const own = req.method === 'DELETE' && /^\/orders\/[^/]+$/.test(req.url);
       res.writeHead(404, { 'content-type': own ? 'application/json' : 'text/html; charset=utf-8' });

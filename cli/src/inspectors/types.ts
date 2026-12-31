@@ -107,6 +107,10 @@ export type InspectorResult = {
   routes?: string[];
   // The kinds of problem its checks judge, when the report lists them.
   known?: KnownCheck[];
+  // How many it lists, 0 included: routes is cut at what a fix run can compare.
+  routesSeen?: number;
+  routesFollowed?: RoutesFollowed;
+  routesApart?: number;
 };
 
 // One check, or several that ran as one, by the rules it reports. quiet: the places it judged and found fine,
@@ -120,6 +124,10 @@ export type RunOutput = { code: number | null; lines: string[]; report?: string;
 // report says, the column it starts at, its length and the public prefix it opens with. Trimates reads it
 // there only to hide it.
 export type Located = { file: string; line: number; column?: number; length?: number; prefix?: string };
+
+// Of the routes seen, how many were followed (of), how many of those to the end, and how many of these with a
+// step that was read in part. Unknown for a framework that is read and not followed.
+export type RoutesFollowed = { of: number; toTheEnd: number; withDoubt: number };
 
 // What an adapter makes of a run.
 export type Parsed = Omit<InspectorResult, 'ms' | 'raw'> & { located?: Located[] };

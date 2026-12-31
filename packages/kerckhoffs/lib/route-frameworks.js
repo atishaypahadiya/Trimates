@@ -4,7 +4,8 @@
 //
 // Read: Express (and routers registered the same way: app.get(path, fn)),
 // the Next.js App Router (route handlers, middleware, server actions;
-// lib/next.js), and Hono and Fastify (lib/app/). Not read: everything in NOT_READ, and server code in other
+// lib/next.js), and Hono and Fastify (lib/app/). NestJS is read by the
+// checks of JUDGES_NEST. Not read: the rest of NOT_READ, and server code in other
 // languages (LANGUAGES: Python, Go, Ruby, PHP). Until one is read, every
 // route check reports a project that uses it as info (never silence): its
 // routes were not judged. CONTRACT.md keeps the same lists.
@@ -18,6 +19,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from './extension.js';
 import { currentScan } from './scope.js';
 import { apps } from './app/index.js';
+import { nestLeft } from './nest-handlers.js';
 
 export const READ = [
   { id: 'express', name: 'Express', packages: ['express'] },
@@ -141,12 +143,38 @@ export function unreadFrameworks(root) {
   return out;
 }
 
+// One note for the NestJS routes, [{ r, file }], that a check gave up on.
+export function untoldFindings(check, meta, untold, why) {
+  if (!untold.length) return [];
+  return [finding({
+    specialist: 'kerckhoffs', check, severity: 'info', floor: 'security', detection: ['static'], rules: [meta.rule],
+    fingerprint: fingerprint(check, 'not-told', 'nestjs'),
+    message: `NestJS routes that ${check} did not judge: ${untold.length}. They ${why}: ${untold.slice(0, 3).map(({ r, file }) => `${r.method} ${r.path} (${file}:${r.line})`).join(', ')}${untold.length > 3 ? ` and ${untold.length - 3} more` : ''}. Nothing here says they are safe: check them by hand.`,
+    where: { locations: untold.slice(0, 20).map(({ r, file }) => ({ file, line: r.line })) },
+    extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: 'NestJS' } }, untold[0].file),
+  })];
+}
+
 // Info findings for one check: one per project and framework it does not
 // read. meta: { rule, strength, cwe, top10, asvs? }; says: what the check
 // would have judged ("which routes change data with no sign-in").
+// The checks that scripts/nest-test.js holds to a bad and a good route of NestJS.
+const JUDGES_NEST = new Set(['unauthenticated-write', 'object-ownership', 'mass-assignment', 'ssrf', 'auth-rate-limit', 'costly-unlimited']);
+
 export function notReadFindings(root, check, meta, says) {
-  return unreadFrameworks(root).map((u) => {
+  return unreadFrameworks(root).flatMap((u) => {
     const locations = [{ file: u.file, line: u.line }];
+    if (u.id === 'nestjs' && JUDGES_NEST.has(check)) {
+      const { routes, left } = nestLeft(root, u.project);
+      if (routes && !left.length) return [];
+      if (routes) return finding({
+        specialist: 'kerckhoffs', check, severity: 'info',
+        fingerprint: fingerprint(check, 'not-read', u.project, u.id),
+        message: `NestJS routes in ${u.project === '.' ? 'this project' : u.project} that were not read, or not all they are given: ${left.length}, beside ${routes} that were found: ${check} may not have judged ${says} for ${left.slice(0, 3).map((r) => `${r.method} ${r.path} (${r.file}:${r.line})`).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. Nothing here says they are safe: check them by hand.`,
+        floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations: [...left.slice(0, 20).map((r) => ({ file: r.file, line: r.line }))] },
+        extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: u.name } }, u.file),
+      });
+    }
     return finding({
       specialist: 'kerckhoffs', check, severity: 'info',
       fingerprint: fingerprint(check, 'not-read', u.project, u.id),

@@ -49,7 +49,7 @@ const NUMBER = /(?:^|_)id(?:_|$)|id$/i;
 const words = (s) => String(s).replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase();
 
 // Packages and calls that sign somebody in.
-const SIGNS_IN = /['"](?:next-auth(?:\/[\w/-]+)?|@auth\/[\w/-]+|@clerk\/[\w/-]+|better-auth(?:\/[\w/-]+)?|iron-session|lucia|passport(?:-[\w-]+)?|express-session|cookie-session|firebase-admin\/auth|@workos-inc\/[\w-]+|@kinde-oss\/[\w-]+|@auth0\/[\w-]+|express-oauth2-jwt-bearer|supertokens-node)['"]|\bjwt\.sign\s*\(|\bnew\s+SignJWT\s*\(|\b(?:bcrypt|bcryptjs|argon2)\.(?:compare|compareSync|verify)\s*\(|\.auth\.(?:signInWith\w+|signUp|getUser|getSession)\s*\(/;
+const SIGNS_IN = /['"](?:@nestjs\/(?:jwt|passport)|next-auth(?:\/[\w/-]+)?|@auth\/[\w/-]+|@clerk\/[\w/-]+|better-auth(?:\/[\w/-]+)?|iron-session|lucia|passport(?:-[\w-]+)?|express-session|cookie-session|firebase-admin\/auth|@workos-inc\/[\w-]+|@kinde-oss\/[\w-]+|@auth0\/[\w-]+|express-oauth2-jwt-bearer|supertokens-node)['"]|\bjwt\.sign\s*\(|\bnew\s+SignJWT\s*\(|\b(?:bcrypt|bcryptjs|argon2)\.(?:compare|compareSync|verify)\s*\(|\.auth\.(?:signInWith\w+|signUp|getUser|getSession)\s*\(/;
 
 // A session of the project's own: export function login(, getCurrentUser(.
 const KNOWS_CALLERS = /\bexport\s+(?:default\s+)?(?:async\s+)?(?:function|const)\s+(?:login|signIn|logIn|get\w*(?:Session|CurrentUser|UserBy(?:Session|Token))|require(?:User|Auth|Session))\b/;

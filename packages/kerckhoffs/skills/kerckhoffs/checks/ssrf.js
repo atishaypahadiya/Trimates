@@ -37,6 +37,7 @@ import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { Quiet } from '../lib/quiet.js';
 import { follower } from '../lib/follow.js';
+import { stagesOf } from '../lib/nest-handlers.js';
 
 export const CHECK = 'ssrf';
 const SOURCES = ['body', 'query', 'params'];
@@ -462,9 +463,9 @@ export function run(root) {
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
-    const { text, tokens } = read;
-    const { routes } = routesIn(file, text, tokens);
-    for (const r of routes) {
+    const { routes } = routesIn(file, read.text, read.tokens);
+    const home = follower(root).own(file, read.text, read.tokens);
+    for (const { r, ctx: { file: at, text, tokens } } of routes.flatMap((one) => stagesOf(follower(root), home, one))) {
       if (!r.handler?.req) continue;
       const { from, to, req } = r.handler;
       const names = taintedNames(tokens, from, to, req);
@@ -484,12 +485,12 @@ export function run(root) {
           || (isName(t, ['agent', 'dispatcher']) && o.slice(k + 2, k + 6).some((x) => x.type === 'name' && AGENT.test(x.value))));
       });
       const quiet = new Quiet({ check: 'ssrf', file, line: r.line, route: `${r.method} ${r.path}` });
-      const own = follower(root).own(file, text, tokens);
+      const own = follower(root).own(at, text, tokens);
       quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');
       const missing = [!hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? 'redirects followed' : null].filter(Boolean);
       const c = calls[0];
-      const locations = [{ file, line: tokens[c.at].line, column: tokens[c.at].column }];
-      report({ method: r.method, path: r.path, file }, c.name, { file, line: tokens[c.at].line }, missing.length ? missing : ['a check of the host that was not followed to a refusal'], locations);
+      const locations = [{ file: at, line: tokens[c.at].line, column: tokens[c.at].column }];
+      report({ method: r.method, path: r.path, file }, c.name, { file: at, line: tokens[c.at].line }, missing.length ? missing : ['a check of the host that was not followed to a refusal'], locations);
       quiet.tell(findings.at(-1));
     }
   });
