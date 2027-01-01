@@ -238,6 +238,8 @@ const askedAt = (r) => r.at?.[0] ?? fill(r.path);
 const isHtml = (r) => /text\/html/i.test(r.headers['content-type'] ?? '');
 const req = (r, extra = {}) => ({ method: r.method, path: r.path, as: r.as, status: r.status, ...extra });
 
+// The most requests one route is sent to see where its redirects lead.
+export const LED_MOST = 15;
 // The rate-limit probe's request budget: five routes at their most.
 export const RATE_BUDGET = 5 * ROUTE_MOST;
 
@@ -266,8 +268,8 @@ export async function probe(root, { target, live = null, env = process.env, only
   // probe could not judge the route; otherwise it is read from the findings
   // at the end, so seen means a finding on that route, of any severity.
   const probed = [];
-  const ran = (check, method, route, outcome = null, reason = null) => {
-    if (wants(check) && !probed.some((p) => p.check === check && p.method === method && p.route === route)) probed.push({ check, method, route, ...(outcome ? { outcome } : {}), ...(reason ? { reason } : {}) });
+  const ran = (check, method, route, outcome = null, reason = null, answered = null) => {
+    if (wants(check) && !probed.some((p) => p.check === check && p.method === method && p.route === route)) probed.push({ check, method, route, ...(outcome ? { outcome } : {}), ...(reason ? { reason } : {}), ...(answered ? { answered } : {}) });
   };
   const send = async (opts) => {
     const r = await http.request(opts);
@@ -506,13 +508,14 @@ export async function probe(root, { target, live = null, env = process.env, only
 
   // ---- unauthenticated-write (k07, AUZ-02) ----
   if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
+    for (const r of routes.filter((x) => x.method === 'POST' && !x.path.includes(':'))) ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist, so what was sent there might be kept');
     for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
       if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
       if (!may('unauthenticated-write', r, 'id')) return;
       const opts = { body: r.method === 'DELETE' ? undefined : {} };
       const res = await ask(r, opts);
       if (![401, 403, 405, 429].includes(res.status) && await unreached('unauthenticated-write', r, res, opts)) return;
-      if ([401, 403, 405, 429].includes(res.status)) { ran('unauthenticated-write', r.method, r.path); return; }
+      if ([401, 403, 405, 429].includes(res.status)) { ran('unauthenticated-write', r.method, r.path, null, null, res.status); return; }
       const open = (why) => { ran('unauthenticated-write', r.method, r.path, 'unclear', why); notes.push(`live unauthenticated-write: ${r.method} ${r.path}: ${why}`); };
       const short = nothingShown(res, 'with no credentials');
       if (short) { open(short); return; }
@@ -628,6 +631,8 @@ export async function probe(root, { target, live = null, env = process.env, only
   // ---- redirects (INJ-04): only in a copy that is thrown away, as nobody, and the answer is never followed ----
   const LED = ['unsafe-url-scheme', 'redirect-filter'];
   if (copy && LED.some(wants)) await tryRun(LED[0], async () => {
+    // Of all its redirects together: what a route is sent stays within what the person agreed to.
+    const spent = new Map();
     for (const site of redirectsIn(root, gaps)) {
       const place = `${site.file}:${site.line}`;
       const on = routes.filter((r) => (r.answersAt ? site.lines.some((l) => r.answersAt.has(`${site.file}:${l}`)) : site.routes.some((q) => q.file === r.file && q.line === r.line)));
@@ -639,7 +644,12 @@ export async function probe(root, { target, live = null, env = process.env, only
         if (not) return said(r, 'skipped', not);
         const names = new Set((r.path.match(/:[\w$]+/g) ?? []).map((n) => n.slice(1)));
         const inQuery = site.fields.filter((f) => !names.has(f));
+        const key = `${r.method} ${r.path}`;
+        const sentNow = [];
         const put = async (value) => {
+          if ((spent.get(key) ?? 0) >= LED_MOST) return null;
+          spent.set(key, (spent.get(key) ?? 0) + 1);
+          sentNow.push(JSON.stringify(value));
           const text = encodeURIComponent(value);
           // The route's own path, with an id that is not there in every other place.
           const to = r.path.split('/').map((p, i) => (p.startsWith(':') ? site.fields.includes(/^:([\w$]+)/.exec(p)?.[1]) ? text : askedAt(r).split('/')[i] : p)).join('/');
@@ -648,9 +658,13 @@ export async function probe(root, { target, live = null, env = process.env, only
           return { res: { ...res, path: r.path }, base: `${target.origin}${res.path}`, to: moves ? landsAt(res.headers.location, `${target.origin}${res.path}`) : null, moves };
         };
         const tries = [];
+        const log = () => notes.push(`live ${LED[0]}: ${key} was asked ${sentNow.length} times for the redirect at ${place}, with ${sentNow.join(', ')} in ${site.fields.join(' and ')}; no answer was followed`);
+        const short = () => { log(); said(r, 'unclear', `${LED_MOST} requests are the most that one route is sent, and they did not settle it`); };
         for (const way of foreign(target)) {
           const got = await put(way.value);
+          if (!got) return short();
           if (got.moves && leadsAway(got.res.headers.location, got.base)) {
+            log();
             said(r, 'seen');
             const check = wants(LED[0]) ? LED[0] : LED[1];
             add(check, { key: `${r.method} ${r.path} ${place}`, endpoints: ep(r), locations: [{ file: site.file, line: site.line }], requests: [got.res],
@@ -665,9 +679,11 @@ export async function probe(root, { target, live = null, env = process.env, only
         let steers = false;
         for (const own of [`/${OWN}`, `${target.origin}/${OWN}`, ...site.written]) {
           const got = await put(own);
+          if (!got) return short();
           const meant = landsAt(own, got.base);
           if (got.to && got.to.pathname === meant?.pathname && !tries.some((t) => where(t) === where(got))) { steers = true; break; }
         }
+        log();
         if (steers) return said(r, 'not-seen', `tried on the copy: it doesn't lead away. ${tries.length} ways to write another site's address were sent in ${site.fields.join(' and ')}, and none was followed, while an address of the app's own was`);
         const first = tries[0];
         const how = first.res.status === 401 || first.res.status === 403 ? `it answered ${first.res.status}: it asks for a sign-in first, and this is tried without an account`

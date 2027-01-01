@@ -4,7 +4,7 @@ import { asData } from '../tools/paths.js';
 import { secretSetting } from './recipe-model.js';
 import { filesNamed, packagesOf } from './brought-in.js';
 import { type Files, MAX_CHARS, NOT_SHIPPED, valuesShipped, word } from './shipped-settings.js';
-import { isFunctionValue, isPlain, onlyElsewhere, type Parts, partsOf, pathsAsked, putOn } from './reached.js';
+import { isFunctionValue, isPlain, type Kind, onlyElsewhere, type Parts, partsOf, pathsAsked, putOn, turnsOn } from './reached.js';
 import { strongValue } from './weakens.js';
 import { ROUTE_FREE } from './live-proof.js';
 import type { ProvedFinding } from './types.js';
@@ -49,6 +49,62 @@ export function sourcesOf(files: Files): string[] {
   }
   listed.set(files, out);
   return out;
+}
+// A program of its own, such as one that puts sample rows into the database: no file of the app brings it in or names it,
+// it hands nothing out that something could load, and nothing it leads to answers a request. So it reads no setting on
+// the way of one. Where a file is loaded by a name made while the app runs, none can be told to stand alone.
+const ANSWERS = /\blisten\s*\(|\bcreate(?:Secure)?Server\b|\bserve\s*\(|\.(?:get|post|put|patch|delete|all|use|route|register|addHook|on)\s*\(\s*['"`](?:\/|request\b|\*)/;
+const HANDS_OUT = /^\s*export\b|\bmodule\.exports\b|\bexports\.\w|\bglobalThis\b/m;
+const BY_MADE_NAME = /\beval\s*\(|new Function\b|\b(?:import|require)\s*\(\s*(?!['"`][^$`]*['"`]\s*[,)])|\bimport\.meta\.glob\b/;
+// What runs before the app as it starts, or is loaded into it there, has a part in what it answers.
+const STARTS = /(?:^|\/)(?:[^/]*Dockerfile[^/]*|Procfile|[^/]*compose[^/]*\.ya?ml|[^/]*\.sh)$/;
+function startText(files: Files): string {
+  return files.files.flatMap((f) => {
+    if (STARTS.test(f)) return [files.read(f) ?? ''];
+    if (!/(?:^|\/)package\.json$/.test(f) || /node_modules/.test(f)) return [];
+    try {
+      const scripts = Object.entries((JSON.parse(files.read(f) ?? '') as { scripts?: Record<string, string> }).scripts ?? {});
+      return scripts.filter(([k, v]) => /^(?:pre|post)?(?:start|serve|prod)/.test(k) || /--(?:import|require|(?:experimental-)?loader)\b|\s-r\b/.test(v)).map(([, v]) => v);
+    } catch {
+      return [];
+    }
+  }).join('\n');
+}
+const standing = new WeakMap<Files, (file: string) => boolean>();
+export function standsAlone(files: Files): (file: string) => boolean {
+  const had = standing.get(files);
+  if (had) return had;
+  const sources = sourcesOf(files);
+  let is = (_: string) => false;
+  if (sources.length <= MAX_FILES) {
+    files.load?.(sources);
+    const texts = new Map(sources.map((f) => [f, files.read(f)]));
+    const whole = [...texts.values()].every((t) => t !== undefined && t.length <= MAX_CHARS);
+    if (whole && ![...texts.values()].some((t) => BY_MADE_NAME.test(t!))) {
+      const takes = new Map(sources.map((f) => [f, bringing(files, [f], sources)]));
+      const by = new Map<string, string[]>();
+      for (const [f, to] of takes) for (const t of to) by.set(t, [...(by.get(t) ?? []), f]);
+      const along = (from: string, next: (f: string) => Iterable<string>) => { const seen = new Set([from]); for (const f of seen) for (const t of next(f)) seen.add(t); return [...seen]; };
+      const ends = (f: string) => f.split('/').at(-1)!.replace(SOURCE, '');
+      const named = (f: string) => { const at = new RegExp(`['"\`/]${ends(f).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\.\\w+)?['"\`]`); return [...texts].some(([o, t]) => o !== f && at.test(t!)); };
+      const start = startText(files);
+      const starts = (f: string) => word(ends(f)).test(start);
+      // Without a file that answers requests nothing says which one the app is.
+      const found = sources.some((f) => ANSWERS.test(texts.get(f)!));
+      const own = (f: string) => found && !starts(f) && !HANDS_OUT.test(texts.get(f)!) && !named(f) && !along(f, (x) => takes.get(x) ?? []).some((x) => ANSWERS.test(texts.get(x)!));
+      const known = new Map<string, boolean>();
+      is = (file) => {
+        if (!texts.has(file)) return false;
+        if (!known.has(file)) {
+          const first = along(file, (x) => by.get(x) ?? []).filter((x) => !by.get(x)?.length);
+          known.set(file, first.length > 0 && first.every(own));
+        }
+        return known.get(file)!;
+      };
+    }
+  }
+  standing.set(files, is);
+  return is;
 }
 export const literal = (n: Node | undefined): string | undefined => (n?.type === 'StringLiteral' || n?.type === 'NumericLiteral' || n?.type === 'BooleanLiteral' ? String(n.value) : n?.type === 'TemplateLiteral' && n.quasis.length === 1 ? (n.quasis[0].value.cooked as string) : undefined);
 export const isMember = (n: Node | undefined): n is Node => /^(?:Optional)?MemberExpression$/.test(n?.type ?? '');
@@ -190,7 +246,9 @@ export const turnedName = (name: string) => (/[A-Z]_[A-Z]/.test(name) ? name.toL
 
 // What is put on get answers a HEAD as well.
 const answers = (method: string, asked: string) => { const m = asked.split(' ')[0]!.toLowerCase(); return method === 'all' || !METHODS.test(m) || method === m || (method === 'get' && m === 'head'); };
-type Way = { asked: string[]; other: ReturnType<typeof onlyElsewhere> };
+type Way = { asked: string[]; other: ReturnType<typeof onlyElsewhere>; turns?: (kind: Kind) => ReturnType<typeof turnsOn> };
+// What these show is settled by one piece of code: the redirect, or the limit and whom the app takes a caller for.
+const KIND: Record<string, Kind> = { 'unsafe-url-scheme': 'redirect', 'redirect-filter': 'redirect', 'limiter-spoofable-key': 'limit' };
 const known = new WeakMap<Files, { parts?: Parts; by: Map<string, Way> }>();
 // asked: these routes with those that they ask in turn, none when that cannot be told. other: what only the rest leads to.
 function wayOf(files: Files, routes: string[]): Way {
@@ -208,12 +266,16 @@ function wayOf(files: Files, routes: string[]): Way {
       if (!more?.length) break;
       asked.push(...more);
     }
-    k.by.set(key, { asked, other: k.parts.blind || !asked.length ? () => false : onlyElsewhere(k.parts, isOther) });
+    const parts = k.parts;
+    const kinds = new Map<Kind, ReturnType<typeof turnsOn>>();
+    const turns = (kind: Kind) => { if (!kinds.has(kind)) kinds.set(kind, turnsOn(parts, (method, path) => !routes.some((r) => answers(method, r) && mayBe(path, r)), kind)); return kinds.get(kind); };
+    k.by.set(key, { turns, asked, other: k.parts.blind || !asked.length ? () => false : onlyElsewhere(k.parts, isOther) });
   }
   return k.by.get(key)!;
 }
 // Why a setting may have had a part in the answer to these routes; undefined when it plainly had none.
-export function onTheWay(files: Files, name: string, routes: string[]): string | undefined {
+// kind: what was seen there, where it is known what that turns on.
+export function onTheWay(files: Files, name: string, routes: string[], kind?: Kind): string | undefined {
   const { all, unread } = mentionsOf(files, name);
   const could = (what: string) => `Trimates could not read ${asData(what)} to see where it is used`;
   if (unread) return could(unread);
@@ -223,12 +285,14 @@ export function onTheWay(files: Files, name: string, routes: string[]): string |
   const turned = list && turnedName(name) ? mentionsOf(files, turnedName(name)!) : { all: [] };
   if (turned.unread) return could(turned.unread);
   const used = [...all, ...turned.all].filter((m) => !onlyListed(m));
-  if (!used.length && name !== 'NODE_ENV') return 'Trimates found no place that says what it is used for';
-  const { asked, other } = wayOf(files, routes);
-  const near = used.filter((x) => !outOfTheWay(x, asked) && !other(x.file, x.node));
+  if (!used.length && name !== 'NODE_ENV' && !(kind && wayOf(files, routes).turns?.(kind))) return 'Trimates found no place that says what it is used for';
+  const { asked, other, turns } = wayOf(files, routes);
+  const decides = kind && turns?.(kind);
+  const alone = standsAlone(files);
+  const near = used.filter((x) => (!decides || decides(x.file, x.node, x.above)) && !alone(x.file) && !outOfTheWay(x, asked) && !other(x.file, x.node));
   const m = near.find(isRead) ?? near[0];
   if (m) return `${asData(m.file)}:${m.line} ${isRead(m) ? 'reads' : 'names'} it, which may be on the way of that request`;
-  return list && !used.some(takenOff) ? `${asData(list.file)}:${list.line} lists it, and no place takes it from there by a name Trimates knows` : undefined;
+  return list && !decides && !used.some(takenOff) ? `${asData(list.file)}:${list.line} lists it, and no place takes it from there by a name Trimates knows` : undefined;
 }
 
 // Whether the app has this value when nobody sets it: only when every place that reads the setting falls back on the
@@ -280,10 +344,12 @@ const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'au
 export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev = false, free: (name: string) => boolean = () => false): Held {
   const known = new Map<string, string | undefined>();
   // What was not seen is not ruled out for it: that would be a silence, and it has no place to say what the copy had.
-  const ask = (name: string, routes: string[], seen: boolean) => {
+  const ask = (name: string, routes: string[], seen: boolean, rule: string) => {
     if (seen && free(name)) return undefined;
-    const key = `${name}\n${[...routes].sort().join('\n')}`;
-    if (!known.has(key)) known.set(key, onTheWay(files, name, routes));
+    // What was not seen is not ruled out by it: another setting may have let it through.
+    const kind = seen ? KIND[rule] : undefined;
+    const key = `${kind ?? ''}\n${name}\n${[...routes].sort().join('\n')}`;
+    if (!known.has(key)) known.set(key, onTheWay(files, name, routes, kind));
     return known.get(key);
   };
   const said = () => {
@@ -291,15 +357,15 @@ export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev
     return on.length ? `seen on a copy with ${on.map((d) => `${d.name} ${asData(d.from)}`).join(', ')}, which neither the project's files nor its packages name` : undefined;
   };
   const names = (rule: string, routes: string[], seen: boolean) =>
-    dev && seen && BY_DEVELOPER.has(rule) ? [] : [...(!production && (BY_PACKAGE.has(rule) || ask('NODE_ENV', routes, seen)) ? ['NODE_ENV'] : []), ...doubts.filter((d) => ask(d.name, routes, seen)).map((d) => d.name)];
+    dev && seen && BY_DEVELOPER.has(rule) ? [] : [...(!production && (BY_PACKAGE.has(rule) || ask('NODE_ENV', routes, seen, rule)) ? ['NODE_ENV'] : []), ...doubts.filter((d) => ask(d.name, routes, seen, rule)).map((d) => d.name)];
   const why = (rule: string, routes: string[], seen: boolean) => {
     if (dev && seen && BY_DEVELOPER.has(rule)) return 'it was started with a developer\'s command, which may leave that out where the live app has it';
     if (!production) {
-      const why = BY_PACKAGE.has(rule) ? 'packages that answer an error say more without it' : ask('NODE_ENV', routes, seen);
+      const why = BY_PACKAGE.has(rule) ? 'packages that answer an error say more without it' : ask('NODE_ENV', routes, seen, rule);
       if (why) return `the copy ran without NODE_ENV=production, and ${why}`;
     }
     for (const d of doubts) {
-      const why = ask(d.name, routes, seen);
+      const why = ask(d.name, routes, seen, rule);
       if (why) return `its ${d.name} is ${asData(d.from)}, not from the project's production files or its code, and ${why}`;
     }
     return undefined;

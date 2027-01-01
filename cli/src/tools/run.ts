@@ -27,7 +27,7 @@ import { commitFiles } from '../run/commit-files.js';
 import { pageFor, type ProjectFiles } from '../run/dev-server.js';
 import { unreadCode, unreadSaid } from '../run/unread-code.js';
 import { vmMinutes } from '../run/vm-times.js';
-import { noLongerInDoubt, routesProved, type SeenLive, seenLive } from '../run/live-proof.js';
+import { noLongerInDoubt, routesProved, type SeenLive, seenLive, strangersSaid } from '../run/live-proof.js';
 import { appName } from '../run/started-app.js';
 import { answersSaid, isServer, spokenOf, standsIn } from '../run/answered.js';
 import { type HandedFinding, readHanded } from '../run/handed.js';
@@ -968,6 +968,7 @@ export const startRun: Tool = {
         : asking?.people && !proved.accounts ? 'the VM sent nothing back on who could sign in, so what is behind a sign-in was not tried'
           : accountsSaid(proved.accounts, proved.probe?.rows ?? []);
       shown.push(`On the copy${of}, ${said}.`);
+      if (proved.strangers) shown.push(`On the copy${of}, ${strangersSaid(proved.strangers)}.`);
     };
     // Rows showed it, so it is no longer one to check by hand. What they did not show stays as it was.
     const countedAs = (counts: [ProvedFinding, CountProof][]) => {

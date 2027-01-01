@@ -8,7 +8,7 @@ import { readFinding } from '../inspectors/report.js';
 import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
 import { checkSaid, comparedSet, type Plan, planFor, readBaselines, readChanges } from './control.js';
-import { LIVE, proveLive as prove, reproveLive, routesProved } from './live-proof.js';
+import { LIVE, proveLive as prove, reproveLive, routesProved, strangersAt, strangersSaid } from './live-proof.js';
 import { productionOf } from './production-headers.js';
 import type { AppScope } from './started-app.js';
 
@@ -517,5 +517,37 @@ describe('a header finding only the dev server shows', () => {
   it('proves it when the static run found the same check missing in the configuration', () => {
     const host = [...hostOf(json), readFinding({ check: 'nosniff', severity: 'warning', message: 'nosniff found', detection: ['config'], where: { locations: [{ file: 'apps/web/public/_headers', line: 4 }] } })!];
     expect(withProduction({ 'public/_headers': HEADERS }, 'vite', host)).toContain('nosniff proved (dev server)');
+  });
+});
+
+describe('a redirect that the copy was asked about', () => {
+  const at = { file: 'src/a.ts', line: 9 };
+  const of = (rows: object[], detection = ['static'], endpoints = [{ method: 'GET', route: '/out' }]) => {
+    const f = (d: string[]) => ({ check: 'redirect-filter', severity: 'error', message: 'GET /out sends the visitor to a path taken from the request', detection: d, where: { endpoints, locations: [at] } });
+    const json = JSON.stringify({ schema: 'report/1', specialist: 'kerckhoffs', status: 'complete', findings: [f(detection)], kerckhoffs: { live: { target: 'x', requests: 9, notes: [], probed: rows } } });
+    const host = [readFinding(f(['static']))!];
+    const got = prove(json, 0, host, TEXT, { started: '', ownerOf: () => '' });
+    return 'error' in got ? got.error : got.findings.map((x) => `${x.proof.state}${'reason' in x.proof ? `: ${x.proof.reason}` : ''}`).join(' | ');
+  };
+  const row = (over: object) => ({ check: 'redirect-filter', method: 'GET', route: '/app/out', at: 'src/a.ts:9', outcome: 'not-seen', reason: "tried on the copy: it doesn't lead away", ...over });
+  it('is found by its line, says what came of it, and stays among the open ones', () => {
+    expect(of([row({})])).toBe("couldnt-test: tried on the copy: it doesn't lead away (GET /app/out)");
+    expect(of([row({}), row({ route: '/b', outcome: 'skipped', reason: 'it answers POST' })])).toBe('couldnt-test: GET /b was not asked: it answers POST');
+    expect(of([row({ at: 'src/a.ts:8' })])).toMatch(/^couldnt-test: Trimates tries a redirect only where/);
+    expect(of([row({ outcome: 'seen' })], ['static', 'live'])).toBe('proved');
+  });
+});
+
+describe('strangers at the routes that write', () => {
+  const of = (rows: [string, string, number?][], writes?: Parameters<typeof strangersAt>[2]) => {
+    const got = strangersAt(report([], { live: { target: 'x', requests: 9, notes: [], probed: rows.map(([route, outcome, answered]) => ({ check: 'unauthenticated-write', method: 'POST', route, outcome, ...(answered ? { answered } : {}) })) } }), 0, writes);
+    return got && strangersSaid(got);
+  };
+  it('are counted by what they were told, and one that was let in is never among the refused', () => {
+    expect(of([['/a', 'not-seen', 401], ['/b', 'not-seen', 403], ['/c', 'skipped']])).toBe('2 routes that write were tried without an account, and all 2 refused');
+    expect(of([['/a', 'not-seen', 401]])).toBe('1 route that writes was tried without an account, and it refused');
+    expect(of([['/a', 'not-seen', 401], ['/b', 'not-seen', 429], ['/c', 'unclear'], ['/d', 'seen']])).toBe('4 routes that write were tried without an account: 1 refused, 1 let it write, 2 gave no clear answer');
+    expect(of([['/a', 'not-seen', 401]], { seen: [{ route: 'POST /a', as: 'a stranger' }], sent: [{ route: 'POST /a', as: 'a stranger' }] })).toBe('1 route that writes was tried without an account: 1 let it write');
+    expect(of([['/c', 'skipped']])).toBeUndefined();
   });
 });

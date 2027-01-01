@@ -876,6 +876,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a redirect behind a sign-in is not taken for one that holds', of('/shut').outcome === 'unclear' && /led to \/sign-in, whatever/.test(of('/shut').reason) && of('/asks').outcome === 'unclear' && /asks for a sign-in first/.test(of('/asks').reason), `${JSON.stringify(of('/shut'))} ${JSON.stringify(of('/asks'))}`);
     ok('live: a redirect that answers a POST is not asked, and says so', of('/sent').outcome === 'skipped' && /only a GET without an account/.test(of('/sent').reason) && !came.some((c) => c.startsWith('POST')), JSON.stringify(of('/sent')));
     ok('live: no answer that leads away is followed', came.every((c) => /^(?:GET|OPTIONS) \//.test(c)) && p.findings.every((f) => f.kerckhoffs.live.requests.every((q) => q.as === 'anonymous')));
+    ok('live: one route is sent at most 15 requests for its redirects, and the notes say which', Object.keys(handlers).every((path) => came.filter((c) => c.startsWith(`GET ${path}?next=`)).length <= 15) && p.notes.some((n) => /GET \/listed was asked \d+ times for the redirect at server\.js:9, with "https:\/\/kerckhoffs-probe\.invalid\/"/.test(n)), p.notes.join('; '));
     await ask(false);
     ok('live: outside a copy no redirect is tried', !came.some((c) => /kerckhoffs-probe\.invalid/.test(decodeURIComponent(c))), came.join(' | '));
     await new Promise((down) => app.close(down));

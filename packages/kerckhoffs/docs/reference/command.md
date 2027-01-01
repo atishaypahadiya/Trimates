@@ -20,7 +20,7 @@ There is no `--help` flag. The command treats `--help` as an unknown option.
 | `--out <file>` | The file the report goes to; by default, `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout. | `OPTIONS` in `lib/options.js` |
 | `--live <url>` | An app on loopback to send requests to, in addition to the static scan. | `OPTIONS` in `lib/options.js` |
 | `--live-db` | Also asks the owner's Postgres on loopback, at the URL in `KERCKHOFFS_LIVE_DATABASE_URL`, about the project's functions and protected columns, in transactions that are always rolled back. | `OPTIONS` in `lib/options.js` |
-| `--in-copy <word>` | For Trimates' launcher alone, with `--live`: the app is a copy that is thrown away after, so a route that only reads files or makes its own missing default row is asked too. Refused, and nothing is sent, unless `/run/trimates/copy` is root's own and holds the same word. | `OPTIONS` in `lib/options.js` |
+| `--in-copy <word>` | For Trimates' launcher alone, with `--live`: the app is a copy that is thrown away after, so a route that only reads files or makes its own missing default row is asked too, and a redirect is asked for an address that is nobody's. Refused, and nothing is sent, unless `/run/trimates/copy` is root's own and holds the same word. | `OPTIONS` in `lib/options.js` |
 | `--time <seconds>` | The time for the whole run, between 10 and 86400 seconds. Routes and checks there is no time for are counted and named in the report. | `OPTIONS` in `lib/options.js` |
 | `--version` | Prints the version and the commit of this checkout on standard output. | `OPTIONS` in `lib/options.js` |
 

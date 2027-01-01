@@ -15,7 +15,7 @@ import { findApps, type FoundApp, MADE_HERE, madeUpValue, type Reach } from '../
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
-import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
+import { probeRows, proveLive, seenLive, type Strangers, strangersAt } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
 import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf, MADE_UP } from '../run/full-strength.js';
 import { freeIn } from '../run/unnamed.js';
@@ -514,7 +514,7 @@ export const pagesFor = (proving: Proving, folder: string, rel: string) => pages
 // lacking: the app answered without what it needs, so how it answered is no baseline: a later VM that has it differs
 // for that alone, and a fix would get the credit. It is said, and its answers are neither kept nor compared with.
 // unprobed: why the security check gave nothing on a copy that answered. What else the copy gave stands.
-export type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string; probe?: ReturnType<typeof probeRows> & { scope: AppScope; held: Held }; counted?: Counted; accounts?: AccountsMade; unprobed?: string };
+export type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string; probe?: ReturnType<typeof probeRows> & { scope: AppScope; held: Held }; counted?: Counted; accounts?: AccountsMade; strangers?: Strangers; unprobed?: string };
 // How far what this copy shows holds for the app, by where its settings came from (full-strength.ts).
 function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: string[]) {
   const production = proving.recipe?.env.NODE_ENV === 'production' || (proving.recipe?.env.NODE_ENV === undefined && runsInProduction(startOf(proving)));
@@ -623,7 +623,9 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   const full = copy.lacking ? first : await againOn(first, proved.findings, copy, held, { proving, wt, folder, rel, ctx, located, text });
   const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : withWrites(full, copy.writes, held, proving.unset === true);
   const partial = [part.partial, proved.partial, lacks].filter(Boolean).join('; ');
-  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, probe: { ...probeRows(copy.report, text, copy.exit), scope, held }, ...gave };
+  // An app without its database may refuse for that alone.
+  const strangers = copy.lacking ? undefined : strangersAt(copy.report, copy.exit, copy.writes);
+  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, ...(strangers ? { strangers } : {}), report: copy.report, probe: { ...probeRows(copy.report, text, copy.exit), scope, held }, ...gave };
 }
 
 // Plans tried on a copy of their own. Only an app's first copy looks for other ways to start it, and that is this one

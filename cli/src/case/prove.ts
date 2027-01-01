@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import type { Finding, InspectorResult, Located } from '../inspectors/types.js';
 import { partResult } from '../run/proof.js';
-import { otherApp, type ProbeRow, seenLive } from '../run/live-proof.js';
+import { otherApp, type ProbeRow, seenLive, strangersSaid } from '../run/live-proof.js';
 import { byHand, type Held } from '../run/full-strength.js';
 import { appName } from '../run/started-app.js';
 import type { ProvedFinding, RunWorktree } from '../run/types.js';
@@ -63,7 +63,7 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
     }
     const began = Date.now();
     const proved = await proveOnCopy({ ...read, findings: mine }, located, p, wt, folder, rel, ctx, undefined, { ...(counting?.findings.length ? { count: { routes: routesToAsk(counting.findings, counting.routes), ...(counting.findings.some(waitsForQueries) ? { slow: true as const } : {}) } } : {}), ...(people ? { people } : {}) });
-    const signedIn = proved.report ? accountsSaid(proved.accounts, proved.probe?.rows ?? []) : undefined;
+    const signedIn = proved.report ? `${accountsSaid(proved.accounts, proved.probe?.rows ?? [])}${proved.strangers ? `. ${strangersSaid(proved.strangers)}` : ''}` : undefined;
     const where = proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(folder, located, proved.report, ctx.env)) : [];
     tell(proved.part.findings, (i) => where[i]?.where ?? [], out.copies.length);
     out.copies.push({ ...(signedIn ? { signedIn } : {}), ...(proved.accounts ? { accounts: proved.accounts } : {}), ...app, start: p.start, started: proved.report !== undefined, ms: Date.now() - began, ...(proved.part.unproved ? { why: proved.part.unproved } : {}), reports: mine.map((f) => f.at!) });

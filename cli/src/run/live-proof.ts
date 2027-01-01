@@ -16,7 +16,7 @@ export const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors
 // from the project folder, cookies over plain http. One seen only live, on a dev server, says so.
 const DEV_SHAPED = new Set([...ROUTE_FREE, 'cors-origin', 'error-detail', 'auth-rate-limit', 'limiter-spoofable-key', 'served-dotfiles', 'cookie-flags']);
 // Kerckhoffs 0.7.1's LIVE_CHECKS (checks/live.js): the checks it can see on a running app at all.
-export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', ...ROUTE_FREE, 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail']);
+export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', ...ROUTE_FREE, 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail', 'unsafe-url-scheme', 'redirect-filter']);
 
 // cut: the report names an endpoint that could not be read or kept, so routes is not every one.
 // place: rule, file and line as the Mac's run writes them, to find the same finding by; finding is what is shown.
@@ -53,7 +53,7 @@ const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file
 // is a finding of its own. The findings are the static run's on this Mac, since the copy lacks the history
 // and the .env files; each is looked up in that report by check and place.
 // probed: each check and route the probe ran (Kerckhoffs 0.7.1), absent from an older Kerckhoffs.
-type Probed = { check: string; route: string; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
+type Probed = { check: string; route: string; at?: string; answered?: number; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
 type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; probed?: Probed[]; lost: number; left?: Set<string> };
 const OUTCOMES = new Set(['seen', 'not-seen', 'skipped', 'unclear']);
 
@@ -84,7 +84,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     ? live.probed.slice(0, 5000).flatMap((v): Probed[] => {
         const p = record(v);
         if (typeof p.check !== 'string' || typeof p.method !== 'string' || typeof p.route !== 'string' || !OUTCOMES.has(p.outcome as string)) return [];
-        return [{ check: clean(p.check, text, 60), route: `${clean(p.method, text, 10)} ${clean(p.route, text)}`, outcome: p.outcome as Probed['outcome'], ...(typeof p.reason === 'string' ? { reason: clean(p.reason, text, 200) } : {}) }];
+        return [{ check: clean(p.check, text, 60), route: `${clean(p.method, text, 10)} ${clean(p.route, text)}`, outcome: p.outcome as Probed['outcome'], ...(typeof p.answered === 'number' ? { answered: p.answered } : {}), ...(typeof p.at === 'string' ? { at: clean(p.at, text) } : {}), ...(typeof p.reason === 'string' ? { reason: clean(p.reason, text, 400) } : {}) }];
       })
     : undefined;
   return {
@@ -155,6 +155,28 @@ export function probeRows(reportJson: string, text: (s: string) => string, probe
   return { rows, ...(gap ? { gap } : {}) };
 }
 
+// How a stranger fared at the routes that write: told whether or not any of them has a report, since a route that
+// turns everybody away has none. writes: what was sent in the copy beside the probe.
+export type Strangers = { tried: number; refused: number; open: number };
+type Sent = { seen: { route: string; as: string }[]; sent: { route: string; as?: string; refused?: true }[] };
+export function strangersAt(reportJson: string, probeExit: number | null, writes?: Sent): Strangers | undefined {
+  const live = readLive(reportJson, probeExit, (s) => s);
+  if ('error' in live || live.unread || live.lost) return undefined;
+  const at = new Map<string, 'refused' | 'open' | 'unclear'>();
+  const put = (route: string, how: 'refused' | 'open' | 'unclear') => { const had = at.get(route); at.set(route, !had || had === how ? how : had === 'open' || how === 'open' ? 'open' : 'unclear'); };
+  for (const p of live.probed ?? []) if (p.check === 'unauthenticated-write' && p.outcome !== 'skipped') put(p.route, p.outcome === 'seen' ? 'open' : p.answered === 401 || p.answered === 403 ? 'refused' : 'unclear');
+  for (const w of writes?.seen ?? []) if (w.as === 'a stranger') put(w.route, 'open');
+  for (const w of writes?.sent ?? []) if (w.as === 'a stranger' && !writes!.seen.some((x) => x.as === w.as && x.route === w.route)) put(w.route, w.refused ? 'refused' : 'unclear');
+  const how = [...at.values()];
+  return at.size ? { tried: at.size, refused: how.filter((h) => h === 'refused').length, open: how.filter((h) => h === 'open').length } : undefined;
+}
+export function strangersSaid({ tried, refused, open }: Strangers): string {
+  const of = `${tried} ${tried === 1 ? 'route that writes was' : 'routes that write were'} tried without an account`;
+  if (refused === tried) return `${of}, and ${tried === 1 ? 'it' : `all ${tried}`} refused`;
+  const unclear = tried - refused - open;
+  return `${of}: ${[refused && `${refused} refused`, open && `${open} let it write`, unclear && `${unclear} gave no clear answer`].filter(Boolean).join(', ')}`;
+}
+
 // Why the probe did not look for rule itself: a finding is ruled out only by a check that ran, on every route it
 // was tried on, and saw nothing.
 function notRun(rule: string, live: Live): string | undefined {
@@ -163,6 +185,19 @@ function notRun(rule: string, live: Live): string | undefined {
   if (!tried.length) return `the live probe did not run ${rule}`;
   const unsure = tried.find((p) => p.outcome !== 'not-seen');
   return unsure && `the live probe did not judge ${rule} on ${unsure.route}${unsure.reason ? `: ${unsure.reason}` : ''}`;
+}
+
+// A redirect is tried by the line that sends it: one route may have more than one, and one may be on more than one route.
+const BY_LINE = new Set(['unsafe-url-scheme', 'redirect-filter']);
+export const DOES_NOT = "tried on the copy: it doesn't";
+function onRedirect(h: Finding, live: Live): string {
+  const rows = (live.probed ?? []).filter((p) => p.check === h.rule && p.at === `${h.file}:${h.line}`);
+  const gap = gapOf(live, rows.map((p) => p.route));
+  if (gap) return gap;
+  const open = rows.find((p) => p.outcome !== 'not-seen');
+  if (open) return open.outcome === 'seen' ? `the live probe saw it on ${open.route}` : `${open.route} was ${open.outcome === 'skipped' ? 'not asked' : 'asked, and that settled nothing'}${open.reason ? `: ${open.reason}` : ''}`;
+  if (rows.length) return `${rows[0]!.reason ?? DOES_NOT} (${rows.map((p) => p.route).join(', ')})`;
+  return h.rule === 'redirect-filter' || /\bredirects\b/.test(h.message) ? 'Trimates tries a redirect only where the code it read takes the address from the request and a route leads there' : 'it is a link or an address in a page, and Trimates tries only redirects that the server sends';
 }
 
 // Why a finding on routes of its own stays open: what came of each, the first that was not judged before the rest.
@@ -247,6 +282,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       levelOf.set(h, live.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
       return { state: 'proved' };
     }
+    if (BY_LINE.has(h.rule)) return { state: 'couldnt-test', reason: onRedirect(h, read) };
     if (own.routes.length) return { state: 'couldnt-test', reason: onRoute(h.rule, own.routes, read) };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule} that needs no route or signed-in caller` };

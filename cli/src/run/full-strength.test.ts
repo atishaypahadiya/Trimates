@@ -29,6 +29,51 @@ describe('whether a setting was read on the way of a request', () => {
     }
   });
 
+  it('asks of a redirect that was seen only what it turns on', () => {
+    const app = (handler: string, more = '', first = '') => ({
+      'src/app.js': `import { mail } from './mail.js';\nimport { two } from './two.js';\nimport { shut } from './shut.js';\nconst app = express();\n${first}\napp.get('/out', (req, res) => { ${handler} res.redirect(req.query.next); });\napp.get('/mail', (req, res) => { mail(); });\napp.listen(3000);`,
+      'src/mail.js': 'export const mail = () => { if (process.env.MODE_A) send(); };',
+      'src/two.js': "import { three } from './three.js';\nexport const two = () => three();",
+      'src/three.js': 'export const three = () => process.env.MODE_A;',
+      'src/shut.js': `export const shut = (req, res, next) => { ${more} next(); };`,
+    });
+    const of = (all: Record<string, string>, kind: 'redirect' | undefined = 'redirect') => onTheWay(files(all), 'MODE_A', ['GET /out'], kind);
+    const reads = /src\/\S+:\d+ reads it/;
+    // Another route's, and a function of the same name as a method here.
+    expect(of({ ...app("res.clearCookie('a');"), 'src/three.js': 'export const three = () => 1;' })).toBeUndefined();
+    expect(of({ ...app(''), 'src/three.js': '', 'src/two.js': 'export const redirect = () => process.env.MODE_A;' })).toBeUndefined();
+    expect(of(app('if (two()) return res.end();'))).toMatch(/src\/three\.js:1 reads it/);
+    expect(of({ ...app("res.cookie('a', 'b', { secure: process.env.MODE_A === 'on' });"), 'src/three.js': '', 'src/mail.js': 'export const mail = () => {};' })).toBeUndefined();
+    const only = { 'src/three.js': '', 'src/mail.js': 'export const mail = () => {};' };
+    // Before every route: what may end the request counts, and what is only put into a header does not.
+    expect(of({ ...app('', "if (process.env.MODE_A) return res.status(503).end();", 'app.use(shut);'), ...only })).toMatch(reads);
+    expect(of({ ...app('', "res.set('x-by', process.env.MODE_A);", 'app.use(shut);'), ...only })).toBeUndefined();
+    expect(of({ ...app('', '', 'if (process.env.MODE_A) app.use(shut);'), ...only })).toMatch(reads);
+    // Nothing found that decides it, or more is loaded by a name made there: then everything may have a part.
+    expect(of({ ...app('import(req.query.next);'), 'src/three.js': '' })).toMatch(reads);
+    expect(onTheWay(files(app('')), 'MODE_A', ['GET /elsewhere'], 'redirect')).toMatch(reads);
+    // Not seen, it is not ruled out by what was not read.
+    expect(heldBack(files({ ...app('', "res.set('x-by', process.env.MODE_A);", 'app.use(shut);'), ...only }), [{ name: 'MODE_A', from: 'made up' }], true)('unsafe-url-scheme', ['GET /out'], false)).toMatch(/MODE_A/);
+  });
+
+  it('is no for a program that stands alone, however far down it reads it, and yes for one that the app has to do with', () => {
+    const app = "import { add } from './store.js';\napp.get('/a', h);\napp.listen(3000);";
+    const pkg = '{"scripts":{"start":"node src/app.js","seed":"node src/fill-demo.js"}}';
+    const of = (more: Record<string, string>) => onTheWay(files({ 'package.json': pkg, 'src/app.js': app, 'src/store.js': 'export const add = () => {};', ...more }), 'DEMO_PASS', ['GET /a']);
+    const fill = "import { add } from './store.js';\nadd(process.env.DEMO_PASS);";
+    expect(of({ 'src/fill-demo.js': fill })).toBeUndefined();
+    expect(of({ 'src/fill-demo.js': "import './one.js';", 'src/one.js': "import { two } from './two.js';\ntwo();", 'src/two.js': 'export const two = () => process.env.DEMO_PASS;' })).toBeUndefined();
+    const reads = /src\/\S+:\d reads it/;
+    // The same helper, three files away from the route as well.
+    expect(of({ 'src/app.js': `import { one } from './one.js';\n${app}`, 'src/fill-demo.js': "import { two } from './two.js';\ntwo();", 'src/one.js': "import { two } from './two.js';\nexport const one = () => two();", 'src/two.js': "import { three } from './three.js';\nexport const two = () => three();", 'src/three.js': 'export const three = () => process.env.DEMO_PASS;' })).toMatch(reads);
+    expect(of({ 'src/fill-demo.js': `${fill}\nexport default add;` })).toMatch(reads);
+    expect(of({ 'src/fill-demo.js': `${fill}\napp.get('/a', h);` })).toMatch(reads);
+    expect(of({ 'src/fill-demo.js': fill, 'src/app.js': `${app}\nimport(names[0]);` })).toMatch(reads);
+    expect(of({ 'src/fill-demo.js': fill, 'src/app.js': `${app}\nnew Worker('fill-demo.js');` })).toMatch(reads);
+    for (const start of ['node src/fill-demo.js && node src/app.js', 'node --import ./src/fill-demo.js src/app.js']) expect(of({ 'src/fill-demo.js': fill, 'package.json': JSON.stringify({ scripts: { start } }) })).toMatch(reads);
+    expect(of({ 'src/fill-demo.js': fill, Dockerfile: 'CMD node src/fill-demo.js && node src/app.js' })).toMatch(reads);
+  });
+
   it('is not taken for no when it cannot be told', () => {
     expect(onTheWay(at('app.get("/a", h);'), 'GATEKEEPER', ['GET /a'])).toMatch(/no place/);
     expect(onTheWay(at("const c = { open: process.env.OPEN };"), 'OPEN', ['GET /a'])).toMatch(/reads it/);
