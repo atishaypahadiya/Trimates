@@ -365,6 +365,8 @@ export async function ownFix(o: {
   partly?: boolean;
   // Its last words, such as why it made no change.
   onSaid?: (text: string) => void;
+  // What one request used, by the provider's own count; undefined where it gave none.
+  onUsed?: (tokens: number | undefined) => void;
   // For tests: runs once a write has checked its path and before it makes the first file or folder.
   beforeCreate?: () => void;
 }): Promise<{ done: true; changed: string[] } | { error: string; stop?: string; refused?: true }> {
@@ -392,6 +394,8 @@ export async function ownFix(o: {
       let text = '';
       const calls: ToolCall[] = [];
       let native: Native | undefined;
+      let input: number | undefined;
+      let output: number | undefined;
       const iterator = brain.stream(SYSTEM, history, signal, o.partly ? PARTLY : TOOLS)[Symbol.asyncIterator]();
       try {
         for (;;) {
@@ -407,11 +411,17 @@ export async function ownFix(o: {
           if (part.type === 'text') text = part.replacesThinking ? part.text : text + part.text;
           else if (part.type === 'tool_call') calls.push(part.call);
           else if (part.type === 'native') native = part.native;
+          else if (part.type === 'usage') {
+            input = part.input ?? input;
+            output = part.output ?? output;
+          }
         }
       } catch (error) {
         if (signal.aborted) return { error: 'stopped' };
         if (error instanceof BrainError) return { error: error.message, ...(error.stop ? { stop: error.stop } : {}), ...(error.kind === 'refused' ? { refused: true as const } : {}) };
         throw error;
+      } finally {
+        o.onUsed?.(input === undefined && output === undefined ? undefined : (input ?? 0) + (output ?? 0));
       }
       history.push({ role: 'assistant', content: text, ...(calls.length ? { toolCalls: calls } : {}), ...(native ? { native } : {}) });
       if (!calls.length) {

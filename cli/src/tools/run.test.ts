@@ -1,3 +1,4 @@
+import { WHO_NEEDS } from '../run/lock.js';
 import type { RunRecord } from '../run/record.js';
 import { randomBytes } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -2630,6 +2631,7 @@ describe('start_run fixing what it proves', () => {
         expect(made.looked).toHaveLength(2);
         expect(JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')).commit).toBe(git(made.project, 'rev-parse', made.branch()));
         expect(outcome.run!.notes!.join('\n')).toContain('Trimates wrote a lock into trimates.lock.json, in a commit of its own, so that the mistake is seen if it comes back: field-text-phone in site.css.');
+        expect(outcome.run!.notes!.join('\n')).toContain(WHO_NEEDS);
         expect(forModel).toContain('Not locked: what only an open page shows, such as text that is too faint. /run looks at that again.');
       });
 

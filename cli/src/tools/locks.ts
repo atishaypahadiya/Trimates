@@ -8,7 +8,7 @@ import { type Reading, type ReadFinding, readingOf, tallyKey } from '../run/fix-
 import type { Judge } from '../run/held.js';
 import type { HandedFinding } from '../run/handed.js';
 import { INSPECTORS } from '../ui/theme.js';
-import { isCheck, isFile, isLockPath, keepsAll, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, SAYS_SUBJECT, type Try, withLines } from '../run/lock.js';
+import { isCheck, isFile, isLockPath, keepsAll, type Lock, LOCK_FILE, lockedPlan, type LockPlan, lockText, readLock, type ReadLock, SAYS_SUBJECT, type Try, withLines, WHO_NEEDS } from '../run/lock.js';
 import { type Plan, type PlanResult, readPlans } from '../run/plan.js';
 import type { RecordChange } from '../run/record.js';
 import type { RunWorktree } from '../run/types.js';
@@ -109,7 +109,7 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
     head: sealed.head,
     moved,
     changes: changes.map((c) => (c.commit && moved.has(c.commit) ? { ...c, commit: moved.get(c.commit)! } : c)),
-    notes: [`Trimates wrote ${said.length === 1 ? 'a lock' : 'locks'} into ${path}, in the commit of the fix it belongs to, so that the mistake is seen if it comes back: ${names(said)}. The file was added after the last VM ran.${says.length ? ` The last commit of the branch says in ${names(says)} how to check them; the user can leave that commit out.` : ''}`, ...(untracked ? [`Nothing was added to ${untracked}, since one is in the folder and not in the commit.`] : []), ...refused],
+    notes: [`Trimates wrote ${said.length === 1 ? 'a lock' : 'locks'} into ${path}, in the commit of the fix it belongs to, so that the mistake is seen if it comes back: ${names(said)}. The file was added after the last VM ran. ${WHO_NEEDS}${says.length ? ` The last commit of the branch says in ${names(says)} how to check them; the user can leave that commit out.` : ''}`, ...(untracked ? [`Nothing was added to ${untracked}, since one is in the folder and not in the commit.`] : []), ...refused],
   };
 }
 

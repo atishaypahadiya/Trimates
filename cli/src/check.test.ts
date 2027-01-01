@@ -93,7 +93,7 @@ describe('trimates check', () => {
 
   it('exits 2 for a lock file that is wrong or not there, and starts nothing', async () => {
     const wrong = setup({ lock: '{"format":"trimates-lock/1"}' });
-    expect(await wrong.run()).toEqual({ exit: 2, lines: ['trimates.lock.json is wrong: it holds format, read and tries, and nothing else. No lock was checked.'] });
+    expect(await wrong.run()).toEqual({ exit: 2, lines: ['trimates.lock.json is wrong: it may hold format, read and tries, and nothing else. A newer Trimates may have written it: update Trimates and check again. No lock was checked.'] });
     expect(wrong.k.calls()).toEqual([]);
     rmSync(join(wrong.folder, 'trimates.lock.json'));
     expect(await wrong.run()).toEqual({ exit: 2, lines: ['There is no trimates.lock.json in this folder, so nothing was checked.'] });

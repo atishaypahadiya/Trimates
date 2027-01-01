@@ -3,7 +3,7 @@ import type { InspectorResult } from '../inspectors/types.js';
 import { commitFiles } from '../run/commit-files.js';
 import { mendsPart } from '../run/design-looks.js';
 import type { Held, Judge, Spot } from '../run/held.js';
-import { DESIGN_CHECKS, DESIGN_NOT_LOCKED, DESIGN_SUBJECT, isFile, keepsAll, LOCK_FILE, lockText, readLock, type ReadLock, withLines } from '../run/lock.js';
+import { DESIGN_CHECKS, DESIGN_NOT_LOCKED, DESIGN_SUBJECT, isFile, keepsAll, LOCK_FILE, lockText, readLock, type ReadLock, withLines, WHO_NEEDS } from '../run/lock.js';
 import type { FixState, ProvedFinding, RunWorktree } from '../run/types.js';
 import { rebuildRunWorktree, sealRunWorktree } from '../run/worktree.js';
 import { roomForLocks, saysIn } from './locks.js';
@@ -79,7 +79,7 @@ export async function lockDesign(o: Asked): Promise<{ head: string; notes: strin
     if (twins.length) rest.set(f, { state: 'open', attempts: 0, reason: `${PART_SAID}. ${restSaid(twins)}`, part: { routes: [], answers: [], ...f.fix.checked, ...(f.fix.checked?.measured ? { measured: { ...f.fix.checked.measured, part: true } } : {}) } });
   }
   const each = locks.map((l) => ({ l, why: why(l) }));
-  const not = each.flatMap(({ l, why: w }) => (w ? [`No lock was written for ${l.check} in ${l.file}: ${w}.`] : []));
+  const not = notLockedSaid(each);
   const read = each.flatMap(({ l, why: w }) => (w ? [] : [l]));
   if (!read.length) return same(...not);
 
@@ -90,8 +90,23 @@ export async function lockDesign(o: Asked): Promise<{ head: string; notes: strin
     const lost = await rebuildRunWorktree(o.wt, o.head, [], opts);
     return same(...not, `No design fix was locked: ${'error' in sealed ? sealed.error : 'the file came out wrong'}. The fixes stay as they were.${'error' in lost ? ` The run's checkout could not be put back either: ${lost.error}.` : ''}`);
   }
-  const wrote = `Trimates wrote ${read.length === 1 ? 'a lock' : 'locks'} into ${path}, in a commit of its own, so that the mistake is seen if it comes back: ${names(read.map((l) => `${l.check} in ${l.file}`))}. The file was added after the last VM ran.${says.length ? ` That commit also says in ${names(says)} how to check ${LOCK_FILE}.` : ''}`;
+  const wrote = `Trimates wrote ${read.length === 1 ? 'a lock' : 'locks'} into ${path}, in a commit of its own, so that the mistake is seen if it comes back: ${names(read.map((l) => `${l.check} in ${l.file}`))}. The file was added after the last VM ran. ${WHO_NEEDS}${says.length ? ` That commit also says in ${names(says)} how to check ${LOCK_FILE}.` : ''}`;
   return { ...same(wrote, ...(untracked ? [`Nothing was added to ${untracked}, since one is in the folder and not in the commit.`] : []), ...not), head: sealed.head };
+}
+
+// One file that can't be read keeps every lock away, so a reason is said once and not for each file.
+export function notLockedSaid(each: { l: ReadLock; why: string | undefined }[]): string[] {
+  const byWhy = new Map<string, Map<string, string[]>>();
+  for (const { l, why } of each) {
+    if (!why) continue;
+    const checks = byWhy.get(why) ?? new Map<string, string[]>();
+    byWhy.set(why, checks.set(l.check, [...(checks.get(l.check) ?? []), l.file]));
+  }
+  return [...byWhy].map(([why, checks]) => {
+    const n = [...checks.values()].flat().length;
+    const which = names([...checks].map(([check, files]) => `${check} in ${files.length === 1 ? files[0] : `${files.length} files`}`));
+    return n === 1 ? `No lock was written for ${which}: ${why}.` : `${n} locks were not written, for ${which}. The reason for all of them: ${why}.`;
+  });
 }
 
 // The fence round the check keeps such files shut, whatever is in them.

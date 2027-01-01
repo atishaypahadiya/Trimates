@@ -8,7 +8,17 @@ import { gitFence } from '../sandbox/git-programs.js';
 import { oneLine } from './paths.js';
 import type { ToolContext } from './types.js';
 
-export type Fixer = { name: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
+// What the fixer of a run used: tokens by the provider's own count, untold the requests it gave none for.
+export type Used = { asks: number; tokens: number; told: number; untold: number };
+export const unused = (): Used => ({ asks: 0, tokens: 0, told: 0, untold: 0 });
+export function usedSaid(name: string, { asks, tokens, told, untold }: Used): string | undefined {
+  if (!asks) return undefined;
+  const asked = `${name} was asked for fixes ${asks === 1 ? 'once' : `${asks} times`}`;
+  if (!told) return `${asked}. How many tokens it used was not told by the provider.`;
+  const count = tokens.toLocaleString('en-US');
+  return untold ? `${asked} and used at least ${count} tokens, by the provider's own count, which left out ${untold} of ${told + untold} requests.` : `${asked} and used ${count} tokens, by the provider's own count.`;
+}
+export type Fixer = { name: string; used?: Used } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
 // finding: shown to the run's own model with the ask, as the file it is in. hideText: hides the project's own secrets.
 type Ask = { fixing: Fixer; checkout: string; folder: string; project: string; hideText: (s: string) => string; prompt: string; doing: string; partly?: boolean; finding?: { file: string; line?: number } };
 
@@ -25,12 +35,14 @@ const real = (p: string) => {
 export async function askFixer({ fixing, checkout, folder, project, hideText, prompt, doing, partly, finding }: Ask, ctx: ToolContext): ReturnType<FixSteps['agent']> {
   const { timeoutMs } = ctx.agents!;
   const text = (s: string) => reportText(hideText(s), ctx.env);
+  const { used } = fixing;
+  if (used) used.asks++;
   if (fixing.agent === 'own') {
     const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)]);
     let said = '';
     const file = finding && fileShown(checkout, finding);
     // Whatever one ask throws ends that ask, never the run and the fixes already made.
-    const r = await ownFix({ brain: fixing.brain, prompt: file ? `${prompt}\n\n${file}` : prompt, checkout, signal, partly, onSaid: (t) => (said = t) }).catch((e: unknown): Awaited<ReturnType<typeof ownFix>> => ({ error: String((e as Error)?.message ?? e) }));
+    const r = await ownFix({ brain: fixing.brain, prompt: file ? `${prompt}\n\n${file}` : prompt, checkout, signal, partly, onSaid: (t) => (said = t), onUsed: (n) => { if (used) n === undefined ? used.untold++ : (used.told++, (used.tokens += n)); } }).catch((e: unknown): Awaited<ReturnType<typeof ownFix>> => ({ error: String((e as Error)?.message ?? e) }));
     // The model read the project, so its words are hidden in and quoted, as another agent's last ones are.
     if ('done' in r) return { done: true, ...(said ? { said: oneLine(text(said)).replaceAll('"', "'").slice(0, 200) } : {}) };
     if (ctx.signal.aborted) return { error: `${fixing.name} was stopped` };

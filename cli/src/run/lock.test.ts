@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { keepsAll, type Lock, lockedPlan, lockText, readLock } from './lock.js';
+import { keepsAll, type Lock, lockedPlan, lockText, readLock, WHO_NEEDS } from './lock.js';
+import { version } from '../version.js';
 import type { Plan } from './plan.js';
 
 const plan: Plan = {
@@ -144,5 +145,23 @@ describe('a plan that goes into a lock', () => {
     ['an escaped sign in a made-up address', page('GET /people?who=mara%40shop.example')],
   ] as [string, Plan][])('is taken by both with %s', async (_what, p) => {
     expect(await both(p)).toEqual(TAKEN);
+  });
+});
+
+describe('a lock file another version wrote', () => {
+  const NEWER = 'A newer Trimates may have written it: update Trimates and check again';
+  it.each([
+    ['a later format', { format: 'trimates-lock/2', read: [], tries: [] }],
+    ['a field of its own', { format: 'trimates-lock/1', read: [], tries: [], seen: [] }],
+    ['a check it does not know', { format: 'trimates-lock/1', read: [{ by: 'itten', check: 'faint-text', file: 'a.css' }], tries: [] }],
+    ['a tool it does not know', { format: 'trimates-lock/1', read: [{ by: 'another', check: 'x', file: 'a.css' }], tries: [] }],
+  ])('says to update for %s', async (_what, lock) => {
+    expect(await readLock(JSON.stringify(lock))).toEqual({ wrong: expect.stringContaining(NEWER) });
+  });
+  it('does not say so for a file that is only broken', async () => {
+    expect(await readLock('{')).toEqual({ wrong: 'it is not valid JSON' });
+  });
+  it('names the version of the release that wrote it', () => {
+    expect(WHO_NEEDS).toContain(`needs Trimates ${version()} or newer`);
   });
 });

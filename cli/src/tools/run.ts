@@ -44,7 +44,7 @@ import { redact } from '../sandbox/launch.js';
 import { type Inspector, INSPECTORS, capital, checksNamed, theCheck, tradeNamed } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
-import { askFixer } from './ask-fixer.js';
+import { askFixer, unused, type Used, usedSaid } from './ask-fixer.js';
 import { type DesignToPut, type PagesSeen, putDesignIn, readingPages, WITHOUT } from './design-on-branch.js';
 import { lookAtApp, type OnPages } from './app-pages.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
@@ -83,7 +83,8 @@ const short = (head: string) => head.slice(0, 7);
 // under, the branch the fixes that hold go on, and the folder of Trimates' own the attempts that do not are
 // kept in.
 // instead: the agent chosen with /agent that is off, when the model the person talks with fixes in its place.
-type Fixing = { name: string; who: { name: string; email: string }; branch: string; patches: string; instead?: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
+type FixedBy = { name: string; who: { name: string; email: string }; branch: string; patches: string; instead?: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
+type Fixing = FixedBy & { used: Used };
 
 // One inspector the run asked for: what it runs and on what, or why it cannot.
 // nothing: there is nothing of its kind in this project, which is no failure. pages: the script that reads the whole app
@@ -207,7 +208,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
 }
 
 // The agent to fix with, its name, and the git name its fixes are committed under, or why the run cannot fix.
-async function fixerFor(input: Record<string, unknown>, root: string, id: string, ctx: ToolContext): Promise<Fixing | string> {
+async function fixerFor(input: Record<string, unknown>, root: string, id: string, ctx: ToolContext): Promise<FixedBy | string> {
   if (!ctx.agents) return 'Coding agents are not available here, so nothing can be fixed.';
   if (input.agent !== undefined && !isAgentId(input.agent)) return `There is no coding agent called ${oneLine(String(input.agent)).slice(0, 40)}. The agents are ${AGENT_IDS.filter((a) => !ctx.agents!.off?.(a)).join(', ')}.`;
   let agent = (input.agent as AgentId | undefined) ?? ctx.agents.chosen();
@@ -751,7 +752,7 @@ export const startRun: Tool = {
       }
       const fixer = await fixerFor(input, repo.root, id, ctx);
       if (typeof fixer === 'string') return fail(fixer);
-      fixing = fixer;
+      fixing = { ...fixer, used: unused() };
       // Only a run that fixes runs the project's own checks, before a fix and after it.
       const files = commitFiles(repo.root, repo.head);
       const browser = files && browserFolder(files);
@@ -1408,6 +1409,8 @@ export const startRun: Tool = {
     // Read again at the end, since the person can commit while a run goes on.
     const nowAt = repo && probeRepo(target, ctx.home);
     fixNotes.push(...offersSaid(changes, !(nowAt?.kind === 'git' && nowAt.head === repo!.head)));
+    const spent = fixing && usedSaid(fixing.name, fixing.used);
+    if (spent) fixNotes.push(spent);
     const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? notRun(p));
     const stoppedIn = now;
     for (const r of done) live.set(r.inspector, { inspector: r.inspector, state: 'done', result: r });

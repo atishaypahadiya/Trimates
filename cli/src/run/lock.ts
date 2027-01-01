@@ -1,3 +1,4 @@
+import { version } from '../version.js';
 import { isPath, only } from '../inspectors/ready.js';
 import { hidingShapes } from '../inspectors/env-examples.js';
 import { redact } from '../sandbox/launch.js';
@@ -28,6 +29,10 @@ const TRIERS = ['kerckhoffs', 'erlang'] as const;
 const READERS = [...TRIERS, 'itten'] as const;
 // What can be told of a design without a page.
 export const DESIGN_CHECKS: readonly string[] = ['field-text-phone', 'label-loose', 'checkbox-blue'];
+// The version that wrote a file reads it for sure; which older ones do depends on the locks in it.
+export const WHO_NEEDS = `Everyone who runs \`trimates check\` on it needs Trimates ${version()} or newer.`;
+// What this version does not know may be what a newer one wrote.
+const NEWER = '. A newer Trimates may have written it: update Trimates and check again';
 export const DESIGN_NOT_LOCKED = 'Not locked: what only an open page shows, such as text that is too faint. /run looks at that again.';
 const MAX_LOCKS = 500;
 const MAX_TEXT = 1_000_000;
@@ -184,16 +189,16 @@ export async function readLock(text: string): Promise<{ lock: Lock } | { wrong: 
   } catch {
     return { wrong: 'it is not valid JSON' };
   }
-  if (r.format !== FORMAT) return { wrong: `its format is not ${FORMAT}` };
-  if (!only(r, ['format', 'read', 'tries']) || !Array.isArray(r.read) || !Array.isArray(r.tries)) return { wrong: 'it holds format, read and tries, and nothing else' };
+  if (r.format !== FORMAT) return { wrong: `its format is not ${FORMAT}${NEWER}` };
+  if (!only(r, ['format', 'read', 'tries']) || !Array.isArray(r.read) || !Array.isArray(r.tries)) return { wrong: `it may hold format, read and tries, and nothing else${NEWER}` };
   if (r.read.length + r.tries.length > MAX_LOCKS) return { wrong: `it holds more than ${MAX_LOCKS} locks` };
   for (const [i, v] of r.read.entries()) {
     const l = obj(v);
-    if (!only(l, ['by', 'check', 'file']) || !isReader(l.by) || !isCheck(l.check) || !isFile(l.file) || (l.by === 'itten' && !DESIGN_CHECKS.includes(l.check))) return { wrong: `entry ${i + 1} of read is not a tool, a check and a file` };
+    if (!only(l, ['by', 'check', 'file']) || !isReader(l.by) || !isCheck(l.check) || !isFile(l.file) || (l.by === 'itten' && !DESIGN_CHECKS.includes(l.check))) return { wrong: `entry ${i + 1} of read is not a tool, a check and a file this Trimates knows${NEWER}` };
   }
   for (const [i, v] of r.tries.entries()) {
     const l = obj(v);
-    if (!only(l, ['by', 'check', 'app', 'plan']) || !isTrier(l.by) || !isCheck(l.check) || !(l.app === undefined || l.app === '' || isFile(l.app))) return { wrong: `entry ${i + 1} of tries is not a tool, a check and a plan` };
+    if (!only(l, ['by', 'check', 'app', 'plan']) || !isTrier(l.by) || !isCheck(l.check) || !(l.app === undefined || l.app === '' || isFile(l.app))) return { wrong: `entry ${i + 1} of tries is not a tool, a check and a plan this Trimates knows${NEWER}` };
     const why = await planFault(l.plan);
     if (why) return { wrong: `the plan in entry ${i + 1} of tries is refused: ${why}` };
   }
