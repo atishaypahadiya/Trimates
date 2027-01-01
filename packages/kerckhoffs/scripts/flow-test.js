@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { readFileSync } from 'node:fs';
 import { run } from '../checks/injection.js';
 import { Flow } from '../lib/flow.js';
+import { turnDown } from '../lib/turned-down.js';
 
 let failed = 0;
 const base = mkdtempSync(join(tmpdir(), 'kerckhoffs-flow-'));
@@ -398,7 +399,7 @@ for (const [name, files, want] of [
   ['a stylesheet in a script that is kept as text', { 'src/a.js': "export const start = `(function () { var l = document.createElement(\"link\");` +\n  `l.rel = r; l.href = f; document.head.appendChild(l); })()`;" }, null],
   ['a link in a script that is kept as text', { 'src/a.js': "export const start = `(function () { var l = document.createElement(\"a\");` +\n  `l.rel = r; l.href = f; document.body.appendChild(l); })()`;" }, /holds a page or a script as text/],
   ['a column called href in a query', { 'src/a.js': "export const Q = `SELECT a.id FROM a JOIN b ON a.href = b.href WHERE a.id = $1`;" }, null],
-  ['a record that has an href', { 'src/a.js': "export function item(to) { const out = {}; out.href = to; return out; }\naddEventListener('message', (e) => item(e.data.a));" }, /sets the href of a record to `to`\. .*whether a link of a page is made from the record was not followed/],
+  ['a record that has an href', { 'src/a.js': "export function item(to) { const out = {}; out.href = to; return out; }\naddEventListener('message', (e) => item(e.data.a));" }, /sets the href of a record to `to`\. .*whether a link is made from it elsewhere was not followed/],
   ['a template whose link is filled in', { 'views/a.html': '<p><a href="{{ page.link }}">x</a></p>' }, /is a template, and the address of a link in it is filled in when it is rendered: `\{\{ page\.link \}\}` \(line 1\)/],
   ['a template whose link is written there', { 'views/a.html': "<p><a href=\"{{ '/reeds' | relative_url }}\">x</a></p>" }, null],
   ['the address of the server from its own settings, which a function looked at', HONO("if (!ready(c.env)) return c.notFound(); const url = new URL('/reeds', c.env.BASE_URL); url.searchParams.set('why', c.req.query('why')); return c.redirect(url.toString());"), null],
@@ -486,7 +487,49 @@ for (const [name, files, want] of [
   ['a page that a text makes and opens', { 'src/a.js': "export const start = `var b = new Blob([rows], { type: 'text/html' }); window.open(URL.createObjectURL(b)); box.hidden = true;`;" }, /holds a page or a script as text/],
   ['a written text put into a page by a text', { 'src/a.js': "export const start = `var box = document.querySelector('#go'); box.innerHTML = '<b>none</b>'; document.write('<i>x</i>');`;" }, null],
   ['the same with a value put in by document.write', { 'src/a.js': "export const start = `var box = document.querySelector('#go'); document.write('<i>' + name + '</i>'); box.hidden = true;`;" }, /holds a page or a script as text/],
+  ['a script in a text that calls an escaper', { 'src/a.js': "export const start = `function escText(v) { return v; }\nbox.innerHTML = '<b>' + escText(name) + '</b>'; box.hidden = true;`;" }, /\(line 2: `'<b>' \+ escText\(name\) \+ '<\/b>'`\)\. .*It calls escText\(\) \(line 1\), and whether every value goes through that was not judged/],
+  ['a script in a text with no escaper', { 'src/a.js': "export const start = `var box = document.querySelector('#go'); box.innerHTML = '<b>' + name + '</b>';`;" }, /so where the value comes from was not seen/],
+  ['a list held to a pattern that is no whole one', { 'src/a.js': "import { db } from './db.js';\nexport const find = (all) => { for (const t of all.filter((t) => /[a-z]{2}/.test(t))) db.query(`SELECT * FROM ${t} WHERE a`); };" }, /On the way `\/\[a-z\]\{2\}\/\.test\(t\)` \(src\/a\.js:2\)/],
+  ['a list held to a pattern', { 'src/a.js': "import { db } from './db.js';\nexport const find = (all) => { for (const t of all.filter((t) => /^[a-z]{2}$/.test(t))) db.query(`SELECT * FROM ${t} WHERE a`); };" }, null],
+  ['the text of a style element', PAGE("const style = document.createElement('style'); style.innerHTML = `a { color: ${d.color} }`;"), null],
+  ['the same put into a box', PAGE("const style = document.createElement('div'); style.innerHTML = `a { color: ${d.color} }`;"), /puts HTML into the page/],
+  ['a script that is run where it was made', { 'src/a.js': "import vm from 'node:vm';\nexport function run(text, context) { const script = new vm.Script('1 + 1'); return script.runInContext(context); }" }, null],
+  ['a script of a text that is given', { 'src/a.js': "import vm from 'node:vm';\nexport function run(text, context) {\n const script = new vm.Script(text);\n return script.runInContext(context); }" }, /a\.js:3 runs code built at run time \(Script\) with `text` in it/],
+  ['a script whose maker is not looked at by itself', { 'src/a.js': "import vm, { Script } from 'node:vm';\nexport function run(text, context) {\n const script = new Script(text);\n return script.runInContext(context); }" }, /a\.js:4 runs code built at run time \(runInContext\) with `text` in it/],
+  ['a link of the project that hands the address to a check', { 'src/Out.tsx': "import { held } from './gone';\nexport function Out({ href }) {\n const to = held(href);\n return to ? <i data-to={to} /> : null; }", 'src/A.tsx': "import { Out } from './Out';\nexport const A = ({ reed }) => <Out href={reed.url} />;" }, /<Out> gives it to held\(\) first \(src\/Out\.tsx:3\), and what that lets through was not judged/],
+  ['a list that a pattern picks from', { 'src/a.js': "export const show = async (box) => { const all = (await (await fetch('/reeds')).json()).filter((r) => /^[a-z]/.test(r)); box.innerHTML = all.join(''); };" }, /On the way `\/\^\[a-z\]\/\.test\(r\)` \(src\/a\.js:1\) looks at it or at/],
 ]) { const got = texts(files); say(want ? got.length === 1 && want.test(got[0]) : !got.length, `texts: ${name}`, got.join(' | ') || 'nothing'); }
+
+// What is called a fault of SQL, a shell or eval though the check is turned down: a value from the request with nothing on the way.
+const SHOP = (body, more = '', opts = '') => ({ 'src/a.js': `import { db } from './db.js';\n${more}\napp.get('/reeds/:id', ${opts}async (req, res) => {\n${body}\n});` });
+const judged = (files) => { const root = join(base, String(++count)); for (const [f, text] of Object.entries({ 'package.json': '{"name":"t"}', ...files })) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); } return run(root).findings.map((f) => turnDown(f, root)); };
+const Q = (v) => `await db.query(\`SELECT * FROM reeds WHERE days > '\${${v}}'\`);`;
+for (const [name, files, want, why = null] of [
+  ['a field of the query', SHOP(Q('req.query.days')), 'error'],
+  ['a name taken out of the query, with a default', SHOP(`const { days = 30 } = req.query;\n${Q('days')}`), 'error'],
+  ['a name that is only asked whether it is there', SHOP(`const { days } = req.query;\nif (!days) return res.end();\n${Q('days')}`), 'error'],
+  ['other values in a query before it', SHOP(`const { days } = req.query;\nawait db.query('SELECT 1 FROM reeds WHERE id = $1', [req.params.id]);\n${Q('days')}`), 'error'],
+  ['a function of the app that the route gives the value to', { ...SHOP('await since(req.query.days);', "import { since } from './since.js';"), 'src/since.js': `import { db } from './db.js';\nexport const since = async (days) => { ${Q('days')} };` }, 'error'],
+  ['a middleware that reads nothing of what is sent', SHOP(Q('req.query.days'), 'const signed = (req, res, next) => (req.user ? next() : res.end());', 'signed, '), 'error'],
+  ['a route of Next.js', { 'app/api/reeds/route.ts': `export async function GET(request) {\n  const { searchParams } = new URL(request.url);\n  const days = searchParams.get('days');\n  ${Q('days')} }` }, 'error'],
+  ['a command', SHOP("exec(`ls ${req.query.dir}`);", "import { exec } from 'node:child_process';"), 'error'],
+  ['a text for eval', SHOP('eval(req.query.sum);'), 'error'],
+  ['a check by its name that is given what holds the value', SHOP(`const q = req.query;\ntry { checkReed(q); } catch { return res.end(); }\n${Q('q.days')}`, "import { checkReed } from './gone.js';"), 'info', /it starts with the request \(src\/a\.js:4\)\. On the way `checkReed\(q\)` \(src\/a\.js:5\) looks at it/],
+  ['a second query built with the value', SHOP(`const { days } = req.query;\n${Q('days')}\n${Q('days')}`), 'error error'],
+  ['a pattern that was not worked out', SHOP(`const { days } = req.query;\nif (!/\\d+/.test(days)) return res.end();\n${Q('days')}`), 'info', /On the way `!\/\\d\+\/\.test\(days\)` \(src\/a\.js:5\) looks at it or at what it comes with, and what that lets through was not judged/],
+  ['a second reading that is looked at', SHOP(`const { days } = req.query;\nif (!/\\d+/.test(req.query.days)) return res.end();\n${Q('days')}`), 'info'],
+  ['a function that is given the value first', SHOP(`const { days } = req.query;\nheld(days);\n${Q('days')}`, "import { held } from 'some-checks';"), 'info'],
+  ['a function that is given the whole query first', SHOP(`held(req.query);\n${Q('req.query.days')}`, "import { held } from 'some-checks';"), 'info'],
+  ['a schema on the route', SHOP(Q('req.query.days'), '', "{ schema: { querystring: { days: { type: 'integer' } } } }, "), 'info'],
+  ['a middleware of a package', SHOP(Q('req.query.days'), "import { held } from 'some-checks';", "held('days'), "), 'info'],
+  ['a middleware that reads the query', SHOP(Q('req.query.days'), 'const held = (req, res, next) => (Number(req.query.days) ? next() : res.end());', 'held, '), 'info'],
+  ['a path that holds the value to figures', { 'src/a.js': `app.get('/reeds/:days(\\\\d+)', (req) => { ${Q('req.params.days')} });` }, 'info'],
+  ['the body where a schema read it first', SHOP(`Reed.parse(req.body);\n${Q('req.body.days')}`, "import { Reed } from './gone.js';"), 'info'],
+  ['a number made of it', SHOP(`const days = Number(req.query.days);\n${Q('days')}`), null],
+  ['a value that the code writes', SHOP(`const days = req.query.long ? 90 : 30;\n${Q('days')}`), null],
+  ['names that a schema allows', SHOP("const set = [];\nObject.entries(Reed.partial().parse(req.body)).forEach(([k, v]) => { set.push(`${k} = ?`); });\nawait db.query(`UPDATE reeds SET ${set.join(', ')}`);", "import { z } from 'zod';\nconst Reed = z.object({ size: z.number() });"), null],
+  ['names that a schema lets through', SHOP("const set = [];\nObject.entries(Reed.partial().parse(req.body)).forEach(([k, v]) => { set.push(`${k} = ?`); });\nawait db.query(`UPDATE reeds SET ${set.join(', ')}`);", "import { z } from 'zod';\nconst Reed = z.object({ size: z.number() }).passthrough();"), 'info'],
+]) { const got = judged(files); say(want ? got.map((f) => f.severity).join(' ') === want && (!why || why.test(got[0].message)) : !got.length, `straight: ${name}`, got.map((f) => `${f.severity} ${f.message}`).join(' | ') || 'nothing'); }
 
 // A file written to keep an expression busy is read in about the time of any other.
 const LONG = 200000;

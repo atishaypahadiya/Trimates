@@ -26,7 +26,7 @@ const READS = /^(?:BinaryExpression|TemplateLiteral|IfStatement|WhileStatement|D
 const METHODS = /^(?:join|includes|indexOf|lastIndexOf|has|keys|toString|toLocaleString|toJSON|hasOwnProperty|delete|clear|charAt|charCodeAt|codePointAt|startsWith|endsWith|split|trim|trimStart|trimEnd|replace|replaceAll|toLowerCase|toUpperCase|padStart|padEnd|repeat|substring|substr|match|matchAll|test|exec|search|localeCompare|normalize|toFixed|copyWithin|union|intersection|difference|isSubsetOf|isSupersetOf|getTime|toISOString)$/;
 // They read the settings they are given: see lib/sanitizer.js.
 const SETTLED = /^(?:(?:isomorphic-)?dompurify|sanitize-html|xss|katex)$/;
-const CHANGED = 'what holds it is passed on or kept elsewhere, and whether other code changes it there was not followed';
+export const CHANGED = 'what holds it is passed on or kept elsewhere, and whether other code changes it there was not followed';
 // They read what they are given, and keep nothing of it that code could change.
 const READERS = /^(?:String|Number|Boolean|parseInt|parseFloat|isNaN|Symbol|fetch|structuredClone|encodeURIComponent|URLSearchParams|Headers|Error|Response|Date|RegExp|Blob|Uint8Array|URL|useEffect|useLayoutEffect|useMemo|useCallback|useImperativeHandle)$/;
 const PLATFORM = /^(?:react|preact(?:\/hooks)?|vue|@vue\/.+|solid-js|svelte|node-fetch|undici|cross-fetch|(?:node:)?(?:url|buffer|util))$/;
@@ -346,8 +346,34 @@ export class Flow {
     this.found = new Map();
     this.frames = [frame(0)];
     this.nested = 0;
+    this.met = new Map();
     this.at(node, f, null, [], 0);
-    return [...this.found.values()];
+    return Object.assign([...this.found.values()], { met: [...this.met.values()] });
+  }
+
+  // What looks at the value on its way and was not worked out: a text names it, so that nobody is told that nothing stands there.
+  meet(node, f) {
+    if (!this.met || !node?.loc || node.start < 0) return;
+    const said = f.text.slice(node.start, node.end).replace(/\s+/g, ' ').replace(/`/g, "'");
+    this.met.set(`${f.file}|${node.start}`, { file: f.file, line: node.loc.start.line, said: said.length > 60 ? `${said.slice(0, 57)}...` : said });
+  }
+
+  // Whether a test asks more of the value than whether it is there.
+  asksOf(test, text, f) {
+    const t = bare(test);
+    if (!t || !(t.start >= 0)) return false;
+    const plain = (x) => f.text.slice(x.start, x.end).replace(/\s|\?(?=\.)|!(?=\.|$)/g, '');
+    const same = (x) => !!x && plain(bare(x)) === text;
+    if (same(t)) return false;
+    if (t.type === 'UnaryExpression') return this.asksOf(t.argument, text, f);
+    if (t.type === 'LogicalExpression') return this.asksOf(t.left, text, f) || this.asksOf(t.right, text, f);
+    if (t.type === 'BinaryExpression') {
+      if (/^[!=]==?$/.test(t.operator) && [t.left, t.right].some((x) => /Literal$/.test(bare(x).type) || bare(x).name === 'undefined')) return false;
+      return [t.left, t.right].some((x) => !same(x) && this.asksOf(x, text, f)) || [t.left, t.right].some(same);
+    }
+    if (isMember(t)) return !same(t.object) && this.asksOf(t.object, text, f);
+    if (isCall(t)) { const on = isMember(bare(t.callee)) ? bare(t.callee).object : null; return !/^(?:isArray|isString|Boolean|String|trim)$/.test(nameOf(t.callee) ?? '') && [on, ...t.arguments].some((x) => x && (same(x) || this.asksOf(x, text, f))); }
+    return false;
   }
 
   start(k, node, f, path = [], what = '', checked = false) {
@@ -1483,6 +1509,16 @@ export class Flow {
     const cleans = this.sink.clean?.(n, name, d, f, this, ctx);
     if (cleans === true) return this.start('fixed', n, f);
     if (isFn(callee)) return this.returns(callee, f, ctx, path, depth, args.map((node) => ({ node, f, ctx })));
+    if (name === 'filter' && on && args[0] && !(bare(args[0]).type === 'Identifier' && this.builtin(bare(args[0]), f, /^(?:Boolean|String)$/))) {
+      const g = this.def(args[0], f);
+      const test = isFn(g?.node) && g.node.body.type !== 'BlockStatement' ? g.node.body : null;
+      const p = test && g.node.params[0]?.type === 'Identifier' ? g.node.params[0].name : null;
+      // list.filter((t) => /^[a-z]{2}$/.test(t)): what is left of the list is held to the pattern.
+      const held = p && !/^\d+$/.test(path[0] ?? '') && this.holds(test, true, [p, ...path.slice(1)].join('.'), g.f);
+      this.doubt = null;
+      if (held) return this.start('fixed', n, f);
+      this.meet(test ?? args[0], test ? g.f : f);
+    }
     if (d?.node && isFn(d.node)) {
       if (d.node.generator) return this.start('unknown', n, f, path, `${name} is a generator`);
       const given = args.map((node) => ({ node, f, ctx }));
@@ -1502,14 +1538,15 @@ export class Flow {
     if (!d && !on && (name === 'encodeURIComponent' || name === 'encodeURI' && !this.sink.scheme)) return this.sink.direct ? this.many(args, f, ctx, [], depth) : this.start('fixed', n, f);
     if (/^(?:parse|safeParse|parseAsync|safeParseAsync|validate|validateSync)$/.test(name) && on && !(on.type === 'Identifier' && on.name === 'JSON')) {
       const inner = name.startsWith('safe') && path[0] === 'data' ? path.slice(1) : path;
-      if (this.schemaSays(on, f, inner)) return this.start('fixed', n, f);
+      if (this.schemaSays(on, f, inner) || inner[0] === '#' && this.schemaNames(on, f)) return this.start('fixed', n, f);
+      this.meet(n, f);
       this.many([args[0]], f, ctx, inner, depth);
       // Only a schema is known to hand back what it was given.
       return args[0] && this.isSchema(on, f) ? undefined : this.start('unknown', n, f, inner, `it is what ${name}() gives, and what gives it was not followed`);
     }
     if (name === 'keys') return this.at(on && !this.builtin(on, f, /^(?:Object|Reflect|Array)$/) ? on : args[0], f, ctx, ['#'], depth);
     if (on && !d?.ext && /^(?:test|has)$/.test(name) && !this.tells(on, f)) return this.start('unknown', n, f, path, `what ${name}() gives back there was not followed`);
-    if (!d?.ext && (on ? COUNTS.test(name) || NUMERIC.test(name) && this.builtin(on, f, /^(?:Math|Number|Date|BigInt|performance)$/) : !d && NUMBER.test(name))) return this.start('fixed', n, f);
+    if (!d?.ext && (on ? COUNTS.test(name) || this.builtin(on, f, /^Math$/) || NUMERIC.test(name) && this.builtin(on, f, /^(?:Math|Number|Date|BigInt|performance)$/) : !d && NUMBER.test(name))) return this.start('fixed', n, f);
     if (name === 'valueOf' && on) return this.at(on, f, ctx, path, depth);
     if ((this.sink.scheme || this.sink.home) && (named(PATHS, d?.ext, name) || !on && nameOf(bare(this.lookup(this.scopeOf(f, n), name)?.init)?.callee) === 'useLocalePath')) return args[0] ? this.at(args[0], f, ctx, [], depth) : this.start('fixed', n, f);
     if (named(SETTINGS, d?.ext, d?.ext === 'vitepress' ? d.want : name) || !d && !on && name === 'useRuntimeConfig') return this.start('own', n, f, path, OWN_SETTING);
@@ -1519,7 +1556,7 @@ export class Flow {
     // The address of a picture that a canvas drew.
     if (!d && on && name === 'toDataURL' && !this.declares(name)) return this.start('fixed', n, f);
     if (name === 'getItem' && /(?:^|\.)(?:local|session)Storage$/.test(f.text.slice(Math.max(on?.start ?? 0, (on?.end ?? 0) - 16), on?.end ?? 0))) return this.start('unknown', n, f, path, KEPT);
-    if (MADE.test(name) && (MAKERS.test(d?.ext ?? '') || on && (this.builtin(on, f, /^(?:crypto|URL)$/) || name === 'digest' && this.hashes(on, f)))) return this.start('fixed', n, f);
+    if (MADE.test(name) && (MAKERS.test(d?.ext ?? '') || on && (this.builtin(on, f, /^(?:crypto|URL)$/) || isMember(on) && /^(?:crypto|URL)$/.test(nameOf(on) ?? '') && this.builtin(bare(on.object), f, /^(?:window|globalThis|self)$/) || name === 'digest' && this.hashes(on, f)))) return this.start('fixed', n, f);
     if (name === 'useLocation' && path[0] === 'state') return this.start('unknown', n, f, path, 'it is what this app gave the page as it went there');
     if (/^(?:useSearchParams|useParams|useLocation|useRoute|headers|cookies|getQuery|getRouterParams?|readBody)$/.test(name)) return this.start('request', n, f, path, "the page's address");
     if (name === 'useRouter') return this.start(/^(?:query|asPath)$/.test(path[0] ?? '') ? 'request' : 'unknown', n, f, path, "the page's address");
@@ -1651,6 +1688,23 @@ export class Flow {
     return false;
   }
 
+  // Whether an object schema of zod leaves only the names that are written in it: it drops every other one unless it is told to keep them.
+  schemaNames(node, f, depth = 0) {
+    const n = bare(node);
+    if (!n || depth > 8) return false;
+    if (isCall(n) && isMember(bare(n.callee))) {
+      const name = nameOf(n.callee);
+      const on = bare(n.callee).object;
+      if (/^(?:object|strictObject)$/.test(name) && bare(on).type === 'Identifier') return this.def(on, f)?.ext === 'zod' && bare(n.arguments[0])?.type === 'ObjectExpression' && bare(n.arguments[0]).properties.every((p) => p.key && !p.computed);
+      if (/^(?:partial|required|pick|omit|strict|strip|superRefine|refine|optional|nullable|describe|readonly)$/.test(name)) return this.schemaNames(on, f, depth + 1);
+      if (name === 'merge') return this.schemaNames(on, f, depth + 1) && this.schemaNames(n.arguments[0], f, depth + 1);
+      if (/^(?:extend|safeExtend)$/.test(name)) return this.schemaNames(on, f, depth + 1) && bare(n.arguments[0])?.type === 'ObjectExpression' && bare(n.arguments[0]).properties.every((p) => p.key && !p.computed);
+      return false;
+    }
+    const d = n.type === 'Identifier' ? this.def(n, f) : null;
+    return !!d?.node && d.node !== n && this.schemaNames(d.node, d.f, depth + 1);
+  }
+
   // Whether the value that is asked about is also held to begin with a slash.
   rooted(f) {
     if (!this.about || this.about.f !== f) return false;
@@ -1666,13 +1720,20 @@ export class Flow {
     this.about = { n, f };
     if (n.start === undefined || n.start < 0) return false;
     const text = f.text.slice(n.start, n.end).replace(/\s|\?(?=\.)|!(?=\.|$)/g, '');
+    const unsettled = [];
+    const no = () => { for (const t of unsettled) this.meet(t, f); return false; };
     for (let at = n, up = f.parent.get(n); up; at = up, up = f.parent.get(up)) {
+      const around = /^(?:If|Conditional)/.test(up.type) && up.test !== at ? up.test : up.type === 'LogicalExpression' && up.right === at && up.operator !== '??' ? up.left : null;
+      if (around && this.asksOf(around, text, f)) unsettled.push(around);
       if (up.type === 'IfStatement' && up.test !== at && this.holds(up.test, up.consequent === at, text, f)) return true;
       if (up.type === 'ConditionalExpression' && up.test !== at && this.holds(up.test, up.consequent === at, text, f)) return true;
       if (up.type === 'LogicalExpression' && up.right === at && up.operator !== '??' && this.holds(up.left, up.operator === '&&', text, f)) return true;
       if (Array.isArray(up.body)) for (const s of up.body) {
         if (s === at || s.start >= at.start) break;
         if (s.type === 'IfStatement' && !s.alternate && leaves(s.consequent) && this.holds(s.test, false, text, f)) return true;
+        if (s.type === 'IfStatement' && leaves(s.consequent) && this.asksOf(s.test, text, f)) unsettled.push(s.test);
+        const by = this.givenTo(s, text, f);
+        if (by) unsettled.push(by);
         const e = s.type === 'ExpressionStatement' ? bare(s.expression) : null;
         if (isCall(e) && e.arguments.some((a) => f.text.slice(a.start, a.end).replace(/\s/g, '') === text)) {
           if (this.asserts(e, f)) return true;
@@ -1689,7 +1750,21 @@ export class Flow {
         if (!b || b.writes.length) break;
       }
     }
-    return false;
+    return no();
+  }
+
+  // checkAuthorize(q) before q.redirect_uri is used: a call by whose name the value, or what holds it, was looked at.
+  givenTo(s, text, f) {
+    const words = text.split('.');
+    const held = new Set(words.map((w, i) => words.slice(0, i + 1).join('.')));
+    let by = null;
+    const look = (n) => {
+      if (by || isFn(n)) return;
+      if (isCall(n) && /check|valid|verif|assert|ensure|allow|permit|guard/i.test(nameOf(n.callee) ?? '') && n.arguments.some((a) => held.has(f.text.slice(a.start, a.end).replace(/\s|[?!](?=\.|$)/g, '')))) { by = n; return; }
+      for (const c of children(n)) look(c);
+    };
+    look(s);
+    return by;
   }
 
   // An assertion that throws unless its parameter holds.
@@ -1774,7 +1849,7 @@ export class Flow {
 function inner(body, last) { let n = 0; const look = (x, within) => { if (x === last) return; if (x.type === 'ReturnStatement' && within) n++; for (const c of children(x)) look(c, within || isFn(x)); }; look(body, false); return n; }
 const frame = (level) => ({ level, open: true, said: false, head: null });
 const bodyText = (d) => { const all = d.f.text.slice(d.node.start, d.node.end); return all.slice(all.indexOf(')')); };
-const checkedBy = (name) => `${name}() looks at it or at what it comes with, and what that lets through was not worked out`;
+const checkedBy = (name) => `it goes by ${name}(), and what that lets through was not worked out`;
 const rootName = (n) => { let at = bare(n); while (isMember(at) || isCall(at)) at = bare(isCall(at) ? at.callee : at.object); return at?.type === 'Identifier' ? at.name : null; };
 function spine(n) {
   const path = [];

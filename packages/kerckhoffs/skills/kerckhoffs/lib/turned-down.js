@@ -4,35 +4,50 @@
 // a person (docs/explanation/how-sure.md). What was seen on the running app
 // stays a problem, and so does what the code of a Hono or Fastify app settles.
 
-import { reasonOf } from './reasons.js';
+import { isPlain, reasonOf, wordsOf } from './reasons.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isSettled } from './app/weigh.js';
 import { byHand } from './by-hand.js';
+import { leftOpen } from './open-part.js';
 
-// wrong, read, and what most often made it wrong.
+// Of the reports read, how many were wrong, and what is open of one of them where
+// the check itself kept no reason. Said of the one finding, so it holds for each:
+// what was most often wrong in others is no reason to doubt this one.
+const reads = (f, re) => re.test(f.message);
 const DOWN = {
-  'client-derived-value': [9, 11, 'a check further on, or a field the caller is meant to choose'],
-  'cookie-flags': [12, 21, 'flags that a shared wrapper or a plugin adds'],
-  'cors-origin': [11, 20, 'a sign-in that never travels in a cookie, so another site gains nothing'],
-  csrf: [44, 50, 'a session cookie set to SameSite=Lax, which another site cannot send along'],
-  'dockerfile-copies-env': [16, 28, 'a file that stays in a build stage and never reaches the final image'],
-  'dynamic-eval': [26, 29, "a tool or library kept in the repository, run only on the developer's own code"],
-  'html-sink': [57, 60, 'HTML that is escaped first, or that the project wrote itself'],
-  'input-bounds': [50, 65, 'a schema of what the app answers, not of what it is sent'],
-  'live-key-in-tests': [8, 13, 'a made-up key'],
-  'mass-assignment': [12, 15, 'a write that names its fields one by one'],
-  'missing-package': [40, 60, 'a package that another lockfile in the repository resolves'],
-  'object-ownership': [11, 12, 'a check of the owner that was not seen'],
-  'secret-fallback': [36, 60, 'a value that is no secret, or a fallback that production refuses'],
-  'secret-in-history': [11, 13, 'a made-up key in an old test or example'],
-  'secret-in-log': [49, 60, 'a record id or another value that is no credential'],
-  'secret-public-prefix': [7, 10, 'a name that sounds like a secret on a value that is not one'],
-  'shell-exec': [59, 60, "a command built only from the developer's own values"],
-  'sql-concat': [55, 60, 'a value fixed in the code, or set by whoever runs the app'],
-  'unauthenticated-write': [28, 34, 'a check of the caller that was not seen'],
-  'unsafe-url-scheme': [60, 60, 'an address the app builds itself'],
+  'client-derived-value': [9, 11, () => 'whether whoever gets this far may choose it was not followed'],
+  'cookie-flags': [12, 21, cookie],
+  'cors-origin': [11, 20, () => 'whether the sign-in travels in a cookie that a browser sends along from another site was not followed'],
+  csrf: [44, 50, () => 'a browser sends no cookie that is SameSite=Lax or Strict with such a request, and which of them the cookie here is was not settled'],
+  'dockerfile-copies-env': [16, 28, () => 'who can pull the image, and whether a value in that file opens anything, the code does not say'],
+  'dynamic-eval': [26, 29, () => 'where the text comes from was not followed'],
+  'html-sink': [57, 60, () => 'where the value comes from was not followed'],
+  'input-bounds': [50, 65, (f) => (reads(f, /\bthe schema at line\b/) ? 'whether a request is read with this schema, and what is done with the number, was not followed' : 'what is done with the number, and whether something further on refuses it, was not followed')],
+  'live-key-in-tests': [8, 13, () => 'a made-up key can look just like this, and only the one who issued it can tell'],
+  'mass-assignment': [12, 15, () => 'which of the fields the table takes, and whether a caller gains by one of them, was not followed'],
+  'missing-package': [40, 60, () => 'whether the name is found in another way where this is built was not followed'],
+  'object-ownership': [11, 12, () => 'whether the record belongs to one user, or is there for others too, the code that was read does not say'],
+  'secret-fallback': [36, 60, () => 'whether the app is ever started without the setting was not seen'],
+  'secret-in-history': [11, 13, () => 'whether it was a real key, and still opens anything, only the one who issued it can tell'],
+  'secret-in-log': [49, 60, () => 'that it is a secret is read from its name, and what the value is was not followed'],
+  'secret-public-prefix': [7, 10, () => 'that it is a secret is read from its name, and what the value is was not seen'],
+  'shell-exec': [59, 60, () => 'where the value comes from was not followed'],
+  'sql-concat': [55, 60, () => 'where the value comes from was not followed'],
+  'unauthenticated-write': [28, 34, () => 'whether the host, or a proxy in front of the app, asks who is calling cannot be seen in the code'],
+  'unsafe-url-scheme': [60, 60, () => 'where the address comes from was not followed'],
 };
+// Each flag that is missing counts only together with something the code of the app does not show.
+function cookie(f) {
+  const lacks = / without ([^.:]*)/.exec(f.message)?.[1] ?? '';
+  const needs = [
+    [/\bSecure\b(?!-)/.test(lacks.replace(/__\w+-/g, '')), 'whether the site is ever reached over plain HTTP'],
+    [/__Host-/.test(lacks), 'whether somebody else runs a page on a subdomain beside it'],
+    [/SameSite/.test(lacks), 'whether a browser that takes a cookie without SameSite for Lax is the only kind in use'],
+  ].filter(([is]) => is).map(([, says]) => says);
+  return needs.length ? `${needs.length > 1 ? `${needs.slice(0, -1).join(', ')} and ${needs.at(-1)}` : needs[0]}, which is what would make it count, the code does not say` : 'whether a proxy in front of the app adds what is missing the code does not say';
+}
+export const MEASURED = Object.fromEntries(Object.entries(DOWN).map(([c, [wrong, read]]) => [c, { wrong, read }]));
 export const TURNED_DOWN = Object.keys(DOWN);
 
 // Worth doing, and nobody is harmed today where it is not done.
@@ -92,8 +107,15 @@ export function turnDown(f, root = null) {
   }
   if (f.detection.includes('live') || isSettled(f)) return f;
   f.kerckhoffs ??= {};
-  const [wrong, read, cause] = DOWN[f.check] ?? [];
-  if (read) return byHand(f, reasonOf(f) ?? `${wrong} of ${read} reports of this check on public projects were wrong when read against the code, most often because of ${cause}`);
+  // A value from the request with nothing on the way is a fault in any check.
+  if (isPlain(f)) return f;
+  const [, , open] = DOWN[f.check] ?? [];
+  if (open) {
+    const { seen, harm } = wordsOf(f) ?? {};
+    const why = reasonOf(f) ?? open(f);
+    if (seen) f.message = seen;
+    return leftOpen(f, why, harm);
+  }
   if (f.check === 'secret-in-repo') return doubtOfKept(f);
   const seen = root && NEEDS_CALLER.has(f.check) ? callerCheck(root, f) : null;
   if (!seen) return f;
