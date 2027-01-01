@@ -51,8 +51,15 @@ describe('two people in the copy', () => {
     const at = (posts: string[]) => accountsFor([...posts.map((p) => `POST ${p}`), 'GET /me'], [])?.codes;
     expect(at(['/api/auth/request-login-code', '/api/auth/verify-login-code'])).toEqual({ ask: ['/api/auth/request-login-code'], take: ['/api/auth/verify-login-code'] });
     expect(at(['/auth/magic-link', '/auth/magic-link/verify'])).toEqual({ ask: ['/auth/magic-link'], take: ['/auth/magic-link/verify'] });
-    expect(at(['/register', '/login', '/verify-email', '/resend-verification-email'])).toEqual({ ask: ['/resend-verification-email'], take: ['/verify-email'] });
+    expect(at(['/register', '/login', '/verify-email', '/resend-verification-email'])).toMatchObject({ ask: ['/resend-verification-email'], take: ['/verify-email'] });
     for (const p of ['/auth/send-reset-link', '/auth/send-phone-code', '/auth/2fa/send-code', '/invites/send-link', '/orders/send-email/:id']) expect(at([p, '/register', '/login']), p).toBeUndefined();
+  });
+  it('give a mailed code also where people sign up or in, and where things are made only when the code is for making one', () => {
+    const at = (...routes: string[]) => accountsFor([...routes, 'GET /me'], [])?.codes;
+    expect(at('POST /auth/request-code', 'POST /signup', 'POST /login', 'POST /houses')).toMatchObject({ also: ['/signup', '/login'] });
+    const made = at('POST /auth/request-creation-code', 'POST /houses', 'POST /houses/:slug/rooms', 'POST /payments', 'POST /contact', 'GET /houses/:slug/rooms', 'GET /houses/:slug/rooms/:id');
+    expect(made).toMatchObject({ also: ['/houses'], own: ['/houses/:slug/rooms'] });
+    expect(at('POST /register', 'POST /login', 'POST /verify-email')).toEqual({ ask: [], take: ['/verify-email'] });
   });
   it('are given values of Trimates for the administrator the app makes, in place of any the project has', () => {
     const admin = { email: 'ADMIN_EMAIL', password: 'ADMIN_PASSWORD' };

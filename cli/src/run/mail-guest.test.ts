@@ -323,7 +323,7 @@ describe('two people of the copy, where the app wants a mail answered', () => {
   type Body = Record<string, unknown>;
   type Answer = { status: number; json?: unknown; cookie?: string };
   // An app with one shut route. Whoever holds a session it gave is let in, and nobody else.
-  const app = async (routes: Record<string, (b: Body, given: { session: (email: string) => string; mail: (to: string, text: string) => Promise<unknown>; cookie: string }) => Answer | Promise<Answer>>) => {
+  const app = async (routes: Record<string, (b: Body, given: { session: (email: string) => string; mail: (to: string, text: string) => Promise<unknown>; cookie: string; bearer: string }) => Answer | Promise<Answer>>) => {
     const sessions = new Map<string, string>();
     const sent: string[] = [];
     const at = await up(createServer((q, s) => {
@@ -335,7 +335,7 @@ describe('two people of the copy, where the app wants a mail answered', () => {
         sent.push(own);
         const body = { ...(text ? (JSON.parse(text) as Body) : {}), ...Object.fromEntries(new URL(q.url!, 'http://x').searchParams) };
         const session = (email: string) => { const id = `sid=${sessions.size + 1}-${email}`; sessions.set(id, email); return id; };
-        const r: Answer = own === 'GET /mine' ? { status: cookie.split('; ').some((c) => sessions.has(c)) ? 200 : 401 } : ((await routes[own]?.(body, { session, cookie, mail: (to, words) => deliver(to, `Subject: Hello\n\n${words}\n`) })) ?? { status: 404 });
+        const r: Answer = own === 'GET /mine' ? { status: cookie.split('; ').some((c) => sessions.has(c)) ? 200 : 401 } : ((await routes[own]?.(body, { session, cookie, bearer: String(q.headers.authorization ?? '').replace('Bearer ', ''), mail: (to, words) => deliver(to, `Subject: Hello\n\n${words}\n`) })) ?? { status: 404 });
         s.writeHead(r.status, { 'content-type': 'application/json', ...(r.cookie ? { 'set-cookie': `${r.cookie}; Path=/` } : {}) }).end(JSON.stringify(r.json ?? {}));
       });
     }));
@@ -405,6 +405,37 @@ describe('two people of the copy, where the app wants a mail answered', () => {
     let one = '';
     const same = await app({ 'POST /auth/request-login-code': say, 'POST /auth/verify-login-code': (_b, { session }) => ({ status: 200, cookie: (one ||= session('all')) }) });
     expect((await with_(same.url, { codes })).said).toMatchObject({ people: 1 });
+  }, 30_000);
+
+  it('give the code where somebody signs up or in with it', async () => {
+    for (const at of ['/signup', '/login']) {
+      const held = new Map<string, string>();
+      const a = await app({
+        'POST /auth/request-code': async (b, { mail }) => { const c = code(); held.set(String(b.email), c); await mail(String(b.email), `Your code is ${c}`); return { status: 200 }; },
+        [`POST ${at}`]: (b, { session }) => (!b.code ? { status: 400, json: { errors: [{ path: ['code'], message: 'Required' }] } } : held.get(String(b.email)) === b.code ? { status: 200, cookie: session(String(b.email)) } : { status: 401 }),
+      });
+      expect((await with_(a.url, { codes: { ask: ['/auth/request-code'], take: [], also: [at] } })).said, at).toMatchObject({ people: 2, way: 'mail' });
+    }
+  }, 30_000);
+
+  it('are let into the place that their code made, and into no other', async () => {
+    // opens: whom the door lets in. The made-up place of the other routes answers as one that is not there.
+    const house = async (opens: 'own' | 'all' | 'nobody') => {
+      const held = new Map<string, string>();
+      const made: string[] = [];
+      const door = (i: number) => (_: Body, { bearer }: { bearer: string }): Answer => (!made[i] ? { status: 404 } : opens === 'all' || (opens === 'own' && bearer === `tok-${made[i]!}`) ? { status: 200, json: {} } : { status: 401 });
+      const a = await app({
+        'POST /auth/request-creation-code': async (b, { mail }) => { const c = code(); held.set(String(b.email), c); await mail(String(b.email), `Your code is ${c}`); return { status: 200 }; },
+        'POST /houses': (b) => (!b.name ? { status: 422, json: { details: { fieldErrors: { name: ['Required'] } } } } : held.get(String(b.email)) === b.code && b.code ? (made.push(String(b.email)), { status: 201, json: { house: { slug: `h${made.length - 1}` }, token: `tok-${b.email as string}` } }) : { status: 401 }),
+        'GET /houses/h0/rooms': door(0),
+        'GET /houses/h1/rooms': door(1),
+      });
+      return with_(a.url, { codes: { ask: ['/auth/request-creation-code'], take: [], also: ['/houses'], own: ['/houses/:slug/rooms'] } });
+    };
+    const got = await house('own');
+    expect(got.said).toMatchObject({ people: 2, way: 'mail', probe: false });
+    expect(got.two.map((t: { p: { email: string }; session: { bearer: string } }) => t.session.bearer === `tok-${t.p.email}`)).toEqual([true, true]);
+    for (const no of ['all', 'nobody'] as const) expect((await house(no)).said, no).toMatchObject({ people: 0, why: 'the app took the code it mailed, and gave no session with it' });
   }, 30_000);
 
   it('are those of a plan too, where the code makes the place they come into', async () => {

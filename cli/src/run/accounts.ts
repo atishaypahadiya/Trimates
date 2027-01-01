@@ -8,7 +8,10 @@ import type { CommitFiles } from './commit-files.js';
 // authSignUps: sign-ups the project adds to better-auth, under where it answers. admin: the settings the app makes its first
 // administrator from, by name. makes: where such a one may make people. codes: where the app is asked to mail somebody a
 // code or a link, and where it takes what it mailed.
-export type AccountsInput = { signUp: string[]; signIn: string[]; asks: string[]; seeds: string[]; betterAuth?: string[]; authSignUps?: string[]; admin?: FirstAdmin; makes?: string[]; codes?: { ask: string[]; take: string[] } };
+export type AccountsInput = { signUp: string[]; signIn: string[]; asks: string[]; seeds: string[]; betterAuth?: string[]; authSignUps?: string[]; admin?: FirstAdmin; makes?: string[]; codes?: Codes };
+// also: where else what was mailed may be given, as with the sign-up itself. own: the routes of one thing by its id, for
+// somebody who is let into nothing but what they made.
+type Codes = { ask: string[]; take: string[]; also?: string[]; own?: string[] };
 export type FirstAdmin = { email: string; password: string };
 // way: how they came to be. shut: how many of the routes asked wanted a sign-in. probe: whether a brief could say to
 // Kerckhoffs how to sign in. given: the tables that hold rows of the second one's, copied from others'. rights: which of
@@ -26,6 +29,9 @@ const MAKES = /\/(?:users?|accounts?|members?)(?:\/(?:create|new|add))?$/i;
 const OTHER_CODE = /passw|reset|forgot|recover|phone|sms|mobile|2fa|mfa|two-?factor|totp|invit|coupon|promo|discount|webhook|oauth|callback|admin|[:*]/i;
 const ASKS_CODE = /(?:^|[/_-])(?:(?:request|send|resend|get|create|start)[/_-]?)(?:\w+[/_-])*(?:code|otp|link|email|magic)$|(?:^|\/)(?:magic(?:-?link)?|(?:login|sign-?in|auth)\/(?:code|otp|magic(?:-?link)?|email))(?:\/(?:send|request|start))?$|(?:code|otp|link)\/(?:send|request|start)$/i;
 const TAKES_CODE = /(?:^|[/_-])(?:verify|confirm|activate|validate|consume|check)(?:[/_-]?(?:\w+[/_-])*(?:code|otp|link|e?mail|token|magic|account|registration|sign-?up|login|sign-?in))?$|(?:code|otp|link|magic|e?mail)\/(?:verify|confirm|consume|check|callback)$/i;
+// A code that is asked for to make something is given with the thing.
+const TO_MAKE = /(?:^|[/_-])(?:creat(?:e|ion)|new)[/_-]?(?:\w+[/_-])*(?:code|otp|link|email)$/i;
+const THINGS = /\/[a-z][\w-]*s$/i;
 const SEED = /(?:^|\/)(?:seeds?\/[^/]+|[^/]*seed[^/]*)\.(?:[cm]?[jt]s|sql|json)$/i;
 const PATH = /^\/[\x21-\x7e]{0,200}$/;
 
@@ -42,7 +48,11 @@ export function accountsFor(routes: string[], files: string[], more: Pick<Accoun
   const seeds = files.filter((f) => SEED.test(f) && /^[A-Za-z0-9._@/-]{1,300}$/.test(f)).slice(0, 10);
   const { betterAuth, authSignUps, admin } = more;
   const mail = of('POST').filter((p) => !OTHER_CODE.test(p));
-  const codes = { ask: mail.filter((p) => ASKS_CODE.test(p)).slice(0, 3), take: mail.filter((p) => TAKES_CODE.test(p) && !ASKS_CODE.test(p)).slice(0, 4) };
+  const ask = mail.filter((p) => ASKS_CODE.test(p)).slice(0, 3);
+  const things = ask.some((p) => TO_MAKE.test(p)) ? posts.filter((p) => THINGS.test(p) && !OTHER_CODE.test(p)).sort((a, b) => a.split('/').length - b.split('/').length).slice(0, 3) : [];
+  const also = ask.length ? [...new Set([...named.slice(0, 3), ...signIn, ...things])] : [];
+  const own = things.length ? of('GET').filter((p) => p.split(':').length === 2 && !/[*(){}?#[\]]/.test(p)).slice(0, 10) : [];
+  const codes: Codes = { ...(also.length ? { also } : {}), ...(own.length ? { own } : {}), ask, take: mail.filter((p) => TAKES_CODE.test(p) && !ASKS_CODE.test(p)).slice(0, 4) };
   // A stranger may be given an account, and its session, by one request to where people are made.
   const atOnce = !named.length && signUp.length;
   if (!asks.length || !(betterAuth?.length || atOnce || codes.ask.length || (signIn.length && (signUp.length || seeds.length || admin)))) return undefined;

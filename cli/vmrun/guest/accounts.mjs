@@ -199,6 +199,18 @@ async function opens(base, shut, session) {
   return false;
 }
 
+const idsIn = (json, name, depth = 0) => (!json || typeof json !== 'object' || depth > 2 ? [] : Object.entries(json).slice(0, 50).flatMap(([k, v]) => (v && typeof v === 'object' ? idsIn(v, name, depth + 1) : (k === name || /^(?:_?id|slug)$/.test(k)) && /^[\w-]{1,80}$/.test(String(v)) ? [{ k, v: String(v) }] : [])));
+async function opensOwn(base, own, json, session) {
+  for (const route of own) {
+    const name = /:(\w+)/.exec(route)?.[1];
+    for (const { v } of idsIn(json, name).sort((a, b) => Number(b.k === name) - Number(a.k === name)).slice(0, 3)) {
+      const path = route.replace(/:[^/]+/, v);
+      if (refusal(await send(base, { path }))?.signIn && ok(await send(base, { path, session }))) return true;
+    }
+  }
+  return false;
+}
+
 async function enter(base, paths, p, names, shut, went, origins) {
   let why = 'the app has no route that signs in, as far as Trimates read';
   for (const path of paths) {
@@ -234,7 +246,9 @@ const plain = (json) => (json && typeof json === 'object' && !Array.isArray(json
 
 // By what the app mailed them since: its code or token, sent where it takes one, or its link, opened. Gives a session,
 // or says that the app took it, or why not.
-async function byMail(base, box, take, p, shut, went, { origins, since, asked }) {
+// also: where else it may be given. own: routes of one thing by its id, for an app that lets a person into nothing but
+// what they made: the door is then the one of the thing this answer names, which must turn a stranger away.
+async function byMail(base, box, take, p, shut, went, { origins, since, asked, also = [], own = [] }) {
   const words = new Map();
   const of = (what) => box.fill({ send: 'POST /', json: { it: `{me.${what}}` } }, 'me', p.email, since, words);
   const no = await of('code');
@@ -243,12 +257,12 @@ async function byMail(base, box, take, p, shut, went, { origins, since, asked })
   const cookies = asked?.cookies ?? [];
   const tried = async (r) => {
     const all = [...new Map([...cookies, ...r.cookies].map((c) => [c.split('=')[0], c])).values()];
-    for (const session of [all.length ? { cookie: all.join('; ') } : undefined, ...tokensIn(r.json).map((t) => ({ bearer: t.value }))]) if (session && (await opens(base, shut, session))) return { session, rank: ranks(r.json) };
+    for (const session of [all.length ? { cookie: all.join('; ') } : undefined, ...tokensIn(r.json).map((t) => ({ bearer: t.value }))]) if (session && ((await opens(base, shut, session)) || (await opensOwn(base, own, r.json, session)))) return { session, rank: ranks(r.json) };
     return undefined;
   };
   let took = false;
   const give = async (code) => {
-    for (const path of take) {
+    for (const path of [...take, ...also]) {
       went.add(`POST ${path}`);
       const got = await fits(base, path, TAKES[0], { ...p, code, said: { type: 'sign-in', ...plain(asked?.json) } }, { origins, others: TAKES.slice(1), session: cookies.length ? { cookie: cookies.join('; ') } : undefined });
       if (!got.fields) continue;
@@ -351,7 +365,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     if (refusal(await send(url, { path }))?.signIn) shut.push(path);
   }
   out.shut = shut.length;
-  if (!shut.length) return { said: { ...out, why: 'no route it was asked wanted a sign-in' } };
+  if (!shut.length && !codes?.own?.length) return { said: { ...out, why: 'no route it was asked wanted a sign-in' } };
   const doors = shut.slice(0, MAX_SHUT);
   // The project's text only says where it may be; the running app says where it is.
   let at;
@@ -359,6 +373,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   if (at !== undefined) [signUp, signIn] = [[`${at}/sign-up/email`, ...authSignUps.map((p) => `${at}${p}`), ...signUp], [`${at}/sign-in/email`, ...signIn]];
   const ask = codes && at !== undefined ? [`${at}/email-otp/send-verification-otp`, `${at}/sign-in/magic-link`, ...codes.ask] : (codes?.ask ?? []);
   const take = codes && at !== undefined ? [`${at}/sign-in/email-otp`, `${at}/email-otp/verify-email`, ...codes.take] : (codes?.take ?? []);
+  const more = { also: codes?.also, own: codes?.own };
   const since = (await box?.last()) ?? 0;
   let mailed;
   // Somebody who signed up and is not let in may only have to answer the app's mail.
@@ -383,7 +398,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
         const after = await box.last();
         const got = await fits(url, path, ['email'], { ...p, said: { type: 'sign-in' } }, { origins, others: [['email', 'type'], ['email', 'name']] });
         if (!got.fields) { why ??= `asking for a code at ${path}: ${got.why}`; if ([404, 405].includes(got.status)) break; continue; }
-        const e = await byMail(url, box, take, p, doors, went, { origins, since: after, asked: got.r });
+        const e = await byMail(url, box, take, p, doors, went, { origins, since: after, asked: got.r, ...more });
         if (e.session) return { ...e, p, username: p.email };
         why = e.why;
       }
