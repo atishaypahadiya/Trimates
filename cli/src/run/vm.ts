@@ -418,7 +418,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.bun ? { bun: true } : {}),
       ...(r.recipe.shapes && Object.keys(r.recipe.shapes).length ? { shapes: r.recipe.shapes } : {}),
       ...(r.log ? { log: true } : {}),
-      probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
+      probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only'],
       ...(r.control ? { control: r.control } : {}),
       ...(r.count ? { count: r.count } : {}),
       ...(r.accounts ? { accounts: r.accounts } : {}),

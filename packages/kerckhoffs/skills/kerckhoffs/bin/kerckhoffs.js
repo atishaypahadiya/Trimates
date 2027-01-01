@@ -130,7 +130,7 @@ const LEFT_LISTED = 5000;
 // `measured: false` leaves out lib/turned-down.js, so a test sees what a check
 // read and not how often it was right.
 
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true, reading = null } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true, reading = null, apart = false } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -215,8 +215,9 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   // --live, the probes were still sent, and their observations stand.
   if (!read && !live) incomplete.push(`no file in ${subjectOf(given)} was read: the directory is empty, or every file in it is excluded or under node_modules or .git`);
   if (live) {
-    mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings, live.answersAt);
-    run.live = { target: live.target, requests: live.requests, ...(live.ms ? { ms: live.ms } : {}), notes: live.notes, probed: live.probed ?? [] };
+    const seen = only ? live.findings.filter((f) => only.includes(f.check)) : live.findings;
+    if (apart) findings.push(...seen); else mergeLive(findings, seen, live.answersAt);
+    run.live = { target: live.target, requests: live.requests, ...(live.ms ? { ms: live.ms } : {}), notes: live.notes, probed: live.probed ?? [], ...(apart ? { apart, answersAt: linesOfSeen(live) } : {}) };
     incomplete.push(...live.gaps);
     if (live.left) { left.said.push(live.left.said); left.routes.push(...live.left.routes); }
   }
@@ -276,6 +277,8 @@ function lower(root, findings) {
 const RANK = { info: 0, warning: 1, error: 2 };
 // A finding known by the line it is at gains the routes it was seen on.
 const name = (f, lf) => { const had = f.where.endpoints ?? []; f.where = { ...f.where, endpoints: [...had, ...lf.where.endpoints.filter((e) => !had.some((h) => h.method === e.method && h.route === e.route))] }; };
+// What mergeLive needs beside the findings, where somebody else does the joining.
+const linesOfSeen = (live) => Object.fromEntries([...new Set(live.findings.flatMap((f) => (f.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`)))].filter((at) => live.answersAt.has(at)).map((at) => [at, [...(live.answersAt.get(at) ?? [])]]));
 export function mergeLive(findings, live, answersAt = new Map()) {
   // A redirect is known by its line: a route it is on may be written without the path its router hangs under.
   const LED = /^(?:unsafe-url-scheme|redirect-filter)$/;
@@ -347,7 +350,7 @@ export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
 // catalogue reads included, and not only the client's own timeout.
 const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
 
-async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, copy = null, copyAt } = {}) {
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, copy = null, copyAt, requestsOnly = false } = {}) {
   if (copy !== null) {
     const not = liveUrl === null ? 'it is given without --live' : notACopy(copy, copyAt);
     if (not) return scan(dir, { started, refuse: `--in-copy: ${not}; nothing was sent` });
@@ -388,7 +391,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
     }
   } finally { leave(); }
   if (fromDb?.refuse) return scan(dir, { started, refuse: fromDb.refuse });
-  return scan(dir, { started, only, modules, live, liveDb: fromDb, measured, reading });
+  return scan(dir, { started, only, modules: requestsOnly ? [] : modules, live, liveDb: fromDb, measured, reading, apart: requestsOnly });
 }
 
 // What checks/live-db.js reads over one connection. A database that can't be
@@ -541,6 +544,8 @@ if (process.argv[1] && invoked()) {
   if (!dir || (hasOut && (!out || out.startsWith('--'))) || unknown) usage();
   if (hasLive && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
   const copy = given.has('--in-copy') ? given.get('--in-copy') ?? '' : null;
+  const requestsOnly = given.has('--requests-only');
+  if (requestsOnly && (copy === null || given.has('--live-db'))) usage('--requests-only needs --in-copy, and goes with no --live-db');
   const liveDb = given.has('--live-db');
   if (liveDb && !process.env[LIVE_DB_VAR]) usage(`--live-db needs ${LIVE_DB_VAR} set to the postgres:// URL of the owner's database on this machine`);
   if (liveDb && parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage) usage(`${LIVE_DB_VAR}: ${parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage}`);
@@ -552,7 +557,7 @@ if (process.argv[1] && invoked()) {
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
-  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy }) : scan(dir); } catch (e) { internal(e, 'the scan'); }
+  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy, requestsOnly }) : scan(dir); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   // Piped into head: it closes early, and the report is already on disk.
   process.stdout.on('error', (e) => (e.code === 'EPIPE' ? process.exit(exitCode(r)) : internal(e, 'writing the output')));

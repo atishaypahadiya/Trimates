@@ -34,7 +34,7 @@ import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
-import { scan as scanned } from '../bin/kerckhoffs.js';
+import { mergeLive, scan as scanned } from '../bin/kerckhoffs.js';
 import { MEASURED, TURNED_DOWN, turnDown } from '../lib/turned-down.js';
 import { gathered } from '../lib/gathered.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -978,6 +978,25 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       ['a 429 on one route is of that route', 'GET /c', [['POST /x', 5, -1, 20]], ''],
       ['and on two it is of the app', 'GET /c', [['POST /x', 5, -1, 20], ['GET /y', 7, -1, 20]], '20300'],
     ]) { const got = await waitsFor(next, heard); ok(`live: ${what}`, got === want, `${got} for ${want}`); }
+  }
+  {
+    // In a copy the code was read once already: what was seen there, joined to that, is what one run makes of both.
+    const dir = join(UNIT, 'live-apart');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"fastify":"5.2.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import Fastify from 'fastify';\nimport { find } from './find.js';\nconst app = Fastify();\napp.get('/herons/:id', async (req, reply) => { try { return find(req.params.id); } catch (e) { return reply.code(500).send(e.stack); } });\napp.get('/', async (req, reply) => reply.type('text/html').send('<p>hi</p>'));\napp.listen({ port: 3000 });\n");
+    writeFileSync(join(dir, 'find.js'), "export function find(id) { throw new Error(id); }\n");
+    const app = createServer((q, r) => { const bad = q.url.startsWith('/herons/kerck'); r.writeHead(bad ? 500 : 200, { 'content-type': bad ? 'text/plain' : 'text/html', 'x-powered-by': 'Express' }); r.end(bad ? 'Error: no\n    at find (/srv/app/server.js:3:12)' : '<p>hi</p>'); });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    const url = `http://127.0.0.1:${app.address().port}`;
+    const whole = await scanLive(dir, url, { env: {}, measured: false });
+    const apart = await scanLive(dir, url, { env: {}, measured: false, requestsOnly: true });
+    await new Promise((down) => app.close(down));
+    const own = scanned(dir, { measured: false }).findings;
+    mergeLive(own, structuredClone(apart.findings), new Map(Object.entries(apart.kerckhoffs.live.answersAt).map(([at, lines]) => [at, new Set(lines)])));
+    const told = (f) => f.map((x) => [x.check, x.severity, x.detection.join('+'), x.message, JSON.stringify(x.where)].join(' ')).sort().join('\n');
+    ok('live: requests only: no check of the code runs, and the routes are still listed', apart.findings.length > 0 && apart.findings.every((f) => f.detection.join() === 'live') && apart.kerckhoffs.live.apart === true && Object.keys(apart.kerckhoffs.checks).length === 0 && apart.kerckhoffs.routes.length === whole.kerckhoffs.routes.length, JSON.stringify([apart.status, apart.reason, apart.kerckhoffs.checks]));
+    ok('live: requests only: joined to the same code read elsewhere, it is the report of one whole run', told(own) === told(whole.findings) && whole.findings.some((f) => f.detection.join('+') === 'static+live'), `${told(own)}\n--\n${told(whole.findings)}`);
   }
   {
     // A guard of forged requests that stands before the sign-in: its 403 says nothing of who may.

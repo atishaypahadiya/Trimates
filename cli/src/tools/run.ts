@@ -6,6 +6,7 @@ import { AGENT_IDS, type AgentId, AGENTS, isAgentId } from '../agents/agents.js'
 import { fileShown, ownFix } from '../agents/own-fixer.js';
 import type { Brain } from '../brain/brain.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
+import type { Place } from '../run/seen-places.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
 import { ITTEN_CLOSE, ITTEN_PAGES, PAGES_MOST, pagesScript } from '../inspectors/itten.js';
 import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
@@ -903,6 +904,7 @@ export const startRun: Tool = {
     let compared: ComparedSummary | undefined;
     let patched = false;
     let located: Located[] = [];
+    let places: Place[] = [];
     let routes: string[] = [];
     let chain: string[] = [];
     let fixHead: string | undefined;
@@ -1124,6 +1126,7 @@ export const startRun: Tool = {
         const part = { ...read, findings: groups.get(p.app!.dir)! };
         const baseline = fixing ? provingControl(part.findings, [...routes, ...pagesFor(p, folder, rel)], examples, salt) : undefined;
         const asking = countingOn(p);
+        p.places = places;
         const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline?.input, asking);
         tellWho(proved, asking, ` of ${appName(p.app!.dir)}`);
         provedByCount(p, proved);
@@ -1255,6 +1258,7 @@ export const startRun: Tool = {
           results.set(p.inspector, partResult(p.inspector, r));
           if (p.inspector === 'kerckhoffs') {
             located = r.located ?? [];
+            places = r.places ?? [];
             routes = r.routes ?? [];
           }
           live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
@@ -1284,6 +1288,7 @@ export const startRun: Tool = {
           const examples = examplesFor(inCheckout!, routes);
           const baseline = fixing && !reuse ? provingControl(read.findings, [...routes, ...pagesFor(proving, inCheckout!, repo!.rel)], examples, salt) : undefined;
           const asking = countingOn(proving);
+          proving.places = places;
           const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input, asking);
           if (!reuse) tellWho(proved, asking);
           if (reuse) countedAs(countables(proving).flatMap((f) => ((was) => (was ? [[f, was] as [ProvedFinding, CountProof]] : []))(from!.findings.find((r) => r.inspector === 'erlang' && findingKey(r) === findingKey(f))?.counted)));

@@ -1,4 +1,5 @@
 import { apartOf, followedOf, routeCount, routesOf } from '../run/control.js';
+import { placesOf } from '../run/seen-places.js';
 import { setApart } from '../run/offers.js';
 import { takeReady } from './ready.js';
 import { FINDING_LINE, findingsFromOutput, knownChecks, readReport } from './report.js';
@@ -211,6 +212,7 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
   if (report.status === 'refused' || code === 2) return error(`The security check refused the scan: ${report.reason ?? 'no reason given'}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
   const located = locatedIn(run.report!);
+  const places = placesOf(run.report!);
   const routes = routesOf(run.report);
   const known = knownChecks(run.report!, 'kerckhoffs');
   const routesSeen = routeCount(run.report);
@@ -226,6 +228,7 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
     findings: report.findings,
     ...(notes.length ? { partial: notes.join('; ') } : {}),
     ...(located.length ? { located } : {}),
+    ...(places.length ? { places } : {}),
     ...(routes.length ? { routes } : {}),
     ...(known.length ? { known } : {}),
     ...(routesSeen !== undefined ? { routesSeen } : {}),

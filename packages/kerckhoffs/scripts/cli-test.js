@@ -260,7 +260,7 @@ for (const [label, args] of [['no arguments', []], ['--out with no file', [clean
   const got = JSON.parse(readFileSync(at, 'utf8'));
   ok('--in-copy outside a copy is refused, and nothing is sent', r.status === 2 && got.status === 'refused' && /^--in-copy: .*nothing was sent$/.test(got.reason) && !got.findings.length, `${r.status} ${got.reason}`);
 }
-for (const [label, args] of [['--live with no URL', [clean, '--live']], ['--live not a URL', [clean, '--live', 'not a url', '--out', join(OUT, 'x.json')]], ['an unknown option', [clean, '--online', '--out', join(OUT, 'x.json')]]]) {
+for (const [label, args] of [['--live with no URL', [clean, '--live']], ['--live not a URL', [clean, '--live', 'not a url', '--out', join(OUT, 'x.json')]], ['an unknown option', [clean, '--online', '--out', join(OUT, 'x.json')]], ['--requests-only without --in-copy', [clean, '--live', 'http://127.0.0.1:9', '--requests-only', '--out', join(OUT, 'x.json')]]]) {
   const r = cli(...args);
   ok(`bad usage (${label}): exit 64 and the usage line, nothing written`, r.status === 64 && /^usage: /.test(r.stderr) && !existsSync(join(OUT, 'x.json')), `exit ${r.status}`);
 }

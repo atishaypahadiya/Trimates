@@ -1,6 +1,7 @@
 // The contract every inspector meets, whatever it inspects: Kerckhoffs, Itten and Erlang. The runner, the
 // tool and the screen know only this.
 
+import type { Place } from '../run/seen-places.js';
 import type { Beside } from '../run/control.js';
 
 export type InspectorKind = 'security' | 'design' | 'reliability';
@@ -134,6 +135,8 @@ export type InspectorResult = {
   // Where the secrets it found sit, places only and never a value, so what else is said of the same code can
   // hide them too.
   located?: Located[];
+  // Where each finding is, in all its places and none of its words: what a copy shows is joined to it.
+  places?: Place[];
   // The routes the code shows, as METHOD /path, when the inspector lists them: what a fix run compares.
   routes?: string[];
   // The kinds of problem its checks judge, when the report lists them.

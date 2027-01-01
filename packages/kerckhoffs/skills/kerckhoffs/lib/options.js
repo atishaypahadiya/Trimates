@@ -10,6 +10,7 @@ export const OPTIONS = [
   { flag: '--live', value: '<url>', description: 'An app on loopback to send requests to, in addition to the static scan.' },
   { flag: '--live-db', description: 'Also asks the owner\'s Postgres on loopback, at the URL in `KERCKHOFFS_LIVE_DATABASE_URL`, about the project\'s functions and protected columns, in transactions that are always rolled back.' },
   { flag: '--in-copy', value: '<word>', description: 'For Trimates\' launcher alone, with `--live`: the app is a copy that is thrown away after, so a route that only reads files or makes its own missing default row is asked too, and a redirect is asked for an address that is nobody\'s. Refused, and nothing is sent, unless `/run/trimates/copy` is root\'s own and holds the same word.' },
+  { flag: '--requests-only', description: 'With `--in-copy`: the code is read only for what the requests need, and no check of the code runs. The report holds what was seen live, for whoever has read the same commit to join to its own.' },
   { flag: '--time', value: '<seconds>', description: 'The time for the whole run, between 10 and 86400 seconds. Routes and checks there is no time for are counted and named in the report.' },
   { flag: '--version', alone: true, description: 'Prints the version and the commit of this checkout on standard output.' },
 ];

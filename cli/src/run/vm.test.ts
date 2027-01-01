@@ -117,7 +117,7 @@ describe('running a copy in the VM', () => {
 
   it('writes the recipe it was given, with the probe as Kerckhoffs on the copy and its address', async () => {
     await run(`echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`);
-    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: ['/'], egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}'] });
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: ['/'], egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only'] });
   });
 
   it("gives the VM the project's own checks with their time, and reads back only whether each ran and passed", async () => {
