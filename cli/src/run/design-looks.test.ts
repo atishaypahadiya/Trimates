@@ -68,6 +68,20 @@ describe('what is worse', () => {
     expect(compare(look({ faults: [fault('cut', 'Edit', 0)] }), two).worse).toHaveLength(1);
   });
 
+  it('is no field that only got another name, and is one that is gone', () => {
+    const field = (words: string, name: string): Who => ({ tag: 'input', classes: 'w-full', words, field: `email|${name}` });
+    const at = (...fields: Who[]) => look({ controls: fields.map((w) => ({ who: w, w: 300, h: 40, focus: true })), faults: fields.map((w) => ({ check: 'edge' as const, who: w, by: 1.5 })) });
+    const had = at(field('email', 'email'), field('other', 'other'));
+    expect(compare(had, at(field('Your address', 'email'), field('other', 'other'))).worse).toEqual([]);
+    expect(compare(had, at(field('Your address', 'email'))).worse).toEqual(['"other" no longer shows on / at 1280 px']);
+    expect(compare(look({ controls: [control('Save')] }), look({ controls: [control('Send')] })).worse).toEqual(['"Save" no longer shows on / at 1280 px']);
+    const weaker = at(field('Your address', 'email'), field('other', 'other'));
+    weaker.seen[0]!.faults[0]!.by = 2;
+    expect(compare(had, weaker).worse).toEqual(['the edge of "Your address" is harder to see on / at 1280 px']);
+    const beside = (w: Who, by: number) => look({ rows: [{ a: w, b: who('Save'), by }] });
+    expect(compare(beside(field('email', 'email'), 0), beside(field('Your address', 'email'), 3)).worse).toHaveLength(1);
+  });
+
   it('is a control that is gone, or takes no focus any more', () => {
     const had = look({ controls: [control('Save'), control('Cancel')] });
     expect(compare(had, look({ controls: [control('Save')] })).worse).toEqual(['"Cancel" no longer shows on / at 1280 px']);

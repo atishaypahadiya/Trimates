@@ -75,8 +75,8 @@ export function readBeside(findings: Finding[], files: Pick<CommitFiles, 'read'>
     const at = spanOf(text, e);
     if (!at || at.end - at.start > MAX_EDIT_TEXT) return undefined;
     const lines = text.slice(at.start, at.end);
-    // A blank line has nothing to be known by once it has moved.
-    return { ...e, was: { digest, lines, ...(lines.trim() && placesOf(text, lines).length === 1 ? { once: true as const } : {}) } };
+    // A blank line has nothing to be known by once it has moved, and the end of a file is the end wherever it is.
+    return { ...e, was: { digest, lines, ...(!e.length && !lines && at.from === text.length && text.endsWith('\n') ? { end: true as const } : {}), ...(lines.trim() && placesOf(text, lines).length === 1 ? { once: true as const } : {}) } };
   };
   return findings.map(({ ready, offer, ...f }) => {
     const [edits, offered] = [ready, offer?.edits].map((list) => editsOf(list?.map(beside)));
@@ -108,7 +108,8 @@ export function placed(root: string, path: string): { at: string; there: boolean
 export function placeNow(text: string, e: Extract<ReadyEdit, { file: string }>): { from: number; to: number } | undefined {
   if (digestOf(text) === e.was!.digest) return spanOf(text, e);
   // Of two like lines, the one left may be the other one.
-  const { lines = '', once } = e.was!;
+  const { lines = '', once, end } = e.was!;
+  if (end) return text.endsWith('\n') ? { from: text.length, to: text.length } : undefined;
   const [at, ...more] = once ? placesOf(text, lines) : [];
   return at === undefined || more.length || e.column - 1 + e.length > lines.length ? undefined : { from: at + e.column - 1, to: at + e.column - 1 + e.length };
 }

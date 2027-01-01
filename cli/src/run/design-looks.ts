@@ -4,7 +4,8 @@ import type { Finding } from '../inspectors/types.js';
 // (packages/itten/inspector/look.js). What the two looks at one copy do not share is the page's own unrest.
 
 // What an element is known by. Its place in the page is left out, since an edit may move it.
-export type Who = { tag: string; classes: string; words: string };
+// field: the kind and name a field sends its value under, since a label put on it changes its words.
+export type Who = { tag: string; classes: string; words: string; field?: string };
 export const FAULTS = ['cut', 'sticks-out', 'overlap', 'scroll', 'faint', 'edge', 'small'] as const;
 // by: how far past its floor it is; 0 where the fault has no measure.
 export type Fault = { check: (typeof FAULTS)[number]; who: Who; by: number };
@@ -62,26 +63,30 @@ const tenth = (n: number) => Math.round(n * 10) / 10;
 const exact = (w: Who) => JSON.stringify([w.tag, w.words, w.classes]);
 // An edit often changes the classes of the very element it mends.
 const loose = (w: Who) => JSON.stringify([w.tag, w.words]);
+const sent = (w: Who) => (w.field === undefined ? undefined : JSON.stringify([w.tag, w.field]));
 
 type Known = { who: Who; by: number };
 function paired<A extends Known, B extends Known>(as: A[], bs: B[]): { pairs: [A, B][]; onlyA: A[]; onlyB: B[] } {
   const pairs: [A, B][] = [];
   let [onlyA, onlyB] = [[...as], [...bs]];
-  for (const key of [exact, loose]) {
+  for (const key of [exact, loose, sent]) {
     const waiting = new Map<string, B[]>();
+    const nameless: B[] = [];
     for (const b of [...onlyB].sort((x, y) => x.by - y.by)) {
-      const same = waiting.get(key(b.who));
+      const k = key(b.who);
+      const same = k === undefined ? nameless : waiting.get(k);
       if (same) same.push(b);
-      else waiting.set(key(b.who), [b]);
+      else waiting.set(k!, [b]);
     }
     const left: A[] = [];
     for (const a of [...onlyA].sort((x, y) => x.by - y.by)) {
-      const b = waiting.get(key(a.who))?.shift();
+      const k = key(a.who);
+      const b = k === undefined ? undefined : waiting.get(k)?.shift();
       if (b) pairs.push([a, b]);
       else left.push(a);
     }
     onlyA = left;
-    onlyB = [...waiting.values()].flat();
+    onlyB = [nameless, ...waiting.values()].flat();
   }
   return { pairs, onlyA, onlyB };
 }
@@ -156,7 +161,7 @@ function comparePage(before: [SeenPage, SeenPage], after: [SeenPage, SeenPage], 
     }
   }
 
-  const pairOf = (r: SeenPage['rows'][number]) => ({ ...r, who: { tag: `${r.a.tag} ${r.b.tag}`, classes: JSON.stringify([r.a.classes, r.b.classes]), words: JSON.stringify([r.a.words, r.b.words]) } });
+  const pairOf = (r: SeenPage['rows'][number]) => ({ ...r, who: { tag: `${r.a.tag} ${r.b.tag}`, classes: JSON.stringify([r.a.classes, r.b.classes]), words: JSON.stringify([r.a.words, r.b.words]), ...(r.a.field ?? r.b.field ? { field: JSON.stringify([sent(r.a) ?? loose(r.a), sent(r.b) ?? loose(r.b)]) } : {}) } });
   const [rowsWere, rowsAre] = sides((p) => p.rows, pairOf);
   for (const [b, a] of paired(steady(rowsWere), steady(rowsAre)).pairs) {
     if (b.hi > UNEVEN || a.lo - b.hi <= spread(b)) continue;

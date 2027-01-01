@@ -27,8 +27,10 @@ const r2 = (v) => Math.round(v * 100) / 100;
 function inPage(sels) {
   const say = (t) => { const s = (t || '').replace(/\s+/g, ' ').trim(); return s.length > 60 ? `${s.slice(0, 59)}…` : s; };
   const who = (el) => ({ tag: el.localName, classes: (el.getAttribute('class') || '').replace(/\s+/g, ' ').trim(), words: say(el.getAttribute('aria-label') || el.innerText || el.labels?.[0]?.innerText || el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('alt')) });
+  // Two in one page may send the same: they are paired one by one.
+  const field = (el) => { const name = el.matches('input, select, textarea') && el.getAttribute('name'); return name ? { field: say(`${el.type}|${name}`) } : {}; };
   const known = {};
-  for (const s of sels) { const el = document.querySelector(s); if (el) known[s] = { who: who(el), focus: el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') }; }
+  for (const s of sels) { const el = document.querySelector(s); if (el) known[s] = { who: { ...who(el), ...field(el) }, focus: el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') }; }
 
   const blocks = new Map(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), range = document.createRange();
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {

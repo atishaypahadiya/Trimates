@@ -114,8 +114,8 @@ export type Shown =
   | { kind: 'page'; what: (typeof MEASURED)[number]; value: number; scale: number[] };
 
 // digest: of the whole file. lines: every line the edit touches, whole, and once when no other place in the file read
-// the same, which is what lets the place be found again after an earlier fix has moved it.
-export type Was = { digest: string; lines?: string; once?: true };
+// the same, which is what lets the place be found again after an earlier fix has moved it. end: it adds after the last line.
+export type Was = { digest: string; lines?: string; once?: true; end?: true };
 // The edit unit the three inspectors share (packages/*/lib/fix.js, packages/itten/inspector/edits.js), with what stood
 // there when it was read. line and column count from 1, column and length in UTF-16 units, after a byte order mark.
 export type ReadyEdit = { file: string; line: number; column: number; length: number; replace: string; was?: Was } | { create: string; content: string } | { remove: string; was?: Was };

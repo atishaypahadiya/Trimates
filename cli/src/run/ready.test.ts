@@ -159,6 +159,22 @@ describe('ready edits put into a checkout', () => {
     }
   });
 
+  it('add to the end of a file that an earlier fix added to', () => {
+    const text = 'a { color: red; }\n';
+    const p = project({ 'a.css': text });
+    const ready = p.beside([swap('a.css', 2, 1, 0, '\nb { color: blue; }\n')])!;
+    p.write('a.css', `${text}\nc { color: green; }\n`);
+    expect(applyReady(p.root, ready)).toEqual({ files: ['a.css'] });
+    expect(p.read('a.css')).toBe(`${text}\nc { color: green; }\n\nb { color: blue; }\n`);
+    p.write('a.css', `${text}/* not closed`);
+    expect(applyReady(p.root, ready)).toMatchObject({ refused: expect.stringContaining('cannot be told any more') });
+    // A blank line that was not the last one has no such place.
+    const q = project({ 'b.css': 'a {}\n\nb {}\n' });
+    const inside = q.beside([swap('b.css', 2, 1, 0, 'x {}\n')])!;
+    q.write('b.css', 'a {}\n\nb {}\nc {}\n');
+    expect(applyReady(q.root, inside)).toMatchObject({ refused: expect.stringContaining('cannot be told any more') });
+  });
+
   it('do not take the other of two like lines for the one an earlier fix changed', () => {
     const p = project({ 'a.js': 'fetch(a);\nfetch(a);\n', 'b.js': 'x\n\n' });
     const ready = p.beside([swap('a.js', 1, 8, 0, ', o')])!;

@@ -24,7 +24,7 @@ const html = (body) => `<!doctype html><html lang="en"><head><meta name="viewpor
 const HIDDEN = { stays: '', gone: 'display:none', clear: 'opacity:0', away: 'position:absolute;left:-9999px', shut: 'height:0;overflow:hidden', small: 'font-size:0', none: 'color:transparent', rolled: 'height:20px;overflow:auto', olive: 'color:#550', see: 'color:oklch(0.4 0.1 120 / 0)' };
 const pagesAt = (worse) => ({
   '/hidden': html(Object.entries(HIDDEN).map(([name, style]) => `<div style="${worse ? style : ''}"><p>Word ${name}</p></div>`).join('') + `<button class="fine" style="${worse ? 'background:none;border:0' : 'background:#eee'}">x</button>`),
-  '/open': html('<div style="display:flex;gap:8px"><button style="height:36px;border:1px solid #555">Save</button><input aria-label="Name" style="height:38px;box-sizing:border-box;border:1px solid #555;font-size:16px"></div>'),
+  '/open': html('<div style="display:flex;gap:8px"><button style="height:36px;border:1px solid #555">Save</button><input aria-label="Name" name="title" style="height:38px;box-sizing:border-box;border:1px solid #555;font-size:16px"></div>'),
   // The page shares its arrays with what measures it, so its own script can hand back any number of lines.
   '/many': html('<p>Words enough on this page to be a line that is measured here</p><script>const { push } = Array.prototype; Array.prototype.push = function (...a) { if (a[0]?.chars && a[0].who) for (let i = 0; i < 2100; i++) push.call(this, { ...a[0], chars: i }); return push.apply(this, a); };</script>'),
   '/part': html('<p class="faint">A first word</p><p class="faint">A second word</p><p class="forced">A third word</p>'),
@@ -95,7 +95,9 @@ export async function run() {
     is('and none that is hidden, in any way', words(left), ['Word stays', 'Word rolled', 'Word olive']);
     is('how a text is set', all.texts[0]?.look.split('|').slice(0, 2), ['rgb(0, 0, 0)', '16px']);
     is('a button that lost its box', [all, left].map((p) => p.controls.map((c) => c.boxed)), [[true], [false]]);
-    const [open] = (await looks(servers[0].url, { paths: ['/open'], src: dir, only: ['site.css'], quiet: true })).looks[0].found.filter((f) => f.check === 'row-height');
+    const [opened] = (await looks(servers[0].url, { paths: ['/open'], src: dir, only: ['site.css'], quiet: true })).looks;
+    const [open] = opened.found.filter((f) => f.check === 'row-height');
+    is('a field is known by what it sends too, and nothing else is', [...new Set(opened.seen.flatMap((p) => p.controls.map((c) => `${c.who.words} ${c.who.field}`)))].sort(), ['Name text|title', 'Save undefined']);
     is('what an open point is about', [...(open?.own ?? [])].sort(), ['Name', 'Save']);
 
     const shut = await app(false, true);
