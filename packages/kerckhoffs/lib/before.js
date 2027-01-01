@@ -4,7 +4,7 @@
 // lib/app/judge.js, and nothing here is one: that a guard stands there does
 // not show that it holds, or for which record.
 
-import { isName, isPunct, parts, source } from './js.js';
+import { closing, isName, isPunct, parts, source } from './js.js';
 import { callsIn, follower } from './follow.js';
 import { expressRoutes } from './handlers.js';
 import { LIMIT_NAME } from './limits.js';
@@ -125,6 +125,21 @@ function answersOfGuard(follow, found) {
   if (body.some((t, k) => isName(t, 'return') && isName(body[k + 1], 'false'))) got.add(403);
   return got.size ? [...got].sort() : null;
 }
+// @Authz('users:write') on a method of a controller: the right that its guards ask for, as it is written there.
+const MARKS = /auth|perm|role|scope|access|polic|abilit|grant/i;
+function marksOn(follow, r) {
+  const read = readJs(follow.root, r.file, []);
+  if (!read) return [];
+  const { tokens, text } = read;
+  let k = tokens.findIndex((t) => t.line === r.line && isPunct(t, '@'));
+  if (k < 0) return [];
+  const one = (i) => (isPunct(tokens[i], '@') && tokens[i + 1]?.type === 'name' ? isPunct(tokens[i + 2], '(') ? [i, closing(tokens, i + 2)] : [i, i + 1] : null);
+  const all = [];
+  for (let d = one(k); d && d[1] > 0; d = one(d[1] + 1)) all.push(d);
+  for (let i = k - 1; i > 0;) { let a = i; if (isPunct(tokens[i], ')')) { for (let n = 0; a > 0; a--) { if (isPunct(tokens[a], ')')) n++; else if (isPunct(tokens[a], '(') && !--n) break; } a--; } if (!isPunct(tokens[a - 1], '@')) break; all.unshift([a - 1, i]); i = a - 2; }
+  return all.filter(([a, b]) => MARKS.test(tokens[a + 1].value) && !/^Api/.test(tokens[a + 1].value) && tokens.slice(a + 3, b).some((t) => t.type === 'str') && tokens.slice(a + 3, b).every((t) => t.type === 'str' || isPunct(t, ',') || isPunct(t, '[') || isPunct(t, ']')))
+    .map(([a, b]) => ({ text: shown(source(text, tokens, a, b)), line: tokens[a].line })).filter((m) => m.text && !A_KEY.test(m.text));
+}
 function inTokens(follow, { r, ctx, home, uses }, before) {
   const out = [];
   if (r.kind === 'nest') for (const g of r.stands ?? []) out.push({ name: g.name, file: r.file, line: r.line, answers: g.limit ? [429] : answersOfGuard(follow, r.classes?.get(g.name)) ?? (g.is === 'caller' || g.is === 'key' ? [401] : []), guard: true });
@@ -148,7 +163,7 @@ function inTokens(follow, { r, ctx, home, uses }, before) {
     const answers = answersOf(follow.reach(def.ctx, def.range, def.within ?? null));
     if (answers.length) out.push({ name: `${c.chain.join('.')}()`, file: ctx.file, line, answers, helper: true });
   }
-  return { list: out.filter(Boolean), bare: false };
+  return { list: out.filter(Boolean), bare: false, ...(r.kind === 'nest' ? { marks: marksOn(follow, r), file: r.file } : {}) };
 }
 const callEnd = (tokens, open) => { let depth = 0; for (let k = open; k < tokens.length; k++) { if (['(', '[', '{'].some((p) => isPunct(tokens[k], p))) depth++; else if ([')', ']', '}'].some((p) => isPunct(tokens[k], p)) && --depth === 0) return k; } return tokens.length - 1; };
 
@@ -286,6 +301,8 @@ export function nameGuards(root, findings) {
         continue;
       }
       put(` Before ${ends.length === 1 ? 'it' : (([least, most]) => (least === most ? `${most === ends.length ? 'all' : most} of them` : 'most of them'))([Math.min(...fresh.map((g) => g.times)), Math.max(...fresh.map((g) => g.times))])} ${fresh.length > 1 ? 'stand' : 'stands'} ${fresh.slice(0, 3).map(said).join('; ')}${more > 0 ? `; and ${more} more` : ''}: see ${kind === 'often' ? 'how many requests it lets by and whom it counts them for' : `whom ${fresh.length > 1 ? 'each of them' : 'it'} turns away`}.`);
+      const marks = kind === 'who' && ends.length === 1 ? here[0].marks ?? [] : [];
+      if (marks.length) put(` The route is marked ${marks.map((m) => `${m.text} (${here[0].file}:${m.line})`).join(' and ')}: see who is given that.`);
     } else if (f.check === 'unauthenticated-write' && !common.length && here.every((w) => w.bare && !w.list.length) && f.message.includes(MAY_STAND)) {
       f.message = f.message.replace(MAY_STAND, 'nothing in the code that was read stands before it and asks who is calling, and whether it is meant for everyone is not said there');
     }

@@ -4,7 +4,7 @@
 // lib/app/judge.js, and nothing here is one: that a guard stands there does
 // not show that it holds, or for which record.
 
-import { isName, isPunct, parts, source } from './js.js';
+import { closing, isName, isPunct, parts, source } from './js.js';
 import { callsIn, follower } from './follow.js';
 import { expressRoutes } from './handlers.js';
 import { LIMIT_NAME } from './limits.js';
@@ -69,6 +69,34 @@ function answersOf({ bodies }) {
   }
   return [...out].sort();
 }
+// .unless({ path: [...] }): what is left out, as it is written there. Null where a part of it is not written out.
+const A_KEY = /(['"`])(?=[^'"`\/]{12,}\1)(?=[^'"`]*\d)[^'"`]+\1/;
+function leftOut({ ctx, range }) {
+  const { tokens, text } = ctx;
+  const calls = callsIn(tokens, ...range).filter((c) => c.name === 'unless' && c.args);
+  if (calls.length !== 1) return null;
+  const given = parts(tokens, ...calls[0].args);
+  if (given.length !== 1 || !isPunct(tokens[given[0][0]], '{')) return null;
+  const fields = parts(tokens, given[0][0], given[0][1]);
+  const list = fields.find(([a]) => isName(tokens[a], 'path') && isPunct(tokens[a + 1], ':') && isPunct(tokens[a + 2], '['));
+  if (!list || fields.length !== 1) return null;
+  const said = parts(tokens, list[0] + 2, list[1]).map(([a, b]) => {
+    const own = isPunct(tokens[a], '{') ? parts(tokens, a, b) : null;
+    const url = own ? own.find(([k]) => isName(tokens[k], 'url') && isPunct(tokens[k + 1], ':')) : [a - 2, b];
+    if (!url || own && own.some(([k]) => !isName(tokens[k], ['url', 'methods', 'method']))) return null;
+    const at = url[0] + 2;
+    // A name may hold anything, so only what is written out is told.
+    if (tokens[at].type === 'name' || isPunct(tokens[at], '...')) return null;
+    const ways = own?.find(([k]) => isName(tokens[k], ['methods', 'method']));
+    const named = ways ? tokens.slice(ways[0] + 2, ways[1] + 1).filter((t) => t.type === 'str').map((t) => t.value) : [];
+    return ways && !named.length ? null : `${named.length ? `${named.join(' and ')} ` : ''}${text.slice(tokens[at].start, tokens[url[1]].end)}`;
+  });
+  return said.length && said.every((q) => q && q.length <= 80 && !/\n/.test(q) && !A_KEY.test(q)) ? { file: ctx.file, line: tokens[list[0]].line, said } : null;
+}
+// Only a package that refuses each request without a token asks all the others: not one that is told to let them by,
+// and not a function of the project that hands on by itself.
+const ASKS_ALL = /^(?:express-jwt|express-oauth2-jwt-bearer)$/;
+const holdsAll = (ctx, range, layer) => layer.packages.some((c) => ASKS_ALL.test(c.spec ?? '')) && ![{ ctx, range }, ...layer.bodies].some((q) => q.ctx.tokens.slice(q.range[0], q.range[1] + 1).some((t, k, all) => isName(t, ['credentialsRequired', 'authRequired', 'getToken']) || isName(t, 'next') && isPunct(all[k + 1], '(')));
 function layerOf(follow, ctx, range) {
   const t = ctx.tokens[range[0]];
   // The path that the others are put on, and no middleware.
@@ -79,7 +107,8 @@ function layerOf(follow, ctx, range) {
   const head = name?.split('(')[0] ?? '';
   if (NO_GUARD.test(head)) return null;
   // express-unless, which the sign-ins for Express carry.
-  const some = [{ ctx, range }, ...layer.bodies].some((q) => callsIn(q.ctx.tokens, q.range[0], q.range[1]).some((c) => c.name === 'unless')) ? { some: true } : {};
+  const leaving = [{ ctx, range }, ...layer.bodies].filter((q) => callsIn(q.ctx.tokens, q.range[0], q.range[1]).some((c) => c.name === 'unless'));
+  const some = leaving.length ? { some: true, out: leaving.length === 1 && holdsAll(ctx, range, layer) ? leftOut(leaving[0]) : null } : {};
   const pack = layer.packages.find((c) => c.spec && (COUNTERS.test(c.spec) || SIGN_INS.test(c.spec)));
   if (pack) return { ...at, ...some, answers: [COUNTERS.test(pack.spec) ? 429 : 401] };
   const answers = answersOf(layer);
@@ -95,6 +124,21 @@ function answersOfGuard(follow, found) {
   const got = new Set(answersOf(follow.reach(ctx, [a, b])));
   if (body.some((t, k) => isName(t, 'return') && isName(body[k + 1], 'false'))) got.add(403);
   return got.size ? [...got].sort() : null;
+}
+// @Authz('users:write') on a method of a controller: the right that its guards ask for, as it is written there.
+const MARKS = /auth|perm|role|scope|access|polic|abilit|grant/i;
+function marksOn(follow, r) {
+  const read = readJs(follow.root, r.file, []);
+  if (!read) return [];
+  const { tokens, text } = read;
+  let k = tokens.findIndex((t) => t.line === r.line && isPunct(t, '@'));
+  if (k < 0) return [];
+  const one = (i) => (isPunct(tokens[i], '@') && tokens[i + 1]?.type === 'name' ? isPunct(tokens[i + 2], '(') ? [i, closing(tokens, i + 2)] : [i, i + 1] : null);
+  const all = [];
+  for (let d = one(k); d && d[1] > 0; d = one(d[1] + 1)) all.push(d);
+  for (let i = k - 1; i > 0;) { let a = i; if (isPunct(tokens[i], ')')) { for (let n = 0; a > 0; a--) { if (isPunct(tokens[a], ')')) n++; else if (isPunct(tokens[a], '(') && !--n) break; } a--; } if (!isPunct(tokens[a - 1], '@')) break; all.unshift([a - 1, i]); i = a - 2; }
+  return all.filter(([a, b]) => MARKS.test(tokens[a + 1].value) && !/^Api/.test(tokens[a + 1].value) && tokens.slice(a + 3, b).some((t) => t.type === 'str') && tokens.slice(a + 3, b).every((t) => t.type === 'str' || isPunct(t, ',') || isPunct(t, '[') || isPunct(t, ']')))
+    .map(([a, b]) => ({ text: shown(source(text, tokens, a, b)), line: tokens[a].line })).filter((m) => m.text && !A_KEY.test(m.text));
 }
 function inTokens(follow, { r, ctx, home, uses }, before) {
   const out = [];
@@ -119,7 +163,7 @@ function inTokens(follow, { r, ctx, home, uses }, before) {
     const answers = answersOf(follow.reach(def.ctx, def.range, def.within ?? null));
     if (answers.length) out.push({ name: `${c.chain.join('.')}()`, file: ctx.file, line, answers, helper: true });
   }
-  return { list: out.filter(Boolean), bare: false };
+  return { list: out.filter(Boolean), bare: false, ...(r.kind === 'nest' ? { marks: marksOn(follow, r), file: r.file } : {}) };
 }
 const callEnd = (tokens, open) => { let depth = 0; for (let k = open; k < tokens.length; k++) { if (['(', '[', '{'].some((p) => isPunct(tokens[k], p))) depth++; else if ([')', ']', '}'].some((p) => isPunct(tokens[k], p)) && --depth === 0) return k; } return tokens.length - 1; };
 
@@ -248,7 +292,17 @@ export function nameGuards(root, findings) {
       // Shutting out whoever a role lets in is no mend.
       if (kind === 'who' && /^\S.*reaches it\. Scope the query to the caller/s.test(f.message)) f.message = f.message.replace('reaches it. Scope the query to the caller', 'reaches it: then scope the query to the caller').replace(/(and answer 404 when nothing matches\.)(?! If it is there for a role)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.');
       const more = fresh.length - 3;
+      const [only] = fresh;
+      if (fresh.length === 1 && only.out) {
+        const { file, line, said: each } = only.out;
+        const some = ends.length > 1;
+        put(` Before ${some ? (only.times === ends.length ? 'all of them' : `${only.times} of them`) : 'it'} stands ${said({ ...only, some: false })}. It leaves out ${each.length > 8 ? `${each.slice(0, 8).join(', ')} and ${each.length - 8} more` : each.join(', ')} (${file}:${line}), and asks every other request for a sign-in: see whether ${some ? 'one of these routes' : 'this route'} is among them and is not meant for everyone.`);
+        if (some) f.message = f.message.replace(/^(Check by hand: )?For (\d+ routes?) it could not be told whether a stranger is turned away:/, (_, c) => `${c ?? ''}${only.times === ends.length ? 'These' : 'Most of these'} ${ends.length} routes ask for a sign-in, save for what a list leaves out:`);
+        continue;
+      }
       put(` Before ${ends.length === 1 ? 'it' : (([least, most]) => (least === most ? `${most === ends.length ? 'all' : most} of them` : 'most of them'))([Math.min(...fresh.map((g) => g.times)), Math.max(...fresh.map((g) => g.times))])} ${fresh.length > 1 ? 'stand' : 'stands'} ${fresh.slice(0, 3).map(said).join('; ')}${more > 0 ? `; and ${more} more` : ''}: see ${kind === 'often' ? 'how many requests it lets by and whom it counts them for' : `whom ${fresh.length > 1 ? 'each of them' : 'it'} turns away`}.`);
+      const marks = kind === 'who' && ends.length === 1 ? here[0].marks ?? [] : [];
+      if (marks.length) put(` The route is marked ${marks.map((m) => `${m.text} (${here[0].file}:${m.line})`).join(' and ')}: see who is given that.`);
     } else if (f.check === 'unauthenticated-write' && !common.length && here.every((w) => w.bare && !w.list.length) && f.message.includes(MAY_STAND)) {
       f.message = f.message.replace(MAY_STAND, 'nothing in the code that was read stands before it and asks who is calling, and whether it is meant for everyone is not said there');
     }

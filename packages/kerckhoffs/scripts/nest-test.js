@@ -75,6 +75,14 @@ says('the same behind a guard', 'unauthenticated-read', null, '@UseGuards(AuthGu
 
 const MINE = (where) => `drop(id: string, userId: string) { return this.prisma.note.delete({ where: { ${where} } }); }`;
 says('a note by its id alone', 'object-ownership', 'look', "@UseGuards(AuthGuard) @Delete(':id') drop(@Param('id') id: string, @CurrentUser('id') userId: string) { return this.notes.drop(id, userId); }", MINE('id'));
+{
+  const told = (marks) => app(`${marks} @UseGuards(AuthGuard) @Delete(':id') drop(@Param('id') id: string, @CurrentUser('id') userId: string) { return this.notes.drop(id, userId); }`, MINE('id')).find((f) => f.check === 'object-ownership')?.message ?? '(nothing)';
+  for (const [name, text, want] of [["@Authz('notes:drop')", told("@Authz('notes:drop')"), true], ["@Authz(rightOf('notes'))", told("@Authz(rightOf('notes'))"), false], ["@ApiRole('notes')", told("@ApiRole('notes')"), false], ["@Log('notes')", told("@Log('notes')"), false]]) {
+    const good = text !== '(nothing)' && /The route is marked/.test(text) === want && (!want || text.includes(`The route is marked ${name} (src/notes.controller.ts:`));
+    if (!good) failed++;
+    console.log(`${good ? 'PASS' : 'FAIL'}  ${name} is ${want ? '' : 'not '}told as the right a route asks for${good ? '' : `: ${text}`}`);
+  }
+}
 says('a note by its id and its owner', 'object-ownership', null, "@UseGuards(AuthGuard) @Delete(':id') drop(@Param('id') id: string, @CurrentUser('id') userId: string) { return this.notes.drop(id, userId); }", MINE('id, userId'));
 
 says('the whole body, through a service', 'mass-assignment', 'look', '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', 'add(dto: NoteDto) { return this.prisma.note.create({ data: dto }); }');

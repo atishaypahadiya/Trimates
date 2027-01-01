@@ -28,7 +28,7 @@
 import { notReadFindings, untoldFindings } from '../lib/route-frameworks.js';
 import { projectOf } from '../lib/refs.js';
 import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } from '../lib/routes.js';
-import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
+import { source, closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen, isInput, refusedAt } from '../lib/app/judge.js';
@@ -49,7 +49,7 @@ import { expressRoutes, madeActions } from '../lib/handlers.js';
 import { asksAbout, stagesOf } from '../lib/nest-handlers.js';
 import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
 import { aside, Quiet } from '../lib/quiet.js';
-import { adminFor, askedByOwner, bestOf, eachFrom, everyPlace, heldByLayers, heldToThem } from '../lib/proofs.js';
+import { comparedWithCaller, adminFor, askedByOwner, bestOf, eachFrom, everyPlace, heldByLayers, heldToThem } from '../lib/proofs.js';
 
 export const CHECK = 'object-ownership';
 // Where nothing was found, it is the whole route that shows it, and not the one
@@ -1323,6 +1323,9 @@ export function run(root) {
       const asked = settledFor(follow, ctx, from, change, isId);
       quiet.sign(asked === 'yes', 'something that is handed the id and the caller is asked first, and that it refuses the wrong one was not followed to the end');
       const caller = namesCaller(tokens, from, to, req, (name) => ids.has(name));
+      // From the last place that is given the id on: a change that stands before the comparison is told with it.
+      const given = tokens.flatMap((t, k) => (k > access.at && k <= to && (isId(t, k, tokens) || tokens.slice(k, k + 5).some((q, n, all) => !n && isId(q, 0, all))) ? [k] : []));
+      const beside = [to + 1, ...given.reverse()].map((w) => comparedWithCaller(follow, ctx, from, w)).find(Boolean);
       const person = caller ? null : namesCaller(tokens, from, to, req);
       quiet.sign(caller, 'the handler names who is calling, and whether the record is held to them was not followed: see whether that value is compared with the owner of the record', { file: ctx.file, line: caller?.line });
       quiet.sign(person, `\`${person?.value}\` is the id of the person asked for, and not of whoever is calling: see who may ask for another person`, { file: ctx.file, line: person?.line });
@@ -1340,7 +1343,15 @@ export function run(root) {
       const verb = { GET: 'reads', DELETE: 'deletes' }[r.method] ?? 'reads or changes';
       report({ method: r.method, path: r.path, file }, { read: { field: read.field, file: ctx.file, line: read.line }, verb, table, column: cols?.find((c) => OWNER.test(c)) }, { file: ctx.file, line: access.line }, locations);
       said.add(`${r.method} ${r.path}`);
-      if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
+      if (beside) {
+        const f = findings.at(-1);
+        const owner = source(ctx.text, tokens, ...beside.owner).replace(/\s+/g, ' ');
+        const sentBy = source(ctx.text, tokens, ...beside.caller).replace(/\s+/g, ' ');
+        const more = tokens.slice(beside.cond[0], beside.cond[1] + 1).some((t) => isPunct(t, '&&')) ? ', with more asked in the same condition' : '';
+        f.message = `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${ctx.file}:${read.line}). At line ${beside.line} a request is turned away where \`${owner}\` is not \`${sentBy}\`${more}. See that this is the owner of what is reached at line ${access.line}.${change <= to && change < beside.at ? ` ${tokens[change].value}() at line ${tokens[change].line} runs before that: see that it changes nothing.` : ''}`;
+        f.kerckhoffs.fix.note = `Where \`${owner}\` is the owner of another record than the one reached, compare the owner of that one too. Otherwise nothing is to be changed.`;
+        byHand(f, `which record \`${owner}\` (line ${beside.line}) is the owner of was not followed`);
+      } else if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
       else if (asked === 'maybe') byHand(findings.at(-1), 'something that is handed the id and the caller is asked first, and its code is not here to read');
       quiet.tell(findings.at(-1));
       if (ownerless) aside(findings.at(-1), 'no column of its table is named like the owner of a row, and whether the row belongs to somebody some other way was not seen');

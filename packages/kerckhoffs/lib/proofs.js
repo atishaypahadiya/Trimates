@@ -730,6 +730,22 @@ export function heldToThem(follow, ctx, from, w, test) {
   }
   return null;
 }
+// An if that may leave before token w and sets an owner beside whoever is calling, however many things it asks: told,
+// and no proof, since which record that owner is of was not followed.
+export function comparedWithCaller(follow, ctx, from, w) {
+  const { tokens } = ctx;
+  for (const { at, cond: [a, b] } of before(ctx, from, w).ifs) for (let k = a + 1; k < b; k++) {
+    if (!isOne(tokens[k], UNEQUAL)) continue;
+    const ends = (t) => isOne(t, ['&&', '||', '?', ':', ',', '!']);
+    let x = k - 1; for (let d = 0; x > a; x--) { if (isOne(tokens[x], [')', ']'])) d++; else if (isOne(tokens[x], ['(', '[']) && --d < 0) { x++; break; } if (!d && ends(tokens[x])) { x++; break; } }
+    let y = k + 1; for (let d = 0; y < b; y++) { if (isOne(tokens[y], ['(', '['])) d++; else if (isOne(tokens[y], [')', ']']) && --d < 0) { y--; break; } if (!d && ends(tokens[y])) { y--; break; } }
+    const sides = [[x, k - 1], [k + 1, y]];
+    // req.user as it is written: who sets it is another question, and both sides are quoted.
+    const theirs = ([p, q]) => SET_HERE(tokens, p) || callersId(follow, ctx, from, at, [p, q]);
+    for (const [p, q] of [sides, [...sides].reverse()]) if (theirs(q) && tellsWho(ctx, from, at, q) && PERSON.test(lastWord(tokens, ...p)) && !theirs(p)) return { owner: p, caller: q, cond: [a, b], at, line: tokens[k].line };
+  }
+  return null;
+}
 // where id = $1 and user_id = $2, with the caller given for $2: each row it
 // takes has to be theirs. An or, or a second select, may let others in.
 const OWNED_BY = /(?:^|[\s(."])((?:user|owner|author|creator|customer|seller|buyer)_?(?:id)?|created_by|createdBy)"?\s*=\s*(\$(\d+)|\?|\$\{\})/gi;
