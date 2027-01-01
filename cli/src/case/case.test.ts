@@ -102,11 +102,11 @@ describe('a check that found nothing', () => {
   it('says at the top that nothing was checked, never that nothing was found', async () => {
     for (const none of [empty, broken]) {
       const text = await told(none, none);
-      expect(text).toMatch(/^Security was not checked: Kerckhoffs judged nothing/);
+      expect(text).toMatch(/^Security was not checked: /);
       expect(text).toContain('Nothing was checked, so nothing can be said about this app.');
       expect(text).not.toContain('Nothing was found');
     }
-    expect(await told(broken, broken)).toContain('Kerckhoffs judged nothing. It ran out of memory.');
+    expect(await told(broken, broken)).toContain('Security was not checked: It ran out of memory.');
   });
 
   it('names the trade that was not checked before what the other found', async () => {

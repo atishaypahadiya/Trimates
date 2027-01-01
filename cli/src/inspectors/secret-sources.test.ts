@@ -79,7 +79,7 @@ describe('what is passed on of a run that read them', () => {
     const got = both(of([]), open);
     expect(JSON.stringify(got)).not.toContain(V);
     expect(got.findings).toEqual([{ rule: 'no-timeout', severity: 'medium', file: 'src/rotate-secret.ts', line: 2, joined: 'open 0', message: expect.stringContaining('own words are left out') }]);
-    expect(got).toMatchObject({ status: 'findings', counts: { medium: 1 }, partial: expect.stringContaining('could not judge everything') });
+    expect(got).toMatchObject({ status: 'findings', counts: { medium: 1 }, partial: expect.stringContaining('not everything could be judged') });
   });
 
   it('keeps the words of the run with them closed, and drops what that one was wrong about', () => {

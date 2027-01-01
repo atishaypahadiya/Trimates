@@ -113,8 +113,8 @@ describe.skipIf(!BINS.length || !PSQL)('counting on a real Postgres', { timeout:
   let url: string;
   let base: string;
   const psql = (on: string, sql: string) => {
-    const r = spawnSync(PSQL!, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', on], { input: sql, encoding: 'utf8' });
-    if (r.status !== 0) throw new Error(r.stderr);
+    const r = spawnSync(PSQL!, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', on], { input: sql, encoding: 'utf8', maxBuffer: 1 << 27 });
+    if (r.status !== 0) throw new Error(r.stderr || String(r.error ?? r.signal));
     return r.stdout.trim();
   };
 

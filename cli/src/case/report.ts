@@ -114,7 +114,7 @@ function untriedText(r: CaseReport): string[] {
 // What the checks could not judge or were not shown.
 export const gaps = (r: CaseReport): string[] => [
   ...r.away.map((a) => `${INSPECTORS[a.inspector].name}: ${a.why}`),
-  ...r.checks.flatMap((c) => (c.result.error ? [`${INSPECTORS[c.inspector].name} judged nothing: ${c.result.error}`] : c.result.partial ? [`${INSPECTORS[c.inspector].name} could not judge everything: ${c.result.partial}`] : [])),
+  ...r.checks.flatMap((c) => (c.result.error ? [`${INSPECTORS[c.inspector].name}: nothing was judged. ${c.result.error}`] : c.result.partial ? [`${INSPECTORS[c.inspector].name}: not everything could be judged. ${c.result.partial}`] : [])),
   ...(r.credentials.length ? [`${count(r.credentials.length, 'credential file')} that git does not track, there and not read: ${some(r.credentials, 10)}`] : []),
   ...(r.skipped ? [`${count(r.skipped, 'link or nested repository', 'links or nested repositories')} left out`] : []),
 ];
@@ -149,7 +149,7 @@ export function reportText(r: CaseReport): string {
   if (!out.length) out.push(emptySaid(r));
   // Told first, whatever the others found: silence about it would read as good news.
   const shut = judgedNothing(r);
-  if (shut.length) out.unshift(shut.map((c) => `${HARNESSES[c.inspector].trade} was not checked: ${INSPECTORS[c.inspector].name} judged nothing${c.result.error ? `. ${c.result.error}` : ', since it found nothing of its kind to judge.'}`).join('\n'));
+  if (shut.length) out.unshift(shut.map((c) => `${HARNESSES[c.inspector].trade} was not checked: ${c.result.error ?? 'there was nothing of its kind to judge.'}`).join('\n'));
 
   if (r.aside.length) {
     const one = r.aside.length === 1;

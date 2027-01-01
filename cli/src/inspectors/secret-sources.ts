@@ -183,7 +183,7 @@ export function withSecretSources({ folder, name, checks, shut, open }: { folder
   if (open.partial) findings.push(...[...said.values()].flat());
   // What the run with them closed could not read is mostly these files; what the other could not read may be named after what is in them.
   const partial = [
-    ...(open.partial ? [shut.partial ?? `${name} could not judge everything once it read the files with "secret" in their path`] : []),
+    ...(open.partial ? [shut.partial ?? `${name}: not everything could be judged once the files with "secret" in their path were read`] : []),
     ...(left ? [`${left} more finding${left === 1 ? '' : 's'} at no place in a file, left out since a name in ${left === 1 ? 'it' : 'them'} could be out of a file with "secret" in its path`] : []),
   ].join('; ');
   const { partial: _, ...rest } = shut;
