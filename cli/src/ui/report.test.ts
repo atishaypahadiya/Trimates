@@ -60,6 +60,13 @@ describe("a run's report", () => {
       expect(text(reportLines({ parts: [{ ...one, pages: { ...one.pages!, left: { acts: 1, more: 0, time: 0 } } }], plan }, 400)).join('\n')).not.toContain('Any other page');
     });
 
+    it('names the pages the app turned away, and counts them', () => {
+      const one: PartResult = { inspector: 'itten', findings: [], pages: { read: ['/'], door: [], failed: [], turnedAway: ['/about', '/orders'], left: { acts: 0, more: 0, time: 0 } } };
+      const said = text(reportLines({ parts: [one], plan }, 400)).join('\n');
+      expect(said).toMatch(/2 pages that could not be measured +\/about and \/orders; the app turned away Trimates’ requests for a while/);
+      expect(said).not.toContain('Any other page');
+    });
+
     it('tells faults of one kind in a closer look in one row, with the words of one of them', () => {
       const pale = (file: string, ratio: string) => k({ inspector: 'itten', rule: 'contrast', severity: 'high', file, closer: true, message: `Text measures ${ratio}:1 (needs 4.5:1).` });
       const part: PartResult = { inspector: 'itten', findings: [pale('p > a:nth-of-type(1)', '3.50'), pale('p > a:nth-of-type(2)', '2.66')], pages: { read: ['/', '/a'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } };

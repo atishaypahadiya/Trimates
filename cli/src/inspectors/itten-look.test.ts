@@ -24,6 +24,27 @@ describe('the two looks at a copy', () => {
     expect(parse([LOOK, LOOK])).toMatchObject({ status: 'pass', findings: [], looks: [LOOK, LOOK] });
   });
 
+  it('takes which pages the app turned away, for each look', () => {
+    expect(parse([LOOK, { ...LOOK, turnedAway: ['/more'] }])).toMatchObject({ looks: [LOOK, { ...LOOK, turnedAway: ['/more'] }] });
+    for (const turnedAway of ['/more', [1], ['/'.repeat(2001)]]) expect(parse([LOOK, { ...LOOK, turnedAway }]).status).toBe('error');
+  });
+
+  it('takes how long the app needs until it takes all requests again, also where nothing could be measured', () => {
+    const at = (allowance: unknown, more = {}, code = 0) => ITTEN_LOOK.parse({ code, lines: [], report: JSON.stringify({ ...ittenReport([]), looks: [LOOK, LOOK], allowance, ...more }) });
+    expect(at({ seconds: 40 })).toMatchObject({ status: 'pass', allowance: { seconds: 40 } });
+    expect(at({ seconds: 40 }, { status: 'refused', reason: 'no answer' }, 75)).toMatchObject({ status: 'error', allowance: { seconds: 40 } });
+    for (const wrong of [undefined, {}, { seconds: 0 }, { seconds: 121 }, { seconds: 1.5 }, { seconds: '40' }]) expect(at(wrong)).not.toHaveProperty('allowance');
+  });
+
+  it('names the pages the app turned away once, and does not count them as pages that did not open', () => {
+    const sentence = 'The app turned away our own requests for a while (HTTP 429), so /about and /orders were not measured.';
+    const report = { ...ittenReport([]), status: 'partial', reason: sentence, turnedAway: ['/about', '/orders'], pages: { read: ['/'], door: [], failed: [sentence, '/gone answered 404'], left: { acts: 0, more: 0, time: 0 } } };
+    expect(ITTEN_PAGES.parse({ code: 3, lines: [], report: JSON.stringify(report) }).pages).toMatchObject({ failed: ['/gone answered 404'], turnedAway: ['/about', '/orders'] });
+    const shut = { ...ittenReport([]), status: 'refused', reason: 'The app turned away our own requests for a while (HTTP 429), so / was not measured' };
+    expect(ITTEN_PAGES.parse({ code: 75, lines: [], report: JSON.stringify(shut) }).error).toBe("The app turned away Trimates' requests for a while, so nothing was measured; trying again later may work");
+    expect(ITTEN_PAGES.parse({ code: 75, lines: [], report: JSON.stringify({ ...shut, reason: 'no answer' }) }).error).toContain('The page gave no answer');
+  });
+
   it('takes none of it when any part is not what Itten writes, since half a measurement proves nothing', () => {
     const wrong: unknown[] = [undefined, [LOOK], [LOOK, LOOK, LOOK], [LOOK, { ...LOOK, seen: [{ ...PAGE, status: 'ok' }] }], [LOOK, { ...LOOK, seen: [{ ...PAGE, faults: [{ check: 'ugly', who: WHO, by: 1 }] }] }], [LOOK, { ...LOOK, seen: [{ ...PAGE, controls: [{ who: WHO, w: 1, h: null, focus: true }] }] }], [LOOK, { ...LOOK, found: [{ ...FOUND, pages: '/' }] }], [LOOK, { ...LOOK, seen: [{ ...PAGE, lines: [{ who: { tag: 'p' }, chars: 4 }] }] }]];
     for (const looks of wrong) expect(parse(looks)).toEqual({ status: 'error', counts: expect.anything(), findings: [], error: 'The design check did not say what it measured, so there is nothing to compare' });

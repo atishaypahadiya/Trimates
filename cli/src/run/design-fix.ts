@@ -1,5 +1,5 @@
 import type { Finding } from '../inspectors/types.js';
-import { changedElsewhere, compareLooks, type Looks, type LooksCompared, movedTo, ownWords, pointOf } from './design-looks.js';
+import { awayBefore, awaySaid, changedElsewhere, compareLooks, type Looks, type LooksCompared, movedTo, ownWords, pointOf } from './design-looks.js';
 
 // Which ready design edits stay on the fix branch: each set is measured in a fresh VM beside the same pages without it.
 export const MAX_ROUNDS = 4;
@@ -50,27 +50,34 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
   const before = await steps.measure();
   if ('error' in before) return none(`the pages could not be measured without it: ${before.error}`);
   const seen = changes.filter((c) => c.findings.every((f) => pointOf(f, before.looks, before.looks) !== 'unseen'));
-  back(changes.filter((c) => !seen.includes(c)), 'the copy in the VM does not show what it is for, so nothing could tell whether it helps');
+  for (const c of changes) {
+    const unseen = seen.includes(c) ? undefined : c.findings.find((f) => pointOf(f, before.looks, before.looks) === 'unseen');
+    if (unseen) back([c], awayBefore(unseen, before.looks) ?? 'the copy in the VM does not show what it is for, so nothing could tell whether it helps');
+  }
 
   type Kept = { changes: DesignChange[]; tree: string; looks: Looks; compared: LooksCompared };
   let kept: Kept | undefined;
   // What one look at the pages says of batch, on top of what stands.
   const judge = (after: Measured | { error: string }, tree: string, stand: DesignChange[], batch: DesignChange[]) => {
-    if ('error' in after) return { worse: [after.error], plain: ['the app could not be measured with it'], left: [] as DesignChange[] };
+    if ('error' in after) return { worse: [after.error], plain: ['the app could not be measured with it'], left: [] as DesignChange[], untold: [] as DesignChange[] };
     const compared = compareLooks(before.looks, after.looks);
-    const there = (list: DesignChange[]) => list.filter((c) => c.findings.some((f) => pointOf(f, before.looks, after.looks) !== 'gone'));
-    const undone = there(stand);
+    const which = (point: ReturnType<typeof pointOf>, list: DesignChange[]) => list.filter((c) => c.findings.some((f) => pointOf(f, before.looks, after.looks) === point));
+    const undone = which('there', stand);
+    const nothing = !compared.pages.length && !compared.worse.length;
+    // What stood was measured without batch, and only so can it stay when its page was turned away with it.
+    const untold = compared.away && (nothing || which('unseen', stand).length) ? batch : which('unseen', batch);
     const others: [string, string][] = [
       ...(after.tree !== tree ? [['the files in the VM were not the ones of the branch', 'the app could not be measured with it'] as [string, string]] : []),
       ...(after.broke ? [[after.broke, 'the app no longer answered as it did, or one of its own checks failed'] as [string, string]] : []),
     ];
     const more: [string, string][] = [
       ...undone.map((c): [string, string] => [`the edit for ${c.name} no longer helped`, 'an edit that stood before it no longer helped']),
-      ...(compared.pages.length || compared.worse.length ? [] : [['no page could be measured the same way twice', 'no page could be measured the same way twice'] as [string, string]]),
+      ...(!nothing || compared.away ? [] : [['no page could be measured the same way twice', 'no page could be measured the same way twice'] as [string, string]]),
       ...(compared.pages.length && compared.pages.every((p) => compared.blind.includes(p)) ? [[BLIND, BLIND] as [string, string]] : []),
     ];
-    return { worse: [...others.map(([w]) => w), ...compared.worse, ...more.map(([w]) => w)], plain: [...others.map(([, p]) => p), ...compared.plain, ...more.map(([, p]) => p)], left: there(batch), compared, looks: after.looks };
+    return { worse: [...others.map(([w]) => w), ...compared.worse, ...more.map(([w]) => w)], plain: [...others.map(([, p]) => p), ...compared.plain, ...more.map(([, p]) => p)], left: which('there', batch).filter((c) => !untold.includes(c)), untold, compared, looks: after.looks };
   };
+  const untoldSaid = (compared?: LooksCompared) => (compared?.away ? awaySaid(compared.away, 'with it') : 'nothing could tell whether what it was made for is gone');
   let rounds = 0;
   const waiting = seen.length ? [seen] : [];
   while (waiting.length && rounds < MAX_ROUNDS && !signal?.aborted) {
@@ -90,14 +97,15 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
       waiting.push(batch);
       break;
     }
-    const { worse, left, ...seenNow } = judge(after, put.tree, stand, batch);
+    const { worse, left, untold, ...seenNow } = judge(after, put.tree, stand, batch);
     if (worse.length && batch.length === 1) back(batch, `with it, ${most(worse)}`);
     else if (worse.length) {
       const half = Math.ceil(batch.length / 2);
       waiting.push(batch.slice(half), batch.slice(0, half));
-    } else if (left.length) {
+    } else if (left.length || untold.length) {
       back(left, 'what it was made for was still there with it in');
-      const rest = batch.filter((c) => !left.includes(c));
+      back(untold, untoldSaid(seenNow.compared));
+      const rest = batch.filter((c) => !left.includes(c) && !untold.includes(c));
       if (rest.length) waiting.push(rest);
     } else kept = { changes: [...stand, ...batch], tree: put.tree, looks: seenNow.looks!, compared: seenNow.compared! };
   }
@@ -112,7 +120,7 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
     const stand: Kept | undefined = kept;
     const gone = (looks: Looks) => pointOf(f, before.looks, looks) === 'gone' && !movedTo(f, before.looks, looks);
     if (pointOf(f, before.looks, before.looks) === 'unseen') {
-      untried([f], 'the copy in the VM does not show what it is for, so nothing could tell whether an edit helps');
+      untried([f], awayBefore(f, before.looks) ?? 'the copy in the VM does not show what it is for, so nothing could tell whether an edit helps');
       continue;
     }
     if (stand && gone(stand.looks)) {
@@ -153,7 +161,7 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
       not(STOPPED);
       break;
     }
-    const { worse, plain, compared, looks } = judge(after, put.tree, stand?.changes ?? [], batch);
+    const { worse, plain, untold, compared, looks } = judge(after, put.tree, stand?.changes ?? [], batch);
     const elsewhere = looks && changedElsewhere(stand?.looks ?? before.looks, looks, ownWords(f, before.looks));
     if (looks && elsewhere === undefined) {
       if (!worse.includes(BLIND)) worse.push(BLIND);
@@ -163,6 +171,7 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
       plain.push(`${elsewhere} other texts and controls changed their size, font or colour`);
     }
     if (worse.length) not(`with it, ${most(worse)}`, most([...new Set(plain)]));
+    else if (untold.length) not(untoldSaid(compared));
     else if (!gone(looks!)) not('what it was made for was still there with it in', 'what it was made for was still measured');
     else {
       kept = { changes: [...(stand?.changes ?? []), ...batch], tree: put.tree, looks: looks!, compared: compared! };

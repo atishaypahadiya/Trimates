@@ -34,18 +34,21 @@ const pagesAt = (worse) => ({
   '/more': html(worse ? '<p class="cut">Invoices of the year</p><button class="tiny">x</button><div class="wide">A long way</div>' : '<p>Invoices of the year</p><button class="fine">x</button>'),
 });
 
-function app(worse, strict = false) {
-  const wrote = [], sent = [], on = pagesAt(worse);
+// shut: whether the app turns this request away for a while; n counts those for its address.
+function app(worse, strict = false, shut = () => false) {
+  const wrote = [], sent = [], asked = {}, on = pagesAt(worse);
   const server = createServer((req, res) => {
     const known = req.headers['x-known'] === 'abc' || /(?:^|; )x-known=abc(?:;|$)/.test(req.headers.cookie ?? '');
     sent.push(known);
+    asked[req.url] = (asked[req.url] ?? 0) + 1;
+    if (shut(req.url, asked[req.url])) return res.writeHead(429, { 'retry-after': '600' }).end();
     if (strict && !known) return res.writeHead(403).end();
     if (req.url === '/file') return res.writeHead(200, { 'content-disposition': 'attachment; filename=a' }).end('x'.repeat(1000));
     if (req.method !== 'GET') wrote.push(req.method);
     if (req.url === '/site.css') return res.writeHead(200, { 'content-type': 'text/css' }).end(CSS(worse ? 16 : 14));
     res.writeHead(on[req.url] ? 200 : 404, { 'content-type': 'text/html' }).end(on[req.url] ?? html('<p>None</p>'));
   });
-  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ wrote, sent, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ wrote, sent, asked, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
 }
 
 export async function run() {
@@ -100,7 +103,18 @@ export async function run() {
     writeFileSync(join(dir, 'site.css'), CSS(14));
     const known = await looks(shut.url, { paths: ['/'], src: dir, only: ['site.css'], quiet: true, send: { 'x-known': 'abc' } });
     is('what it was given goes with every request', [...new Set(shut.sent)], [true]);
+    is('each look asks for the style sheet itself, and once', shut.asked['/site.css'], 2);
     is('and the cause is found as without it', found(known), [['rule|.field', 'site.css', ['/']], ['rule|.field', 'site.css', ['/']]]);
+
+    for (const [what, turned, away, seen] of [
+      ['a page turned away in the second look', (at, n) => at === '/more' && n > 2, [undefined, ['/more']], [['/', '/more'], ['/']]],
+      ['every page turned away', () => true, [['/', '/more'], ['/', '/more']], [[], []]],
+    ]) {
+      const s = await app(false, false, turned);
+      servers.push(s);
+      const r = await looks(s.url, { paths: ['/', '/more'], quiet: true });
+      is(what, [r.status, r.looks.map((l) => l.turnedAway), r.looks.map((l) => [...new Set(l.seen.map((p) => p.page))]), r.allowance], ['partial', away, seen, { seconds: 120 }]);
+    }
 
     const { chromium } = await import('playwright');
     const launch = chromium.launch, saved = [];

@@ -59,6 +59,51 @@ describe('putting design edits in', () => {
     expect(outcomes(await edit(['/', '/map']))).toEqual({ a: 'with it, the texts of a page could not be compared' });
   });
 
+  describe('when the app turned requests away', () => {
+    const SHUT = "the app turned away Trimates' requests for a while, so /more could not be measured with it";
+    // a is for a point on /more, b for one on /. gone: on which looks /more was turned away, 0 and 1 before, 2 and 3 after.
+    const run = async (gone: number[], over: { all?: boolean; cut?: string[]; names?: string[] } = {}) => {
+      const a = app(over.names ?? ['a', 'b'], () => (over.cut ? { cut: over.cut } : {}));
+      const { measure } = a.steps;
+      const on = (l: Look, off: boolean): Look => {
+        const shut = (page: string) => off && (page === '/more' || over.all);
+        const seen = ['/', '/more'].flatMap((page) => (shut(page) ? [] : l.seen.map((p) => ({ ...p, page, landed: page }))));
+        const found = l.found.map((f) => ({ ...f, pages: [f.check === 'a' ? '/more' : '/'] })).filter((f) => !shut(f.pages[0]!));
+        return { seen, found, ...(off ? { turnedAway: over.all ? ['/', '/more'] : ['/more'] } : {}) };
+      };
+      a.steps.measure = async (before) => {
+        const m = await measure(before);
+        const [i, j] = before ? [2, 3] : [0, 1];
+        return 'error' in m ? m : { ...m, looks: [on(m.looks[0], gone.includes(i)), on(m.looks[1], gone.includes(j))] as const };
+      };
+      return { r: await designLoop(a.changes, a.steps), measured: a.measured };
+    };
+
+    it('puts back only the edit for the page that was not measured, and says why', async () => {
+      for (const gone of [[2], [3], [2, 3]]) {
+        const { r, measured } = await run(gone);
+        expect(outcomes(r)).toEqual({ a: SHUT, b: 'kept' });
+        expect([measured, r.pages]).toEqual([[['a', 'b'], ['b']], ['/']]);
+      }
+    });
+
+    it('halves nothing when no page was measured', async () => {
+      const { r, measured } = await run([2, 3], { all: true });
+      const said = "the app turned away Trimates' requests for a while, so / and /more could not be measured with it";
+      expect([outcomes(r), measured]).toEqual([{ a: said, b: said }, [['a', 'b']]]);
+    });
+
+    it('never counts a page as measured that was turned away before the edit', async () => {
+      const { r } = await run([1]);
+      expect(outcomes(r)).toEqual({ a: "the app turned away Trimates' requests for a while, so /more could not be measured without it", b: 'kept' });
+      expect(r.pages).toEqual(['/']);
+    });
+
+    it('still blames an edit for what got worse on a page that was measured', async () => {
+      expect(outcomes((await run([2], { cut: ['Invoices'], names: ['b'] })).r)).toEqual({ b: 'with it, "Invoices" is cut off on / at 390 px' });
+    });
+  });
+
   it('halves them when something got worse, keeps the ones that hold together, and puts the other back with what it did', async () => {
     const a = app(ALL, (on) => (on.includes('c') ? { cut: ['Invoices'] } : {}));
     const r = await designLoop(a.changes, a.steps);
@@ -122,7 +167,7 @@ describe('putting design edits in', () => {
 describe('asking a model for the points without an edit', () => {
   const text = (words: string, look = 'black|16px') => ({ who: { ...WHO, words }, look });
   const WORDS = Array.from({ length: 30 }, (_, i) => `Word ${i}`);
-  type Try = Wrote | { still?: true; moved?: true; gone?: string[]; restyled?: number; cut?: string[]; broke?: string };
+  type Try = Wrote | { still?: true; moved?: true; gone?: string[]; restyled?: number; cut?: string[]; broke?: string; shut?: true };
   function model(names: string[], tries: Record<string, Try[]>, ready: string[] = [], over: { stop?: AbortController; texts?: false; settles?: string[] } = {}) {
     const findings = names.map((n) => change(n).findings[0]!);
     const all = [...ready, ...names];
@@ -138,6 +183,7 @@ describe('asking a model for the points without an edit', () => {
       const restyled = now.reduce((n, d) => n + (d.restyled ?? 0), 0);
       const seen = over.texts === false ? base.seen.map(({ texts: _, ...p }) => p) : base.seen.map((p) => ({ ...p, texts: WORDS.filter((w) => !now.some((d) => d.gone?.includes(w))).map((w, i) => text(w, i < restyled ? 'black|13px' : 'black|16px')) }));
       const l: Look = { seen, found: [...base.found.filter((f) => !moved.some((m) => m.check === f.check)), ...moved] };
+      if (now.some((d) => d.shut)) return [l, { seen: [], found: [], turnedAway: ['/'] } as Look] as const;
       return [l, l] as const;
     };
     const tree = () => `t-${on.map((c) => c.name).join('')}`;
@@ -172,6 +218,12 @@ describe('asking a model for the points without an edit', () => {
     expect(said).toEqual({ b: 'kept' });
     expect(m.log).toEqual(['put none', 'put a', 'vm', 'put a', 'ask b', 'put a+b', 'vm', 'put a+b']);
     expect(r).toMatchObject({ head: 'h-2', rounds: 2 });
+  });
+
+  it('asks for no other edit when the page of the point was turned away', async () => {
+    const m = model(['b'], { b: [{ shut: true }, {}] });
+    expect((await m.run()).said).toEqual({ b: "1: the app turned away Trimates' requests for a while, so / could not be measured with it" });
+    expect(m.log.filter((l) => l.startsWith('ask'))).toEqual(['ask b']);
   });
 
   it('puts back an edit that takes a text away, and never tells the model the words of the page', async () => {

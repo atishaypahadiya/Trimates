@@ -24,7 +24,8 @@ export type SeenPage = {
 };
 // found: the findings about the whole app, each with what causes it. places: the words of each place one is on, and stays:
 // of those its ready edit leaves, where its check can say them. own: the words of what a finding without an edit is about.
-export type Look = { seen: SeenPage[]; found: { check: string; cause: string; file?: string; head: string; pages: string[]; places?: string[]; stays?: string[]; own?: string[] }[] };
+// turnedAway: the pages the app refused to give for a while, so nothing is known of them.
+export type Look = { seen: SeenPage[]; found: { check: string; cause: string; file?: string; head: string; pages: string[]; places?: string[]; stays?: string[]; own?: string[] }[]; turnedAway?: string[] };
 export type Looks = readonly [Look, Look];
 
 // Every string in it, as the pages and the code wrote them. The same words come many times, and hiding is slow.
@@ -39,7 +40,17 @@ export function cleanLooks(looks: Looks, clean: (text: string) => string, port?:
 }
 // blind: the pages where nothing could tell whether a text was lost.
 // plain: each of worse without a word of the page, for a model that is to try again.
-export type LooksCompared = { worse: string[]; plain: string[]; told: string[]; pages: string[]; widths: number[]; blind: string[] };
+export type LooksCompared = { worse: string[]; plain: string[]; told: string[]; pages: string[]; widths: number[]; blind: string[]; away?: string[] };
+
+export const awayIn = (...looks: readonly Look[]): string[] => [...new Set(looks.flatMap((l) => l.turnedAway ?? []))];
+export const awaySaid = (pages: string[], how: string) => `the app turned away Trimates' requests for a while, so ${pages.length > 1 ? `${pages.slice(0, -1).join(', ')} and ${pages.at(-1)}` : pages[0]} could not be measured ${how}`;
+// Why the looks before say nothing of a finding, where that is the app's refusal.
+export function awayBefore(finding: Pick<Finding, 'design'>, before: Looks): string | undefined {
+  const away = awayIn(...before);
+  const on = finding.design?.pages ?? [];
+  const known = on.length > 0 && on.every((page) => !away.includes(page) && before.every((l) => l.seen.some((p) => p.page === page)));
+  return away.length && !known ? awaySaid(away, 'without it') : undefined;
+}
 
 const LONG = 90;
 const SHORT = 30;
@@ -171,12 +182,15 @@ function comparePage(before: [SeenPage, SeenPage], after: [SeenPage, SeenPage], 
 
 export function compareLooks(before: Looks, after: Looks): LooksCompared {
   const out: LooksCompared = { worse: [], plain: [], told: [], pages: [], widths: [], blind: [] };
+  const away = awayIn(...after);
+  if (away.length) out.away = away;
   for (const one of before[0].seen) {
     const two = at(before, 1, one);
     if (!two || two.status !== one.status || two.landed !== one.landed) continue;
     const { page, width } = one;
     const now = [at(after, 0, one), at(after, 1, one)];
     const other = now.find((p) => p && (p.status !== one.status || p.landed !== one.landed));
+    if (!other && now.some((p) => !p) && away.includes(page)) continue;
     if (other || now.some((p) => !p)) out.plain.push(other ? 'a page answered differently' : 'a page could not be read any more');
     if (now.some((p) => !p)) out.worse.push(`${page} could not be read at ${width} px any more`);
     else if (other) out.worse.push(other.status !== one.status ? `${page} answers ${other.status} at ${width} px, and answered ${one.status} before` : `${page} leads to ${other.landed} at ${width} px, and led to ${one.landed} before`);
@@ -225,9 +239,12 @@ export function pointOf(finding: Pick<Finding, 'rule' | 'cause' | 'design'>, bef
   const pairs = one!.flatMap((f) => two!.filter((g) => g.cause === f.cause).map((g): [typeof f, typeof g] => [f, g]));
   const had = pairs.map(([f, g]) => ({ cause: f.cause, pages: new Set([...f.pages, ...g.pages]) }));
   if (!had.length) return 'unseen';
+  const still = after.some((l) => l.found.some((f) => f.check === finding.rule && had.some((h) => h.cause === f.cause && f.pages.some((p) => h.pages.has(p)))));
+  // A page of it that was turned away can hold it still.
+  if (awayIn(...after).some((p) => had.some((h) => h.pages.has(p)))) return still && !mendsPart(finding) ? 'there' : 'unseen';
   const part = mendsPart(finding) ? partOf(pairs, finding.rule, before, after) : undefined;
   if (part) return part;
-  return after.some((l) => l.found.some((f) => f.check === finding.rule && had.some((h) => h.cause === f.cause && f.pages.some((p) => h.pages.has(p))))) ? 'there' : 'gone';
+  return still ? 'there' : 'gone';
 }
 
 // How many texts and controls are set otherwise than before, beside those the point is about: one on a page counts once,
@@ -240,8 +257,10 @@ export function changedElsewhere(before: Looks, after: Looks, own: Set<string>):
     return by;
   };
   const most = new Map<string, number>();
+  const away = awayIn(...before, ...after);
   for (const one of before[0].seen) {
     const sides = [one, at(before, 1, one), at(after, 0, one), at(after, 1, one)];
+    if (away.includes(one.page) && sides.some((p) => !p)) continue;
     if (sides.some((p) => !holdsTexts(p) || p.controls.some((c) => c.look === undefined))) return undefined;
     const [b1, b2, a1, a2] = sides.map((p) => looksOf(p!));
     for (const [key, was] of b1!) {

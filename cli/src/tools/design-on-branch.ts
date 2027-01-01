@@ -5,7 +5,7 @@ import { commitFiles } from '../run/commit-files.js';
 import { type Baselines, type BranchProof, type Checked, compareControl, comparedSet, didOf, type Left, type ComparedSummary, leftToCheck, readChanges, routeChanges, summaryOf, writerOf, writtenSaid } from '../run/control.js';
 import { inOneLine, refusedEdit } from '../run/design-edit.js';
 import { designLoop, type DesignChange, type Measured, MODEL_TRIES, type Wrote } from '../run/design-fix.js';
-import { type Looks, mendsPart } from '../run/design-looks.js';
+import { awayIn, awaySaid, type Looks, mendsPart } from '../run/design-looks.js';
 import { designPrompt } from '../run/design-prompt.js';
 import { DECLINES } from '../run/fix-loop.js';
 import { TOKEN } from '../run/look-door.js';
@@ -30,6 +30,7 @@ const seenIn = (rows: ReturnType<typeof probeRows>['rows']) => new Set(rows.filt
 
 // Time for the browser to start and stop, beyond what Itten may take.
 const LOOK_MORE_S = 30;
+const ALLOWANCE_MOST_S = 90;
 
 export type DesignToPut = {
   // The findings with ready edits, and the pages of the running app they were found on.
@@ -60,12 +61,23 @@ export function readingPages(o: Pick<DesignToPut, 'look' | 'pages' | 'script' | 
   return {
     seconds: LOOK_SECONDS + LOOK_MORE_S,
     at: async (door, signal) => {
+      const began = Date.now();
       o.proving.step?.(what);
       const at = await headOfRunWorktree(o.wt, { home: ctx.home, signal: ctx.signal });
       const files = 'error' in at ? [] : (commitFiles(o.wt.path, at.head)?.files ?? []).flatMap((f) => (f.startsWith(top) ? [f.slice(top.length)] : []));
       const r = await o.look({ adapter: ITTEN_LOOK, path: o.script, url: door.url, send: { name: TOKEN, value: door.token }, folder: o.folder, also: o.pages, files }, signal);
       seen.looks = r.looks;
       seen.error = r.error;
+      // The VM is held open no longer than for the look.
+      const wait = Math.min(r.allowance?.seconds ?? 0, ALLOWANCE_MOST_S, LOOK_SECONDS + LOOK_MORE_S - (Date.now() - began) / 1000);
+      if (wait <= 0 || signal.aborted) return;
+      // The security check in the same VM would otherwise be turned away for what the look asked.
+      o.proving.step?.('waiting until the app takes requests again');
+      await new Promise<void>((done) => {
+        const end = () => (clearTimeout(timer), signal.removeEventListener('abort', end), done());
+        const timer = setTimeout(end, wait * 1000);
+        signal.addEventListener('abort', end);
+      });
     },
   };
 }
@@ -107,7 +119,9 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
     const which = startedApp(proving, folder, rel, copy.seen);
     if (which) return { error: which };
     const { looks } = seen;
-    if (!looks?.[0].seen.length) return { error: seen.error ?? copy.looked?.error ?? 'no page of it could be read' };
+    const away = awayIn(...(looks ?? []));
+    // With an edit in, the loop says itself that such a page was not measured.
+    if (!looks?.[0].seen.length && !(before && away.length)) return { error: seen.error ?? (away.length ? awaySaid(away, 'without it') : undefined) ?? copy.looked?.error ?? 'no page of it could be read' };
     const text = shownAsOnMac(folder, o.located, copy.report, ctx.env);
     const probed = probeRows(copy.report, (s) => text(o.hide(s)), copy.exit);
     const routes = control ? routeChanges(compared!, readChanges(copy.control)) : undefined;
@@ -136,7 +150,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
       if (!('error' in back) && !('error' in (await measure(undefined, true)))) broke = wentWrong();
     }
     if (before) ran.set(copy.tree, { ...now, ...ownOf() });
-    return { looks, tree: copy.tree, ...(broke ? { broke } : {}) };
+    return { looks: looks!, tree: copy.tree, ...(broke ? { broke } : {}) };
   };
 
   const commits = new Map<DesignChange, string>();

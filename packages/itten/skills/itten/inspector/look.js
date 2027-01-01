@@ -13,8 +13,9 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { app, filesIn } from './app.js';
+import { app, filesIn, unreadSaid } from './app.js';
 import { collect } from './collect.js';
+import { patience } from './patience.js';
 import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, bad, EXIT } from './usage.js';
 
 const SMALL = 24, EDGE = 3, MOST = 2000;
@@ -108,15 +109,20 @@ async function more(page, facts) {
 
 export async function looks(url, { paths = [], src = null, only = null, quiet = false, send = null } = {}) {
   const urls = paths.length ? paths.map((p) => new URL(p, url).href) : [url];
-  const got = [];
+  // What is waited for is counted over both looks. What the app sends is not shared between them: app() keeps that to itself.
+  const got = [], care = patience(), missed = [];
   let report;
   for (let n = 0; n < 2; n++) {
     let seen = [];
-    report = await app(urls, { src, only, quiet, send, held: () => {}, more, keep: (pages) => { seen = pages.filter((p) => p.facts).map((p) => ({ page: p.asked, width: p.width, landed: p.path, status: p.status, ...p.more })); } });
-    if (report.status === 'refused') return { ...report, looks: [] };
-    got.push({ seen, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, ...(f.places?.length <= MOST ? { places: f.places.map(brief), stays: f.stays.map(brief) } : {}), ...(f.itten.spots ? { own: f.itten.spots.flatMap((x) => [x.words, x.beside?.words ?? '']).filter(Boolean).map(brief) } : {}), pages: f.itten.pages })) });
+    report = await app(urls, { src, only, quiet, send, held: () => {}, patience: care, more, keep: (pages) => { seen = pages.filter((p) => p.facts).map((p) => ({ page: p.asked, width: p.width, landed: p.path, status: p.status, ...p.more })); } });
+    const turnedAway = report.turnedAway ? { turnedAway: report.turnedAway } : {};
+    if (report.status === 'refused' && !report.turnedAway) return { ...report, looks: [] };
+    missed.push(...(report.missed ?? [report.reason].filter(Boolean)));
+    got.push({ seen, ...turnedAway, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, ...(f.places?.length <= MOST ? { places: f.places.map(brief), stays: f.stays.map(brief) } : {}), ...(f.itten.spots ? { own: f.itten.spots.flatMap((x) => [x.words, x.beside?.words ?? '']).filter(Boolean).map(brief) } : {}), pages: f.itten.pages })) });
   }
-  return { ...report, findings: [], looks: got };
+  const { blocked, reason, ...rest } = report, away = [...new Set(got.flatMap((l) => l.turnedAway ?? []))];
+  const why = [...new Set(missed), ...(report.unread ? [unreadSaid(report.unread)] : [])];
+  return { ...rest, ...(why.length ? { status: 'partial', reason: why.join('; ') } : {}), ...(away.length ? { turnedAway: away } : {}), findings: [], looks: got };
 }
 
 const CLI = {

@@ -186,18 +186,23 @@ const takeDesign: Shape = (written, read) => {
 
 const count = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? Math.min(v as number, 100_000) : 0);
 
+// Itten's own sentence, which names these pages in one line.
+const TURNED_AWAY = /\bthe app turned away our own requests\b/i;
+
 function pagesIn(json: string | undefined): PagesRead | undefined {
   let p: Record<string, unknown>;
   let unread: number;
+  let away: string[];
   try {
     const report = obj(JSON.parse(json ?? ''));
     p = obj(report.pages);
+    away = lines(report.turnedAway, PAGES_MOST);
     unread = count(report.unread);
   } catch {
     return undefined;
   }
   const left = obj(p.left);
-  return Array.isArray(p.read) ? { read: lines(p.read, PAGES_MOST), door: lines(p.door, PAGES_MOST), failed: lines(p.failed, 2 * PAGES_MOST), ...(lines(p.held, PAGES_MOST).length ? { held: lines(p.held, PAGES_MOST) } : {}), left: { acts: count(left.acts), more: count(left.more), time: count(left.time) }, ...(unread ? { unread } : {}) } : undefined;
+  return Array.isArray(p.read) ? { read: lines(p.read, PAGES_MOST), door: lines(p.door, PAGES_MOST), failed: lines(p.failed, 2 * PAGES_MOST).filter((f) => !away.length || !TURNED_AWAY.test(f)), ...(away.length ? { turnedAway: away } : {}), ...(lines(p.held, PAGES_MOST).length ? { held: lines(p.held, PAGES_MOST) } : {}), left: { acts: count(left.acts), more: count(left.more), time: count(left.time) }, ...(unread ? { unread } : {}) } : undefined;
 }
 
 const text = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length <= max;
@@ -218,19 +223,23 @@ const isPage = (v: unknown): v is SeenPage => {
 };
 const isLook = (v: unknown): v is Look => {
   const l = obj(v);
-  return Array.isArray(l.seen) && l.seen.every(isPage)
+  return Array.isArray(l.seen) && l.seen.every(isPage) && (l.turnedAway === undefined || (Array.isArray(l.turnedAway) && l.turnedAway.length <= LOOK_MOST && l.turnedAway.every((p) => text(p, 2000))))
     && all(l.found, (f) => text(f.check, 100) && text(f.cause, 10_000) && (f.file === undefined || text(f.file)) && text(f.head) && Array.isArray(f.pages) && f.pages.every((p) => text(p, 2000)) && [f.places, f.stays, f.own].every((w) => w === undefined || (Array.isArray(w) && w.length <= LOOK_MOST && w.every((x) => text(x, 60)))));
 };
 
 // One part that is not what it writes, and none of it is taken: half a measurement would call an edit harmless.
 export function parseLook(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
-  const r = parseItten(run);
-  if (r.status === 'error') return r;
   let looks: unknown;
+  let seconds: unknown;
   try {
-    looks = obj(JSON.parse(run.report ?? '')).looks;
+    const report = obj(JSON.parse(run.report ?? ''));
+    looks = report.looks;
+    seconds = obj(report.allowance).seconds;
   } catch {}
-  if (!Array.isArray(looks) || looks.length !== 2 || !looks.every(isLook) || looks.some((l) => l.seen.length > LOOK_WIDTHS * Math.max(1, run.also?.length ?? 0))) return { status: 'error', counts: noCounts(), findings: [], error: 'The design check did not say what it measured, so there is nothing to compare' };
+  const allowance = Number.isInteger(seconds) && (seconds as number) > 0 && (seconds as number) <= 120 ? { allowance: { seconds: seconds as number } } : {};
+  const r = { ...parseItten(run), ...allowance };
+  if (r.status === 'error') return r;
+  if (!Array.isArray(looks) || looks.length !== 2 || !looks.every(isLook) || looks.some((l) => l.seen.length > LOOK_WIDTHS * Math.max(1, run.also?.length ?? 0))) return { status: 'error', counts: noCounts(), findings: [], error: 'The design check did not say what it measured, so there is nothing to compare', ...allowance };
   return { ...r, looks: looks as unknown as Looks };
 }
 
@@ -252,6 +261,7 @@ export function parseItten(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> 
   const reason = 'error' in report ? undefined : report.reason;
   if (code === 64) return error(`The design check was given a wrong argument or file (exit 64): ${lastSaid(run.lines) || 'no message'}`);
   if (code === 70) return error(`The design check failed (exit 70): ${lastSaid(run.lines) || 'no message'}`);
+  if (code === 75 && reason && TURNED_AWAY.test(reason)) return error("The app turned away Trimates' requests for a while, so nothing was measured; trying again later may work");
   if (code === 75) return error(`The page gave no answer, or answered with a server error, so nothing was judged; trying again may work${reason ? `: ${reason}` : ''}`);
   if (code === 124) return error("A watchdog stopped a run that made no progress; nothing was judged");
   if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'The design check ended without an exit code' : `The design check ended with exit ${code}, which it never uses: ${lastSaid(run.lines) || 'no message'}`);

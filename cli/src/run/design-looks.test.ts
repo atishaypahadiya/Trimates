@@ -23,6 +23,26 @@ describe('the first two cases', () => {
   });
 });
 
+describe('a page that was turned away', () => {
+  const away = (l: Look, ...pages: string[]): Look => ({ seen: l.seen.filter((p) => !pages.includes(p.page)), found: l.found, turnedAway: pages });
+  it('is not worse, and not among the pages compared', () => {
+    for (const after of [[away(look(), '/'), look()], [look(), away(look(), '/')]] as [Look, Look][]) expect(compare(look(), after)).toMatchObject({ worse: [], plain: [], pages: [], away: ['/'] });
+  });
+  it('is worse when it went missing for another reason', () => {
+    expect(compare(look(), [{ seen: [], found: [] }, look()])).toMatchObject({ worse: ['/ could not be read at 1280 px any more'] });
+  });
+  it('leaves untold whether its point is gone, and how much is set otherwise', () => {
+    const found = [{ check: 'faint-text', cause: 'rule|.a', head: 'Faint.', pages: ['/'] }];
+    const had = twice(look({}, found));
+    const point = { rule: 'faint-text' } as Parameters<typeof pointOf>[0];
+    expect(pointOf(point, had, [look(), away(look(), '/')])).toBe('unseen');
+    expect(pointOf(point, had, twice(look()))).toBe('gone');
+    const said = look({ texts: [{ who: who('A'), look: 'black' }] });
+    expect(changedElsewhere(twice(said), [said, away(said, '/')], new Set())).toBe(0);
+    expect(changedElsewhere(twice(said), [said, { seen: [], found: [] }], new Set())).toBeUndefined();
+  });
+});
+
 describe('what is worse', () => {
   it('is a fault both looks after have and neither look before had', () => {
     const cut = look({ faults: [fault('cut', 'Invoices', 0)] });

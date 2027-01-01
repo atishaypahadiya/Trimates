@@ -264,17 +264,18 @@ const appOf = (file: string) => {
 const appIn = (f: ProvedFinding) => (f.notRun?.what === 'routes' && f.notRun.app ? (f.notRun.app === '.' ? 'this folder' : printable(f.notRun.app)) : appOf(f.file));
 
 // Which pages of a running app nobody looked at, and why, so that a short list is not taken for a whole app that is fine.
-function pageRows({ read, door, failed, held, left, unread, noCode, dropped, smaller }: PagesRead): Row[] {
+function pageRows({ read, door, failed, turnedAway, held, left, unread, noCode, dropped, smaller }: PagesRead): Row[] {
   const row = (title: string, place: string): Row => ({ title, place, placeIsPath: false, findings: [] });
   const named = (list: string[]) => listed(list.map((p) => printable(p)));
   return [
     ...(door.length ? [row(`${s(door.length, 'page')} behind a sign-in`, `${named(door)}; Trimates signs in nowhere`)] : []),
     ...(failed.length ? [row(`${s(failed.length, 'page')} that could not be read`, named(failed))] : []),
+    ...(turnedAway ? [row(`${s(turnedAway.length, 'page')} that could not be measured`, `${named(turnedAway)}; the app turned away Trimates’ requests for a while`)] : []),
     ...(held ? [row(`${s(held.length, 'page')} that tried to send something`, `${named(held)}; Trimates held it back, so ${held.length === 1 ? 'it' : 'they'} may look half empty`)] : []),
     ...(left.acts ? [row(s(left.acts, 'address', 'addresses'), `not opened, since ${left.acts === 1 ? 'it' : 'they'} may change something`)] : []),
     ...(left.more ? [row(s(left.more, 'more page'), `Trimates opens up to ${PAGES_MOST}, and one of each kind`)] : []),
     ...(left.time ? [row(s(left.time, 'page'), 'no time was left')] : []),
-    ...(read.length === 1 && !door.length && !failed.length && !left.acts && !left.more && !left.time ? [row('Any other page', `none is linked on ${named(read)} or named in the code Trimates can read, and it clicks nothing to find one`)] : []),
+    ...(read.length === 1 && !door.length && !failed.length && !turnedAway && !left.acts && !left.more && !left.time ? [row('Any other page', `none is linked on ${named(read)} or named in the code Trimates can read, and it clicks nothing to find one`)] : []),
     ...(noCode ? [row('Where a fix goes', 'there is no committed code to read')] : []),
     ...(unread ? [row(s(unread, 'file'), 'could not be read, so an edit may miss a place')] : []),
     ...(dropped ? [row(`The edits of ${s(dropped, 'finding')}`, 'left out: they don’t fit the code in your folder')] : []),

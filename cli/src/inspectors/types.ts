@@ -70,7 +70,8 @@ export type ToldEdit = { file: string; line: number; from: string; to: string };
 // do more than show a page; more are past the most it opens or one more of a kind; time, there was none left for.
 // unread: files that could not be read for where a fix goes; noCode: there was no code to read for it. dropped: findings
 // with an edit that does not fit the code in the person's folder. smaller: notes of the closer look that are only counted.
-export type PagesRead = { read: string[]; door: string[]; failed: string[]; held?: string[]; left: { acts: number; more: number; time: number }; unread?: number; noCode?: true; dropped?: number; smaller?: number };
+// turnedAway: the app refused to give them for a while, all of it or one width.
+export type PagesRead = { read: string[]; door: string[]; failed: string[]; turnedAway?: string[]; held?: string[]; left: { acts: number; more: number; time: number }; unread?: number; noCode?: true; dropped?: number; smaller?: number };
 
 // Every list in it, so that one added later is cleaned as well.
 export const cleanPages = (pages: PagesRead, clean: (text: string) => string): PagesRead => Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, Array.isArray(v) ? v.map(clean) : v])) as PagesRead;
@@ -150,6 +151,8 @@ export type InspectorResult = {
   pages?: PagesRead;
   // What look.js measured, twice, for laying beside the same pages with an edit.
   looks?: Looks;
+  // How long until the app takes as many requests again as before that look, where its answers say so.
+  allowance?: { seconds: number };
 };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.

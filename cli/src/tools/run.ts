@@ -294,8 +294,8 @@ function pagesForModel(r: InspectorResult, fixing: boolean): string {
   const { pages } = r;
   if (!pages) return '';
   const edits = notPutIn(r.findings, fixing);
-  const { door, failed, held, left } = pages;
-  const not = [door.length && `${door.length} ask for a sign-in`, failed.length && `${failed.length} did not open`, left.acts && `${left.acts} may do more than show a page`, left.more && `${left.more} are past the most it opens or one more of a kind`, left.time && `${left.time} had no time left`].filter(Boolean);
+  const { door, failed, turnedAway, held, left } = pages;
+  const not = [door.length && `${door.length} ask for a sign-in`, failed.length && `${failed.length} did not open`, turnedAway && `${turnedAway.join(', ')}, since the app turned away Trimates' requests for a while`, left.acts && `${left.acts} may do more than show a page`, left.more && `${left.more} are past the most it opens or one more of a kind`, left.time && `${left.time} had no time left`].filter(Boolean);
   return `Pages read: ${pages.read.join(', ')}.${not.length ? ` Not read: ${not.join('; ')}.` : ''}${held ? ` These tried to send something, which was held back, so they may look half empty: ${held.join(', ')}.` : ''}${edits ? ` The user sees the edits for some findings. ${edits} Do not put them in yourself unless the user asks.` : ''}`;
 }
 
