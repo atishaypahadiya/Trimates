@@ -1,4 +1,5 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -355,23 +356,36 @@ describe("the proving VM's settings", () => {
     expect([0, -1, 1.5, 1801, '60', true].map(takes)).toEqual([false, false, false, false, false, false]);
   });
 
-  it('tells the VM that the pages are read once Trimates says so or is gone, and reads nothing else from it', () => {
+  it('tells the VM that the pages are read once Trimates says so, and deletes it at once when Trimates is gone', async () => {
     const launch = read('host/launch.sh');
-    const part = launch.slice(launch.indexOf('if [[ $hold == true ]]; then\n  ('), launch.indexOf('# What comes back is data'));
     const head = launch.match(/^if \[\[ \$hold == true \]\]; then exec .*$/m)![0];
+    const ends = launch.slice(launch.indexOf('cleanup() {'), launch.indexOf('sed -e "s/^cpus: CPUS$/'));
     const at = mkdtempSync(join(tmpdir(), 'trimates-hold-'));
-    const go = (hold: boolean, feed: string) => {
+    const go = async (hold: boolean, feed: 'done' | 'gone' | 'nothing' | 'half') => {
       rmSync(join(at, 'did'), { force: true });
-      const r = spawnSync('bash', ['-c', `${feed} | bash -c 'set -euo pipefail; hold=${hold}; log=${at}/log; guest() { echo "$*" >> ${at}/did; }; said() { sleep 1.5; cat; }; ${head}\n${part}\necho ended'`], { encoding: 'utf8', timeout: 20_000 });
-      return [r.stdout, existsSync(join(at, 'did')) ? readFileSync(join(at, 'did'), 'utf8') : ''];
+      const script = `set -euo pipefail; hold=${hold}; keep=false; name=vm; out=${at}; log=${at}/log
+        did() { echo "$*" >> ${at}/did; }; guest() { did "$*"; }; say() { did "$*"; }; limactl() { [[ $1 == list ]] && echo vm || did "$*"; }
+        ${head}\n${ends}\nsleep ${feed === 'gone' || feed === 'half' ? 20 : 1.5}\ndid ended`;
+      const child = spawn('/bin/bash', ['-c', script], { stdio: ['pipe', 'ignore', 'ignore'], detached: true });
+      const from = Date.now();
+      child.stdin.on('error', () => {});
+      if (feed === 'done') child.stdin.end('done\n');
+      if (feed === 'gone') child.stdin.end();
+      if (feed === 'half') child.stdin.end('don');
+      const [code] = (await once(child, 'exit')) as [number | null];
+      child.stdin.destroy();
+      expect(Date.now() - from).toBeLessThan(10_000);
+      return [code, existsSync(join(at, 'did')) ? readFileSync(join(at, 'did'), 'utf8').trim().split('\n') : []];
     };
-    expect(go(true, '(echo done; sleep 3)')).toEqual(['ended\n', 'touch /opt/vmrun/done\n']);
-    expect(go(true, 'true')).toEqual(['ended\n', 'touch /opt/vmrun/done\n']);
+    expect(await go(true, 'done')).toEqual([0, ['touch /opt/vmrun/done', 'ended', 'delete -f vm']]);
+    expect(await go(true, 'gone')).toEqual([143, ['delete -f vm']]);
+    expect(await go(true, 'half')).toEqual([143, ['delete -f vm']]);
     // Not told yet when the stage ended by itself: nothing is left waiting.
-    expect(go(true, 'sleep 3')).toEqual(['ended\n', '']);
-    expect(go(false, 'true')).toEqual(['ended\n', '']);
+    expect(await go(true, 'nothing')).toEqual([0, ['ended', 'delete -f vm']]);
+    // Every other run reads nothing from it.
+    expect(await go(false, 'done')).toEqual([0, ['ended', 'delete -f vm']]);
     rmSync(at, { recursive: true, force: true });
-  });
+  }, 60_000);
 
   it('opens nothing on this Mac itself, in any run', () => {
     const launch = read('host/launch.sh');

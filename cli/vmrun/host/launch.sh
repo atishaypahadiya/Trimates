@@ -65,6 +65,7 @@ bash "$here/shared-machine.sh" "$name"
 
 cleanup() {
   local code=$? listed
+  if [[ -n ${telling:-} ]]; then kill "$telling" 2>/dev/null || true; wait "$telling" 2>/dev/null || true; fi
   if [[ $keep == true ]]; then
     say "kept $name (limactl delete -f $name when done)"
   # Read whole before it is searched: a grep that leaves at its match kills limactl in the middle of its list, which
@@ -80,6 +81,13 @@ trap cleanup EXIT
 # signal and skips the EXIT trap.
 trap 'exit 143' TERM
 trap 'exit 130' INT
+# Trimates ends its input with the line "done" however the look ends. An end without it means that Trimates itself was
+# killed, and nobody would stop this run: the group is stopped as Trimates stops it, since bash runs a trap only once the
+# program it waits for has ended. By /bin/kill: the one in macOS's bash leaves out the programs bash waits for.
+if [[ $hold == true ]]; then
+  ( if IFS= read -r line <&3 && [[ $line == done ]]; then guest touch /opt/vmrun/done; else /bin/kill -TERM -- "-$$"; fi ) >>"$log" 2>&1 &
+  telling=$!
+fi
 
 sed -e "s/^cpus: CPUS$/cpus: $cpus/" -e "s/MEMORYGiB/${memory}GiB/" "$here/lima.yaml" > "$out/lima.yaml"
 started=$(date +%s)
@@ -176,12 +184,7 @@ guest rm -rf /opt/vmrun/in
 stage tool
 
 say "run"
-if [[ $hold == true ]]; then
-  ( IFS= read -r _ <&3 || true; guest touch /opt/vmrun/done ) >>"$log" 2>&1 &
-  telling=$!
-fi
 said run
-if [[ $hold == true ]]; then kill "$telling" 2>/dev/null || true; wait "$telling" 2>/dev/null || true; fi
 
 # What comes back is data from a machine that ran someone's code: fixed
 # names, a size cap, and it must parse. Nothing from it is executed.
