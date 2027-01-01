@@ -69,7 +69,7 @@ describe("a tool's own edits", () => {
       [{ ...edit, replace: 'x'.repeat(MAX_EDIT_TEXT + 1) }],
       [{ ...edit, length: MAX_EDIT_TEXT + 1 }],
       [{ create: 'b.js', content: 'x'.repeat(MAX_EDIT_TEXT + 1) }],
-      Array.from({ length: 5 }, (_, i) => ({ create: `${i}.js`, content: 'x'.repeat(MAX_EDIT_TEXT) })),
+      Array.from({ length: 11 }, (_, i) => ({ create: `${i}.js`, content: 'x'.repeat(MAX_EDIT_TEXT) })),
     ])
       expect(editsOf(bad), JSON.stringify(bad).slice(0, 80)).toBeUndefined();
   });

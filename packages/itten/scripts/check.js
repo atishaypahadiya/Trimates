@@ -542,6 +542,12 @@ try {
   fail('App', `the test of mended mistakes could not run: ${e.message.split('\n')[0]}`);
 }
 try {
+  const { run: everywhereTest } = await import('./everywhere-test.js');
+  for (const f of everywhereTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the test of edits in every place could not run: ${e.message.split('\n')[0]}`);
+}
+try {
   const { run: appFixTest } = await import('./app-fix-test.js');
   for (const f of await appFixTest()) fail('App', f);
 } catch (e) {

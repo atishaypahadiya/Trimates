@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type DesignSaid, SEVERITIES, type Severity, type ToldEdit } from '../inspectors/types.js';
+import { type DesignSaid, placesOf, SEVERITIES, type Severity, type ToldEdit } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
@@ -79,7 +79,7 @@ export const MAX_ROUTES = 20;
 const MAX_REASONS = 10;
 export const MAX_MESSAGE = 600;
 const MAX_REASON = 500;
-const MAX_TOLD = 40;
+const MAX_TOLD = 400;
 const MAX_LINES = 2000;
 
 export const recordFile = (home: string, id: string) => join(home, 'runs', id, 'record.json');
@@ -141,7 +141,7 @@ function designOf(v: unknown): RecordDesign | undefined {
   const d = obj(v);
   const change = said(d.change, MAX_REASON);
   const [edits, offered, choice, rest, unready] = [told(d.edits), told(d.offered), said(d.choice, MAX_SAID), said(d.rest, MAX_REASON), said(d.unready, MAX_REASON)];
-  return change === undefined ? undefined : { change, ...(edits ? { edits } : {}), ...(choice && offered ? { choice, offered } : {}), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}) };
+  return change === undefined ? undefined : { change, ...(edits ? { edits } : {}), ...(choice && offered ? { choice, offered } : {}), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}), ...(placesOf(d.places) ? { places: placesOf(d.places)! } : {}) };
 }
 
 // Read back as data from disk: each field checked, text made printable on one line and cut to size.

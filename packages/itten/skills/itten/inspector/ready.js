@@ -46,9 +46,24 @@ function onFields(selector, only) {
   return out.length ? out : null;
 }
 
+// An input that is a button would grow with the fields.
+const notButtons = (code) => (code.all.some((f) => /<input\b[^>]*\btype=["'](submit|button|reset)["']/i.test(f.text)) ? ":where(:not([type='submit'], [type='button'], [type='reset']))" : '');
+const fieldTags = (only) => FIELD_TAGS.map((t) => t + (t === 'input' ? only : ''));
+// forced: for every field, whatever its classes say. In Tailwind 4 a class can force its size too, and only a forced rule
+// of an earlier layer is over that.
+export function fieldRule(sheet, selectors, size, { forced = false, layer = false } = {}) {
+  const pad = layer ? '  ' : '', said = `/* An iPhone zooms the page in on a field whose text is under ${size} px. */\n`;
+  const rule = `${pad}@media (pointer: coarse) {\n${pad}  ${[...selectors].join(`,\n${pad}  `)} {\n${pad}    font-size: ${size}px${forced ? ' !important' : ''};\n${pad}  }\n${pad}}`;
+  return [added(sheet, said + (layer ? `@layer base {\n${rule}\n}` : rule))];
+}
+// The selectors for all fields, and those that reach a field through what gives it its size now.
+export const everyField = (code) => fieldTags(notButtons(code));
+export const fieldsUnder = (code, selector) => onFields(selector, notButtons(code));
+export const classSelector = (cls) => `.${escaped(cls)}`;
+export const canTakeRules = takesRules;
+
 export function fieldText(code, small, size, classIn) {
-  // An input that is a button would grow with the fields.
-  const only = code.all.some((f) => /<input\b[^>]*\btype=["'](submit|button|reset)["']/i.test(f.text)) ? ":where(:not([type='submit'], [type='button'], [type='reset']))" : '';
+  const only = notButtons(code);
   const selectors = new Set(), files = new Set();
   let build = false;
   for (const { why } of small.map((c) => ({ why: c.why?.font }))) {
@@ -66,7 +81,7 @@ export function fieldText(code, small, size, classIn) {
   const entry = code.entry([...files]), sheet = !build && files.size === 1 ? code.file([...files][0]) : entry ?? (files.size === 1 ? code.file([...files][0]) : null);
   if (!sheet) return none('the app has no style file of its own to put it in');
   if (!takesRules(code, sheet)) return none(`${sheet.file} does not reach the page as it is written`);
-  return { edits: [added(sheet, `/* An iPhone zooms the page in on a field whose text is under ${size} px. */\n@media (pointer: coarse) {\n  ${[...selectors].join(',\n  ')} {\n    font-size: ${size}px;\n  }\n}`)] };
+  return { edits: fieldRule(sheet, selectors, size), rule: { sheet, selectors } };
 }
 
 // ------------------------------------------ one stray set to what the app uses
@@ -222,38 +237,50 @@ export function labels(tools, off, kept) {
 
 // ------------------------------------------------- a label joined to its field
 // loose: labels of the pages, each with its one field. ids: those the pages have.
+// One label and its field, as they are written. field: the field as a page showed it, where one did.
+function joinOne({ markup }, { label, field: f }, field, { ids, given }, put) {
+  const own = attr(f, 'id'), points = attr(label, 'for');
+  const aim = (text) => (points ? replaceAt(label, points.from, points.end - points.from, text) : replaceAt(label, label.at + 1 + label.tag.length, 0, ` ${text}`));
+  const word = label.kind === 'jsx' ? 'htmlFor' : 'for';
+  if (own) {
+    if (field ? !field.attrs.id : own.code || own.mixed) return 'its field is given no id there';
+    if (!own.code && !own.mixed && markup.repeats(f)) return 'the id of its field can be on a page more than once';
+    const q = own.quote ?? '"', value = f.text.slice(own.at, own.to);
+    put(aim(own.braced ? `${word}={${value}}` : `${own.said.startsWith('v-bind:') ? 'v-bind:' : own.said[0] === ':' ? ':' : ''}${own.code ? 'for' : word}=${q}${value}${q}`));
+    return null;
+  }
+  if (field?.attrs.id || /\bid\s*=/.test(f.loose) || f.loose.includes('...')) return 'its field gets its id as the page runs';
+  if (points && (points.code || points.mixed)) return 'the label points to an id that is worked out';
+  if (markup.repeats(f)) return 'it can be on a page more than once, and an id cannot';
+  const name = attr(f, 'name'), from = points?.value || (name && !name.code && !name.mixed ? name.value.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[^A-Za-z]+|-+$/g, '') : '');
+  if (!from) return 'its field has no name to make an id of';
+  const parts = f.file.replace(/\.\w+$/, '').split('/'), stem = (/^(index|page|\+page)$/.test(parts.at(-1)) ? parts.at(-2) ?? 'page' : parts.at(-1)).replace(/[^A-Za-z0-9-]+/g, '-').replace(/^[^A-Za-z]+|-+$/g, '').toLowerCase();
+  // The label's own word for it counts as a use of the id, and is the one that is wanted.
+  const id = points?.value ? (ids.has(from) || given.has(from) ? null : from) : [from, `${stem}-${from}`, ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${stem}-${from}-${n}`)].find((x) => /^[A-Za-z]/.test(x) && !ids.has(x) && !given.has(x) && !markup.knows(x));
+  if (!id) return 'the id it would get is taken';
+  given.add(id);
+  if (!points) put(aim(`${word}="${id}"`));
+  put(replaceAt(f, (name ?? { end: f.at + 1 + f.tag.length }).end, 0, ` id="${id}"`));
+  return null;
+}
+const collected = () => { const edits = new Map(); return { edits, put: (e) => edits.set(`${e.file}:${e.line}:${e.column}`, e) }; };
+
 export function joins({ code }, loose, ids) {
-  const edits = new Map(), left = [], given = new Set(), { markup } = code;
-  const put = (e) => edits.set(`${e.file}:${e.line}:${e.column}`, e);
+  const { edits, put } = collected(), left = [], given = new Set(), { markup } = code, done = [];
   for (const l of loose) {
-    const no = (why) => left.push({ text: l.text, why }), field = l.facts.controls[l.field];
+    const field = l.facts.controls[l.field];
     const at = field && l.label ? markup.pair(l.label, field, l.page) : none('where it is written was not found');
-    if (at.none) { no(at.none); continue; }
-    const { label, field: f } = at, own = attr(f, 'id'), points = attr(label, 'for');
-    const aim = (text) => (points ? replaceAt(label, points.from, points.end - points.from, text) : replaceAt(label, label.at + 1 + label.tag.length, 0, ` ${text}`));
-    const word = label.kind === 'jsx' ? 'htmlFor' : 'for';
-    if (own) {
-      if (!field.attrs.id) { no('its field is given no id there'); continue; }
-      if (!own.code && !own.mixed && markup.repeats(f)) { no('the id of its field can be on a page more than once'); continue; }
-      const q = own.quote ?? '"', value = f.text.slice(own.at, own.to);
-      put(aim(own.braced ? `${word}={${value}}` : `${own.said.startsWith('v-bind:') ? 'v-bind:' : own.said[0] === ':' ? ':' : ''}${own.code ? 'for' : word}=${q}${value}${q}`));
-      continue;
-    }
-    if (field.attrs.id || /\bid\s*=/.test(f.loose) || f.loose.includes('...')) { no('its field gets its id as the page runs'); continue; }
-    if (points && (points.code || points.mixed)) { no('the label points to an id that is worked out'); continue; }
-    if (markup.repeats(f)) { no('it can be on a page more than once, and an id cannot'); continue; }
-    const name = attr(f, 'name'), from = points?.value || (name && !name.code && !name.mixed ? name.value.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[^A-Za-z]+|-+$/g, '') : '');
-    if (!from) { no('its field has no name to make an id of'); continue; }
-    const parts = f.file.replace(/\.\w+$/, '').split('/'), stem = (/^(index|page|\+page)$/.test(parts.at(-1)) ? parts.at(-2) ?? 'page' : parts.at(-1)).replace(/[^A-Za-z0-9-]+/g, '-').replace(/^[^A-Za-z]+|-+$/g, '').toLowerCase();
-    // The label's own word for it counts as a use of the id, and is the one that is wanted.
-    const id = points?.value ? (ids.has(from) || given.has(from) ? null : from) : [from, `${stem}-${from}`].find((x) => /^[A-Za-z]/.test(x) && !ids.has(x) && !given.has(x) && !markup.knows(x));
-    if (!id) { no('the id it would get is taken'); continue; }
-    given.add(id);
-    if (!points) put(aim(`${word}="${id}"`));
-    put(replaceAt(f, (name ?? { end: f.at + 1 + f.tag.length }).end, 0, ` id="${id}"`));
+    const why = at.none ?? joinOne({ markup }, at, field, { ids, given }, put);
+    if (why) left.push({ text: l.text, why }); else done.push({ file: at.label.file, line: positionOf(at.label.text, at.label.at).line });
   }
   const all = [...edits.values()];
-  return all.length ? { edits: all, ...(left.length ? { rest: sayRest(left), stays: left.map((x) => x.text) } : {}) } : none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
+  return all.length ? { edits: all, done, given, ...(left.length ? { rest: sayRest(left), stays: left.map((x) => x.text) } : {}) } : none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
+}
+// The same for labels known from the source alone. pairs: each with its field.
+export function joinPairs({ markup }, pairs, { ids = new Set(), given = new Set() } = {}) {
+  const { edits, put } = collected(), done = [], left = [];
+  for (const p of pairs) { const why = joinOne({ markup }, p, null, { ids, given }, put); (why ? left : done).push({ l: p.label, why }); }
+  return { edits: [...edits.values()], done, left };
 }
 
 // ----------------------------------------- outlined buttons as high as the rest

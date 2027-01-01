@@ -63,7 +63,15 @@ export type OpenWork = { spots: Spot[]; sizes: AppSizes };
 // pages: where it was seen. rest: what of it the edits beside it leave as it is; unready: why there are none. edits and
 // offered are those of ready and offer in the words a person reads, which is all of an edit a screen or a record gets;
 // choice: why the offered ones are the person's to choose.
-export type DesignSaid = { head: string; change: string; pages: string[]; edits?: ToldEdit[]; choice?: string; offered?: ToldEdit[]; rest?: string; unready?: string };
+export type DesignSaid = { head: string; change: string; pages: string[]; edits?: ToldEdit[]; choice?: string; offered?: ToldEdit[]; rest?: string; unready?: string; places?: PlacesSaid };
+// How many places the edits mend, by the code. seen: those on a page that was opened; forms: of those, the ones that can look
+// otherwise where another part asks for it.
+export type PlacesSaid = { all: number; seen: number; forms: number };
+export const placesOf = (v: unknown): PlacesSaid | undefined => {
+  const p = (v ?? {}) as Partial<PlacesSaid>;
+  const whole = (n: unknown, most: number): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= most;
+  return whole(p.all, 100_000) && p.all > 0 && whole(p.seen, p.all) && whole(p.forms, p.seen) ? { all: p.all, seen: p.seen, forms: p.forms } : undefined;
+};
 // The whole lines as they stand, and as they would be.
 export type ToldEdit = { file: string; line: number; from: string; to: string };
 // Which pages of a running app were opened. door: those that ask for a sign-in, so nothing of them was seen. left: acts may

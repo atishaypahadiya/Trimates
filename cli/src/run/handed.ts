@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { editsOf, isPath, only, textsOf } from '../inspectors/ready.js';
-import { ASKERS, COUNTED, type Finding, MEASURED, MUST, type Must, type Offer, SEVERITIES, type Severity, type Shown, SORTS, type Sort } from '../inspectors/types.js';
+import { ASKERS, COUNTED, type Finding, MEASURED, MUST, type Must, type Offer, placesOf, SEVERITIES, type Severity, type Shown, SORTS, type Sort } from '../inspectors/types.js';
 import { redact } from '../sandbox/launch.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
@@ -88,8 +88,8 @@ const bringsBoth = (inspector: Inspector) => inspector === 'itten';
 function designOf(v: unknown): Finding['design'] {
   const d = obj(v);
   const [head, change, rest, unready] = [said(d.head, 200), said(d.change, 400), said(d.rest, 400), said(d.unready, 400)];
-  if (!only(d, ['head', 'change', 'pages', 'rest', 'unready']) || !head || !Array.isArray(d.pages) || d.pages.length > MAX_ROUTES || !d.pages.every((p) => typeof p === 'string')) return undefined;
-  return { head, change, pages: d.pages.map((p) => said(p, 300)), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}) };
+  if (!only(d, ['head', 'change', 'pages', 'rest', 'unready', 'places']) || !head || !Array.isArray(d.pages) || d.pages.length > MAX_ROUTES || !d.pages.every((p) => typeof p === 'string')) return undefined;
+  return { head, change, pages: d.pages.map((p) => said(p, 300)), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}), ...(placesOf(d.places) ? { places: placesOf(d.places)! } : {}) };
 }
 
 function offerOf(v: unknown, f: HandedFinding): { offer: Offer } | { refused: string } {

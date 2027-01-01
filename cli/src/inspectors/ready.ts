@@ -3,9 +3,10 @@ import type { ReadyEdit, Was } from './types.js';
 
 // The edits an inspector's report gives for a finding, checked field by field. Where they may go, and whether the text
 // is still what it was, is run/ready.ts's to say as it applies them.
-export const MAX_EDITS = 40;
+// A design fix can stand in every file of an app: inspector/app.js gives no more than this for one finding.
+export const MAX_EDITS = 400;
 export const MAX_EDIT_TEXT = 20_000;
-const MAX_ALL_TEXT = 60_000;
+const MAX_ALL_TEXT = 200_000;
 const MAX_PLACE = 1_000_000;
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});

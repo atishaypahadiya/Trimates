@@ -110,6 +110,22 @@ async function refused(call: Call, setup?: (p: ReturnType<typeof places>) => voi
 }
 
 describe('ownFix', () => {
+  it('reads a long file in parts for an edit that needs a few lines of it', async () => {
+    const { checkout } = places();
+    const long = Array.from({ length: 1000 }, (_, i) => `.r${i + 1} { top: 0; }`).join('\n');
+    writeFileSync(join(checkout, 'long.css'), long);
+    const brain = new ScriptBrain([[['read_file', { path: 'long.css' }]], [['read_file', { path: 'long.css', from: 900 }]], [['read_file', { path: 'long.css', from: 1001 }]], [['read_file', { path: 'src/a.js' }]], { text: 'Done.' }]);
+    await ownFix({ brain, prompt: 'Fix it.', checkout, signal: new AbortController().signal, partly: true });
+    const [top, part, past, short] = [0, 1, 2, 3].map((n) => brain.results(n)[0]!);
+    expect(top!.output).toContain('.r120 {');
+    expect(top!.output).not.toContain('.r121 {');
+    expect(top!.output).toContain('lines 1 to 120 of 1000');
+    expect(part!.output.startsWith('.r900 {')).toBe(true);
+    expect(part!.output).toContain('lines 900 to 1000 of 1000');
+    expect(past!.isError).toBe(true);
+    expect(short!.output).toBe(readFileSync(join(checkout, 'src/a.js'), 'utf8'));
+  });
+
   it('reads, then replaces, and reports what it wrote', async () => {
     const { checkout } = places();
     const { brain, lines, result } = await fix(checkout, [

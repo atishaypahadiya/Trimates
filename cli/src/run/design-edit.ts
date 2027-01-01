@@ -1,7 +1,7 @@
 import type { AppSizes, OpenWork, ToldEdit } from '../inspectors/types.js';
 import { oneLine, secretByAnySpelling } from '../tools/paths.js';
 import { codeParser } from './code-parser.js';
-import { classMoved, type Page, readPage, readStyle, samePage, type Style } from './design-read.js';
+import { classMoved, findsBy, type Page, readPage, readStyle, samePage, type Style } from './design-read.js';
 import { length, type Part, rounded, type Uses } from './design-values.js';
 
 // What a model may write for a design point, judged on the files alone before any VM: markup and style only, no word and no
@@ -57,9 +57,12 @@ const withoutFieldText = (css: string) => css.replace(FIELD_TEXT, (whole, on: st
 
 const variantsOf = (c: string) => c.split(/:(?![^[]*\])/);
 
+// What gives a button without an outline one that nobody sees.
+const CLEAR_BORDER = new Set(['border', 'border-transparent']);
+
 class Known {
   private readonly has = new Set<string>();
-  constructor(private readonly tailwind: boolean, sizes: AppSizes) {
+  constructor(private readonly tailwind: boolean, sizes: AppSizes, private readonly clearBorder: boolean) {
     for (const [kind, list] of [['size', [...(sizes.buttonHeights ?? []), ...(sizes.fieldHeights ?? [])]], ['font', [...(sizes.textSizes ?? []), ...(sizes.fieldText ?? [])]], ['radius', sizes.corners ?? []]] as const) for (const { value } of list) this.has.add(`${kind} ${rounded(value)}`);
     for (const { value } of sizes.textColours ?? []) this.has.add(`colour ${value.toLowerCase()}`);
   }
@@ -95,7 +98,7 @@ class Known {
       const variant = variants.find((v) => !this.has.has(`variant ${v}`));
       if (variant !== undefined) return `${variant}:`;
       const sized = this.sized(base);
-      if (!this.has.has(`class ${base}`) && !(this.tailwind && FREE_CLASS.test(base)) && !(sized.length && sized.every(this.part))) return base;
+      if (!this.has.has(`class ${base}`) && !(this.tailwind && (FREE_CLASS.test(base) || (this.clearBorder && CLEAR_BORDER.has(base)))) && !(sized.length && sized.every(this.part))) return base;
     }
     return undefined;
   }
@@ -164,7 +167,7 @@ export function refusedEdit({ changed, files, was, now, sizes, rule }: Edit): Re
     const [a, b] = [was(file)!, now(file)!];
     if (STYLE.test(file)) {
       const [before, after] = [a, b].map((t) => styleOf(file, forFields(t)));
-      if (before!.bad || after!.bad || JSON.stringify(before!.unknown) !== JSON.stringify(after!.unknown)) return refused(UNREAD(file));
+      if (before!.bad || after!.bad || JSON.stringify(before!.unknown) !== JSON.stringify(after!.unknown)) return { ...refused(UNREAD(file)), retry: `${UNREAD(file)}: it can read no change to a comment, an at-rule or a selector with an escape in it. A class can be added at its place instead` };
       edited.push({ before: before!.found, after: after!.found });
       continue;
     }
@@ -175,9 +178,11 @@ export function refusedEdit({ changed, files, was, now, sizes, rule }: Edit): Re
     pages.push([before, after]);
   }
 
-  const known = new Known(tailwind, sizes);
+  const clearBorder = rule === 'button-border';
+  const known = new Known(tailwind, sizes, clearBorder);
   // A class can be what the code finds a thing by: giving or taking it changes what the page does.
   const hooks = new Set<string>();
+  const found = new Set<string>();
   for (const file of files) {
     if (!read(file)) continue;
     const text = was(file);
@@ -185,13 +190,14 @@ export function refusedEdit({ changed, files, was, now, sizes, rule }: Edit): Re
     const mine = mayChange(file, text);
     const page = STYLE.test(file) || text.length > KNOWN_MOST ? undefined : readPage(file, text, ts, isList);
     if (!STYLE.test(file)) for (const w of page ? page.looked : (text.match(/[\w-]+/g) ?? [])) hooks.add(w);
+    if (clearBorder && !STYLE.test(file)) for (const c of CLEAR_BORDER) if (findsBy(text, c)) found.add(c);
     if (!mine || text.length > KNOWN_MOST) continue;
     if (page) known.add(page.found);
     if (!STYLE.test(file)) continue;
     known.add(styleOf(file, text).found);
     known.add({ ...none(), classes: [...text.matchAll(/\.([a-z_][\w-]*)(?=[^{};]*\{)/gi)].map((m) => m[1]!) });
   }
-  const looked = (c: string) => hooks.has(c) || /^js-/.test(c);
+  const looked = (c: string) => (clearBorder && CLEAR_BORDER.has(c) ? found : hooks).has(c) || /^js-/.test(c);
   for (const [before, after] of pages) {
     const moved = classMoved(before, after, looked);
     if (moved !== undefined) return refused(`it changed where the class ${said(moved)} stands, which the code of your app looks for`);

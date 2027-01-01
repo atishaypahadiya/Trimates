@@ -2538,6 +2538,18 @@ describe('start_run fixing what it proves', () => {
     const go = (ctx: ToolContext) => start(ctx, { inspectors: ['kerckhoffs', 'itten'], fix: true, url: 'http://localhost:5173/' });
     const designOf = (o: Awaited<ReturnType<typeof go>>['outcome']) => o.run!.parts[1]!.findings.map((f) => [f.rule, f.fix?.state, f.fix?.state === 'open' ? f.fix.reason : f.fix?.checked?.measured]);
 
+    it('tells the places on opened pages apart from those that were changed the same way and not seen', async () => {
+      const WIDE = finding('field-text-phone', 1, { fix: { kind: 'auto', edits: [edit(1, 21, 4, '16px')] }, everywhere: { places: 9, seen: 2, forms: 0, left: [] } });
+      const made = designSetup([WIDE], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } });
+      const { outcome, forModel } = await go(made.ctx);
+      const said = 'Mended in 9 places: 2 on pages Trimates opened and measured, the other 7 changed the same way and not seen.';
+      expect(outcome.run!.parts[1]!.findings[0]!.fix).toMatchObject({ state: 'fixed', checked: { measured: { places: { all: 9, seen: 2, forms: 0 } } } });
+      expect(forModel).toContain(said);
+      const kept = JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'));
+      expect(kept.fixes[1]).toMatchObject({ checked: { measured: { places: { all: 9, seen: 2 } } } });
+      for (const open of [false, true]) expect(reportLines(outcome.run!, 110, open).map((l) => l.map((x) => x.text).join('')).join(' ').replace(/\s+/g, ' ')).toContain(said);
+    });
+
     it('keeps an edit that mends a part, and tells the point as still open everywhere', async () => {
       const PART = finding('field-text-phone', 1, { fix: { kind: 'auto', edits: [edit(1, 21, 4, '16px')] }, rest: '"Code": the size is forced' });
       const before = looksAt(['field-text-phone']);

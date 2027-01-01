@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Finding, RoutesFollowed, ToldEdit } from '../inspectors/types.js';
+import { type Finding, type PlacesSaid, placesOf, type RoutesFollowed, type ToldEdit } from '../inspectors/types.js';
 import { type Inspector } from '../ui/theme.js';
 import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
@@ -578,7 +578,7 @@ export type Checked = { routes: string[]; answers: { route: string; status: numb
 // by: whose model wrote the edit, when Trimates did not.
 // did: what that edit changed, where it is short enough to say; the code's words, so only the person is told.
 // part: the edit is for some of its point only. It is kept here so that no text made from it can leave that out.
-export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[]; part?: true; by?: string; did?: ToldEdit };
+export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[]; part?: true; by?: string; did?: ToldEdit; places?: PlacesSaid };
 // As much of an edit as is said in the line of its point.
 export const DID_MOST = 160;
 export const didOf = (v: unknown): ToldEdit | undefined => {
@@ -595,17 +595,25 @@ export function measuredOf(v: unknown): MeasuredOn | undefined {
   const did = didOf(m.did);
   if (m.part !== undefined && m.part !== true) return undefined;
   if (m.by !== undefined && !(typeof m.by === 'string' && WRITER.test(m.by))) return undefined;
-  return { pages: m.pages, widths: m.widths, beside: m.beside, ...(m.part ? { part: true } : {}), ...(m.by ? { by: m.by } : {}), ...(m.by && did ? { did } : {}) };
+  return { pages: m.pages, widths: m.widths, beside: m.beside, ...(m.part ? { part: true } : {}), ...(m.by ? { by: m.by } : {}), ...(m.by && did ? { did } : {}), ...(placesOf(m.places) ? { places: placesOf(m.places)! } : {}) };
 }
 // It goes into commits and pull requests, so a name that could be more than a name there is not said.
 const WRITER = /^[\p{L}\p{N}][\p{L}\p{N} ._+()-]{0,59}$/u;
 export const writerOf = (name: string) => (WRITER.test(name) ? name : 'the model of this run');
 export const writtenSaid = (by: string) => `Written by ${by}, kept because the page measured better.`;
+// What no opened page showed was not measured, so it is never told as held.
+export function placesSaid({ all, seen, forms }: PlacesSaid): string {
+  const rest = all - seen;
+  const same = `changed the same way and not seen`;
+  const how = !seen ? `${all === 1 ? 'it was' : 'all were'} ${same}` : `${seen} on pages Trimates opened and measured, the other${rest === 1 ? '' : ` ${rest}`} ${same}`;
+  const more = forms ? ` ${forms} of them can look otherwise where another part of the app asks for it, and only the way these pages show was measured.` : '';
+  return rest ? `Mended in ${all} ${all === 1 ? 'place' : 'places'}: ${how}.${more}` : more && `Mended in ${all} ${all === 1 ? 'place' : 'places'}, seen on pages Trimates opened.${more}`;
+}
 // Without the pages' own words, which may say anything: those stand only in the report.
 export function measuredSaid(m: MeasuredOn): string {
   const n = m.beside.length;
   const what = m.part ? 'it mends a part, and the rest is still open. The places its edit is for were mended' : 'what it was made for was gone';
-  return `${what} on ${plainly(m.pages)} at ${inWords(m.widths)} px, and nothing measured there got worse.${n ? ` ${n === 1 ? 'One other thing' : `${n} other things`} changed there, and the run's report names ${n === 1 ? 'it' : 'them'}.` : ''}${m.by ? ` ${writtenSaid(m.by)}` : ''}`;
+  return `${what} on ${plainly(m.pages)} at ${inWords(m.widths)} px, and nothing measured there got worse.${n ? ` ${n === 1 ? 'One other thing' : `${n} other things`} changed there, and the run's report names ${n === 1 ? 'it' : 'them'}.` : ''}${m.by ? ` ${writtenSaid(m.by)}` : ''}${m.places && placesSaid(m.places) ? ` ${placesSaid(m.places)}` : ''}`;
 }
 const inWords = (list: (string | number)[]) => (list.length < 2 ? String(list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 // A path is the app's own writing too: in a commit or a pull request it could be a link, an image or a name to notify.

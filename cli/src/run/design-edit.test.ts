@@ -65,6 +65,27 @@ describe('an edit a model wrote, before any VM', () => {
     ] as const) expect(said({ [file]: [from, to] }), `${file}: ${to}`).toBeUndefined();
   });
 
+  it('takes a border nobody sees for outlined buttons alone, where it only makes the others as high', () => {
+    const clear = { 'Row.tsx': ['px-3"', 'px-3 border-transparent"'] as [string, string] };
+    expect(edit(clear, 'button-border')).toBeUndefined();
+    expect(edit(clear)?.reason).toContain('border-transparent');
+  });
+
+  it('takes the class of that border where code only holds the word, and not where code finds a thing by it', () => {
+    const clear = (code: string, file = 'src/help.ts', rule = 'button-border') => {
+      const [was, now] = ['px-3"', 'px-3 border border-transparent"'];
+      return refusedEdit({ changed: ['Row.tsx'], files: [...Object.keys(APP), file], was: (f) => (f === file ? code : APP[f]), now: (f) => (f === file ? code : APP[f]!.replace(was, now)), sizes: SIZES, rule })?.reason;
+    };
+    for (const code of ['export const help = "No border around it";\n', 'b.className = "ml-2 rounded border border-slate-200 px-2";\n', 'box.style.border = "1px solid red";\n', 'tab.classList.toggle("border-transparent", !on);\ntab.classList.add("border");\n']) expect(clear(code), code).toBeUndefined();
+    expect(clear('Box(Modifier.border(1.dp, Line))\n', 'app/Main.kt')).toBeUndefined();
+    for (const code of ['all(".border").forEach(bind);\n', 'all("a.border, b");\n', 'const on = el.classList.contains("border");\n', "el.matches('[class~=\"border\"]');\n", 'const s = `\n  .border > i`;\n', "const k = ['px-2', 'border'];\n", 'all("div.border:not(.x)");\n', 'if (!el.classList.toggle("border")) go();\n']) expect(clear(code), code).toContain('where the class border stands');
+    expect(clear('export const help = "No border around it";\n', 'src/help.ts', 'row-height')).toContain('where the class border stands');
+  });
+
+  it('tells a model what it may not write in a stylesheet', () => {
+    expect(edit({ 'site.css': ['.row {', '/* so */\n.row {'] })?.retry).toContain('a comment, an at-rule or a selector');
+  });
+
   it('refuses a colour, a size, a space or a corner the app uses nowhere, and names it', () => {
     for (const [file, from, to, what] of [
       ['site.css', 'font-size: 14px', 'font-size: 13px', '13 px'],

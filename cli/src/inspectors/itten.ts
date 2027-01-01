@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { FAULTS, type Look, type Looks, type SeenPage, type Who } from '../run/design-looks.js';
 import { editsOf, takeReady } from './ready.js';
 import { readReport, type Shape } from './report.js';
-import { type AppSizes, countOf, type InspectorAdapter, type InspectorResult, MEASURED, noCounts, type PagesRead, type RunOutput, SIZES, type Spot } from './types.js';
+import { type AppSizes, countOf, type InspectorAdapter, type InspectorResult, MEASURED, noCounts, type PagesRead, placesOf, type RunOutput, SIZES, type Spot } from './types.js';
 
 // Itten 0.5.3, read at its v0.5.3 commit (a2b199f) in packages/itten (inspector/inspect.js, inspector/usage.js,
 // docs/CONTRACT.md, the schemas) and run inside Trimates' fence on a page served on 127.0.0.1, 2026-12-18.
@@ -171,13 +171,15 @@ const takeDesign: Shape = (written, read) => {
   const seen = obj(i.seen);
   const { elements } = obj(written.where);
   const spots = spotsOf(i);
+  const all = obj(i.everywhere);
+  const places = placesOf({ all: all.places, seen: all.seen, forms: all.forms });
   const on = Array.isArray(elements) ? elements.slice(0, 200).flatMap((e) => line(obj(e).sel, 500) ?? []) : [];
   return {
     ...f,
     ...(shown ? { shown } : {}),
     ...(line(cause.file, 500) && Number.isInteger(cause.line) && (cause.line as number) > 0 ? { cause: { file: line(cause.file, 500)!, line: cause.line as number } } : {}),
     ...(edits && !edits.some((e) => 'was' in e) ? { offer: { changes: note!, may: [], edits } } : {}),
-    ...(head ? { design: { head, change: change ?? '', pages: lines(i.pages, PAGES_MOST), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}) } } : {}),
+    ...(head ? { design: { head, change: change ?? '', pages: lines(i.pages, PAGES_MOST), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}), ...(places && f.ready ? { places } : {}) } } : {}),
     ...(spots ? { work: { spots, sizes: {} } } : {}),
     ...(on.length ? { on } : {}),
     ...('dark' in seen && Object.keys(seen).length === 1 ? { dark: true as const } : {}),

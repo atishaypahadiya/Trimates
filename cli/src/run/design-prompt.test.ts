@@ -16,7 +16,7 @@ describe('what a model is told of a design point', () => {
     const p = prompt(finding([spot()]));
     expect(p).toContain('Two things side by side in a row have different heights.');
     expect(p).toContain('- on /cart: a button that says "Save", 42 px high, beside a field that says "Code", 40 px high; from site.css:22');
-    expect(p).toContain('site.css, from line 16:');
+    expect(p).toContain('site.css, from line 19:');
     expect(p).toContain('.button { height: 42px; }');
     expect(p).not.toContain('.far');
     expect(p).toContain('button heights in px: 40 (7 times)');

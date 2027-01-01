@@ -294,6 +294,15 @@ export function classMoved(was: Page, now: Page, asked: (name: string) => boolea
   return undefined;
 }
 
+// Whether code could find a thing by this class: as a selector, as an attribute, or as a name by itself that is handed on.
+// For a class whose name is a common word, which code holds in texts, in calls and in lists of classes too.
+// A class that code puts on a thing it holds already finds none, unless the call answers whether it was there.
+const PUTS = /\bclassList\s*\??\.(?:(?:add|remove)\([^()]*\)|toggle\(\s*(["'`])[\w-]+\1\s*,)/g;
+export function findsBy(code: string, name: string): boolean {
+  const c = name.replace(/[^\w-]/g, '\\$&');
+  return new RegExp(`(?:^|[\\s,>+~(\\[{"'\`]|["'\`][^"'\`\\n]*)\\.${c}(?![\\w(-])|\\[class[^\\]\\n]*\\b${c}(?![\\w-])|(?<!\\bclass(?:Name)?=\\{?)["'\`]\\s*${c}\\s*["'\`]`, 'm').test(code.replace(PUTS, ' '));
+}
+
 // free: an id that nothing of the app has or names yet. What joins a label to its field was taken out of both, so each that
 // was there must be there still, and each that is new must lead to one field of this page.
 export function samePage(was: Page, now: Page, free: (id: string) => boolean): boolean {

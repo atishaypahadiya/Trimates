@@ -98,4 +98,4 @@ CI does not repeat this comparison; the `Compare versions` workflow runs it when
 | Exit codes | The local check | A command runs on a flag it does not know, or an exit code is not the shared one for its report. |
 | Mutation sample | The local check | A mutant of the sample is missed, the clean page reports something, or a mutant that changes nothing counts as caught. |
 
-The local check is `npm run check`. The Full check workflow runs it in CI on every `v*` tag, in three parts side by side, except the timing test and the frozen captures, which need a GPU. It has more parts than this table; the head of `scripts/check.js` lists them all. There are <!--n:test-scripts-->44<!--/n--> test scripts in `scripts/`.
+The local check is `npm run check`. The Full check workflow runs it in CI on every `v*` tag, in three parts side by side, except the timing test and the frozen captures, which need a GPU. It has more parts than this table; the head of `scripts/check.js` lists them all. There are <!--n:test-scripts-->45<!--/n--> test scripts in `scripts/`.

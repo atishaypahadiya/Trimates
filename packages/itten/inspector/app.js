@@ -16,8 +16,10 @@ import { shared } from './shared.js';
 import { openSource } from './source.js';
 import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours, joins } from './ready.js';
 import { attach } from './locate.js';
+import { EVERYWHERE, everywhere } from './everywhere.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
+import { positionOf } from './edits.js';
 import { badInput, inputJSON, readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, EXIT } from './usage.js';
 
 const PHONE = 390;
@@ -247,6 +249,8 @@ export function judge(pages, code = null) {
   };
   // A few of the words on it, so a head stays one short sentence. Without words, what it is.
   const called = (text, or, n = 2) => { const w = (text || '').replace(/["…]/g, '').trim().split(/\s+/).filter(Boolean); return w.length ? `"${w.slice(0, n).join(' ').slice(0, 28)}${w.length > n || w.join(' ').length > 28 ? '…' : ''}"` : or; };
+  // Where the element itself is written, when that is sure.
+  const placeOf = (from, x) => { const { tag } = from.markup.place(x, x.page); return tag ? [{ file: tag.file, line: positionOf(tag.text, tag.at).line }] : []; };
   // The elements an open point is about, for whoever writes its edit: what each is, what it measures and the one line that
   // surely writes it. The words are the page's, so they are apart from everything else.
   const spot = (x, beside = null) => {
@@ -272,7 +276,7 @@ export function judge(pages, code = null) {
     const m = mainCause(small, 'font-size', (c) => c.why?.font), got = [...by(small, (c) => c.font)].sort((a, b) => b[1].length - a[1].length);
     say('field-text-phone', 90, { head: `Tapping ${small.length === fields.length ? 'any field' : `a field like ${called(small[0].name, 'the first')}`} on an iPhone zooms the page in.`, count: small.length, pages: pagesOf(small), elements: elements(small), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: got[0][0], scale: [IOS_ZOOMS_UNDER] },
       message: `${small.length === fields.length ? `All ${plural(fields.length, 'field')}` : `${small.length} of ${plural(fields.length, 'field')}`} on the phone ${small.length === 1 ? 'has' : 'have'} text of ${and(got.map(([v]) => `${v}`))} px, ${where(small)}. An iPhone does it for every field under 16 px.`,
-      change: 'Set the text of fields to 16 px on touch screens.', spots: small.map((c) => spot(c)), fix: code && fieldText(code, small, IOS_ZOOMS_UNDER, classIn) });
+      change: 'Set the text of fields to 16 px on touch screens.', spots: small.map((c) => spot(c)), seen: code && small.flatMap((c) => placeOf(code, c)), fix: code && fieldText(code, small, IOS_ZOOMS_UNDER, classIn) });
   }
 
   // --- labels joined to nothing
@@ -280,7 +284,7 @@ export function judge(pages, code = null) {
   if (loose.length) {
     say('label-loose', 80, { head: loose.length === 1 ? `Tapping the label ${called(loose[0].text, '', 3)} does nothing.` : `Tapping labels like ${called(loose[0].text, '', 3)} does nothing.`, count: loose.length, places: loose.map((l) => l.text), pages: pagesOf(loose), elements: elements(loose),
       message: `${plural(loose.length, 'label')} ${loose.length === 1 ? 'is' : 'are'} joined to no field, ${where(loose)}: ${quoted(loose.map((l) => l.text))}. A screen reader has no name for ${loose.length === 1 ? 'the field' : 'those fields'} either.`,
-      change: 'Give each field an id and its label a for with the same id.', spots: loose.map((l) => spot(l)), fix: code && joins(tools, loose, ids) });
+      change: 'Give each field an id and its label a for with the same id.', spots: loose.map((l) => spot(l)), ids, fix: code && joins(tools, loose, ids) });
   }
 
   // --- a control inside a control
@@ -476,6 +480,8 @@ export function judge(pages, code = null) {
   };
 }
 
+// Past this the command line takes none of them (cli/src/inspectors/ready.ts).
+const MOST_EDITS = 400;
 export const TITLES = {
   'raw-answer': 'A link that answers raw data', 'field-text-phone': 'Fields the phone zooms into', 'label-loose': 'Labels joined to no field', 'nested-control': 'A control inside a control',
   'faint-text': 'Text too faint to read', 'faint-colour': 'Words too close to their colour', 'button-border': 'Outlined buttons are higher', 'button-height': 'Button heights that stray', 'button-twins': 'One button, two sizes', 'row-height': 'Neighbours that miss in height',
@@ -490,7 +496,7 @@ function written(f, n) {
     seen: { light: `${PHONE}, ${DESK}` }, first: 'app', title: TITLES[check], rule: 'The app\'s own measures', crops: [], head, pages, change,
     ...(cause ? { cause: Object.fromEntries(['kind', 'name', 'file', 'line', 'places', 'share', 'others'].filter((k) => cause[k] !== undefined).map((k) => [k, cause[k]])) } : {}),
     ...(shown ? { shown } : {}), ...(n >= MOST ? { below: true } : {}),
-    ...(fix?.edits ? { fix: { kind: 'auto', edits: fix.edits } } : {}), ...(fix?.offer ? { offer: { edits: fix.offer, note: fix.note } } : {}), ...(fix?.rest ? { rest: fix.rest } : {}), ...(fix?.none ? { unready: fix.none, open: fix.open, ...(fix.open === 'work' && f.spots?.length ? { spots: f.spots.slice(0, SPOTS) } : {}) } : {}),
+    ...(fix?.edits ? { fix: { kind: 'auto', edits: fix.edits } } : {}), ...(fix?.offer ? { offer: { edits: fix.offer, note: fix.note } } : {}), ...(fix?.rest ? { rest: fix.rest } : {}), ...(fix?.places ? { everywhere: { places: fix.places.length, seen: fix.places.filter((p) => p.seen).length, forms: fix.places.filter((p) => p.forms).length, left: fix.left.slice(0, 50) } } : {}), ...(fix?.none ? { unready: fix.none, open: fix.open, ...(fix.open === 'work' && f.spots?.length ? { spots: f.spots.slice(0, SPOTS) } : {}) } : {}),
   }, at ?? pages[0]);
   if (cause?.file) out.where = { locations: [{ file: cause.file, line: cause.line }], ...out.where };
   return out;
@@ -560,6 +566,11 @@ export async function app(urls, o = {}) {
   if (!pages.length) report = { ...refusedReport(subject, `no page could be read: ${missed.join('; ')}`, started), blocked: true, ...turnedAway };
   else {
     const code = o.src ? openSource(resolve(o.src), { only: o.only }) : null, { found, measures: own } = judge(pages, code), unread = code?.unread ?? 0;
+    // A second look measures what an edit did, and makes none.
+    if (code && !o.more) for (const f of found) if (EVERYWHERE.includes(f.check) && f.fix?.edits) {
+      const all = everywhere(resolve(o.src), o.only, f.check, { seen: f.seen ?? f.fix.done, ready: { ...f.fix, ids: f.ids } });
+      if (!all.none && all.edits.length <= MOST_EDITS) f.fix = { ...f.fix, edits: all.edits, places: all.places, left: all.left };
+    }
     const why = [...missed, ...(unread ? [unreadSaid(unread)] : [])];
     report = {
       schema: REPORT, specialist: 'itten', version: VERSION, status: why.length ? 'partial' : 'complete', ...(why.length ? { reason: why.join('; ') } : {}), ...(missed.length ? { missed } : {}), ...turnedAway, ...(unread ? { unread } : {}),

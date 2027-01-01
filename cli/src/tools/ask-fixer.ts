@@ -10,7 +10,7 @@ import type { ToolContext } from './types.js';
 
 export type Fixer = { name: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
 // finding: shown to the run's own model with the ask, as the file it is in. hideText: hides the project's own secrets.
-type Ask = { fixing: Fixer; checkout: string; folder: string; project: string; hideText: (s: string) => string; prompt: string; doing: string; finding?: { file: string; line?: number } };
+type Ask = { fixing: Fixer; checkout: string; folder: string; project: string; hideText: (s: string) => string; prompt: string; doing: string; partly?: boolean; finding?: { file: string; line?: number } };
 
 const real = (p: string) => {
   try {
@@ -22,7 +22,7 @@ const real = (p: string) => {
 
 // One ask for a fix, of the run's own model through Trimates' file tools or of a coding agent in its fence: either may write
 // in the checkout and nowhere else. What either says is the project's words, so it is hidden in and quoted.
-export async function askFixer({ fixing, checkout, folder, project, hideText, prompt, doing, finding }: Ask, ctx: ToolContext): ReturnType<FixSteps['agent']> {
+export async function askFixer({ fixing, checkout, folder, project, hideText, prompt, doing, partly, finding }: Ask, ctx: ToolContext): ReturnType<FixSteps['agent']> {
   const { timeoutMs } = ctx.agents!;
   const text = (s: string) => reportText(hideText(s), ctx.env);
   if (fixing.agent === 'own') {
@@ -30,7 +30,7 @@ export async function askFixer({ fixing, checkout, folder, project, hideText, pr
     let said = '';
     const file = finding && fileShown(checkout, finding);
     // Whatever one ask throws ends that ask, never the run and the fixes already made.
-    const r = await ownFix({ brain: fixing.brain, prompt: file ? `${prompt}\n\n${file}` : prompt, checkout, signal, onSaid: (t) => (said = t) }).catch((e: unknown): Awaited<ReturnType<typeof ownFix>> => ({ error: String((e as Error)?.message ?? e) }));
+    const r = await ownFix({ brain: fixing.brain, prompt: file ? `${prompt}\n\n${file}` : prompt, checkout, signal, partly, onSaid: (t) => (said = t) }).catch((e: unknown): Awaited<ReturnType<typeof ownFix>> => ({ error: String((e as Error)?.message ?? e) }));
     // The model read the project, so its words are hidden in and quoted, as another agent's last ones are.
     if ('done' in r) return { done: true, ...(said ? { said: oneLine(text(said)).replaceAll('"', "'").slice(0, 200) } : {}) };
     if (ctx.signal.aborted) return { error: `${fixing.name} was stopped` };

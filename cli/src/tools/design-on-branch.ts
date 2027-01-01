@@ -167,7 +167,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
     // Trimates' own file tools name a file from the checkout's top, a coding agent from the folder it runs in.
     const prompt = designPrompt({ finding: found, files: files.map((f) => f.slice(top.length)), read: (f) => was.read(top + f), clean: o.hide, prefix: fixing.agent === 'own' ? top : '', ...(retry ? { retry } : {}) });
     proving.step?.(`${fixing.name} writes an edit for ${found.rule}`);
-    const ran = await askFixer({ fixing, checkout: wt.path, folder, project, hideText: o.hide, prompt, doing: `fixing ${found.rule}${retry === undefined ? '' : `, try ${MODEL_TRIES}`}` }, ctx);
+    const ran = await askFixer({ fixing, checkout: wt.path, folder, project, hideText: o.hide, prompt, doing: `fixing ${found.rule}${retry === undefined ? '' : `, try ${MODEL_TRIES}`}`, partly: true }, ctx);
     const back = async (w: Wrote): Promise<Wrote> => {
       const clean = await discardInRunWorktree(wt, opts);
       return 'error' in clean ? failed(clean.error, { stop: true }) : w;
@@ -230,8 +230,11 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   const checked: Checked = { routes: [], answers: [], ...(held?.own ? { own: held.own } : {}), measured: { pages: r.pages, widths: r.widths, beside: besideKept(r.told) } };
   for (const c of changes) {
     const out = r.outcomes.get(c)!;
-    const part = { ...checked, measured: { ...checked.measured!, part: true as const } };
-    for (const f of c.findings) fixes.set(f, out.kept ? (mendsPart(f) ? { state: 'open', attempts: 0, reason: PART_SAID, part } : { state: 'fixed', checked }) : { state: 'open', attempts: 0, reason: `its edit was put back: ${out.reason}` });
+    for (const f of c.findings) {
+      const measured = { ...checked.measured!, ...(f.design?.places ? { places: f.design.places } : {}) };
+      const part = { ...checked, measured: { ...measured, part: true as const } };
+      fixes.set(f, out.kept ? (mendsPart(f) ? { state: 'open', attempts: 0, reason: PART_SAID, part } : { state: 'fixed', checked: { ...checked, measured } }) : { state: 'open', attempts: 0, reason: `its edit was put back: ${out.reason}` });
+    }
   }
   const name = o.open && o.open.fixing.name;
   for (const f of o.open?.findings ?? []) {

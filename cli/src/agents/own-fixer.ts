@@ -13,6 +13,8 @@ import { foldName, oneLine, secretByAnySpelling } from '../tools/paths.js';
 export const OWN_FIX_ROUNDS = 20;
 const READ_CAP = 200_000;
 const WRITE_CAP = 1_000_000;
+const PART_LINES = 120;
+const PART_CHARS = 12_000;
 const SEARCH_HITS = 100;
 const SEARCH_FILES = 20_000;
 const LIST_CAP = 1_000;
@@ -45,6 +47,20 @@ const TOOLS: ToolSpec[] = [
     parameters: { type: 'object', properties: { path, old: { type: 'string' }, new: { type: 'string' } }, required: ['path', 'old', 'new'] },
   },
 ];
+
+// What was read is sent again with every later request, so a small edit in a long file is not to carry all of it.
+const PARTLY = TOOLS.map((t) =>
+  t.name !== 'read_file' ? t : { ...t, description: `Read at most ${PART_LINES} lines of a text file of the checkout, from the line given in from, or from the top. Search first to find the line.`, parameters: { type: 'object', properties: { path, from: { type: 'integer', description: 'The first line to read, counted from 1.' } }, required: ['path'] } },
+);
+function partOf(text: string, from: unknown): string {
+  const lines = text.split('\n');
+  const at = typeof from === 'number' && Number.isInteger(from) && from > 0 ? from : 1;
+  if (at > lines.length) throw new Refused(`the file has ${lines.length} lines`);
+  const some = lines.slice(at - 1, at - 1 + PART_LINES);
+  const shown = some.join('\n').slice(0, PART_CHARS);
+  const to = at - 1 + shown.split('\n').length;
+  return at === 1 && to === lines.length && shown.length === text.length ? text : `${shown}\n(lines ${at} to ${to} of ${lines.length}${shown.length < some.join('\n').length ? ', the last one cut' : ''}; the file goes on as it is, so edit it with replace_in_file)`;
+}
 
 // A refusal the model reads as the tool's answer.
 class Refused extends Error {}
@@ -240,7 +256,7 @@ const shown = (raw: unknown) => oneLine(typeof raw === 'string' ? (raw.length > 
 
 type Outcome = { output: string; isError?: boolean; line: string; wrote?: string };
 
-function runTool(fence: Fence, call: ToolCall, signal: AbortSignal): Outcome {
+function runTool(fence: Fence, call: ToolCall, signal: AbortSignal, partly = false): Outcome {
   const input = call.input;
   const fail = (verb: string, error: unknown): Outcome => {
     const why = error instanceof Refused ? error.message : `failed (${(error as NodeJS.ErrnoException).code ?? 'error'})`;
@@ -258,7 +274,7 @@ function runTool(fence: Fence, call: ToolCall, signal: AbortSignal): Outcome {
         const at = place(fence, input.path, false);
         const { text, size } = readAll(fence, at, READ_CAP);
         const output = size > READ_CAP ? `${text}\n(truncated: the file is ${size} bytes and only the first ${READ_CAP} are shown)` : text;
-        return { output, line: `read ${shown(at.rel)}` };
+        return { output: partly ? partOf(output, input.from) : output, line: `read ${shown(at.rel)}` };
       } catch (error) {
         return fail('read', error);
       }
@@ -345,6 +361,8 @@ export async function ownFix(o: {
   signal: AbortSignal;
   maxRounds?: number;
   onLine?: (line: string) => void;
+  // Files are read in parts, for an edit that needs a few lines of them.
+  partly?: boolean;
   // Its last words, such as why it made no change.
   onSaid?: (text: string) => void;
   // For tests: runs once a write has checked its path and before it makes the first file or folder.
@@ -374,7 +392,7 @@ export async function ownFix(o: {
       let text = '';
       const calls: ToolCall[] = [];
       let native: Native | undefined;
-      const iterator = brain.stream(SYSTEM, history, signal, TOOLS)[Symbol.asyncIterator]();
+      const iterator = brain.stream(SYSTEM, history, signal, o.partly ? PARTLY : TOOLS)[Symbol.asyncIterator]();
       try {
         for (;;) {
           const pending = iterator.next();
@@ -404,7 +422,7 @@ export async function ownFix(o: {
       const results: ToolResult[] = [];
       for (const call of calls) {
         if (signal.aborted) return { error: 'stopped' };
-        const outcome = runTool(fence, call, signal);
+        const outcome = runTool(fence, call, signal, o.partly);
         o.onLine?.(outcome.line);
         if (outcome.wrote && !changed.includes(outcome.wrote)) changed.push(outcome.wrote);
         results.push({ id: call.id, name: call.name, output: scrub(outcome.output), ...(outcome.isError ? { isError: true } : {}) });

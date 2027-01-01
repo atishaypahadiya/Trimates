@@ -3,7 +3,7 @@ import { PAGES_MOST } from '../inspectors/itten.js';
 import type { PagesRead, Severity, ToldEdit } from '../inspectors/types.js';
 import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { notPutIn } from '../run/design.js';
-import { type ComparedSummary, leftToCheck, type Left, besideSaid, measuredAt, ON_ONE, refusedSaid, routesSaid, unsafeSaid, writtenSaid } from '../run/control.js';
+import { type ComparedSummary, leftToCheck, type Left, besideSaid, measuredAt, ON_ONE, placesSaid, refusedSaid, routesSaid, unsafeSaid, writtenSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -78,7 +78,11 @@ function sectionOf(f: ProvedFinding): Section {
 const EDIT_WIDTH = 160;
 
 const linesOf = (text: string) => (text.trim() ? text.replace(/\n$/, '').split('\n').map((l) => printable(l)) : []);
-const places = (edits: ToldEdit[]) => listed(edits.map((e) => `${printable(e.file)}:${e.line}`));
+const PLACES_SAID = 6;
+const places = (edits: ToldEdit[]) => {
+  const files = new Set(edits.map((e) => e.file)).size;
+  return edits.length > PLACES_SAID ? `${edits.length} lines in ${s(files, 'file')}` : listed(edits.map((e) => `${printable(e.file)}:${e.line}`));
+};
 function editsSaid(edits: ToldEdit[], expanded: boolean): string {
   const [one] = edits;
   if (expanded) return `The edit is for ${places(edits)}:`;
@@ -122,10 +126,12 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
   if (section === 'To review' && f.design) return expanded ? undefined : designSaid(f, false).join(' ');
   if (f.design && f.fix) {
     const edit = expanded ? '' : ` ${designSaid(f, false).join(' ')}`;
-    if (f.fix.state === 'open') return FROM_THE_STOP.test(f.fix.reason) ? 'not checked: the run was stopped' : `${printable(f.fix.reason)}.${edit}${f.fix.part ? ownSaid(f.fix.part.own, expanded) : ''}`;
+    const partly = f.fix.state === 'open' ? f.fix.part?.measured?.places : undefined;
+    if (f.fix.state === 'open') return FROM_THE_STOP.test(f.fix.reason) ? 'not checked: the run was stopped' : `${printable(f.fix.reason)}.${partly && placesSaid(partly) ? ` ${placesSaid(partly)}` : ''}${edit}${f.fix.part ? ownSaid(f.fix.part.own, expanded) : ''}`;
     const own = f.fix.checked?.own;
     const by = f.fix.checked?.measured?.by;
-    return `${by ? ` ${printable(writtenSaid(by))}` : ''}${edit}${own?.passed ? ` The project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it.` : ''}${ownSaid(own, expanded)}`.trim() || undefined;
+    const places = f.fix.checked?.measured?.places;
+    return `${by ? ` ${printable(writtenSaid(by))}` : ''}${places && placesSaid(places) ? ` ${placesSaid(places)}` : ''}${edit}${own?.passed ? ` The project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it.` : ''}${ownSaid(own, expanded)}`.trim() || undefined;
   }
   const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `Trimates found it by reading the code and no longer finds it there; the app answers as before${f.fix.checked.onOne ? `; ${ON_ONE}` : ''}` : undefined;
   if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}`;

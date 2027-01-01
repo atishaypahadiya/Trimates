@@ -43,7 +43,7 @@ const MOST = 400_000;
 const blank = (s) => s.replace(/[^\n]/g, ' ');
 const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const state = (is, more = {}) => ({ state: is, ...more });
-const lineIn = (d) => positionOf(d.text, d.at).line;
+export const lineIn = (d) => positionOf(d.text, d.at).line;
 const unsure = (why, t) => state('unsure', { why, ...(t ? { at: { file: t.file, line: lineIn(t) } } : {}) });
 
 const placesOf = (list) => ({ places: list.map((t) => ({ file: t.file, line: lineIn(t) })) });
@@ -87,7 +87,7 @@ export function open(root, only = null) {
   return { code, names: [...names, ...packs], text, apps: new Map() };
 }
 
-function appOf(project, file) {
+export function appOf(project, file) {
   const near = nearTo(file, project.names, project.text), key = project.names.filter(near).join('\n');
   if (!project.apps.has(key)) project.apps.set(key, readApp(project, near));
   return project.apps.get(key);
@@ -165,7 +165,7 @@ function readApp({ code, names, text }, near) {
   for (const n of names.filter(near)) if (/\.(styl|stylus)$/.test(n)) dark.push({ file: n, text: '', at: 0, what: 'style' });
   for (const n of code.passed.filter(near)) dark.push({ file: n, text: '', at: 0, what: /\.(s?css|sass|less|pcss|postcss)$/.test(n) ? 'style' : 'field' });
   const style = sheets.flatMap((s) => s.list), setting = files.filter((f) => /(^|\/)(tailwind|uno|windi|nuxt|vite|postcss|astro|next|svelte)\.config\.\w+$/.test(f.file));
-  const app = { files, sheets, style, tags, dark, names: names.filter(near), text, wind: windOf(files, style, setting), foreign: foreignIn(files), unused: unusedIn(files), calls: new Map(), parts: new Map(), colours: null };
+  const app = { files, sheets, style, tags, dark, names: names.filter(near), text, wind: windOf(files, style, setting), foreign: foreignIn(files), unused: unusedIn(files), calls: new Map(), parts: new Map(), links: new Map(), colours: null };
   app.root = rootSize(app);
   return app;
 }
@@ -246,7 +246,8 @@ const BROWSER = { stream: 'browser', n: 0 };
 function sizesOf(value, app, seen = new Set()) {
   const v = value.trim().toLowerCase(), put = (x) => new Set([x]), sure = (s, x) => s?.size === 1 && s.has(x);
   if (/^(inherit|unset)$/.test(v)) return put('around');
-  if (/^(medium|initial|large|x-large|xx-large|xxx-large)$/.test(v)) return put('ok');
+  if (/^(medium|initial)$/.test(v)) return put(app.over ? 'small' : 'ok');
+  if (/^(large|x-large|xx-large|xxx-large)$/.test(v)) return put('ok');
   if (/^(small|x-small|xx-small)$/.test(v)) return put('small');
   const held = /^(?:var\(\s*(--[\w-]+)\s*(?:,[^()]*)?\)|(\$[\w-]+)|(@[\w-]+))$/.exec(value.trim());
   if (held) {
@@ -263,7 +264,7 @@ function sizesOf(value, app, seen = new Set()) {
   }
   const m = /^([\d.]+)(px|rem|pt)$/.exec(v);
   if (!m || (m[2] === 'rem' && app.root === null)) return put('open');
-  return put(Number(m[1]) * { px: 1, rem: app.root, pt: 4 / 3 }[m[2]] >= ZOOMS_UNDER - 0.01 ? 'ok' : 'small');
+  return put(Number(m[1]) * { px: 1, rem: app.root, pt: 4 / 3 }[m[2]] >= (app.over ?? ZOOMS_UNDER) - 0.01 ? 'ok' : 'small');
 }
 // The size in the shorthand for a font.
 const fontSize = (v) => (/^(inherit|unset|initial)$/.test(v) ? v : /(?:^|\s)((?:[\d.]+(?:px|rem|em|pt|%)|(?:var|max|min|clamp|calc)\((?:[^()]|\([^()]*\))*\)|(?:x{1,3}-)?(?:small|large)|medium))(?=\s|\/)/.exec(v)?.[1] ?? '{}');
@@ -308,6 +309,22 @@ function named(d, what, app) {
   return own === null || quietly(own) ? [] : [nobody];
 }
 
+// Whether a page that is a whole document of its own can have a sheet on it: not where it names all it loads, and none of
+// those is that sheet or brings it in.
+export function linked(file, sheet, app) {
+  if (file === sheet) return true;
+  if (!app.links.has(file)) {
+    const t = app.files.find((f) => f.file === file)?.text ?? '', head = /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(t)?.[1];
+    const named = [...(head ?? '').matchAll(/<link\b[^>]*>/gi)].filter(([l]) => /stylesheet/i.test(l)).map(([l]) => /\bhref=["']([^"'?#]+)/i.exec(l)?.[1].split('/').at(-1) ?? '');
+    const base = (f) => f.split('/').at(-1), own = named.filter((n) => !/\.min\.css$/.test(n)), found = own.map((n) => app.sheets.filter((s) => base(s.file) === n).map((s) => s.file));
+    const more = !head || /<script\b[^>]*\b(?:type=["']module|src=["']\/?src\/)|<%-|\{\{|\{%|%[\w.]+%|@vite|<\?/.test(head) || found.some((f) => !f.length);
+    app.links.set(file, more ? null : new Set(found.flat()));
+  }
+  const on = app.links.get(file);
+  if (!on || on.has(sheet)) return true;
+  return [...on].some((f) => /@(import|use|forward)\b/.test(app.files.find((x) => x.file === f)?.text ?? ''));
+}
+
 // Everything that may give the element this, strongest first.
 function given(t, what, app) {
   const was = classesOf(t), own = was.open ? passedIn(t, app) : rooted(t, app), sets = (c) => app.wind && what.by(utility(c, app.wind, what.phone).does, app);
@@ -317,7 +334,7 @@ function given(t, what, app) {
   const el = { ...t, can };
   const each = [], { wind } = app, KNOWN = { base: 0, components: 1, utilities: 2 };
   for (const s of app.sheets) {
-    if (s.scoped && s.file !== t.file) continue;
+    if ((s.scoped && s.file !== t.file) || !linked(t.file, s.file, app)) continue;
     const home = !!wind && ENTRY.test(s.text), turn = home ? s.list.find((d) => d.prop === '@' && ENTRY.test(d.value))?.n ?? 0 : 0;
     for (const d of s.list) {
       if (!d.selectors.length || !(what.props.includes(d.prop) || (d.prop === '@' && what.says.test(d.value)))) continue;
@@ -335,10 +352,10 @@ function given(t, what, app) {
       }
     }
   }
-  const winds = (from, got, sure, n, important = false) => each.push({ el: from, got, sure, important, rank: wind?.four ? 2 : 3, weight: [0, 1, 0], stream: 'wind', n });
+  const winds = (from, got, sure, n, important = false, token = null) => each.push({ el: from, token, got, sure, important, rank: wind?.four ? 2 : 3, weight: [0, 1, 0], stream: 'wind', n });
   if (wind) for (const [c, sure, from] of [...[...can.fixed].map((c) => [c, true, t]), ...[...was.may, ...turns].map((c) => [c, false, t]), ...own.tokens.map((x) => [x.token, false, x.from])]) {
     const u = utility(c, wind, what.phone), got = what.by(u.does, app);
-    if (got && u.on !== NO) winds(from, got, sure && u.on === YES, 2e6 + u.n, u.important);
+    if (got && u.on !== NO) winds(from, got, sure && u.on === YES, 2e6 + u.n, u.important, c);
   }
   if (own.open) winds(t, new Set(['open']), false, 2e6);
   for (const from of [t, ...own.from]) for (const s of styledBy(from, what, app)) each.push({ el: from, ...s, sure: s.sure && from === t, important: false, rank: 9, weight: [0, 0, 0], stream: 'style', n: 0 });
@@ -449,6 +466,18 @@ function fieldText(file, app) {
   return mends || each.every((e) => only(e.got, 'ok')) ? state('holds') : unsure('gone');
 }
 
+// Every field of the app that is used: whether its text is surely small, what gives it that, and whether it may be larger
+// than it has to be, so that a rule for all would take something from it.
+export function fieldsOf(app) {
+  const over = { ...app, over: ZOOMS_UNDER + 0.02 };
+  return app.tags.filter((t) => isField(t) && !app.unused(t)).map((t) => {
+    const got = fieldSizes(t, app), at = only(got, 'small') ? null : atTimes(t, app), times = at ? fieldSizes(at, app) : [];
+    const small = only(got, 'small') || only(times, 'small'), larger = new Set(fieldSizes(t, over).map((g) => g.is).filter((is) => is !== 'small'));
+    return { t, small, by: (only(got, 'small') ? got : times).map((g) => g.by), larger };
+  });
+}
+export const styleUnread = (app) => styleLost(app, SIZE);
+
 // ------------------------------------------------- a label joined to its field
 const plainly = (a) => a && !a.code && !a.mixed;
 const same = (a, b) => a.value.trim() === b.value.trim() && plainly(a) === plainly(b);
@@ -524,9 +553,11 @@ function labels(file, app) {
   if (lost) return unsure('kind', lost);
   if (open) return unsure('open', open);
   if (!first('joined')) return unsure('none');
-  app.loose ??= [...new Set(app.tags.filter((t) => t.tag === 'label').map((t) => t.file))].flatMap((f) => labelsIn(f, app)).filter((x) => x.is === 'loose' && !app.unused(x.l)).map((x) => x.l);
-  return state('holds', app.loose.length ? placesOf(app.loose) : {});
+  const all = looseIn(app);
+  return state('holds', all.length ? placesOf(all) : {});
 }
+export const looseIn = (app) => (app.loose ??= [...new Set(app.tags.filter((t) => t.tag === 'label').map((t) => t.file))].flatMap((f) => labelsIn(f, app)).filter((x) => x.is === 'loose' && !app.unused(x.l)).map((x) => x.l));
+export const fieldFor = (l, app) => meantBy(l, app.tags.filter((t) => t.file === l.file));
 
 // ------------------------------------------------ checkboxes in the app's colour
 const COLOURS = /#[0-9a-f]{3,6}\b|(?:rgba?|hsla?|oklch|oklab)\([^()]*\)/gi;
