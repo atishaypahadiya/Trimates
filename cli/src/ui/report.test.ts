@@ -36,6 +36,65 @@ const PLAN: RunPlan = { id: 'fqsfd23p', scope: '~/grosher-tryout at 6c71aa3', pa
 const COMPARED: ComparedSummary = { compared: 2, left: [{ left: 'example', count: 4 }], signIn: false, pages: true };
 
 describe("a run's report", () => {
+  describe('of the design of the running app', () => {
+    const edit = (file: string, line: number, lines: string, from: string, to: string) => ({ file, line, from: lines, to: lines.replace(from, to) });
+    const d = (f: Partial<ProvedFinding> & Pick<ProvedFinding, 'rule' | 'design'>) => k({ inspector: 'itten', file: '#q', ...f });
+    const PART: PartResult = {
+      inspector: 'itten',
+      findings: [
+        d({ rule: 'field-text-phone', severity: 'info', cause: { file: 'src/site.css', line: 3 }, design: { edits: [edit('src/site.css', 3, '.field { font-size: 14px; }', '14px', '16px')], head: 'An iPhone zooms into 3 fields.', change: 'Set the text of fields to 16 px.', pages: ['/'] } }),
+        d({ rule: 'faint-text', severity: 'high', cause: { file: 'src/site.css', line: 1 }, design: { edits: [edit('src/a.css', 1, 'color: #999', '#999', '#666'), edit('src/b.css', 4, 'color: #aaa', '#aaa', '#666')], choice: 'it sets 2 places', offered: [edit('src/c.css', 9, '--faint: #bbb;', '#bbb', '#767676')], head: 'Some text is too faint.', change: 'Darken it.', pages: ['/', '/team'], rest: 'the footer' } }),
+        d({ rule: 'button-border', design: { head: 'Outlined buttons are 2 px higher.', change: 'Give all buttons a border.', pages: ['/', '/team'], unready: 'the buttons have padding of their own' } }),
+        k({ inspector: 'itten', rule: 'contrast', severity: 'high', file: 'body > p', closer: true, dark: true }),
+      ],
+      pages: { read: ['/', '/team'], door: ['/account'], failed: ['/gone answered 404'], left: { acts: 2, more: 1, time: 3 }, unread: 2, dropped: 1, smaller: 4 },
+    };
+    const plan: RunPlan = { ...PLAN, fix: false, parts: [{ inspector: 'itten', reads: 'up to 10 pages of the running app, from http://localhost:5173/' }] };
+
+    it('keeps the order of the list, tells each edit with its place, says once why none went in, and what nobody looked at', () => {
+      expect(text(reportLines({ parts: [PART], plan }, 400))).toMatchInlineSnapshot(`
+        [
+          "● Itten · 4 to review",
+          "  Opened 2 pages of your running app and clicked nothing: / and /team.",
+          "",
+          "  To review",
+          "    info    An iPhone zooms into 3 fields      src/site.css:3",
+          "            Set the text of fields to 16 px. In src/site.css:3, “.field { font-size: 14px; }” becomes “.field { font-size: 16px; }”.",
+          "    high    Some text is too faint             src/site.css:1",
+          "            Darken it. The edit is for src/a.css:1 and src/b.css:4. Ctrl+O shows it. Your choice, since it sets 2 places. In src/c.css:9, “--faint: #bbb;” becomes “--faint: #767676;”. Left without an edit: the footer.",
+          "    medium  Outlined buttons are 2 px higher   on / and /team",
+          "            Give all buttons a border. No edit is ready: the buttons have padding of their own.",
+          "",
+          "  In a closer look at the first page",
+          "    high    Contrast, in dark mode             body > p",
+          "            not tested: x",
+          "",
+          "  Not checked",
+          "    1 page behind a sign-in                    /account; Trimates signs in nowhere",
+          "    1 page that could not be read              /gone answered 404",
+          "    2 addresses                                not opened, since they may change something",
+          "    1 more page                                Trimates opens up to 10, and one of each kind",
+          "    3 pages                                    no time was left",
+          "    2 files                                    could not be read, so an edit may miss a place",
+          "    The edits of 1 finding                     left out: they don’t fit the code in your folder",
+          "    4 smaller notes                            on /; ask for the design check of that page to see them",
+          "",
+          "  Trimates doesn't put design fixes in yet, because it can't measure the page again with the fix in it.",
+          "",
+          "  Nothing in your folder changed.",
+        ]
+      `);
+    });
+
+    it('shows every edit whole when opened, and says nothing of fixes where there is no edit', () => {
+      const open = text(reportLines({ parts: [PART], plan }, 400, true)).map((l) => l.trim());
+      for (const line of ['- color: #999', '+ color: #666', '+ --faint: #767676;', 'Left without an edit: the footer.']) expect(open).toContain(line);
+      const none = { ...PART, findings: PART.findings.slice(2) };
+      expect(flat(reportLines({ parts: [none], plan }, 400))).not.toContain('design fixes');
+      expect(flat(reportLines({ parts: [PART], plan }, 400)).split('put design fixes in yet')).toHaveLength(2);
+    });
+  });
+
   it('is drawn from the run, the same way every time: what was fixed, what is left to review, and what was not checked', () => {
     expect(text(reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 102))).toEqual([
       '● Kerckhoffs · 1 problem fixed · 2 to review',

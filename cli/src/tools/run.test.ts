@@ -51,7 +51,7 @@ const ERLANG = erlangReport([{ check: 'no-timeout', severity: 'warning', file: '
 // Erlang's report with advice in place of edits.
 const guided = (report: ReturnType<typeof erlangReport>) => ({ ...report, findings: report.findings.map((f) => ({ ...f, erlang: { ...f.erlang, fix: { kind: 'guided', note: 'Give it a timeout.' } } })) });
 
-type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none'; files?: Record<string, string> };
+type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan & { pages?: FakeInspectorPlan }; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none'; files?: Record<string, string> };
 
 // A home with a project in it, committed, fake inspectors on PATH, and questions answered by answer. onAsk sees
 // the project as it stands while the question is up.
@@ -265,6 +265,78 @@ describe('start_run', () => {
     expect(i!.calls()[0]!.cwd).toBe(project);
     expect(e!.calls()[0]!.cwd).not.toBe(project);
     expect(outcome.run!.plan.parts[0]).toEqual({ inspector: 'itten', reads: 'the page at http://localhost:5173/' });
+  });
+
+  describe('on the whole running app', () => {
+    const CSS = '.a { color: red; }\n.field { font-size: 14px; }\n';
+    const found = (check: string, itten: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ schema: 'finding/1', specialist: 'itten', check, severity: 'warning', fingerprint: `${check}|app`, message: `The fields are 14 px. Set in site.css:2.`, measured: [], floor: null, detection: ['rendered'], where: { locations: [{ file: 'site.css', line: 2 }], elements: [{ sel: '#q' }] }, itten: { head: 'The fields are 14 px.', pages: ['/', '/orders'], change: 'Set the text of fields to 16 px.', cause: { kind: 'rule', file: 'site.css', line: 2 }, ...itten }, ...extra });
+    const EDIT = { file: 'site.css', line: 2, column: 21, length: 4, replace: '16px' };
+    const app = (findings: unknown[], left = { acts: 2, more: 0, time: 0 }): FakeInspectorPlan => ({ report: { ...ittenReport([]), status: 'partial', reason: '/gone answered 404', findings, pages: { read: ['/', '/orders'], door: ['/inside'], failed: ['/gone answered 404'], left } }, exit: 1 });
+    const files = { 'site.css': CSS, 'package.json': JSON.stringify({ dependencies: { next: '15' } }), 'app/prices/page.tsx': 'x\n', '.gitignore': 'keys.css\n', 'keys.css': '.k {}\n' };
+    const url = 'http://localhost:5173/';
+    const BOTH = [found('field-text-phone', { fix: { kind: 'auto', edits: [EDIT] }, offer: { edits: [{ ...EDIT, line: 1, column: 13, length: 3, replace: 'tan' }], note: 'it sets 2 places' }, rest: 'Search, as a library writes it' })];
+
+    it('asks one question that says how many pages at most, from where, and what is never done', async () => {
+      const { ctx, asked, head } = setup({ itten: { pages: app([]) }, files });
+      const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      expect(asked).toHaveLength(1);
+      expect(Object.fromEntries(asked[0]!.facts!).Reads).toBe(`the last commit, ${head.slice(0, 7)}, in a checkout of its own, and up to 10 pages of your running app, from http://localhost:5173/`);
+      expect(asked[0]!.reason).toMatch(/and changes nothing\. For the design check \(Itten\), Trimates opens up to 10 pages of your running app in a headless browser, starting at http:\/\/localhost:5173\/\. The others are links on that page and pages your code names\. It clicks and types nothing, signs in nowhere, and leaves out any address that looks like it may change something\. The browser can reach port 5173 on this computer and nothing else\. To say where a fix goes, Trimates also reads that checkout\.$/);
+      expect(outcome.run!.plan.parts[0]!.reads).toBe('up to 10 pages of the running app, from http://localhost:5173/');
+    });
+
+    it('reads the code in the checkout, only the files of the commit, and gives the pages the code names', async () => {
+      const { ctx, i, project } = setup({ itten: { pages: app([]) }, files });
+      ctx.inspectors!.lsof = async (args) => `p7\nn${args.includes('cwd') ? project : '*:5173'}\n`;
+      await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      const [call] = i!.pagesCalls();
+      expect(call!.cwd).not.toBe(project);
+      expect(call!.files).toContain('site.css');
+      expect(call!.files).not.toContain('keys.css');
+      expect(call!.argv.slice(call!.argv.indexOf('--also'))).toEqual(['--also', '/prices']);
+      expect(i!.calls().map((c) => c.cwd)).toEqual([project]);
+    });
+
+    it('tells the edit and the offer of one finding, puts neither in, and gives no model an edit', async () => {
+      const { ctx, project, home, head } = setup({ itten: { pages: app(BOTH), report: ittenReport([{ check: 'overflow', severity: 'error', sel: 'table', message: 'It sticks out.' }, { check: 'widow', severity: 'info', sel: 'p', message: 'A widow.' }]), exit: 1 }, files });
+      const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      const part = outcome.run!.parts[0]!;
+      expect(part.findings.map((f) => [f.rule, f.design?.edits?.length, f.design?.offered?.length, f.closer, f.fix, f.ready, f.offer])).toEqual([['field-text-phone', 1, 1, undefined, undefined, undefined, undefined], ['overflow', undefined, undefined, true, undefined, undefined, undefined]]);
+      expect(part.pages).toEqual({ read: ['/', '/orders'], door: ['/inside'], failed: ['/gone answered 404'], left: { acts: 2, more: 0, time: 0 }, smaller: 1 });
+      expect(readFileSync(join(project, 'site.css'), 'utf8')).toBe(CSS);
+      expect(git(project, 'status', '--porcelain')).toBe('');
+      expect(git(project, 'rev-parse', 'HEAD')).toBe(head);
+      expect(forModel).toContain("Trimates doesn't put design fixes in yet, because it can't measure the page again with the fix in it.");
+      expect(forModel).not.toMatch(/16px|tan\b/);
+      const id = readdirSync(join(home, '.trimates', 'runs'))[0]!;
+      const record = JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8')) as RunRecord;
+      expect(record.findings.find((f) => f.rule === 'field-text-phone')!.design).toEqual({ change: 'Set the text of fields to 16 px.', edits: [{ file: 'site.css', line: 2, from: '.field { font-size: 14px; }', to: '.field { font-size: 16px; }' }], choice: 'it sets 2 places', offered: [{ file: 'site.css', line: 1, from: '.a { color: red; }', to: '.a { color: tan; }' }], rest: 'Search, as a library writes it' });
+      const why = await runTool({ id: 't2', name: 'explain_finding', input: { rule: 'field-text-phone' } }, ctx);
+      expect(why.forModel).toContain('- Its edit is for site.css:2 (the user sees the edit itself).');
+      expect(why.forModel).not.toMatch(/16px;/);
+      expect(why.outcome.detail!.join('\n')).toContain('  + .field { font-size: 16px; }');
+    });
+
+    it('drops an edit whose place is not the same in the folder, and counts it', async () => {
+      const { ctx, project } = setup({ itten: { pages: app(BOTH) }, files });
+      writeFileSync(join(project, 'site.css'), CSS.replace('14px', '15px'));
+      const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      const part = outcome.run!.parts[0]!;
+      expect([part.findings[0]!.design!.edits, part.findings[0]!.design!.offered?.length, part.pages!.dropped]).toEqual([undefined, 1, 1]);
+    });
+
+    it('reads the folder as it is when design is all it runs, and no code where nothing is committed', async () => {
+      const alone = setup({ itten: { pages: app(BOTH) }, files });
+      writeFileSync(join(alone.project, 'site.css'), `/* new */\n${CSS}`);
+      await start(alone.ctx, { inspectors: ['itten'], url });
+      expect(alone.i!.pagesCalls()[0]!.cwd).toBe(alone.project);
+      expect(Object.fromEntries(alone.asked[0]!.facts!).Reads).toBe('up to 10 pages of your running app, from http://localhost:5173/, and the committed files of this folder');
+      const none = setup({ itten: { pages: app([]) }, files, repo: 'none' });
+      const { outcome } = await start(none.ctx, { inspectors: ['itten'], url });
+      expect(none.i!.pagesCalls()[0]!.argv).not.toContain('--src');
+      expect(Object.fromEntries(none.asked[0]!.facts!).Reads).toBe('up to 10 pages of your running app, from http://localhost:5173/');
+      expect(outcome.run!.parts[0]!.pages!.noCode).toBe(true);
+    });
   });
 
   // Chromium as Trimates finds it for Itten: missing until installed, or there from the start. Every install

@@ -54,6 +54,15 @@ describe('a finding of one of several apps', () => {
 });
 
 describe('a run record', () => {
+  it('keeps what a design finding asks for, and drops an edit too long to keep whole rather than cut it', () => {
+    const home = temp();
+    const at = (from: string) => ({ ...base().findings[2]!, inspector: 'itten' as const, design: { change: 'Darken it.', edits: [{ file: 'a.css', line: 3, from, to: 'x' }], choice: 'it sets 2 places', offered: [{ file: 'b.css', line: 1, from: 'a', to: 'b' }], rest: 'the footer' } });
+    expect(writeRecord(home, base({ findings: [at('color: red'), at('y'.repeat(2001))] }), {})).toBeUndefined();
+    const back = (readRecord(home, 'abcdefgh') as RunRecord).findings.map((f) => f.design);
+    expect(back[0]).toEqual(at('color: red').design);
+    expect([back[1]!.edits, back[1]!.change]).toEqual([undefined, 'Darken it.']);
+  });
+
   it('is written whole, through a temporary file, readable only by the user, and with no key in it', () => {
     const home = temp();
     const key = 'plain-looking-value-from-the-environment';

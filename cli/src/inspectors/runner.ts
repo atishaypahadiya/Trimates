@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { startOf } from './locate.js';
@@ -28,6 +28,10 @@ export type InspectRequest = {
   target: string;
   // The page, for an inspector of pages.
   url?: string;
+  // Paths the code names, for an inspector that reads several pages.
+  also?: readonly string[];
+  // The only files of target it may read for the code, from its top, for an inspector that is given them.
+  files?: readonly string[];
   // The person's environment; the inspector gets it less Trimates' own keys and settings.
   env: NodeJS.ProcessEnv;
   home: string;
@@ -193,6 +197,8 @@ export function inspect(request: InspectRequest): Inspection {
   const hideValues = withShapes(hiding(known.sort((a, b) => b.length - a.length)));
   const outDir = mkdtempSync(join(tmpdir(), 'trimates-report-'));
   const out = join(outDir, 'report.json');
+  const files = request.files && join(outDir, 'files.json');
+  if (files) writeFileSync(files, JSON.stringify(request.files), { mode: 0o600 });
   const code = ownCode(request.path, adapter.binary);
   const env = { ...agentEnv(request.env), ...adapter.envFor?.(outDir) };
   // A script is read by node, not started: node is the one program that is.
@@ -219,7 +225,7 @@ export function inspect(request: InspectRequest): Inspection {
   const cleanWith = (hide: (s: string) => string) => (s: string) => reportText(hide(s), request.env);
   const limit = request.timeoutMs ?? adapter.timeoutMs ?? INSPECT_TIMEOUT_MS;
   const run = launch({
-    argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}) })],
+    argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}), ...(request.also ? { also: request.also } : {}), ...(files ? { files } : {}) })],
     cwd: target,
     env,
     redact: request.env,
@@ -255,11 +261,12 @@ export function inspect(request: InspectRequest): Inspection {
     const clean = cleanWith(hideAll);
     // An edit with a value in it cannot be hidden in part and still be the same edit.
     const safe = (s: string) => redact(hideAll(s), request.env) === s;
-    const findings: Finding[] = judged.findings.map(({ ready, offer, ...f }) => ({ ...f, ...(ready && textsOf(ready).every(safe) ? { ready } : {}), ...(offer && offerTexts(offer).every(safe) ? { offer } : {}), rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) }));
+    const findings: Finding[] = judged.findings.map(({ ready, offer, ...f }) => ({ ...f, ...(ready && textsOf(ready).every(safe) ? { ready } : {}), ...(offer && offerTexts(offer).every(safe) ? { offer } : {}), rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}), ...(f.design ? { design: { ...f.design, head: clean(f.design.head), change: clean(f.design.change), pages: f.design.pages.map(clean), ...(f.design.rest ? { rest: clean(f.design.rest) } : {}), ...(f.design.unready ? { unready: clean(f.design.unready) } : {}) } } : {}) }));
     return {
       ...judged,
       findings,
       ...(judged.partial ? { partial: clean(judged.partial) } : {}),
+      ...(judged.pages ? { pages: { ...judged.pages, read: judged.pages.read.map(clean), door: judged.pages.door.map(clean), failed: judged.pages.failed.map(clean) } } : {}),
       ...(located?.length ? { located } : {}),
       ...(judged.error ? { error: clean(judged.error) } : {}),
       ms: r.ms,
