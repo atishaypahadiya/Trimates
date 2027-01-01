@@ -69,6 +69,14 @@ finding/1, Erlang's extension. The erlang object of a finding/1 written by Erlan
 | `same[].fix` | object | no | As fix below, for this place. |
 | `strength` | "MUST", "SHOULD", "MAY" | yes | From the rule, as written in reference/. |
 | `client` | "fetch", "axios", "got", "node:http", "node:https", "pg", "prisma", "supabase-js", "drizzle", "d1", "sqlite", "nodemailer", "resend" | no | The client making the call, found by where it is imported from: for no-timeout the outbound client, for n-plus-one and per-row-writes the database client. |
+| `offer` | object | no | Edits that end the fault and change what the app's users see, so they are the owner's to take, beside a guided fix. note says what changes, in one line. |
+| `offer.edits` | array | yes | |
+| `offer.edits[].file` | string | yes | |
+| `offer.edits[].line` | integer | yes | |
+| `offer.edits[].column` | integer | yes | |
+| `offer.edits[].length` | integer | yes | |
+| `offer.edits[].replace` | string | yes | |
+| `offer.note` | string | yes | |
 | `byHand` | object | no | What the finding says holds, but nothing in the code shows that a request pays for it, so it is info and not counted as a problem. |
 | `byHand.why` | string | yes | What the code does not show, in one clause. |
 | `goodPractice` | "true" | no | On an info finding: worth doing, and not a problem where it is not done. |
