@@ -1,15 +1,20 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { createServer, request, type Server } from 'node:http';
-import { type AddressInfo, connect } from 'node:net';
+import { createServer, type IncomingMessage, request, type Server } from 'node:http';
+import { type AddressInfo, connect, createServer as createNet, type Server as NetServer, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { type Door, type Way, waysInto, withDoor } from './look-door.js';
+import { type Door, type Way, TOKEN, waysInto, withDoor as opened } from './look-door.js';
 
 // A server on this Mac stands for the app in the VM, and nc for the ssh that leads to it.
 const nc = (port: number): Way => ({ program: '/usr/bin/nc', args: ['127.0.0.1', String(port)], env: {} });
+// As the hidden browser asks: with the token of the door that is open.
+let token = '';
+const withDoor: typeof opened = (ways, signal, use, most) => opened(ways, signal, (d) => ((token = d.token), use(d)), most);
 const open: Server[] = [];
+const nets: NetServer[] = [];
+afterEach(() => void nets.splice(0).forEach((s) => s.close()));
 afterEach(() => void open.splice(0).forEach((s) => (s.closeAllConnections(), s.close())));
 
 async function guest(answer: (url: string) => { status?: number; body?: string | Buffer; hang?: true } = () => ({ body: 'hello' })) {
@@ -28,7 +33,7 @@ async function guest(answer: (url: string) => { status?: number; body?: string |
 
 function ask(port: number, o: { method?: string; path?: string; headers?: Record<string, string>; body?: string; host?: string } = {}): Promise<{ status: number; body: string; from?: string } | { refused: string }> {
   return new Promise((done) => {
-    const req = request({ host: o.host ?? '127.0.0.1', port, method: o.method ?? 'GET', path: o.path ?? '/', headers: { connection: 'close', ...o.headers }, agent: false }, (res) => {
+    const req = request({ host: o.host ?? '127.0.0.1', port, method: o.method ?? 'GET', path: o.path ?? '/', headers: { connection: 'close', ...(token ? { [TOKEN]: token } : {}), ...o.headers }, agent: false }, (res) => {
       let body = '';
       res.on('data', (d) => (body += d)).on('end', () => done({ status: res.statusCode!, body, ...(res.headers['x-from'] ? { from: String(res.headers['x-from']) } : {}) })).on('error', (e) => done({ refused: (e as NodeJS.ErrnoException).code ?? e.message }));
     });
@@ -40,7 +45,7 @@ function ask(port: number, o: { method?: string; path?: string; headers?: Record
 const raw = (port: number, text: string): Promise<string> =>
   new Promise((done) => {
     let got = '';
-    const s = connect(port, '127.0.0.1', () => s.write(text));
+    const s = connect(port, '127.0.0.1', () => s.write(text.replace('\r\n', `\r\n${TOKEN}: ${token}\r\n`)));
     s.on('data', (d) => (got += d)).on('close', () => done(got)).on('error', () => {});
   });
 const shut = async (port: number) => expect(await ask(port)).toEqual({ refused: 'ECONNREFUSED' });
@@ -96,6 +101,97 @@ describe('the one port', () => {
   });
 });
 
+// An app that writes its own HTTP, first answering as it should so that the door opens.
+async function raws(second: string, end = false) {
+  let n = 0;
+  const server = createNet((s) => void s.on('error', () => {}).on('data', () => (n++ ? s.write(Buffer.from(second, 'latin1')) && end && s.end() : s.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok'))));
+  nets.push(server.listen(0, '127.0.0.1'));
+  await once(server, 'listening');
+  return (server.address() as AddressInfo).port;
+}
+
+describe('an app that means harm', () => {
+  it('ends its own connection by what it answers, and never Trimates', async () => {
+    const module = fileURLToPath(new URL('./look-door.ts', import.meta.url));
+    const H = 'HTTP/1.1 200 OK\r\n';
+    const answers = ['HTTP/1.1 099 X\r\nContent-Length: 0\r\n\r\n', 'HTTP/1.1 000 X\r\nContent-Length: 0\r\n\r\n', 'HTTP/1.1 999 X\r\nContent-Length: 0\r\n\r\n', 'HTTP/1.1 101 S\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\njunk', `HTTP/1.1 103 E\r\n: x\r\n\r\n${H}\r\n`, `${H}: x\r\nContent-Length: 2\r\n\r\nok`, `${H}X: \xe9\x01\r\nContent-Length: 2\r\n\r\nok`, `${H}Transfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\x01: y\r\n\r\n`, '\x00 nonsense\r\n\r\n'];
+    for (const answer of answers) {
+      const way = nc(await raws(answer));
+      const script = `const { withDoor, TOKEN } = await import(${JSON.stringify(module)}); const http = await import('node:http');
+        await withDoor([${JSON.stringify(way)}], new AbortController().signal, async (d) => { for (const path of ['/a', '/b']) await new Promise((ok) => http.get({ host: '127.0.0.1', port: d.port, path, agent: false, timeout: 3000, headers: { [TOKEN]: d.token } }, (r) => r.resume().on('close', ok)).on('timeout', function () { this.destroy(); }).on('error', ok)); });
+        console.log('alive');`;
+      const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 20_000 });
+      let out = '';
+      child.stdout.on('data', (d) => (out += d));
+      await once(child, 'close');
+      expect(out.trim(), JSON.stringify(answer.slice(0, 30))).toBe('alive');
+    }
+  }, 60_000);
+
+  it('pushes nothing live, and sends no more than the door takes in all', async () => {
+    const live = await raws('HTTP/1.1 200 OK\r\nContent-Type: Text/Event-Stream; charset=utf-8\r\n\r\ndata: now\n\n');
+    await withDoor([nc(live)], never, async (door) => {
+      const got = await ask(door.port, { path: '/sse' });
+      expect(got).toMatchObject({ status: 502, body: '' });
+    });
+    const app = await guest(() => ({ body: Buffer.alloc(40_000, 'x') }));
+    await withDoor([nc(app.port)], never, async (door) => {
+      app.asked.length = 0;
+      expect(await ask(door.port, { headers: { accept: 'text/html, text/event-stream' } })).toMatchObject({ status: 406 });
+      expect(app.asked).toEqual([]);
+      for (let i = 0; i < 2; i++) expect(await ask(door.port)).toMatchObject({ status: 200 });
+      expect(await ask(door.port)).toHaveProperty('refused');
+      expect(await ask(door.port)).toMatchObject({ status: 503 });
+    }, { all: 100_000 });
+  });
+});
+
+describe('who may come in', () => {
+  it('is the hidden browser alone, by a token that is new for each door and never reaches the app', async () => {
+    const heads: string[] = [];
+    const app = await guest();
+    open.at(-1)!.on('request', (req: IncomingMessage) => void heads.push(JSON.stringify(req.headers)));
+    const tokens: string[] = [];
+    for (let i = 0; i < 2; i++)
+      await withDoor([nc(app.port)], never, async (door) => {
+        tokens.push(door.token);
+        app.asked.length = 0;
+        // A page in the person's own browser, with their cookies for this address.
+        for (const wrong of ['', 'x', door.token.slice(1), `${door.token.slice(0, -1)}!`]) expect(await ask(door.port, { headers: { [TOKEN]: wrong, cookie: 'session=theirs', origin: 'https://evil.example' } })).toEqual({ status: 403, body: '' });
+        expect(app.asked).toEqual([]);
+        expect(await ask(door.port)).toMatchObject({ status: 200 });
+      });
+    expect(tokens.map((t) => Buffer.from(t, 'hex').length)).toEqual([32, 32]);
+    expect(tokens[0]).not.toBe(tokens[1]);
+    expect(heads.length).toBeGreaterThan(1);
+    expect(heads.join()).not.toMatch(new RegExp(`${TOKEN}|${tokens.join('|')}`, 'i'));
+  });
+});
+
+// The fence knows an address on this Mac only as localhost, which is both.
+describe('a port whose number is taken on the other loopback address', () => {
+  it('is given back for another, and with none free nothing is opened', async () => {
+    const app = await guest();
+    const taken: number[] = [];
+    const held = async (most: number) => {
+      taken.length = 0;
+      return opened([nc(app.port)], never, async (d) => d.port, { listening: async (port) => {
+        if (taken.length >= most) return;
+        taken.push(port);
+        const s = createNet().listen(port, '::1');
+        nets.push(s);
+        await once(s, 'listening');
+      } });
+    };
+    const port = await held(2);
+    expect(taken).toHaveLength(2);
+    expect(taken).not.toContain(port);
+    await expect(held(99)).rejects.toThrow('no port was free on both addresses of this Mac');
+    expect(taken).toHaveLength(5);
+    for (const p of taken) await shut(p);
+  });
+});
+
 describe('a way in that is refused', () => {
   it('gives the next one its turn, and with none left nothing is opened', async () => {
     const app = await guest();
@@ -134,10 +230,11 @@ describe('nothing stays open', () => {
   it('once the process that opened it is killed with SIGKILL', async () => {
     const app = await guest((url) => (url === '/slow' ? { hang: true } : { body: 'ok' }));
     const module = fileURLToPath(new URL('./look-door.ts', import.meta.url));
-    const script = `const { withDoor } = await import(${JSON.stringify(module)}); await withDoor([${JSON.stringify(nc(app.port))}], new AbortController().signal, async (d) => { console.log(d.port); await new Promise((r) => setTimeout(r, 60000)); });`;
+    const script = `const { withDoor } = await import(${JSON.stringify(module)}); await withDoor([${JSON.stringify(nc(app.port))}], new AbortController().signal, async (d) => { console.log(d.port, d.token); await new Promise((r) => setTimeout(r, 60000)); });`;
     const parent = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
     const [said] = (await once(parent.stdout!, 'data')) as [Buffer];
-    const port = Number(String(said));
+    const [port, its] = String(said).trim().split(' ').map((x, i) => (i ? x : Number(x))) as [number, string];
+    token = its;
     void ask(port, { path: '/slow' });
     await expect.poll(() => app.asked.includes('GET /slow')).toBe(true);
     expect(pipesTo(app.port).length).toBeGreaterThan(0);
@@ -172,6 +269,23 @@ describe('the way into a VM', () => {
     const [, shell] = waysInto({ name: 'trimates-1', port: app.port, limactl: 'limactl', limaHome: '/l', env: { PATH: '/usr/bin:/bin' } });
     const here: Way = { program: '/bin/bash', args: shell!.args.slice(5), env: shell!.env };
     await withDoor([here], never, async (door) => expect(await ask(door.port)).toMatchObject({ body: 'hello' }));
+  });
+
+  // limactl runs ssh as its child, and the bash at its other end is told of an end only by its input or the app's.
+  it.each(['its input', 'the app'])('leaves no program of its own once %s has ended', async (ends) => {
+    const kept: Socket[] = [];
+    const server = createNet({ allowHalfOpen: true }, (s) => void kept.push(s.on('error', () => {})));
+    nets.push(server.listen(0, '127.0.0.1'));
+    await once(server, 'listening');
+    const port = (server.address() as AddressInfo).port;
+    const args = waysInto({ name: 'trimates-1', port, limactl: 'limactl', limaHome: '/l', env: {} })[1]!.args.slice(5);
+    const bash = spawn('/bin/bash', args, { stdio: ['pipe', 'pipe', 'ignore'], detached: true });
+    await expect.poll(() => kept.length).toBe(1);
+    const group = () => spawnSync('/usr/bin/pgrep', ['-g', String(bash.pid)], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    await expect.poll(() => group().length).toBeGreaterThan(1);
+    if (ends === 'the app') kept[0]!.destroy();
+    else bash.stdin.end();
+    await expect.poll(group, { timeout: 4000 }).toEqual([]);
   });
 });
 

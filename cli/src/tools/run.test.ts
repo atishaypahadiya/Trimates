@@ -2472,7 +2472,7 @@ describe('start_run fixing what it proves', () => {
         let looked: { error?: string } = {};
         if (r.look) {
           asked.push(r.look);
-          await r.look.at({ port: 4173, url: 'http://127.0.0.1:4173/' }, new AbortController().signal).catch((e: Error) => (looked = { error: e.message }));
+          await r.look.at({ port: 4173, url: 'http://127.0.0.1:4173/', token: 'f'.repeat(64) }, new AbortController().signal).catch((e: Error) => (looked = { error: e.message }));
         }
         return { ...(await run(r)), ...(r.look ? { looked } : {}) };
       };

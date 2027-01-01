@@ -1,7 +1,8 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { Agent, createServer, type IncomingMessage, request, type ServerResponse } from 'node:http';
-import type { AddressInfo, Socket } from 'node:net';
+import { type AddressInfo, connect, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { Duplex } from 'node:stream';
 
@@ -11,17 +12,32 @@ import { Duplex } from 'node:stream';
 
 // A program whose standard input and output are one connection to the app.
 export type Way = { program: string; args: string[]; env: Record<string, string> };
-export type Door = { port: number; url: string };
+// token: what every request to the port must carry in the header TOKEN. Any page open in the person's own browser can ask this
+// address too, with their cookies for it, so only the hidden browser is given it.
+export type Door = { port: number; url: string; token: string };
+export const TOKEN = 'x-trimates-door';
 
 const MAX_BYTES = 64 * 1024 * 1024;
+// Of all answers of one door together.
+const MAX_ALL = 1024 * 1024 * 1024;
+const PORTS_TRIED = 5;
+const LIVE = /\btext\/event-stream\b/i;
 // A browser opens six to one address, and one that is closing may still hold its own.
 const MAX_CONNECTIONS = 24;
 const ANSWER_MS = 20_000;
 const REACHES = /^(GET|HEAD)$/;
 const HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'te', 'trailer', 'upgrade', 'http2-settings']);
 
-// Bash holds the connection where sshd allows no forwarding; either end that closes ends both.
-const BY_BASH = 'exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1; { cat <&3; kill $$ 2>/dev/null; } & cat >&3; kill $! 2>/dev/null';
+// Bash holds the connection where sshd allows no forwarding; either end that closes ends both. Each cat is a child of this bash
+// itself, by its own id: a kill of a subshell would leave the cat in it running.
+const BY_BASH = [
+  'exec 3<>"/dev/tcp/127.0.0.1/$1" 4<&0 || exit 1',
+  'cat <&3 3>&- 4<&- & a=$!',
+  'cat <&4 >&3 4<&- & b=$!',
+  'exec 3>&- 4<&-',
+  "trap 'kill $a $b 2>/dev/null' EXIT",
+  'while kill -0 $a 2>/dev/null && kill -0 $b 2>/dev/null; do sleep 0.2; done',
+].join('; ');
 
 // Lima's own settings for that one VM, but a connection of its own: a shared one would outlive Trimates. No key, agent or
 // setting of the person's is read.
@@ -41,6 +57,8 @@ class Pipe extends Duplex {
   constructor(way: Way) {
     super({ allowHalfOpen: false });
     this.child = spawn(way.program, way.args, { cwd: '/', env: way.env, stdio: ['pipe', 'pipe', 'ignore'] });
+    // One that waits to be used again has nobody else to hear its error.
+    this.on('error', () => {});
     this.child.on('error', (e) => this.destroy(e));
     this.child.stdin!.on('error', (e) => this.destroy(e));
     this.child.stdout!.on('data', (d: Buffer) => void (this.push(d) || this.child.stdout!.pause())).on('end', () => this.push(null));
@@ -108,42 +126,77 @@ async function firstThatAnswers(ways: Way[], all: Set<Pipe>, signal: AbortSignal
   return undefined;
 }
 
+// The fence knows an address on this Mac only as localhost, so the browser may also reach the same number on [::1]: nothing may
+// answer there. No word in time counts as an answer.
+const takenOnIpv6 = (port: number) =>
+  new Promise<boolean>((done) => {
+    const s = connect({ port, host: '::1', timeout: 1000 });
+    const say = (taken: boolean) => (s.destroy(), done(taken));
+    s.on('connect', () => say(true)).on('timeout', () => say(true)).on('error', () => say(false));
+  });
+
 const refuse = (res: ServerResponse, status: number) => void res.writeHead(status, { connection: 'close', 'content-length': '0' }).end();
 
 // Opens the port for as long as use runs, and closes it however that ends. It is closed at once when the run is stopped.
-export async function withDoor<T>(ways: Way[], signal: AbortSignal, use: (door: Door) => Promise<T>, { bytes = MAX_BYTES, connections = MAX_CONNECTIONS } = {}): Promise<T> {
+export async function withDoor<T>(ways: Way[], signal: AbortSignal, use: (door: Door) => Promise<T>, { bytes = MAX_BYTES, all: most = MAX_ALL, connections = MAX_CONNECTIONS, listening }: { bytes?: number; all?: number; connections?: number; listening?: (port: number) => Promise<void> } = {}): Promise<T> {
   const all = new Set<Pipe>();
   const agents = new Map<Socket, Pipes>();
   let way: Way | undefined;
   let port = 0;
+  let passed = 0;
+  const token = randomBytes(32).toString('hex');
+  const known = (given: unknown) => typeof given === 'string' && given.length === token.length && Buffer.byteLength(given) === token.length && timingSafeEqual(Buffer.from(given), Buffer.from(token));
 
+  // The app writes every byte of an answer, and one that node refuses to pass on throws: that ends its connection alone.
+  const guarded = <A extends unknown[]>(res: ServerResponse, out: () => { destroy(): void } | undefined, f: (...a: A) => void) => (...a: A) => {
+    try {
+      f(...a);
+    } catch {
+      out()?.destroy();
+      res.destroy();
+    }
+  };
   const pass = (req: IncomingMessage, res: ServerResponse, again = false) => {
     const agent = agents.get(req.socket);
     if (!agent) return void res.destroy();
-    const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !HOP.has(k)));
-    const out = request({ agent, method: req.method!, path: req.url!, headers, host: '127.0.0.1' }, (from) => {
-      let sent = 0;
-      res.writeHead(from.statusCode!, Object.fromEntries(Object.entries(from.headers).filter(([k]) => !HOP.has(k))));
-      from.on('data', (d: Buffer) => {
-        sent += d.length;
-        if (sent > bytes) {
-          from.destroy();
-          res.destroy();
-        } else if (!res.write(d)) from.pause();
-      });
-      res.on('drain', () => from.resume());
-      from.on('end', () => res.end()).on('error', () => res.destroy());
-    });
-    // An app may close a kept connection just as it is used again.
-    out.on('error', () => (out.reusedSocket && !again && !res.headersSent && !res.destroyed ? pass(req, res, true) : res.destroy()));
-    out.on('upgrade', (_res, socket) => (socket.destroy(), res.destroy()));
-    res.on('close', () => void (res.writableFinished || out.destroy()));
-    out.end();
+    const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !HOP.has(k) && k !== TOKEN));
+    let out: ReturnType<typeof request> | undefined;
+    guarded(res, () => out, () => {
+      out = request({ agent, method: req.method!, path: req.url!, headers, host: '127.0.0.1' }, guarded(res, () => out, (from: IncomingMessage) => {
+        from.on('error', () => res.destroy());
+        if (from.statusCode! < 200 || from.statusCode! > 599) throw new Error('no status of an answer');
+        // A page that is pushed to after it was read is one that never stands still.
+        if (LIVE.test(String(from.headers['content-type'] ?? ''))) {
+          refuse(res, 502);
+          return void from.destroy();
+        }
+        let sent = 0;
+        res.writeHead(from.statusCode!, Object.fromEntries(Object.entries(from.headers).filter(([k]) => !HOP.has(k))));
+        from.on('data', guarded(res, () => out, (d: Buffer) => {
+          sent += d.length;
+          passed += d.length;
+          if (sent > bytes || passed > most) {
+            from.destroy();
+            res.destroy();
+          } else if (!res.write(d)) from.pause();
+        }));
+        res.on('drain', () => from.resume());
+        from.on('end', guarded(res, () => out, () => void res.end()));
+      }));
+      // An app may close a kept connection just as it is used again.
+      out.on('error', () => (out!.reusedSocket && !again && !res.headersSent && !res.destroyed ? pass(req, res, true) : res.destroy()));
+      out.on('upgrade', (_res, socket) => (socket.destroy(), res.destroy()));
+      res.on('close', () => void (res.writableFinished || out!.destroy()));
+      out.end();
+    })();
   };
   const server = createServer({ maxHeaderSize: 32 * 1024 }, (req, res) => {
+    if (!known(req.headers[TOKEN])) return refuse(res, 403);
     if (!REACHES.test(req.method ?? '')) return refuse(res, 405);
     // Another name for this address is a page elsewhere that had the browser come here.
     if (!req.url?.startsWith('/') || req.headers.host !== `127.0.0.1:${port}` || req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) return refuse(res, 400);
+    if (LIVE.test(req.headers.accept ?? '')) return refuse(res, 406);
+    if (passed >= most) return refuse(res, 503);
     pass(req, res);
   });
   server.maxConnections = connections;
@@ -173,13 +226,26 @@ export async function withDoor<T>(ways: Way[], signal: AbortSignal, use: (door: 
   try {
     way = await firstThatAnswers(ways, all, signal);
     if (!way) throw new Error('the app in the VM could not be reached');
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const at = server.address() as AddressInfo;
-    if (at.address !== '127.0.0.1') throw new Error('the port was opened on another address');
-    port = at.port;
+    for (let n = 0; !port; n++) {
+      if (signal.aborted) throw new Error('the run was stopped');
+      if (n === PORTS_TRIED) throw new Error('no port was free on both addresses of this Mac');
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      const at = server.address() as AddressInfo;
+      if (at.address !== '127.0.0.1') throw new Error('the port was opened on another address');
+      await listening?.(at.port);
+      const taken = await takenOnIpv6(at.port);
+      if (signal.aborted) throw new Error('the run was stopped');
+      if (!taken) port = at.port;
+      else {
+        const shut = once(server, 'close');
+        server.close();
+        server.closeAllConnections();
+        await shut;
+      }
+    }
     if (signal.aborted) throw new Error('the run was stopped');
-    return await use({ port, url: `http://127.0.0.1:${port}/` });
+    return await use({ port, url: `http://127.0.0.1:${port}/`, token });
   } finally {
     signal.removeEventListener('abort', onAbort);
     await close();

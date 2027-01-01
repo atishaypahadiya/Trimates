@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { type AddressInfo, connect } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Way } from './look-door.js';
+import { TOKEN, type Way } from './look-door.js';
 import { findLimactl, kerckhoffsTool, LAUNCHER, runInVm, vmUnavailable } from './vm.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-vm-')));
@@ -311,7 +311,7 @@ describe('reading the pages of the app in the VM', () => {
 
   it('opens the one port once the app is up, and says it is done when the pages are read', async () => {
     let port = 0;
-    const r = await run(`${up}; read -r line; echo "$line" > "$out/told"; cat >> "$out/told"; ${ended}`, { look: { seconds: 60, ways: [way], at: async (door) => { port = door.port; expect(await (await fetch(door.url)).text()).toBe('the app'); } } });
+    const r = await run(`${up}; read -r line; echo "$line" > "$out/told"; cat >> "$out/told"; ${ended}`, { look: { seconds: 60, ways: [way], at: async (door) => { port = door.port; expect(await (await fetch(door.url, { headers: { [TOKEN]: door.token } })).text()).toBe('the app'); } } });
     expect(r).toMatchObject({ appStarted: true, looked: {} });
     expect(readFileSync(join(lastOut, 'told'), 'utf8')).toBe('done\n');
     expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8')).hold).toBe(90);
