@@ -18,18 +18,20 @@ const cut = (s) => { const one = s.replace(/\s+/g, ' ').replace(/`/g, "'"); retu
 // reply.status(200).send(x) gives the answer: what throws is in what it is handed.
 const ANSWERS = /^(?:status|code|json|send|text|html|body|redirect|header|headers|type|set|end)$/;
 const ON_ANSWER = /^(?:c|ctx|context|res|reply|response|rep)$/;
-const answers = (callee) => { let n = callee; if (!isMember(n) || !ANSWERS.test(keyOf(n) ?? '')) return false; while (isMember(n) || isCall(n)) { if (isMember(n) && /^req(?:uest)?$/.test(keyOf(n) ?? '')) return false; n = bare(isCall(n) ? n.callee : n.object); } return n.type === 'Identifier' && ON_ANSWER.test(n.name); };
+export const answers = (callee) => { let n = callee; if (!isMember(n) || !ANSWERS.test(keyOf(n) ?? '')) return false; while (isMember(n) || isCall(n)) { if (isMember(n) && /^req(?:uest)?$/.test(keyOf(n) ?? '')) return false; n = bare(isCall(n) ? n.callee : n.object); } return n.type === 'Identifier' && ON_ANSWER.test(n.name); };
 
 // c.req.json() says no more than that the body is no JSON.
-const readsRequest = (callee) => isMember(callee) && isMember(bare(callee.object)) && /^req(?:uest)?$/.test(keyOf(bare(callee.object)) ?? '') || isMember(callee) && /^req(?:uest)?$/.test(bare(callee.object).name ?? '');
+export const readsRequest = (callee) => isMember(callee) && isMember(bare(callee.object)) && /^req(?:uest)?$/.test(keyOf(bare(callee.object)) ?? '') || isMember(callee) && /^req(?:uest)?$/.test(bare(callee.object).name ?? '');
 
 // What a block calls or waits for itself, in order; not what a function in it or a try of its own holds.
-function callsOf(block) {
+// In Hono, what goes wrong behind next() is answered by the app's error handler and never thrown back to who called it.
+function callsOf(block, hono = false) {
   const waited = []; const other = []; const reads = [];
   const look = (n, awaited) => {
     if (isFn(n) || n.type === 'TryStatement' && n.handler) return;
     if (isCall(n) || n.type === 'TaggedTemplateExpression') {
       const callee = bare(n.callee ?? n.tag);
+      if (hono && callee.name === 'next' && !n.arguments?.length) return;
       const name = callee.type === 'Identifier' ? callee.name : isMember(callee) && keyOf(callee) ? `${bare(callee.object).type === 'Identifier' ? `${bare(callee.object).name}.` : ''}${keyOf(callee)}` : null;
       if (name && !answers(callee)) (readsRequest(callee) ? reads : awaited ? waited : other).push({ said: n.tag ? `${name}\`...\``.replace(/`/g, "'") : `${name}()`, line: lineOf(isMember(callee) ? callee.property : n) });
     } else if (awaited && n.type === 'Identifier') waited.push({ said: `await ${n.name}`, line: lineOf(n) });
@@ -38,6 +40,8 @@ function callsOf(block) {
   look(block, false);
   return { first: waited.length ? waited : other.length ? other : reads, all: waited.length + other.length + reads.length };
 }
+
+const inHono = (program) => (program.body ?? []).some((s) => s.type === 'ImportDeclaration' && /^hono(?:\/|$)/.test(s.source.value));
 
 const reasonFor = (calls, from, to, there) => {
   const where = from === to ? `line ${from}` : `lines ${from} to ${to}`;
@@ -84,13 +88,13 @@ export function errorFrom(program, text, at, name = null, taken = null) {
     for (const s of n.type === 'BlockStatement' ? n.body.slice(0, Math.max(0, n.body.indexOf(next))) : []) if (s.type === 'IfStatement' && leaves(s.consequent)) test = { n: s.test, how: 'is not sent where' };
   }
   if (test) return `this line ${test.how.replace('is sent only', 'sends it only').replace('is not sent', 'does not send it')} \`${cut(text.slice(test.n.start, test.n.end))}\` holds (line ${lineOf(test.n)}), and what the errors that are left say was not followed${classOf(program, test.n)}`;
-  return by.block ? reasonFor(callsOf(by.block), lineOf(by.block), by.block.loc.end.line, '') : 'what is handed to this function as the error was not followed';
+  return by.block ? reasonFor(callsOf(by.block, inHono(program)), lineOf(by.block), by.block.loc.end.line, '') : 'what is handed to this function as the error was not followed';
 }
 
 // The same of an error that is taken in another place than the answer.
 export function errorTaken(program, at, place) {
   const by = program && takenBy(pathTo(program, at), null);
-  return by?.block ? `${reasonFor(callsOf(by.block), lineOf(by.block), by.block.loc.end.line, ` of ${place.replace(/:\d+$/, '')}`)}` : `the error is taken at ${place}, and what it says was not followed`;
+  return by?.block ? `${reasonFor(callsOf(by.block, inHono(program)), lineOf(by.block), by.block.loc.end.line, ` of ${place.replace(/:\d+$/, '')}`)}` : `the error is taken at ${place}, and what it says was not followed`;
 }
 
 // Whether a reason is one of these, which name where to look and weaken nothing, and not one that was seen of the answer itself.

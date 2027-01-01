@@ -11,7 +11,7 @@ export const PLAIN = {
   'mass-assignment': 'whether the row has a field that is not for the sender to set was not settled',
   csrf: 'the SameSite of the cookie that knows the user was not seen in the code, and a browser adds one that is Lax or Strict to no form of another site',
   'csrf/sent': 'whether what it changes matters to the user, and whether a script of another site gets past the CORS settings, was not settled',
-  'csrf/opened': 'whether what it writes is something the user would mind is not said in the code',
+  'csrf/opened': 'whether the user would mind what it writes is not said in the code',
   'cookie-flags': 'its own options were read to their end, and only something that rewrites the cookie on its way out could still add what is missing',
   'cookie-flags/other': 'by its name it holds no sign-in, and what another site would gain by having it sent along is not said in the code',
   'cors-origin': 'whether its users are known by a cookie that another site can have sent along was not settled here',

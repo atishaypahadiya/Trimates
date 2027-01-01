@@ -182,6 +182,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `DEEP` | `40` |  |
 | `STEPS` | `20000` (`20_000`) | The expressions one answer may be followed through before it is given up. |
 
+## lib/stands-there.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `SHOWN` | `160` |  |
+
 ## lib/stranger.js
 
 | Constant | Value | Comment in the source |

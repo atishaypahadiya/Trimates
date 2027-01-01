@@ -13,6 +13,7 @@ import { refusals, refusedAt } from './app/judge.js';
 import { apps } from './app/index.js';
 import { nestOf } from './nest.js';
 import { currentScan } from './scope.js';
+import { OwnThrows, runsThere, settledError } from './own-throws.js';
 import { comesFrom, forgetRead, HIDDEN, holdsOwn, letsThrough } from './lets-through.js';
 
 const AWAY = [401, 403, 429];
@@ -302,7 +303,21 @@ export function nameGuards(root, findings) {
   forgetRead();
   for (const f of findings) if (!inTwoApps(root, f)) whatItTurnsOn(root, f);
   // What the function that may throw does with an error itself: what gets past that is what is left to see.
-  for (const f of findings) if (f.check === 'error-detail' && f.kerckhoffs?.byHand) f.message = f.message.replace(/(the error may come from (?:[\w$]+\.)*([\w$]+)\(\) \(line \d+\).*?)(, and what it says then was not followed)/, (all, head, name, tail) => `${head}${tail}${holdsOwn(root, jsFiles(root), name)}`);
+  const own = new OwnThrows(root, jsFiles(root));
+  for (const f of findings) if (f.check === 'error-detail' && f.kerckhoffs?.byHand) {
+    const settled = settledError(own, f);
+    if (settled) {
+      f.message = `${f.message.slice(0, f.message.indexOf(ASIDE))}${ASIDE} ${settled}. Nothing is to be changed for it.`;
+      if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = 'Change nothing here as long as those texts are ones a caller may read. Where a call of a database or a library is added there, answer with a message of your own.';
+      continue;
+    }
+    f.message = f.message.replace(/(the error may come from (?:[\w$]+\.)*([\w$]+)\(\) \(line (\d+)\)(.*?))(, and what it says then was not followed)/, (all, head, name, line, rest, tail) => {
+      const other = / of (\S+)$/.exec(rest)?.[1];
+      const runs = runsThere(own, other ?? f.where.locations[0].file, Number(line), name);
+      const held = runs === false ? '' : holdsOwn(root, jsFiles(root), name);
+      return `${head}${tail}${held && runs === null ? held.replace(' (', ' (one function of this project has that name: ') : held}`;
+    });
+  }
   for (const f of findings) {
     const kind = WHO.has(f.check) ? 'who' : HOW_OFTEN.has(f.check) ? 'often' : null;
     const ends = f.where.endpoints ?? [];

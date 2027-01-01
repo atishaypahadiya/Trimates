@@ -86,6 +86,8 @@ import * as securityHeaders from '../checks/security-headers.js';
 import * as cookieFlags from '../checks/cookie-flags.js';
 import * as rateLimits from '../checks/rate-limits.js';
 import { nameGuards } from '../lib/before.js';
+import { tellThere } from '../lib/stands-there.js';
+import { jsFiles } from '../lib/routes.js';
 import * as injection from '../checks/injection.js';
 import * as dependencies from '../checks/dependencies.js';
 import * as corsOrigin from '../checks/cors-origin.js';
@@ -234,6 +236,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   // A run of some checks answers for those: each says what it left. Where only
   // Express and Next.js are read, so does every other run.
   const noted = only || !followed ? findings : gather(findings);
+  if (measured && noted !== findings) { enter(root, scope.exclude, scope.word, asked); try { tellThere(root, jsFiles(root), noted); } finally { leave(); } }
   // What a probe saw is proved place by place.
   const said = measured && !live && !liveDb ? gathered(noted) : noted;
   // A route at no known address cannot be told from the others by whoever reads this, so then the list is not whole.
