@@ -405,7 +405,7 @@ keepEither('mode', (f) => {
   // Met a third way, it stays what it was, and so do the others it met.
   if (f.is === 'mode' && f.ways) { const [m] = f.ways.filter((w) => w.fact.mode); return m ? { key: f.key, fact: m.fact, weak: f.ways.every((w) => w.fact.mode && w.weak && !(w.others ?? []).length), others: f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]) } : null; }
   const by = f.mode ? null : setUp(f);
-  if (by) return { key: f.key, weak: true, fact: { ...f, mode: true, setUp: true, why: `the check of who is calling is there only as ${by} says, which is set where it runs` }, empty: false };
+  if (by) return { key: f.key, weak: true, fact: { ...f, mode: true, setUp: true, why: `what runs before it turns on ${by}, which is set where it runs, and whether a check of who is calling runs either way could not be told` }, empty: false };
   if (f.is === 'setup') return { key: f.key, fact: f, weak: true, empty: false };
   return f.mode || f.is === 'limit' && !f.some || authFrom(f) ? { key: f.key, fact: f, empty: !f.mode } : null;
 });

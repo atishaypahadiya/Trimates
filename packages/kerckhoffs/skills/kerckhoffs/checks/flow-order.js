@@ -145,7 +145,7 @@ const putBack = (op, was, path) => {
   return rest.some((o, n) => o.k === 'obj' && o.props.size < settled(op.rows[n]).props.size) && !marksPaid({ ...op, rows: rest }, path);
 };
 const wasPaid = (e, i, op, trace, path) => rowsWritten(trace).find((q) => q.i < i && q.op.table && q.op.table === op.table && filters(q.op).some((v) => { const not = turned(v); return !!find(v, (w) => !not(w) && w.k === 'obj' && putBack(op, new Map([...w.props].map(([k, s]) => [k, word(settled(s))]).filter(([k, s]) => KEY.test(k) && DONE.test(s ?? ''))), path), not); })
-  && filters(op).some((v) => { const id = settled(v); return id.k === 'obj' && id.props.has('id') && filters(q.op).some((w) => settled(w).k === 'obj' && settled(settled(w).props.get('id')) === settled(id.props.get('id'))); })
+  && filters(op).some((v) => { const id = settled(v); return id.k === 'obj' && id.props.has('id') && filters(q.op).some((w) => settled(w).k === 'obj' && settled(w).props.has('id') && settled(settled(w).props.get('id')) === settled(id.props.get('id'))); })
   && [...e.facts].some((f) => (f.eq ? !f.t && f.eq.some((w) => w.k === 'c' && w.v === 0) : f.t) && (f.eq ?? [f.v]).some((w) => w && !!find(w, (o) => o === q.e.v))));
 // With no payment provider named anywhere in a project, there is none that
 // could have said so: a delivery done or a debt between friends settled by

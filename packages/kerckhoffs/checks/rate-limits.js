@@ -97,11 +97,9 @@ const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register(?!\/(?:notifica
 // these words speak of a sign-in only at the end of a path, after nothing that
 // names another thing, and where what is sent or kept says the same.
 const ALSO_OTHER = /(?:^|\/)(?:token|refresh|sessions?)(?=\/|$)/gi;
-const ABOUT_ACCOUNTS = /^(?:api|v\d+|\w*auth\w*|users?|accounts?|customers?|members?|admin|identity|jwt|sso|me|app|mobile|web|public|rest|oidc|connect|sessions?|tokens?|:\w+)$/i;
 function otherSession(path, signs) {
   if (AUTH_PATH.test(path.replace(ALSO_OTHER, ''))) return false;
-  const parts = path.split('/').filter(Boolean);
-  return !/^(?:token|refresh|sessions?)$/i.test(parts.at(-1) ?? '') || !parts.slice(0, -1).every((p) => ABOUT_ACCOUNTS.test(p)) || !signs();
+  return !signs();
 }
 // A new password for the record its path names: whoever sends it guesses nothing.
 const setsAnothers = (path, body) => /\/:\w*id\/(?:re)?set-?password\/?$/i.test(path) && !body.wholes.size && !body.through.size

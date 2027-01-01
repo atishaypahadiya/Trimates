@@ -208,7 +208,7 @@ const short = (key) => { if (key.length < 400) return key; if (!long.has(key)) l
 export const fact = (f) => ({ ...f, key: f.is ? `${f.is}:${short(`${f.key ?? f.how ?? ''}`)}` : f.eq ? `e${f.eq.map(idOf).sort().join('=')}:${f.t}` : f.inst ? `i${idOf(f.inst)}:${idOf(f.of)}:${f.t}` : `v${idOf(f.v)}:${f.t}` });
 // How the app is set up, which no request chooses and the code does not say:
 // on is the setting, t which way it was taken to be.
-export const setUpAs = (on, t, name = null) => fact({ is: 'setup', key: `${on}:${t}`, on: `${on}`, t, mode: true, setUp: true, why: `a check of who is calling is there only as ${name ? `${name} says, which is` : 'the app is'} set up where it runs` });
+export const setUpAs = (on, t, name = null) => fact({ is: 'setup', key: `${on}:${t}`, on: `${on}`, t, mode: true, setUp: true, why: `what runs before it turns on ${name ? `${name}, which is set` : 'how the app is set up'} where it runs, and whether a check of who is calling runs either way could not be told` });
 // What a fact shows, by kind, for the joins that lose the fact itself:
 // shows(f) is { key, ... } or null.
 const kinds = new Map();

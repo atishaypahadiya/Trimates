@@ -610,6 +610,9 @@ for (const [name, line] of [
   const nobody = own('nobody', '');
   ok('true: one without is told as standing behind none', /no guard stands before all routes of the app/.test(nobody), nobody);
 
+  const taken = at('taken', { 'package.json': JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', '@prisma/client': '6.0.0', stripe: '17.0.0' } }), 'index.js': `import { Hono } from 'hono'\nimport Stripe from 'stripe'\nimport { PrismaClient } from '@prisma/client'\nconst stripe = new Stripe(process.env.STRIPE_KEY)\nconst prisma = new PrismaClient()\nconst app = new Hono()\napp.post('/refunds/:id', async (c) => { const id = c.req.param('id'); const row = await prisma.order.updateMany({ where: { code: id, status: 'paid' }, data: { status: 'refunding' } }); try { await stripe.refunds.create({ charge: id }) } catch { if (row.count) await prisma.order.updateMany({ where: { id }, data: { status: 'paid' } }) } return c.json({}) })\nexport default app\n` }, ['flow-order']);
+  ok('true: an order put back by another key is read without an error of the reader', !/an error stopped/.test(JSON.stringify(taken)), JSON.stringify(taken.map((f) => f.message)));
+
   const folders = { 'package.json': JSON.stringify({ private: true }), 'api/package.json': JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0' } }), 'api/index.js': "import { Hono } from 'hono'\nconst app = new Hono()\napp.get('/', (c) => c.text('x'))\nexport default app\n", 'start/package.json': JSON.stringify({ dependencies: { hono: '4.9.0' }, scripts: { start: 'node ../api/index.js' } }) };
   const bareFolder = at('folders', folders).filter((f) => f.check === 'routes-not-judged' && /\bstart\b/.test(f.message));
   ok('true: a folder with no code is said to have no route that was found', bareFolder.length === 1 && /^No Hono route was found in start/.test(bareFolder[0].message), JSON.stringify(bareFolder.map((f) => f.message)));
