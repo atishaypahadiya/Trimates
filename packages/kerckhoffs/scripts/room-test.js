@@ -7,7 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scan } from '../bin/kerckhoffs.js';
+import { scan, scanLive } from '../bin/kerckhoffs.js';
+import { apps, followings } from '../lib/app/index.js';
 import { judgeApps } from '../lib/app/judge.js';
 import { NoRoom } from '../lib/room.js';
 
@@ -35,7 +36,24 @@ try {
   const left = scan(dir, { modules: [tight] }).findings.find((f) => f.kerckhoffs.notJudged);
   is('a check with no memory left asks of no further route', asked === 3, `${asked}`);
   is('and names each that it left', /298/.test(left?.message) && left.kerckhoffs.notJudged.routes.every((q) => /memory/.test(q.why)), `${left?.kerckhoffs.notJudged.routes.length} ${JSON.stringify(left?.kerckhoffs.notJudged.routes.find((q) => !/memory/.test(q.why)))}`);
-  // The live probe follows the project, and the report after it follows it again.
+  const kiln = mkdtempSync(join(tmpdir(), 'room-live-'));
+  try {
+    writeFileSync(join(kiln, 'package.json'), '{"name":"kiln","type":"module","dependencies":{"hono":"4.9.0"}}');
+    writeFileSync(join(kiln, 'index.js'), "import { Hono } from 'hono';\nimport { db } from './db.js';\nconst app = new Hono();\napp.get('/pots', (c) => c.json(db.pots));\napp.post('/pots', async (c) => { db.pots.push(await c.req.json()); return c.json({}); });\nexport default app;\n");
+    writeFileSync(join(kiln, 'db.js'), 'export const db = { pots: [] };\n');
+    writeFileSync(join(kiln, 'notes.js'), Buffer.from([255, 0, 1, 2, 254, 3, 0, 5]));
+    const seen = [];
+    const looks = { CHECK: 'looks', run: (root) => { seen.push(apps(root)); return { findings: [], run: {}, incomplete: [] }; } };
+    const before = followings;
+    const live = await scanLive(kiln, 'http://127.0.0.1:9', { env: {}, modules: [looks, looks] });
+    is('with --live the project is followed once, for the probe and the checks', followings - before === 1 && seen.length === 2 && seen[0] === seen[1], `${followings - before}`);
+    const alone = scan(kiln, { modules: [looks] });
+    is('and the next scan follows it anew', followings - before === 2 && seen[2] !== seen[0], `${followings - before}`);
+    const told = (one) => JSON.stringify([one.kerckhoffs.scope, one.kerckhoffs.routes, one.kerckhoffs.proved]);
+    const [whole, probed] = [scan(kiln), await scanLive(kiln, 'http://127.0.0.1:9', { env: {} })].map(told);
+    is('what the reading noted before the probe is still told', /notes\.js/.test(whole) && probed === whole, `${probed}\n${whole}`);
+  } finally { rmSync(kiln, { recursive: true, force: true }); }
+  // Whoever scans twice in one process has both readings in it, one after the other.
   const twice = `import { apps } from ${JSON.stringify(new URL('../lib/app/index.js', import.meta.url).href)}; import { enter, leave } from ${JSON.stringify(new URL('../lib/scope.js', import.meta.url).href)};
     const read = () => { enter(${JSON.stringify(dir)}, []); try { const { routes } = apps(${JSON.stringify(dir)}); return routes.flatMap((r) => [new WeakRef(r), ...r.trace.events.flatMap((e) => [e, e.facts, ...(e.v ? [e.v] : [])].map((o) => new WeakRef(o)))]); } finally { leave(); } };
     const first = read(); await new Promise((r) => setTimeout(r, 10)); read(); await new Promise((r) => setTimeout(r, 10)); gc(); console.log(first.filter((r) => r.deref()).length / first.length);`;
