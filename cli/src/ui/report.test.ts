@@ -254,12 +254,14 @@ describe("a run's report", () => {
       findings: [
         k({ rule: 'nosniff', file: 'GET /', proof: { state: 'couldnt-test', reason: 'seen on the copy, but its GATEKEEPER is from .env.example; check it by hand' } }),
         k({ rule: 'cors-origin', severity: 'high', file: 'GET /api', proof: { state: 'proved', unset: true } }),
+        k({ rule: 'csp-missing', file: 'GET /', proof: { state: 'proved', given: 'seen on a copy with STACK_NAME from .env.example, which neither names' } }),
       ],
     };
     const shown = text(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 200)).join('\n');
     expect(shown).toContain('seen on the copy, but its GATEKEEPER is from .env.example');
     expect(shown).not.toContain('not tested: seen');
     expect(shown).toContain('seen on a copy that ran without NODE_ENV=production');
+    expect(shown).toContain('seen on a copy with STACK_NAME from .env.example, which neither names');
   });
 
   it('says why a finding was ruled out, and that one was seen only on the dev server', () => {

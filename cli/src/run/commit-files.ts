@@ -14,6 +14,8 @@ export type CommitFiles = {
   load: (rels: string[]) => void;
   // A file the commit holds that git could not give, as in a partial clone: not the same as one that is not there.
   missed: () => boolean;
+  // Whether it keeps code in another repository, of which it names only the commit.
+  missing?: boolean;
 };
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -81,6 +83,7 @@ export function commitFiles(root: string, commit: string): CommitFiles | undefin
     },
     load,
     missed: () => missed,
+    missing: /(?:^|\0)160000 /.test(listed.toString('latin1')),
   };
 }
 

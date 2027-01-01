@@ -154,7 +154,8 @@ function proofOf(v: unknown): ProofState | undefined {
   const p = obj(v);
   if (p.state === 'proved') {
     const turned = said(p.turned, MAX_REASON);
-    return { state: 'proved', ...(turned ? { turned } : {}), ...(p.dev === true ? { dev: true as const } : {}), ...(p.unset === true ? { unset: true as const } : {}) };
+    const given = said(p.given, MAX_REASON);
+    return { state: 'proved', ...(turned ? { turned } : {}), ...(given ? { given } : {}), ...(p.dev === true ? { dev: true as const } : {}), ...(p.unset === true ? { unset: true as const } : {}) };
   }
   if (p.state === 'not-reproducible') {
     const reason = said(p.reason, MAX_REASON);

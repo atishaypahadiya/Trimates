@@ -1,0 +1,77 @@
+// Which of these settings no installed package names: node named.mjs <folder> <names.json> <out.json>. A setting that
+// nothing names had no part in what the app answered. What could not be read counts as naming all of them.
+import { lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const MOST_BYTES = 128 * 1024 * 1024;
+const MS = 60_000;
+// Read by nobody when the app runs.
+const NOT_RUN = /(?:\.map|\.md|\.markdown|\.d\.[cm]?ts|\.(?:png|jpe?g|gif|webp|avif|ico|icns|svg|woff2?|ttf|otf|eot|mp[34]|webm|wav|pdf))$/i;
+// Code may be in them, and they are not opened.
+const PACKED = /\.(?:zip|tgz|tar|gz|br|xz|zst|bz2|7z|asar|jar)$/i;
+const ASKED = /^[A-Za-z_]\w{3,63}$/;
+
+// The name, or its start where the rest is put to it or taken from a list: 'COMPOSE_' in startsWith('COMPOSE_').
+export const mentions = (name) => {
+  const words = name.split('_');
+  const starts = words.slice(0, -1).map((_, i) => `${words.slice(0, i + 1).join('_')}_`).filter((s) => s.replaceAll('_', ''));
+  return new RegExp([name, ...starts.map((s) => `${s}(?![a-z0-9_])`)].join('|'), 'i');
+};
+
+function installed(root) {
+  const out = [];
+  const dirs = [root];
+  while (dirs.length) {
+    const dir = dirs.pop();
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const at = join(dir, e.name);
+      // Packages kept in archives, or somewhere else, are not read.
+      if (/^\.pnp\.c?js$/.test(e.name) || (e.name === 'node_modules' && !e.isDirectory())) return null;
+      if (e.name === 'node_modules') out.push(at);
+      else if (e.isDirectory() && e.name !== '.git') dirs.push(at);
+    }
+  }
+  return out;
+}
+
+// A link to nothing leads nowhere: no code comes of it.
+function leadsOut(link, top) {
+  try {
+    return !(realpathSync(link) + sep).startsWith(top);
+  } catch (e) {
+    if (e.code === 'ENOENT') return false;
+    throw e;
+  }
+}
+
+export function unnamed(root, names, { now = Date.now, ms = MS } = {}) {
+  const end = now() + ms;
+  let left = [...new Set(names)].filter((n) => ASKED.test(n)).map((name) => ({ name, re: mentions(name) }));
+  try {
+    const top = realpathSync(root) + sep;
+    const dirs = installed(root);
+    if (!dirs?.length) return [];
+    while (dirs.length && left.length) {
+      const dir = dirs.pop();
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const at = join(dir, e.name);
+        if (e.isDirectory()) { dirs.push(at); continue; }
+        // A link inside leads to another package here, or to the project's own code, which is read on the Mac.
+        if (e.isSymbolicLink() && leadsOut(at, top)) return [];
+        if (!e.isFile() || NOT_RUN.test(e.name)) continue;
+        if (PACKED.test(e.name) || now() > end || lstatSync(at).size > MOST_BYTES) return [];
+        const text = readFileSync(at, 'latin1');
+        left = left.filter(({ re }) => !re.test(text));
+      }
+    }
+  } catch {
+    return [];
+  }
+  return left.map(({ name }) => name);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [, , root, names, out] = process.argv;
+  writeFileSync(out, JSON.stringify(unnamed(root, JSON.parse(readFileSync(names, 'utf8')))));
+}

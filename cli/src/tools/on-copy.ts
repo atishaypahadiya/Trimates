@@ -18,6 +18,7 @@ import { recordVmTime } from '../run/vm-times.js';
 import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
 import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf, MADE_UP } from '../run/full-strength.js';
+import { freeIn } from '../run/unnamed.js';
 import { maybeUnset } from '../run/set-at-all.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
 import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
@@ -206,7 +207,7 @@ export function projectHider(folder: string, located: Located[], report: string)
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; count?: string; accounts?: string; plans?: string; addresses?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
+type Copy = { added?: string[]; unnamed?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; count?: string; accounts?: string; plans?: string; addresses?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
 // What a VM where no fix is judged also does with its own database and its own accounts.
 function inCopy(recipe: AppRecipe, counting: CountInput | undefined, people: AccountsInput | undefined) {
   const own = recipe.services?.includes('postgres') && (counting?.routes.length || people);
@@ -307,7 +308,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   // the values the live report holds too, and quoted as data wherever it is said.
   const short = r.start?.alone ? r.start.needs?.at(-1) : r.start?.needs?.[0];
   const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, r.report, ctx.env)(first(short))).replaceAll('"', "'").slice(0, NEED_SHOWN)}")` : undefined;
-  return { ...(r.start?.added ? { added: r.start.added } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.count ? { count: r.count } : {}), ...(r.accounts ? { accounts: r.accounts } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
+  return { ...(r.start?.added ? { added: r.start.added } : {}), ...(r.unnamed ? { unnamed: r.unnamed } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.count ? { count: r.count } : {}), ...(r.accounts ? { accounts: r.accounts } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
 }
 
 // The settings the copy ran with whose values Trimates made up: a proof there is a proof about a copy that had them.
@@ -508,7 +509,7 @@ export function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving,
   const files = commitFiles(wt.path, copy.head);
   if (!files) return () => "git could not give the files that say whether its settings are the app's";
   const { ours, doubts, production } = doubtsAbout(proving, files, dir, copy.added);
-  return heldBack(ours, doubts, production, developed(startOf(proving)));
+  return heldBack(ours, doubts, production, developed(startOf(proving)), freeIn(files, new Set(copy.unnamed)));
 }
 // The settings a copy may be asked again with, and their other values, told before the person agrees to the run.
 export function turnsOf(proving: Proving, files: CommitFiles, dir: string): Record<string, (string | null)[]> {

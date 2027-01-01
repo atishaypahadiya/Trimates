@@ -915,6 +915,13 @@ run_stage() {
   # The end of what the app printed, only when the run says a model will read it for the next recipe, and hidden in
   # as every report is.
   if [[ $ready != true && $(recipe '.log == true') == true ]]; then journalctl -u trimates-app --no-pager -n 300 -o cat 2>/dev/null | tail -c 65536 | hidden_lines | tail -c 32768 | iconv -c -f utf-8 -t utf-8 > "$OUT/.applog" || : > "$OUT/.applog"; else : > "$OUT/.applog"; fi
+  # Which of the settings it was given no package names, for what the probe saw.
+  echo '[]' > "$OUT/.unnamed"
+  if [[ $ready == true && -s $OUT/probe.json ]]; then
+    jq --slurpfile s "$OUT/.start" '[(.env // {} | keys[]), ($s[0].added // [])[]] | unique' "$R" > "$OUT/.names"
+    timeout --kill-after=10 90 /usr/local/bin/node /opt/vmrun/named.mjs "$WORK" "$OUT/.names" "$OUT/.unnamed" || echo '[]' > "$OUT/.unnamed"
+    rm -f "$OUT/.names"
+  fi
   systemctl stop trimates-app 2>/dev/null || true
   # They judge a fix, and an app that did not start is given none.
   if [[ $ready == true && $(recipe '(.checks // []) | length') -gt 0 ]]; then phase checks project_checks; fi
@@ -926,7 +933,7 @@ run_stage() {
   [[ -s $OUT/plans.json ]] || echo 'null' > "$OUT/plans.json"
 
   jq -n \
-    --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
+    --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" --slurpfile unnamed "$OUT/.unnamed" \
     --slurpfile checks <(if [[ -f $OUT/.checks ]]; then jq -s '.' "$OUT/.checks"; else echo null; fi) \
     --rawfile envRemoved "$OUT/.env-removed" --rawfile appLog "$OUT/.applog" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
     --argjson fonts "$([[ -e $OUT/.fonts ]] && echo true || echo null)" --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
@@ -939,13 +946,14 @@ run_stage() {
       phases: $phases[0],
       appStarted: $ready,
       start: ($start[0] | { url, port, status, path, attempts, added, needs, alone } | with_entries(select(.value != null))),
+      unnamed: $unnamed[0],
       listener: $listener,
       fontsAnswered: $fonts,
       appLog: (if $appLog == "" then null else $appLog end),
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used "$OUT"/.fonts "$OUT"/.not-carried "$OUT"/.start-old
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used "$OUT"/.fonts "$OUT"/.not-carried "$OUT"/.unnamed "$OUT"/.start-old
   chmod -R a+rX "$OUT"
 }
 
