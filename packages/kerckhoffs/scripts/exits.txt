@@ -171,14 +171,14 @@ firebase-rules-permissive.js	subject	live.every((st) => st.methods.every((m) => 
 flow-order.js	subject	(t.type === 'str' || t.type === 'tpl') && /^\s*(?:update|insert)\b/i.test(t.value) && DONE_SQL.test(t.value)
 flow-order.js	subject	!isPunct(tokens[i + 1], ':')
 flow-order.js	subject	isPunct(tokens[i - 1], '?')
-flow-order.js	gap	!read
-flow-order.js	subject	!r.handler
-flow-order.js	subject	w < 0
 flow-order.js	subject	!STATE_KEY.test(tokens[i].value ?? '')
 flow-order.js	subject	!['name', 'str'].includes(tokens[i].type)
 flow-order.js	subject	tokens[i + 2]?.type !== 'name'
 flow-order.js	subject	!isPunct(tokens[k + 1], ',') && !isPunct(tokens[k + 1], '}')
 flow-order.js	subject	onlyPicks(ctx, from, i)
+flow-order.js	gap	!read
+flow-order.js	subject	!r.handler
+flow-order.js	subject	w < 0
 functions.js	subject	!f.definer
 functions.js	gap	f.overloaded
 injection.js	subject	!at.length
@@ -189,8 +189,6 @@ injection.js	subject	/Literal$/.test(value.type) && !value.expressions?.length
 injection.js	elsewhere	v.level === 'hand' && !(name && URL_NAME.test(name))
 injection.js	subject	!name
 injection.js	subject	!args.length
-injection.js	elsewhere	handled.has(m.index)
-injection.js	subject	!followed(elementAt(text, m.index + 1))
 injection.js	subject	args.length !== 1
 injection.js	subject	!WHOLE_REQUEST.test(whole)
 injection.js	elsewhere	name === 'match'
@@ -202,8 +200,13 @@ injection.js	subject	isTimer && !built(args[0])?.here
 injection.js	subject	v?.level !== 'problem'
 injection.js	subject	!passed.length
 injection.js	subject	!to
+injection.js	subject	!/<script/i.test(text)
+injection.js	subject	!/<script\b[^>]*>(?:(?!<\/script)[\s\S])*$/i.test(before)
+injection.js	subject	!theirs
 injection.js	subject	/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index))
 injection.js	subject	!here(m.index + 1)
+injection.js	elsewhere	handled.has(m.index)
+injection.js	subject	!followed(elementAt(text, m.index + 1))
 input-bounds.js	subject	t.type !== 'name'
 input-bounds.js	subject	t.value !== value.name
 input-bounds.js	subject	value.local
@@ -310,20 +313,19 @@ public-key-open-table.js	subject	!hits.length && !vague.length
 rate-limits.js	subject	!column
 rate-limits.js	subject	bare(value.replace(/^\w+\./, '')) === bare(column)
 rate-limits.js	subject	row.k !== 'obj'
-rate-limits.js	subject	!r.handler
-rate-limits.js	subject	!r.kind && sendsRequests(follow, home, r.call)
-rate-limits.js	subject	r.kind !== 'action' && (setsAnothers(says, sent) || otherSession(says, () => !sentNoSecret(sent) || opensSession(follow.reach(ctx, [from, to]))))
-rate-limits.js	elsewhere	isAuth
-rate-limits.js	subject	!c
-rate-limits.js	subject	!c.arg
-rate-limits.js	subject	at === null
-rate-limits.js	subject	r.kind !== 'action' && (setsAnothers(says, sent) || otherSession(says, () => !sentNoSecret(sent) || opensSession(follow.reach(ctx, [from, to]))))
 rate-limits.js	subject	!isPunct(tokens[i], '{')
 rate-limits.js	subject	!isName(tokens[i - 1], ['const', 'let', 'var'])
 rate-limits.js	subject	end < 0
 rate-limits.js	subject	!isPunct(tokens[end + 1], '=')
 rate-limits.js	subject	callsIn(tokens, a, b).some((c) => !/^(?:parse|safeParse|parseAsync|safeParseAsync|validate\w*|fromEntries)$/.test(c.name))
+rate-limits.js	subject	!r.handler
+rate-limits.js	subject	!r.kind && sendsRequests(follow, home, r.call)
+rate-limits.js	subject	r.kind !== 'action' && (setsAnothers(says, sent) || otherSession(says, () => !sentNoSecret(sent) || opensSession(follow.reach(ctx, [from, to]))))
 rate-limits.js	elsewhere	word && !signsSomebodyIn(reach, names)
+rate-limits.js	elsewhere	isAuth
+rate-limits.js	subject	!c
+rate-limits.js	subject	!c.arg
+rate-limits.js	subject	at === null
 rls-disabled.js	subject	t.rls.on
 rls-disabled.js	subject	!roles.length
 rls-disabled.js	subject	!t.opened
@@ -362,13 +364,13 @@ secret-public-prefix.js	subject	key?.public
 secret-public-prefix.js	subject	!key && !token
 secret-public-prefix.js	subject	!frameworks.length
 secret-public-prefix.js	subject	!token
-security-headers.js	elsewhere	all.some((x) => x.value === null && !partly(x, p))
 security-headers.js	elsewhere	said.has(f.fingerprint)
 security-headers.js	subject	!anchor
 security-headers.js	elsewhere	!h
+security-headers.js	elsewhere	testOnly(check, all[0].name)
+security-headers.js	elsewhere	all.some((x) => x.value === null && !partly(x, p))
 security-headers.js	elsewhere	partly(h, p)
 security-headers.js	subject	h.value === null
-security-headers.js	elsewhere	testOnly(check, all[0].name)
 security-headers.js	subject	objectNone && baseNone
 service-key-in-request.js	subject	!isName(tokens[i], 'createClient')
 service-key-in-request.js	subject	!isPunct(tokens[i + 1], '(')
@@ -380,6 +382,7 @@ service-key-in-request.js	subject	!clients.length
 service-key-in-request.js	subject	!r.handler
 service-key-in-request.js	subject	!acting.length
 sign-in-unproven.js	gap	!read
+sign-in-unproven.js	elsewhere	set
 sign-in-unproven.js	subject	r.kind === 'action'
 sign-in-unproven.js	subject	r.method !== 'POST'
 sign-in-unproven.js	subject	!r.handler
