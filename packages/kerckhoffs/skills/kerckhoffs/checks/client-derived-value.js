@@ -523,6 +523,7 @@ function judge(r, report, on, columnsOf, random) {
       continue;
     }
     if (runs) { on.unsure(`${here.guessed} could not be told`); continue; }
+    if (RECORDED.test(op?.table ?? '') && found.length && !found.some((q) => OWNERS.test(q.field))) { on.unsure(`${op.table} looks like a record of what was done, and whether ${found[0].field} in it gives anybody anything could not be told`); continue; }
     // A price list is the seller's to write, where it is one.
     if (pays && /^(?:prices|products|plans)$/.test(chain(e.v).at(-2)?.name ?? '')) { on.unsure('whether only a seller writes that price list could not be told'); continue; }
     if (!found.length) { on.unsure(all[0].trust); continue; }
@@ -547,6 +548,9 @@ function judge(r, report, on, columnsOf, random) {
   if (unsure) { report(r, ...unsure); return { found: true, judged: true }; }
   return { found: false, judged: rowsWritten(r.trace).length > 0 };
 }
+const GUARD = /^(?:require|ensure|check|verify|assert|only|is|allow|authori[sz]e|guard)\w*(?:Admin|Owner|Staff|Manager|Role|Permission)|^(?:admin|owner|staff)(?:Only|Guard|Required)$/i;
+// A record of what was done: a role that is noted there is given to nobody.
+const RECORDED = /^(?:audit|audits|journal|(?:audit|activity|event)_?(?:logs?|entries|trail))$/i;
 const words = (list) => { const out = []; for (const v of list) find(v, (w) => { if (isStr(w)) out.push(w.v); return false; }); return out.join(' '); };
 
 const RUNS_IT = /owner|manager|seller|vendor|merchant/i;
@@ -576,14 +580,23 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
+  // requireAdmin, between the path and the handler: a name proves nothing, and a
+  // reader who sees it there should not be told that nothing was found.
+  const guardBy = (r) => {
+    const tokens = readJs(root, r.file, notes)?.tokens ?? [];
+    const at = tokens.findIndex((t) => t.line >= r.line);
+    const end = tokens.findIndex((t, k) => k > at && (isPunct(t, '=>') || isName(t, 'function')));
+    return at < 0 || end < 0 ? null : tokens.slice(at, Math.min(end, at + 80)).find((t) => t.type === 'name' && GUARD.test(t.value))?.value ?? null;
+  };
   const report = (r, fields, locations, doubt = null) => {
     const kinds = [...new Set(fields.map(KIND))];
+    const guard = guardBy(r);
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} writes ${fields.join(', ')} as the request gives ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')}. No check that the sender may choose ${fields.length > 1 ? 'them' : 'it'} was found before that. Where there is none, any sender sets ${fields.length > 1 ? 'them' : 'it'} at will. ${kinds.map((k) => FROM[k]).join(' ')}`,
+      message: `${r.method} ${r.path} writes ${fields.join(', ')} as the request gives ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')}. ${guard ? `${guard} stands in front, and whether it lets by only those who may choose ${fields.length > 1 ? 'them' : 'it'} was not settled` : `No check that the sender may choose ${fields.length > 1 ? 'them' : 'it'} was found before that`}. Where there is none, any sender sets ${fields.length > 1 ? 'them' : 'it'} at will. ${kinds.map((k) => FROM[k]).join(' ')}`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-03'],
