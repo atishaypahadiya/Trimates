@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
-import { CHECKING, NoRoom, noRoom } from '../lib/room.js';
+import { CHECKING, memory, NoRoom, noRoom } from '../lib/room.js';
 import { letGo } from '../lib/app/values.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
@@ -47,6 +47,7 @@ import { gather } from '../lib/app/notes.js';
 import { aside, takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
+import { notACopy } from '../lib/copy.js';
 import { briefFor } from '../lib/brief.js';
 import { connect, parseDatabaseUrl } from '../lib/pgwire.js';
 import { probe as liveProbe, routeTable } from '../checks/live.js';
@@ -171,6 +172,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
       short.push(...notes);
     }
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
+    if (live) run.memory = memory();
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
     if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
     // Written in the code beside those: at an address that was not worked out,
@@ -318,7 +320,11 @@ export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
 // catalogue reads included, and not only the client's own timeout.
 const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
 
-async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured } = {}) {
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, copy = null, copyAt } = {}) {
+  if (copy !== null) {
+    const not = liveUrl === null ? 'it is given without --live' : notACopy(copy, copyAt);
+    if (not) return scan(dir, { started, refuse: `--in-copy: ${not}; nothing was sent` });
+  }
   let t = null;
   if (liveUrl !== null) {
     t = parseTarget(liveUrl);
@@ -345,7 +351,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
   try {
     if (d) fromDb = await readDatabase(root, raw, d.target, { brief, only, resolver });
     if (t && !fromDb?.refuse) {
-      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver });
+      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver, copy: copy !== null });
       live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...r.notes] };
     }
   } finally { leave(); }
@@ -499,6 +505,7 @@ if (process.argv[1] && invoked()) {
   const usage = (why) => { console.error(USAGE); if (why) console.error(why); process.exit(64); };
   if (!dir || (hasOut && (!out || out.startsWith('--'))) || unknown) usage();
   if (hasLive && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
+  const copy = given.has('--in-copy') ? given.get('--in-copy') ?? '' : null;
   const liveDb = given.has('--live-db');
   if (liveDb && !process.env[LIVE_DB_VAR]) usage(`--live-db needs ${LIVE_DB_VAR} set to the postgres:// URL of the owner's database on this machine`);
   if (liveDb && parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage) usage(`${LIVE_DB_VAR}: ${parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage}`);
@@ -506,7 +513,7 @@ if (process.argv[1] && invoked()) {
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
-  try { r = liveDb ? await scanLiveDb(dir, { liveUrl }) : hasLive ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }
+  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy }) : scan(dir); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   // Piped into head: it closes early, and the report is already on disk.
   process.stdout.on('error', (e) => (e.code === 'EPIPE' ? process.exit(exitCode(r)) : internal(e, 'writing the output')));

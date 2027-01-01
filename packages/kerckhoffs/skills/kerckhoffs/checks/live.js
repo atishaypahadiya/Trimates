@@ -133,7 +133,7 @@ export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthentica
 // every: also takes each route, those no request is sent to included.
 // lost takes the ones whose address was not found, and apart the apps whose
 // routes were not, each with why.
-export function routeTable(root, gaps = [], every = [], lost = [], apart = []) {
+export function routeTable(root, gaps = [], every = [], lost = [], apart = [], copy = false) {
   const out = [];
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     // A test's own app, or a tool's bundle, is not what the project serves.
@@ -159,24 +159,24 @@ export function routeTable(root, gaps = [], every = [], lost = [], apart = []) {
   }
   every.push(...out, ...lost);
   const read = out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
-  return [...read, ...followed(root)];
+  return [...read, ...followed(root, copy)];
 }
 
 // A route that takes any path under a folder would take one made up too: why
 // one is not sent there, or null.
-const caught = (root, method, path) => {
-  const r = apps(root).routes.find((x) => x.path?.includes('*') && [method, 'ALL'].includes(x.method) && covers(x.entry.path, path) !== 'no' && unsafe(x.trace, 'id'));
-  return r ? `what the app answers for a path it does not have was not asked: ${r.method} ${r.path} takes every such path, and ${unsafe(r.trace, 'id')}` : null;
+const caught = (root, method, path, copy) => {
+  const r = apps(root).routes.find((x) => x.path?.includes('*') && [method, 'ALL'].includes(x.method) && covers(x.entry.path, path) !== 'no' && unsafe(x.trace, 'id', { copy }));
+  return r ? `what the app answers for a path it does not have was not asked: ${r.method} ${r.path} takes every such path, and ${unsafe(r.trace, 'id', { copy })}` : null;
 };
 // ALL is asked as GET and as POST.
-function followed(root) {
+function followed(root, copy) {
   const out = new Map();
   const { errors } = apps(root);
   for (const r of apps(root).routes) for (const method of r.method === 'ALL' ? ['GET', 'POST'] : [r.method]) {
     const key = `${method} ${r.path}`;
     if (!r.path?.startsWith('/') || r.path.includes('*') || out.has(key)) continue;
     const who = authAt(r.trace, meetAll(answers(r.trace).map((e) => e.facts)));
-    out.set(key, { method, path: r.path, file: r.file, line: r.line, signedIn: who.ok === true && who.kind !== 'secret', own: limitsIn(r.trace), project: projectOf(root, r.file) ?? '.', app: r.framework, at: absent(r.entry.path), answersAt: new Set([r.trace, ...errors.filter((e) => e.core === r.core).map((e) => e.trace)].flatMap((t) => t.events.filter((e) => e.type === 'respond').map((e) => `${e.file}:${e.line}`))), may: (what, signedIn) => unsafe(r.trace, what, { signedIn }) });
+    out.set(key, { method, path: r.path, file: r.file, line: r.line, signedIn: who.ok === true && who.kind !== 'secret', own: limitsIn(r.trace), project: projectOf(root, r.file) ?? '.', app: r.framework, at: absent(r.entry.path), answersAt: new Set([r.trace, ...errors.filter((e) => e.core === r.core).map((e) => e.trace)].flatMap((t) => t.events.filter((e) => e.type === 'respond').map((e) => `${e.file}:${e.line}`))), may: (what, signedIn) => unsafe(r.trace, what, { signedIn, copy }) });
   }
   return [...out.values()];
 }
@@ -234,12 +234,12 @@ const req = (r, extra = {}) => ({ method: r.method, path: r.path, as: r.as, stat
 // The rate-limit probe's request budget: five routes at their most.
 export const RATE_BUDGET = 5 * ROUTE_MOST;
 
-export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET } = {}) {
+export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false } = {}) {
   const gaps = [];
   const notes = [];
   const out = [];
   const http = client(target, resolver ? { resolver } : {});
-  let routes = routeTable(root, gaps);
+  let routes = routeTable(root, gaps, [], [], [], copy);
   // One target serves one app. With routes in more than one project, which
   // one it serves is not known, and probing another's routes would read
   // its 404s as findings: the route probes are not run.
@@ -299,7 +299,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     const path = `/${first.startsWith(':') ? '' : `${first}/`}kerckhoffs-no-such-path/a/b/c/d`;
     const key = `${r.method} ${opts.as ?? ''} ${path}`;
     if (!strangers.has(key)) {
-      const why = caught(root, r.method, path);
+      const why = caught(root, r.method, path, copy);
       strangers.set(key, why ? { why } : { said: same(await send({ method: r.method, path, ...opts })) });
     }
     const { why, said } = strangers.get(key);
