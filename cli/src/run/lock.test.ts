@@ -32,6 +32,10 @@ describe('trimates.lock.json', () => {
     expect(await readLock(text)).toEqual({ lock: LOCK });
     const more = { read: [{ by: 'kerckhoffs' as const, check: 'csp-missing', file: 'server.js' }, { by: 'erlang' as const, check: 'no-timeout', file: 'a.js' }], tries: [] };
     expect(lockText(LOCK, more)).toBe(lockText({ ...more, tries: LOCK.tries }, { read: LOCK.read, tries: [] }));
+    const partly: Lock = { read: [{ ...LOCK.read[0]!, unread: ["the old commits weren't there"] }], tries: [] };
+    expect(await readLock(lockText(undefined, partly))).toEqual({ lock: partly });
+    // Read whole later, nothing is left to say.
+    expect(JSON.parse(lockText(partly, { read: LOCK.read, tries: [] })).read).toEqual(LOCK.read);
     // A lock that is there already is not written twice.
     expect(lockText(LOCK, LOCK)).toBe(text);
   });
@@ -53,6 +57,9 @@ describe('trimates.lock.json', () => {
     ['names a tool that reads no code', { read: [{ by: 'itten', check: 'gap', file: 'a.css' }] }],
     ['names a file outside the project', { read: [{ by: 'erlang', check: 'no-timeout', file: '../a.js' }] }],
     ['says more of a lock than it holds', { read: [{ by: 'erlang', check: 'no-timeout', file: 'a.js', line: 3 }] }],
+    ['says what was not read in anything but words', { read: [{ ...LOCK.read[0], unread: [3] }] }],
+    ['says what was not read on more than one line', { read: [{ ...LOCK.read[0], unread: ['a\nb'] }] }],
+    ['says that something was not read, and not what', { read: [{ ...LOCK.read[0], unread: [] }] }],
     ['has a check that is no name', { read: [{ by: 'erlang', check: 'No timeout!', file: 'a.js' }] }],
     ['holds one lock twice', { read: [LOCK.read[0], LOCK.read[0]] }],
     ['holds a plan with words in it', { tries: [{ ...LOCK.tries[0], plan }] }],
