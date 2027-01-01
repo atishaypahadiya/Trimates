@@ -47,7 +47,7 @@ const said = (f) => (f.is ? f.key : `${(f.eq ?? [f.v ?? f.inst]).map((v) => shap
 const picks = (v, k) => v.k === 'x' && chain(v).some((l) => (l.args ?? []).some((a) => { const o = a.k === 'obj' && settled(a.props.get('select') ?? UNDEF); return !!o && o.k === 'obj' && settled(o.props.get(k) ?? UNDEF).v === true; }));
 
 const CHECKS_TOKEN = /^(?:jsonwebtoken|jose|fast-jwt|hono\/(?:utils\/)?jwt(?:\/.*)?)$/;
-export class Thrown { constructor(v) { this.v = v; } }
+export class Thrown { constructor(v, at = null) { this.v = v; this.at = at; } }
 // The reading was stopped: too much to follow.
 // What a wrapper is asked with, and what it calls for the answer.
 const WRAPS = /^(?:memoize\w*|p-?memoize|pMemoize|cache|debounce|throttle|wrap|DataLoader|CircuitBreaker|unstable_cache)$/i;
@@ -323,7 +323,7 @@ export class Evaluator {
         const left = threw || !!r?.done;
         // The last way, and the only one that goes on.
         stays = !left && i === list.length - 1 && !thrown.length && done.every((d) => d.left);
-        done.push({ r, threw, v: threw ? thrown.at(-1).v : null, facts: this.facts, writes: left || stays ? null : this.written(mark), left });
+        done.push({ r, threw, v: threw ? thrown.at(-1).v : null, at: threw ? thrown.at(-1).at : null, facts: this.facts, writes: left || stays ? null : this.written(mark), left });
         if (!stays) this.undo(mark);
       }
     } finally { this.conds.length = depth; this.nest = nest; }
@@ -331,7 +331,7 @@ export class Evaluator {
     this.facts = facts;
     // if (limited) throw ...: a refusal on one way only, which nothing else
     // here will report, whether the others go on or have answered.
-    if (this.trace && !this.tries && !done.every((d) => d.threw)) for (const d of done) if (d.threw) { const v = settled(d.v); this.emit('throw', null, { v, facts: d.facts, ...(v.file ? { file: v.file, line: v.line, column: v.column } : {}) }); this.trace.thrown?.(v, d.facts); }
+    if (this.trace && !this.tries && !done.every((d) => d.threw)) for (const d of done) if (d.threw) { const v = settled(d.v); this.emit('throw', null, { v, facts: d.facts, ...d.at, ...(v.file ? { file: v.file, line: v.line, column: v.column } : {}) }); this.trace.thrown?.(v, d.facts); }
     if (stays) { this.facts = on[0].facts; this.tidy(mark); } else if (on.length) this.join(mark, on);
     else if (done.every((d) => d.threw)) throw thrown[0];
     // What follows runs only when the way that left was not taken.
@@ -576,7 +576,7 @@ export class Evaluator {
         this.leave('returns', v);
         return { done: 'return' };
       }
-      case 'ThrowStatement': { const v = this.expr(s.argument, env); this.raise(v, s); throw new Thrown(v); }
+      case 'ThrowStatement': { const v = this.expr(s.argument, env); this.raise(v, s); throw new Thrown(v, this.at(s)); }
       case 'BlockStatement': { const e = new Env(env); this.hoist(s.body, e, this.stack.at(-1).mod); const r = this.block(s.body, e); e.over = true; return r; }
       case 'IfStatement': {
         const t = this.test(s.test, env);

@@ -1899,6 +1899,8 @@ function weightOf(r) {
   return all.some(({ op }) => op.write) ? 2 : all.some(({ op }) => named(op)) ? 1 : 0;
 }
 
+// Checks that turn on what runs before a route.
+const OF_THE_FRONT = new Set(['unauthenticated-write', 'deny-by-default', 'csrf', 'object-ownership', 'auth-rate-limit', 'limiter-unmounted', 'costly-unlimited', 'client-derived-value', 'flow-order']);
 export function judgeApps(root, check, meta, says, judge, more = null, reasons = null) {
   const found = apps(root);
   if (!found.used.length) return [];
@@ -1913,7 +1915,8 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     const unknown = (why) => whys.add(why);
     const on = reasons?.on(each, unknown);
     const many = accesses(each.trace).length;
-    if (many > TOO_MANY) whys.add(`it reads or changes records in ${many.toLocaleString('en')} ways, one code path after another, and those were not gone through`);
+    if (r.unplaced && OF_THE_FRONT.has(check)) whys.add(`its router is mounted by code in ${r.unplaced} that was not reached, so its full address and what runs before it are not known`);
+    else if (many > TOO_MANY) whys.add(`it reads or changes records in ${many.toLocaleString('en')} ways, one code path after another, and those were not gone through`);
     else try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
     if (cut.times > before) apps(root).ev.short.add(tooLarge(r));
     if (hit || whys.size) said = true;

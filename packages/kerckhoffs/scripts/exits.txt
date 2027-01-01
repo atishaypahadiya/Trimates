@@ -78,6 +78,7 @@ cors-origin.js	subject	!(v === 'null' || (v === '*' && cred))
 csrf.js	elsewhere	!cookieProjects.has(projectOf(root, file) ?? '.')
 csrf.js	gap	!read
 csrf.js	subject	!r.handler
+csrf.js	gap	r.kind === 'nest'
 csrf.js	subject	r.kind === 'action'
 csrf.js	subject	w < 0
 csrf.js	subject	!authenticatedAt(r, uses, tokens, w)
@@ -245,8 +246,9 @@ live-key-in-tests.js	subject	k.key.issuer !== 'stripe'
 live-key-in-tests.js	subject	!/_live_$/.test(k.key.prefix)
 live-key-in-tests.js	gap	statSync(join(root, file)).size > MAX
 live.js	scope	isAside(file)
-live.js	gap	!all
 live.js	gap	!read
+live.js	elsewhere	r.kind === 'nest'
+live.js	gap	!all
 live.js	live	!hits.length
 live.js	live	!wants(check)
 live.js	live	!COOKIE_NAME.test(name)
@@ -269,18 +271,23 @@ mass-assignment.js	routes	op.sql && /\bjsonb?_(?:populate_record(?:set)?|to_reco
 mass-assignment.js	routes	!w
 mass-assignment.js	routes	w.why
 mass-assignment.js	routes	op.keyed && !op.columns && (e.v.args ?? []).some((a) => settled(a).json) && !find(e.v.args[0], isCaller)
+mass-assignment.js	subject	!got
+mass-assignment.js	gap	got === 'lost'
 mass-assignment.js	gap	!read
+mass-assignment.js	elsewhere	r.kind === 'nest'
 mass-assignment.js	subject	!r.handler
 mass-assignment.js	subject	!/new\s+FormData/.test(text)
 mass-assignment.js	elsewhere	inRoutes.some(([a, b]) => w.at >= a && w.at <= b)
 mass-assignment.js	gap	(always)
 object-ownership.js	gap	!read
+object-ownership.js	elsewhere	r.kind === 'nest' && said.has(`${r.method} ${r.path}`)
 object-ownership.js	elsewhere	!r.stage && !other && r.handler && standing(r, ctx, uses, home, null, null)
 object-ownership.js	subject	!r.handler?.req
 object-ownership.js	gap	!r.stage && (ctx !== home || !routes.some((q) => q.call === r.call && q.handler))
 object-ownership.js	subject	!ids.size
 object-ownership.js	subject	!access
 object-ownership.js	elsewhere	!authenticatedAt(r, uses, tokens, access.at)
+object-ownership.js	gap	r.kind === 'nest' && asks.has(`${r.method} ${r.path}`)
 password-hash-sent.js	gap	!read
 password-hash-sent.js	subject	!h
 password-hash-sent.js	subject	!best
@@ -298,6 +305,7 @@ rate-limits.js	subject	bare(value.replace(/^\w+\./, '')) === bare(column)
 rate-limits.js	subject	row.k !== 'obj'
 rate-limits.js	subject	!r.handler
 rate-limits.js	subject	!r.kind && sendsRequests(follow, home, r.call)
+rate-limits.js	?	r.kind !== 'action' && (setsAnothers(says, sent) || otherSession(says, () => !sentNoSecret(sent) || opensSession(follow.reach(ctx, [from, to]))))
 rate-limits.js	elsewhere	isAuth
 rate-limits.js	subject	!c
 rate-limits.js	subject	!c.arg
@@ -393,10 +401,3 @@ views.js	subject	!roles.length
 views.js	subject	r.invoker
 views.js	subject	!guarded.length
 views.js	elsewhere	r.kind === 'view'
-csrf.js	gap	r.kind === 'nest'
-live.js	elsewhere	r.kind === 'nest'
-mass-assignment.js	subject	!got
-mass-assignment.js	gap	got === 'lost'
-mass-assignment.js	elsewhere	r.kind === 'nest'
-object-ownership.js	elsewhere	r.kind === 'nest' && said.has(`${r.method} ${r.path}`)
-object-ownership.js	gap	r.kind === 'nest' && asks.has(`${r.method} ${r.path}`)

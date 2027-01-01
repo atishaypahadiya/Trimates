@@ -153,7 +153,7 @@ export function untoldFindings(root, check, meta, all, why, one, tag = 'not-told
     fingerprint: fingerprint(check, tag, project, framework.toLowerCase()),
     message: `${framework} routes that ${check} did not judge: ${untold.length}. They ${why}: ${untold.slice(0, 3).map(({ r, file }) => `${r.method} ${r.path} (${file}:${r.line})`).join(', ')}${untold.length > 3 ? ` and ${untold.length - 3} more` : ''}. Nothing here says they are safe: check them by hand.`,
     where: { locations: untold.slice(0, 20).map(({ r, file }) => ({ file, line: r.line })) },
-    extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework, routes: untold.map(({ r, file }) => told(r, file, one)) } }, untold[0].file),
+    extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework, routes: untold.map(({ r, file, why: own }) => told(r, file, one ?? own)) } }, untold[0].file),
   }));
 }
 

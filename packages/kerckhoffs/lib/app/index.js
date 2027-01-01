@@ -269,6 +269,7 @@ function read(root) {
   }
   for (const [file, why] of ev.unparsed) miss(byFile.get(file)?.frameworks[0]?.name ?? web.models[0].info.name, { file, line: 1, why: `the file could not be read: ${why}`, whole: true });
   sweep(ev, own, result, miss);
+  unplaced(ev, result);
   // What a request for a path no route names meets on its way.
   result.unlisted = (core, method, under = null) => {
     const model = web.models.find((m) => m.cores.includes(core));
@@ -920,11 +921,21 @@ function sweep(ev, own, result, miss) {
       if (model(result, n)) return;
       if (fn && ev.ran.has(fn) && !result.web.midway.has(n) && !takes && !rootIsApp(c.object, text, frameworks)) return;
       const verb = c.property.name;
-      miss(frameworks[0].name, { method: ['route', 'mount', 'on', 'openapi'].includes(verb) ? null : verb.toUpperCase(), path, file, line: c.property.loc.start.line, column: n.loc.start.column + 1, why: 'the code that adds it was not reached', ...(takes ? { also: true } : {}) });
+      miss(frameworks[0].name, { method: ['route', 'mount', 'on', 'openapi'].includes(verb) ? null : verb.toUpperCase(), path, file, line: c.property.loc.start.line, column: n.loc.start.column + 1, why: 'the code that adds it was not reached', ...(['route', 'mount'].includes(verb) ? { mounts: true } : {}), ...(takes ? { also: true } : {}) });
     });
   }
 }
 const model = (result, n) => result.web.models.some((m) => m.claimed.has(n));
+// A router that is mounted only by code that was not reached: what runs before
+// it, and the first part of its address, stand in that code.
+function unplaced(ev, result) {
+  const taken = (file) => [...(ev.files.get(file)?.text ?? '').matchAll(SPEC)].map((m) => result.modules.resolve(file, m[2]).file).filter((f) => f && f !== file);
+  for (const u of result.unread.filter((q) => q.mounts)) {
+    const near = taken(u.file);
+    const reached = new Set([...near, ...near.flatMap(taken)]);
+    for (const r of result.routes) if (!r.core.mounted && !r.core.calls.length && !r.core.hosts.length && r.file !== u.file && reached.has(r.core.exported ?? r.core.file ?? r.file)) r.unplaced ??= u.file;
+  }
+}
 // Whether a chain of calls starts at a name that reads as an app.
 function rootIsApp(node, text, frameworks) {
   let n = bare(node);
