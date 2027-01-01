@@ -826,7 +826,12 @@ function withoutCallback(args) {
     if (depth === 0 && isPunct(args[i], ',')) {
       const n = isName(args[i + 1], 'async') ? i + 2 : i + 1;
       const close = isPunct(args[n], '(') ? closing(args, n) : -1;
-      if (isName(args[n], 'function') || args[n]?.type === 'name' && isPunct(args[n + 1], '=>') || close > 0 && isPunct(args[close + 1], '=>')) { const from = args.findIndex((a, k) => k > n && isPunct(a, '{') && !(close > 0 && k < close)); const arrow = args.findIndex((a, k) => k > n && isPunct(a, '=>')); if (from > 0 && (isName(args[n], 'function') || arrow === from - 1) && !args.slice(from).some((a, k, all) => isName(a, 'return') && !isPunct(all[k + 1], ';') && !isPunct(all[k + 1], '}'))) return args.slice(0, i); }
+      if (isName(args[n], 'function') || args[n]?.type === 'name' && isPunct(args[n + 1], '=>') || close > 0 && isPunct(args[close + 1], '=>')) {
+        const from = args.findIndex((a, k) => k > Math.max(n, close) && isPunct(a, '{'));
+        const body = from > 0 && (isName(args[n], 'function') || isPunct(args[from - 1], '=>')) ? closing(args, from) : -1;
+        const gives = body > 0 && args.slice(from, body).some((a, k, all) => isName(a, 'return') && !isPunct(all[k + 1], ';') && k + 1 < all.length && !isPunct(all[k + 1], '}'));
+        if (body > 0 && !gives) return [...args.slice(0, i), ...withoutCallback(args.slice(body + 1))];
+      }
     }
     if (['(', '[', '{'].some((x) => isPunct(args[i], x))) depth++;
     else if ([')', ']', '}'].some((x) => isPunct(args[i], x))) depth--;
