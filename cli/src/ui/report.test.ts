@@ -231,6 +231,14 @@ describe("a run's report", () => {
     ]);
   });
 
+  it('never calls a request that was made in the copy not tested, and ends a question as one', () => {
+    const asks = (reason: string) => flat(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [k({ rule: 'object-ownership', file: 'src/a.ts', line: 1, proof: { state: 'couldnt-test', reason } })] }], plan: { ...PLAN, fix: false } }, 400));
+    const tried = asks('in the copy, PUT /reeds/:id from a second person (role: OPERATOR) changed a row that the first had made. Is it meant that everyone with the role OPERATOR can do this to every row?');
+    expect(tried).toContain('in the copy, PUT /reeds/:id from a second person');
+    expect(tried).not.toMatch(/not tested|\?\./);
+    expect(asks('in the copy, PUT /reeds/:id was not tried: no row of the table was made')).toContain('not tested: in the copy');
+  });
+
   it('never says proved, fixed or ruled out of what the run did not show, and says why each finding was not tested', () => {
     const part: PartResult = {
       inspector: 'kerckhoffs',

@@ -27,7 +27,17 @@ it('leaves a row that a stranger made, or that a second person changed, to a per
   const other = only(open(PUT, { rule: 'object-ownership' }), did({ seen: [{ route: PUT, as: 'another person', did: 'changed', fields: [] }] }));
   expect(other.proof).toEqual({ state: 'couldnt-test', reason: 'in the copy, PUT /reeds/:id from a second person changed a row that the first had made, and only you know whether people share these' });
   const shared = only(open(PUT, { rule: 'object-ownership' }), did({ seen: [{ route: PUT, as: 'another person', role: 'OPERATOR', did: 'marked', marked: 'is_active', nobodys: true, table: 'public.reeds', fields: [] }] }));
-  expect(shared.proof).toEqual({ state: 'couldnt-test', reason: 'in the copy, PUT /reeds/:id from a second person (role: OPERATOR) changed is_active of a row of public.reeds that the first had made. The table public.reeds has no column for a person, so it does not say whose a row is: what holds is which roles the route lets by' });
+  const told = (shared.proof as { reason: string }).reason;
+  expect(told).toBe('in the copy, PUT /reeds/:id from a second person (role: OPERATOR) changed is_active of a row of public.reeds that the first had made. The table public.reeds has no column for a person, so nobody owns a row of it. Is it meant that everyone with the role OPERATOR can do this to every row?');
+});
+
+it('says who was refused only where that was seen or stands in the code', () => {
+  const f = open(PUT, { rule: 'object-ownership', message: 'Check by hand: PUT /reeds/:id changes the row. server.js:9 answers 403 to some requests: see whether that is for a record that is not theirs.' });
+  const seen = [{ route: PUT, as: 'another person', did: 'changed', nobodys: true, fields: [] }] as Written['seen'];
+  const reason = (sent: Written['sent']) => (only(f, did({ seen, sent })).proof as { reason: string }).reason;
+  expect(reason([{ route: PUT, as: 'a stranger', refused: true, why: '401' }])).toMatch(/had made\. Somebody not signed in was refused\. server\.js:9 refuses others with 403: that line says whom\. That table .* Is it meant that everyone who is signed in can do this to every row\?$/);
+  expect(reason([{ route: PUT, as: 'a stranger', why: 'no answer' }])).not.toContain('Somebody not signed in');
+  expect(reason([{ route: 'DELETE /reeds/:id', as: 'a stranger', refused: true, why: '401' }])).not.toContain('Somebody not signed in');
 });
 
 it('asks nobody whose row it is where the table names no person', () => {
