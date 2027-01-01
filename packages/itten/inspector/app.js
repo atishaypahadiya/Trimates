@@ -550,6 +550,7 @@ export async function app(urls, o = {}) {
       subject, started, read: [...new Set(pages.map((p) => p.path))], findings: found.map(written), measures: own,
     };
   }
+  Object.assign(report, care.allowance());
   if (out) {
     writeFileSync(join(out, 'app.json'), JSON.stringify(report, null, 2) + '\n');
     writeFileSync(join(out, 'app.md'), report.status === 'refused' ? `# The app's own measures\n\nNothing was judged: ${report.reason}.\n` : page(report));
