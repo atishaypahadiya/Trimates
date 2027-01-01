@@ -72,6 +72,8 @@ export function countAgain(f: Finding, before: CountProof, mended: Finding[], al
     for (const t of b.tables) {
       const [had, has] = [before.tables[t] ?? 0, after.tables[t]];
       if (!r.tables.includes(t) || !has) return unsure(`${b.route} no longer reads ${bare(t)}`);
+      // Empty both times is the same table twice: what grew did not come from it.
+      if (before.tables[t] === 0 && has.rows === 0) continue;
       if (has.why || has.rows < had * NEAR) return unsure(`${bare(t)} held ${n(has.rows)} rows, and ${n(had)} before${has.why ? `: ${has.why}` : ''}`);
     }
     const read = grows ? endsNow(b, r, before.of as 'rows' | 'calls', mended.filter((m) => m.rule === f.rule && m.routes?.includes(b.route)).length) : readsOn(b, r);

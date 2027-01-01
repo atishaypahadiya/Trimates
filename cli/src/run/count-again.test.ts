@@ -53,6 +53,18 @@ describe('the same counted again with a fix in', () => {
     const { first, few } = capped();
     for (const route of [{ why }, { first, why }, { first, few, why }, { ...capped(), why }]) expect(again(count(route))).toMatchObject({ state: 'unsure', reason: expect.stringContaining(why) });
   });
+  it('is not held up by a table read beside the list that was empty before too, and is by one that has become empty', () => {
+    const beside = (rows: object) => ({ tables: { 'public.lists': { rows: 20_000 }, 'public.providers': rows } });
+    const both = (sizes: object) => ({ ...sizes, tables: ['public.lists', 'public.providers'] });
+    const none = { rows: 0, why: 'it is empty in the copy' };
+    const was = countProof(f(), [f()], count(both(list('all', 2, 750, 2250)), beside(none)), ANN)!;
+    expect(again(count(both(capped()), beside(none)), { was })).toMatchObject({ state: 'fixed', counted: { after: { few: 200, many: 200 } } });
+    expect(again(count(capped(), beside(none)), { was })).toMatchObject({ state: 'unsure', reason: expect.stringContaining('no longer reads providers') });
+    const filled = countProof(f(), [f()], count(both(list('all', 2, 750, 2250)), beside({ rows: 20_000 })), ANN)!;
+    expect(again(count(both(capped()), beside(none)), { was: filled })).toMatchObject({ state: 'unsure', reason: expect.stringContaining('held 0 rows, and 20,000 before') });
+    const unknown = { ...was, tables: { 'public.lists': 20_000 } };
+    expect(again(count(both(capped()), beside(none)), { was: unknown })).toMatchObject({ state: 'unsure' });
+  });
   it('tells nothing with fewer rows in the tables, another person, or a table no longer read', () => {
     expect(again(count(capped(), { tables: { 'public.lists': { rows: 400 } } }))).toMatchObject({ state: 'unsure', reason: expect.stringContaining('held 400 rows, and 20,000 before') });
     expect(again(count(capped(), { tables: { 'public.lists': { rows: 20_000, why: 'the database let no copies in' } } }))).toMatchObject({ state: 'unsure' });
