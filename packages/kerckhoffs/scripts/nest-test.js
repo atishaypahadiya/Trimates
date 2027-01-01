@@ -75,6 +75,18 @@ says('the same behind a guard', 'unauthenticated-read', null, '@UseGuards(AuthGu
 
 const MINE = (where) => `drop(id: string, userId: string) { return this.prisma.note.delete({ where: { ${where} } }); }`;
 says('a note by its id alone', 'object-ownership', 'look', "@UseGuards(AuthGuard) @Delete(':id') drop(@Param('id') id: string, @CurrentUser('id') userId: string) { return this.notes.drop(id, userId); }", MINE('id'));
+{
+  const told = (marks, guards = 'AuthGuard, RightGuard', reads = "const want = this.reflector.getAllAndOverride('right', [context.getHandler()]); if (!context.switchToHttp().getRequest().user.rights.includes(want)) throw new ForbiddenException(); return true;") => app(`${marks} @UseGuards(${guards}) @Delete(':id') drop(@Param('id') id: string, @CurrentUser('id') userId: string) { return this.notes.drop(id, userId); }`, MINE('id'), { 'src/often.ts': `import { CanActivate, ExecutionContext, ForbiddenException, Injectable, SetMetadata } from '@nestjs/common';\nimport { Reflector } from '@nestjs/core';\nexport const Often = (n: number) => SetMetadata('often', n);\nexport const Authz = (right: string) => SetMetadata('right', right);\n@Injectable()\nexport class RightGuard implements CanActivate {\n  constructor(private readonly reflector: Reflector) {}\n  canActivate(context: ExecutionContext) { ${reads} }\n}\n` }).find((f) => f.check === 'object-ownership')?.message ?? '(nothing)';
+  {
+    const [held, loose] = [told("@Authz('notes:drop')"), told("@Authz('notes:drop')", 'AuthGuard')];
+    for (const [name, good, text] of [['a right that a guard reads is asked about', /: see who is given that\./.test(held) && !/holds nobody back/.test(held), held], ['a right that no guard reads is said to hold nobody back', /a mark by itself holds nobody back/.test(loose), loose]]) { if (!good) failed++; console.log(`${good ? 'PASS' : 'FAIL'}  ${name}${good ? '' : `: ${text}`}`); }
+  }
+  for (const [name, text, want] of [["@Authz('notes:drop')", told("@Authz('notes:drop')"), true], ["@Authz(rightOf('notes'))", told("@Authz(rightOf('notes'))"), false], ["@ApiRole('notes')", told("@ApiRole('notes')"), false], ["@Log('notes')", told("@Log('notes')"), false]]) {
+    const good = text !== '(nothing)' && /The route is marked/.test(text) === want && (!want || text.includes(`The route is marked ${name} (src/notes.controller.ts:`));
+    if (!good) failed++;
+    console.log(`${good ? 'PASS' : 'FAIL'}  ${name} is ${want ? '' : 'not '}told as the right a route asks for${good ? '' : `: ${text}`}`);
+  }
+}
 says('a note by its id and its owner', 'object-ownership', null, "@UseGuards(AuthGuard) @Delete(':id') drop(@Param('id') id: string, @CurrentUser('id') userId: string) { return this.notes.drop(id, userId); }", MINE('id, userId'));
 
 says('the whole body, through a service', 'mass-assignment', 'look', '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', 'add(dto: NoteDto) { return this.prisma.note.create({ data: dto }); }');
@@ -113,6 +125,31 @@ says('one that skips it', 'auth-rate-limit', 'look', `@SkipThrottle() @UseGuards
 
 says('one that lets by as many as anybody tries', 'auth-rate-limit', 'look', `@Throttle({ default: { limit: 1_000_000, ttl: 60_000 } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 says('one whose limit names a throttler the module has not', 'auth-rate-limit', 'look', `@Throttle({ default: { limit: 5, ttl: 60_000 } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('{ ttl: 60_000, limit: 10 }', "{ name: 'short', ttl: 60_000, limit: 1_000_000 }") });
+const SET = { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: Number(process.env.LIMIT)') };
+const told = (label, wanted, not, method, more = {}) => {
+  const text = app(method, LOGIN, { ...SET, ...more }).filter((f) => f.check === 'auth-rate-limit').map((f) => f.message).join('\n');
+  const ok = wanted.test(text) && !not?.test(text);
+  n++;
+  if (!ok) failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  auth-rate-limit: says ${label}${ok ? '' : `  (${text || 'nothing'})`}`);
+};
+const BY = "@Throttle({ default: { getTracker: ({ user }) => { return user.id; }, limit: MOST, ttl: LONG } })";
+told('the numbers of the route and whom it counts by', /@Throttle at line \d+ gives the route `limit: MOST` and `ttl: LONG`, counted by `user\.id`\)/, /not seen to read/, `${BY} @UseGuards(ThrottlerGuard) ${AT}`);
+{
+  const fixOf = (method, more = {}) => app(method, LOGIN, { ...SET, ...more }).find((f) => f.check === 'auth-rate-limit')?.kerckhoffs.fix?.note ?? 'nothing';
+  const OWN = "import { CanActivate } from '@nestjs/common';\nexport class SlowGuard implements CanActivate { canActivate() { return true; } }\n";
+  for (const [label, got, ok] of [
+    ['the advice for a route with its own limit adds no other', fixOf(`${BY} @UseGuards(ThrottlerGuard) ${AT}`), (t) => /^The route has a limit of its own\./.test(t) && !/^Add/.test(t)],
+    ['the advice for a guard alone does not speak of numbers of the route', fixOf(`@UseGuards(ThrottlerGuard) ${AT}`), (t) => !/limit of its own/.test(t)],
+    ['the advice where no guard reads @Throttle does not call it a limit', fixOf(`${BY} @UseGuards(SlowGuard) ${AT}`, { 'src/slow.guard.ts': OWN }), (t) => !/limit of its own/.test(t)],
+  ]) { n++; if (!ok(got)) failed++; console.log(`${ok(got) ? 'PASS' : 'FAIL'}  ${label}${ok(got) ? '' : `  (${got})`}`); }
+}
+const began = Date.now();
+told('the numbers beside a very long tracker, at once', /gives the route `limit: MOST`/, /counted by/, `@Throttle({ default: { getTracker: (q) => { return ${'a'.repeat(60000)}${' '.repeat(60000)}+ 1; }, limit: MOST, ttl: LONG } }) @UseGuards(ThrottlerGuard) ${AT}`);
+n++;
+if (Date.now() - began > 10_000) { failed++; console.log(`FAIL  a long tracker is read in no time  (${Date.now() - began} ms)`); }
+told('nothing of numbers where the route has none', /ThrottlerGuard/, /@Throttle at/, `@UseGuards(ThrottlerGuard) ${AT}`);
+told('what can turn the limit off', /; skipIf at src\/app\.module\.ts:\d+ can turn it off/, null, `${BY} @UseGuards(ThrottlerGuard) ${AT}`, { 'src/app.module.ts': SET['src/app.module.ts'].replace('ThrottlerModule.forRoot([', 'ThrottlerModule.forRoot({ skipIf: () => OFF, throttlers: [').replace(/(limit: Number\(process\.env\.LIMIT\) \})\]\)/, '$1] })') });
 says('one held to less than the rest', 'auth-rate-limit', null, `@Throttle({ default: { limit: 5, ttl: minutes(1) } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 says('a throttler whose numbers are a setting', 'auth-rate-limit', 'look', `@UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: Number(process.env.LIMIT)') });
 

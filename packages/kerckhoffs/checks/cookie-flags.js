@@ -374,6 +374,9 @@ export function run(root) {
       // Only what is missing: a stricter value that stands there is not to be loosened.
       const options = [!c.secure && 'secure: true', !c.httpOnly && 'httpOnly: true', !same && "sameSite: 'lax'"].filter(Boolean);
       const rename = !PREFIXED.test(c.name ?? '__Host-');
+      // What a sign-in keeps while it is under way is held by nobody who is signed in.
+      const passing = /(?:oauth|oidc|openid|saml|google|github)\w*state|nonce|verifier|pkce/i.test(c.name ?? '');
+      const attributes = [!c.secure && 'Secure', !c.httpOnly && 'HttpOnly', !same && 'SameSite=Lax'].filter(Boolean);
       const what = c.name ? `the cookie ${c.name}` : 'a cookie';
       const lacks = missing.join(', ');
       // Options that were not read are not said to lack anything.
@@ -393,7 +396,7 @@ export function run(root) {
           cwe: [rules.has('HDR-10') && 'CWE-614', rules.has('HDR-11') && 'CWE-1004', rules.has('HDR-12') && 'CWE-1275'].filter(Boolean),
           asvs: [rules.has('HDR-10') && 'v5.0.0-3.3.1', rules.has('HDR-11') && 'v5.0.0-3.3.4', rules.has('HDR-12') && 'v5.0.0-3.3.2'].filter(Boolean),
           top10: [must ? 'A02:2025' : 'A01:2025'],
-          fix: { kind: 'guided', locations, note: c.credential ? [options.length && `Set { ${options.join(', ')} }.`, rename && "Rename the cookie with the __Host- prefix (path: '/', no Domain attribute), reading it under the new name everywhere. Signed-in users sign in again once."].filter(Boolean).join(' ') || 'Set what is missing where the cookie is set.' : "Add sameSite: 'lax' (or 'strict'); use 'none' only for a cookie a cross-site request needs, and then with secure: true." },
+          fix: { kind: 'guided', locations, note: c.credential ? [options.length && (c.lib === 'Set-Cookie' ? `Add ${attributes.join(' and ')} to the header that is written here.` : `Set { ${options.join(', ')} }.`), rename && "Rename the cookie with the __Host- prefix (path: '/', no Domain attribute), reading it under the new name everywhere.", rename && (passing ? 'A sign-in that is under way when this goes live has to be started again.' : 'Signed-in users sign in again once.')].filter(Boolean).join(' ') || 'Set what is missing where the cookie is set.' : "Add sameSite: 'lax' (or 'strict'); use 'none' only for a cookie a cross-site request needs, and then with secure: true." },
         }, file),
       });
       const cond = lone && secureWhere(tokens, text, c.at)?.replace(/\s+/g, ' ').replaceAll('`', "'");
