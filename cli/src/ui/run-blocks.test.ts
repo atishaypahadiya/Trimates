@@ -160,7 +160,7 @@ describe("a run's result", () => {
     it(`says what a partial part left out, as not checked, at ${columns} columns`, () => {
       const part: PartResult = { inspector: 'erlang', findings: [], partial: 'the admin routes, which need a signed-in user' };
       const shown = text(entryLines(result([part]), width));
-      expect(shown[0]).toBe('● Erlang found no problems');
+      expect(shown[0]).toBe('● Erlang found no problems in the code it can read');
       expect(shown).toContain('  Not checked');
       expect(flat(entryLines(result([part]), width))).toContain('the admin routes, which need a signed-in user');
     });
