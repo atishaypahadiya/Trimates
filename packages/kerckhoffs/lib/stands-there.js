@@ -81,7 +81,7 @@ export function tellThere(root, files, findings) {
       const told = there(root, files, name, spec, file, Number(line));
       if (!told || !said.has(told)) { said.add(told); return told ?? all; }
       return `the same ${name}() (${file}:${line})`;
-    });
+    }).replace(/\(([^()\s,]+):(\d+)\): the code that adds it was not reached/g, (all, file, line) => { const w = namedAgain(root, file, Number(line)); return w ? `${all}: it stands in ${w.name}, which line ${w.line} of that file names, so look there for what stands in front` : all; });
   }
   for (const f of findings) if (f.check === 'csrf' && f.kerckhoffs?.byHand) f.message = f.message.replace(/^(.*? writes something )\(([^()\s]+):(\d+)\)( and knows the user by a cookie\.)/, (all, head, file, line, tail) => { const w = written(root, file, Number(line)); return w ? `${head}(${file}:${line})${tail} ${w}` : all; });
   for (const f of findings) if (f.check === 'input-bounds') {
@@ -112,6 +112,31 @@ function columnOf(root, file, line, name) {
   }
   if (made.length !== 1 || !made[0] || made[0].whole < 1 || made[0].whole > 15) return null;
   return { ...made[0], from: String(10 ** made[0].whole) };
+}
+
+// The line of app.use('*', ...) or app.use(...) around a place, where what it is given runs for every path.
+export function forEvery(root, file, line) {
+  const it = read(root, file);
+  let at = null;
+  if (it) every(it.program, (n, up) => {
+    if (!isCall(n) || nameOf(n) !== 'use' || !isMember(bare(n.callee)) || n.loc.start.line > line || n.loc.end.line < line || up.some((u) => isFn(u) || /^(?:If|Conditional|Logical|Switch|For|While)/.test(u.type))) return;
+    const a = n.arguments.map(bare);
+    const path = a[0]?.type === 'StringLiteral' ? a[0].value : null;
+    const f = a.find((q) => isFn(q) && q.loc.start.line <= line && line <= q.loc.end.line);
+    if (f && (path === '*' || path === '/*' || isFn(a[0]))) at = n.loc.start.line;
+  });
+  return at;
+}
+
+// Where the function around a place is named once more in the same file: a router that is made there and handed on.
+function namedAgain(root, file, line) {
+  const it = read(root, file);
+  let own = null;
+  if (it) every(it.program, (n, up) => { if (isFn(n) && n.loc.start.line <= line && line <= n.loc.end.line) { const by = up.at(-1); const id = n.id ?? (by?.type === 'VariableDeclarator' ? by.id : null); if (id?.type === 'Identifier') own = { name: id.name, n }; } });
+  if (!own) return null;
+  const at = [];
+  every(it.program, (n, up) => { if (n.type === 'Identifier' && n.name === own.name && (n.start < own.n.start || n.start >= own.n.end) && !/^(?:VariableDeclarator|Export\w+|FunctionDeclaration)$/.test(up.at(-1)?.type) && !(isMember(up.at(-1)) && up.at(-1).property === n) && !(/Property$/.test(up.at(-1)?.type) && up.at(-1).key === n && up.at(-1).value !== n)) at.push(n.loc.start.line); });
+  return new Set(at).size === 1 ? { name: own.name, line: at[0] } : null;
 }
 
 const WRITES = /^(?:create|createMany|update|updateMany|upsert|delete|deleteMany|insert|insertOne|insertMany|updateOne|deleteOne|findOneAndUpdate|findByIdAndUpdate|findByIdAndDelete|save|destroy|remove)$/;

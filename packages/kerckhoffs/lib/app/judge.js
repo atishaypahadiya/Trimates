@@ -1919,6 +1919,8 @@ function weightOf(r) {
   return all.some(({ op }) => op.write) ? 2 : all.some(({ op }) => named(op)) ? 1 : 0;
 }
 
+const lastOf = (file) => (/(?:^|\/)(?:examples?|demos?|samples?|playgrounds?)\//.test(file) ? -10 : 0);
+
 // Checks that turn on what runs before a route.
 const OF_THE_FRONT = new Set(['unauthenticated-write', 'deny-by-default', 'csrf', 'object-ownership', 'auth-rate-limit', 'limiter-unmounted', 'costly-unlimited', 'client-derived-value', 'flow-order']);
 const NO_MEMORY = 'there was no memory left to judge it';
@@ -1928,7 +1930,8 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
   const found = apps(root);
   if (!found.used.length) return [];
   found.judged = true;
-  const open = found.unread.map((u) => ({ ...u }));
+  // Where another router is hung in is no route of its own, and an example is the last thing to open.
+  const open = found.unread.map((u) => ({ ...u, weight: (u.mounts ? -1 : 0) + lastOf(u.file) }));
   let full = false;
   for (const r of found.routes) { const quiet = []; let said = false; for (const each of [r, ...(r.also ?? [])]) {
     const whys = new Set();
@@ -1950,7 +1953,7 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     if (hit || whys.size) said = true;
     if (hit) { whys.clear(); break; }
     if (on) quiet.push(...on.kept);
-    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: full ? 0 : weightOf(each), stands: full ? null : refusedAt(each.trace, Infinity, /no code on the way asks who is calling/.test([...whys][0]) ? [401, 403, 404] : undefined) });
+    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: (full ? 0 : weightOf(each)) + lastOf(r.file), stands: full ? null : refusedAt(each.trace, Infinity, /no code on the way asks who is calling/.test([...whys][0]) ? [401, 403, 404] : undefined) });
   }
   // Silent on every app it is mounted in, or not at all.
   if (!said) for (const k of quiet) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k }); }

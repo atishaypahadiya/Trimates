@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { scan } from '../bin/kerckhoffs.js';
 import { OwnThrows, settledError } from '../lib/own-throws.js';
+import { tellThere } from '../lib/stands-there.js';
 
 let failed = 0;
 const is = (name, ok, saw = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `: ${saw}`}`); if (!ok) failed++; };
@@ -320,6 +321,24 @@ const renewed = opened('await prisma.pass.update({ where: { id: was.id }, data: 
 is('a GET that writes says what it writes, and the cookie it sets', /What it writes there: prisma\.pass\.update\(\) \(line 10\)\. It sets the cookie pass as well\./.test(renewed), renewed);
 const gone = opened('await prisma.pass.update({ where: { id: was.id }, data: { used: true } });\n  await prisma.crate.deleteMany({ where: { owner: was.owner } });')[0]?.message ?? 'nothing';
 is('a second write beside the first is never left out', /prisma\.pass\.update\(\) \(line 10\) and prisma\.crate\.deleteMany\(\) \(line 11\)/.test(gone), gone);
+
+// A header that one handler sets for every path, beside a _headers file of a folder without pages.
+const referrer = ({ path = "'*', ", page = {}, wrap = (t) => t } = {}) => reported({ hono: '4.6.0' }, { 'wrangler.toml': 'name = "quay"\nmain = "src/app.ts"\n[assets]\ndirectory = "./public"\n', 'public/_headers': '/styles/*\n  Cache-Control: public\n', 'public/styles/a.css': 'a{}', ...page, 'src/app.ts': `import { Hono } from 'hono';\nconst app = new Hono();\n${wrap(`app.use(${path}async (c, next) => {\n  await next();\n  c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');\n});`)}\napp.get('/', (c) => c.html('<p>hi</p>'));\nexport default app;\n` }, 'referrer-policy')[0]?.message ?? 'nothing';
+const every = referrer();
+is('a handler for every path is told, and what is left to see', /src\/app\.ts:5 sets one in what src\/app\.ts:3 runs for every path, and no page stands in the folder of public\/_headers/.test(every), every);
+for (const [name, more] of [['one part of the paths', { path: "'/admin/*', " }], ['a page in the folder', { page: { 'public/about.html': '<p>x</p>' } }], ['a handler that is put in only sometimes', { wrap: (t) => `if (process.env.STRICT) {\n${t}\n}` }]]) { const said = referrer(more); is(`not said of ${name}`, said !== 'nothing' && !/runs for every path/.test(said), said); }
+
+// A route whose router is made by a function: where that is named, and never an example or a mount first.
+const unreached = reported({ hono: '4.6.0' }, {
+  'examples/small/app.ts': "import { Hono } from 'hono';\nimport { boot } from '../../src/boot.js';\nconst tides = () => {\n  const seen = boot.inject('seen');\n  return new Hono().get('/tides', (c) => c.json({ n: seen.n }));\n};\nexport const options = { mount: [{ path: 'x', router: tides }] };\n",
+  'src/boot.ts': "import { Hono } from 'hono';\nexport const boot = { inject: (k) => globalThis[k] };\nexport function start(o) {\n  const app = new Hono();\n  for (const m of o.mount) app.route(m.path, m.router());\n  return app;\n}\n",
+  'src/hang.ts': "import { Hono } from 'hono';\nexport const hang = (o) => ({\n  path: o.path,\n  router: () => {\n    const router = new Hono();\n    router.route('/', o.inner);\n    return router;\n  },\n});\n",
+  'src/own.ts': "import { Hono } from 'hono';\nimport { boot } from './boot.js';\nconst reeds = () => {\n  const seen = boot.inject('seen');\n  return new Hono().get('/reeds', (c) => c.json({ n: seen.n }));\n};\nexport const options = { mount: [{ path: 'y', router: reeds }] };\n",
+}, 'routes-not-judged')[0]?.message ?? 'nothing';
+is('an example is never the first place to look at', /GET \/reeds/.test(unreached) && !/GET \/tides/.test(unreached), unreached);
+const handed = (after) => { const root = mkdtempSync(join(tmpdir(), 'before-')); mkdirSync(join(root, 'src')); writeFileSync(join(root, 'src/own.ts'), `import { Hono } from 'hono';\nconst reeds = () => {\n  return new Hono().get('/reeds', (c) => c.json({}));\n};\n${after}`); try { return tellThere(root, [], [{ check: 'routes-not-judged', message: 'Look first at GET /reeds (src/own.ts:3): the code that adds it was not reached; x' }])[0].message; } finally { rmSync(root, { recursive: true, force: true }); } };
+is('a router that is made by a function: the line that hands it on is named', /not reached: it stands in reeds, which line 5 of that file names/.test(handed('export const options = { mount: [{ path: "y", router: reeds }] };\n')), handed('export const options = { mount: [{ path: "y", router: reeds }] };\n'));
+for (const [name, after] of [['one that nothing names', ''], ['one that is named at two lines', 'use(reeds);\nalso(reeds);\n'], ['a field of the same name', 'use({ reeds: 1 }, x.reeds);\n']]) is(`no line is named for ${name}`, !/it stands in/.test(handed(after)), handed(after));
 
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');
