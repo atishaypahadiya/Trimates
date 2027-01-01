@@ -209,6 +209,10 @@ describe('what was seen on a copy that may not be at full strength', () => {
   it('is told as seen, with every setting that was made up, and is no proof', () => {
     expect(told("if (process.env.OPEN === 'no') app.use(guard);\nif (process.env.STRICT) app.use(guard);\napp.get('/a', h);", ['OPEN', 'STRICT'])).toEqual({ state: 'couldnt-test', saw: true, reason: "Seen on the copy: GET /a sent the browser to another site. These settings were made up there: OPEN, STRICT. Whether yours stop it, Trimates can't tell." });
   });
+  it('is told so of a page without a policy, which a setting may add', () => {
+    expect(judge(finding('csp-missing'), { files: at("const site = process.env.SITE_ORIGIN;\nif (site) app.use(headers(site));\napp.get('/a', h);"), doubts: [{ name: 'SITE_ORIGIN', from: 'made up by Trimates' }] })).toEqual({
+      state: 'couldnt-test', saw: true, reason: "Seen on the copy: GET /a answered without a Content-Security-Policy. This setting was made up there: SITE_ORIGIN. Whether yours stops it, Trimates can't tell." });
+  });
   it('is a proof where nothing was made up, and where nothing that was made up is read on the way', () => {
     expect(told("app.get('/a', h);", [])).toEqual({ state: 'proved' });
   });
