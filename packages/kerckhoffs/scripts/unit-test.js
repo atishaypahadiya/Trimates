@@ -1545,6 +1545,15 @@ const saysOf = (name, check, files, expected, wording = null) => {
   saysOf('a cookie put on the request is not sent to a browser', 'cookie-flags', app("export function proxy(request) {\n  request.cookies.set('session', 'v');\n}\n"), 'hand src/login.js:2');
   saysOf('the same on the answer is', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token);\n}\n"), 'problem src/login.js:2');
   saysOf('only the prefix is missing', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'hand src/login.js:2');
+  {
+    const told = (code) => saidOf('cookie-flags', app(code), (f) => `${f.message} | ${f.kerckhoffs.fix.note}`);
+    const strict = told("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'strict', path: '/' });\n}\n");
+    ok('cookie-flags: the advice names only what is missing, and loosens nothing that stands there', /Rename the cookie/.test(strict) && !/sameSite|secure: true|No script/i.test(strict.split(' | ')[1]), strict);
+    const open = told("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n");
+    ok('cookie-flags: HttpOnly is advised with what it takes from the browser', /see first that none of the project's own does/.test(open) && /Set \{ httpOnly: true \}/.test(open), open);
+    const session = told("import session from 'express-session';\napp.use(session({ name: 'sid', secret: s, cookie: { httpOnly: true, sameSite: 'lax' } }));\n");
+    ok('cookie-flags: a session of Express is told with the proxy it has to trust before it is Secure', /trust proxy/.test(session) && !/trust proxy/.test(strict + open), session);
+  }
   saysOf('HttpOnly is missing too', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'problem src/login.js:2');
   const cookieFrom = (options, more) => ({ 'package.json': '{"name":"x"}', 'src/login.ts': `import { base, kept } from './cookie-options';\nexport function login(req, res, given) {\n  res.cookie('theme', 'dark', ${options});\n}\n`, 'src/cookie-options.ts': more });
   const LAXLY = "export const base = (long) => ({ path: '/', sameSite: 'lax', maxAge: long });\nexport const kept = { path: '/', sameSite: 'strict' };\n";

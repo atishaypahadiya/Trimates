@@ -1248,7 +1248,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares it with the signed-in caller (${access.file}:${access.line}): if it belongs to one user, any other who changes the id reaches it. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
+      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares what it reaches at ${access.file}:${access.line} with the signed-in caller: if it belongs to one user, any other who changes the id reaches it. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-01'],
@@ -1333,7 +1333,7 @@ export function run(root) {
       quiet.sign(asksRank(layers) === 'yes', 'a layer in front of it asks for a role, and whether that settles whose record this is was not followed');
       const locations = [{ file: ctx.file, line: access.line }];
       if (read.line !== access.line) locations.push({ file: ctx.file, line: read.line, ...(read.column ? { column: read.column } : {}) });
-      const verb = { GET: 'reads', DELETE: 'deletes' }[r.method] ?? 'changes';
+      const verb = { GET: 'reads', DELETE: 'deletes' }[r.method] ?? 'reads or changes';
       report({ method: r.method, path: r.path, file }, { read: { field: read.field, file: ctx.file, line: read.line }, verb, table, column: cols?.find((c) => OWNER.test(c)) }, { file: ctx.file, line: access.line }, locations);
       said.add(`${r.method} ${r.path}`);
       if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
@@ -1362,7 +1362,7 @@ export function run(root) {
   // Left to a person, it says what was looked for and not that there is none.
   for (const f of findings) if (f.kerckhoffs.byHand && bars.has(f)) {
     const bar = bars.get(f);
-    f.message = f.message.replace(/ and never compares it with the signed-in caller \(([^()]+)\): if it belongs/, (_, at) => `, and no comparison of it with the signed-in caller (${at}) was found.${bar ? ` ${bar} to some requests: see whether that is for a record that is not theirs.` : ''} If it belongs`);
+    f.message = f.message.replace(/ and never compares what it reaches at (\S+) with the signed-in caller: if it belongs to one user, any other who changes the id reaches it\. Scope the query/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised.${bar ? ` ${bar} to some requests: see whether that is for a record that is not theirs.` : ''} If it belongs to one user, any other who changes the id reaches it: then scope the query`).replace(/(and answer 404 when nothing matches\.)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.');
   }
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }
