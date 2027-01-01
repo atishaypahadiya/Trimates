@@ -1324,13 +1324,14 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
     writeFileSync(join(dir, 'server.js'), `${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
-    const ask = async ({ both, copy = true, first = 0, common = Infinity, isPrivate, takes = (list) => list[0], interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
+    const ask = async ({ both, copy = true, first = 0, common = Infinity, isPrivate, cuts = () => false, takes = (list) => list[0], interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
       const counts = new Map();
       const all = new Map();
       const from = [];
       const answer = (req, res) => {
         const at = req.socket.remoteAddress.replace('::ffff:', '');
         const said = req.headers['x-forwarded-for'];
+        if (cuts(said)) { req.socket.destroy(); return; }
         const who = said && (req.url.includes('far') || at === '127.0.0.1') ? takes(said.split(', ')) : at;
         const n = (counts.get(`${req.url} ${who}`) ?? (at === '::1' ? first : 0)) + 1;
         counts.set(`${req.url} ${who}`, n);
@@ -1371,6 +1372,11 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       const proxied = await ask({ both: true, takes: (list) => list.at(-hops) ?? list[0] });
       ok(`live, in a copy: an address counted from the end, past ${hops} of the app's own proxies, is not called open to any caller`, proxied.said.join() === 'info own not-seen,error unknown unclear,info own not-seen,error unknown unclear' && /counted from the end of the list/.test(proxied.f('/api/login/far').message), `${proxied.said.join()} ${proxied.f('/api/login/far').message}`);
     }
+    const cut = await ask({ both: true, cuts: (said) => said?.includes(',') });
+    ok('live, in a copy: a connection that breaks while it is asked again loses no finding, and is never a route where nothing was seen', cut.said.join() === 'info own not-seen,error unknown unclear,info own not-seen,error unknown unclear' && /it could not be asked from there/.test(cut.f('/api/login/far')?.message), `${cut.said.join()} ${cut.f('/api/login/far')?.message}`);
+    // Used up by all callers together only while the header with several addresses is asked.
+    const late = await ask({ both: true, common: 18 });
+    ok('live, in a copy: a limit for all callers that runs out then is not laid to where the address is counted from', late.said[3] === 'error unknown unclear' && /something other than the caller's address/.test(late.f('/api/login/far-refused').message), `${late.said.join()} ${late.f('/api/login/far-refused')?.message}`);
     const whole = await ask({ both: true, takes: (list) => list.join() });
     ok('live, in a copy: a limiter that counts by the whole header is open to any caller, whatever a proxy adds', whole.said.join() === 'info own not-seen,error seen seen,info own not-seen,error seen seen', whole.said.join());
     const inside = await ask({ both: true, isPrivate: () => true });
