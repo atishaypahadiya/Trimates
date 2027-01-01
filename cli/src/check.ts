@@ -11,6 +11,8 @@ import { partResult } from './run/proof.js';
 import { readGit } from './tools/shell.js';
 import { capital, type Inspector, tradeNamed } from './ui/theme.js';
 
+// It runs in people's CI, where a busy machine can take long to start a program, and nobody waits at a screen.
+const ANSWERS_MS = 20_000;
 type Asked = { folder: string; env: NodeJS.ProcessEnv; home: string; trimatesHome: string; bundled?: string };
 export type LocksChecked = { lines: string[]; exit: 0 | 1 | 2 };
 
@@ -24,7 +26,7 @@ export async function checkLocks(o: Asked): Promise<LocksChecked> {
   const got = lstatSync(file).isFile() ? await readLock(readFileSync(file, 'utf8')) : { wrong: 'it is not a plain file' };
   if ('wrong' in got) return { lines: [`${LOCK_FILE} is wrong: ${got.wrong}. No lock was checked.`], exit: 2 };
   const { read, tries } = got.lock;
-  const found = read.length ? await detectInspectors(o.env, undefined, o.bundled) : [];
+  const found = read.length ? await detectInspectors(o.env, ANSWERS_MS, o.bundled) : [];
   const parts = await Promise.all(
     INSPECTORS.map(async (adapter) => {
       const label = capital(tradeNamed(adapter.id as Inspector));

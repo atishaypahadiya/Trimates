@@ -16,9 +16,10 @@ export const isPath = (v: unknown): v is string => typeof v === 'string' && /^[^
 
 function wasOf(v: unknown, lines: boolean): Was | undefined {
   const w = obj(v);
-  if (!only(w, lines ? ['digest', 'lines', 'once', 'end'] : ['digest']) || typeof w.digest !== 'string' || !/^[0-9a-f]{64}$/.test(w.digest)) return undefined;
+  if (!only(w, lines ? ['digest', 'lines', 'once', 'end', 'head', 'tail'] : ['digest']) || typeof w.digest !== 'string' || !/^[0-9a-f]{64}$/.test(w.digest)) return undefined;
   if (!lines) return { digest: w.digest };
-  return text(w.lines) && (w.once === undefined || w.once === true) && (w.end === undefined || w.end === true) ? { digest: w.digest, lines: w.lines, ...(w.once ? { once: true } : {}), ...(w.end ? { end: true } : {}) } : undefined;
+  const marks = (['once', 'end', 'head', 'tail'] as const).filter((k) => w[k] !== undefined);
+  return text(w.lines) && marks.every((k) => w[k] === true) ? { digest: w.digest, lines: w.lines, ...Object.fromEntries(marks.map((k) => [k, true as const])) } : undefined;
 }
 
 // A field that is not known makes an edit one Trimates does not understand, so it is not taken.

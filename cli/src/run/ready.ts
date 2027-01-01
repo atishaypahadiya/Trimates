@@ -60,6 +60,20 @@ function placesOf(text: string, lines: string): number[] {
   }
 }
 
+// The edit's own text with what stands before it in its lines, or with what stands after it.
+const aroundOf = (lines: string, e: { column: number; length: number }) => ({ head: lines.slice(0, e.column - 1 + e.length), tail: lines.slice(e.column - 1) });
+const onlyOnce = (text: string, lines: string, e: { column: number; length: number }) => Object.fromEntries((['head', 'tail'] as const).filter((side) => endsOf(text, aroundOf(lines, e)[side], side).length === 1).map((side) => [side, true as const]));
+// Where a line starts with it or ends with it.
+function endsOf(text: string, part: string, side: 'head' | 'tail'): number[] {
+  const out: number[] = [];
+  if (!part.trim()) return out;
+  for (let at = text.indexOf(part, startOf(text)); at >= 0; at = text.indexOf(part, at + 1)) {
+    const end = at + part.length;
+    if (side === 'head' ? at === startOf(text) || text[at - 1] === '\n' : end === text.length || text[end] === '\n') out.push(at);
+  }
+  return out;
+}
+
 // Each finding with what its edits stand on, read from the commit the inspector read and never from a folder that can
 // have changed since. rel is the inspected folder in the repository. One whose place is not in the commit loses its edits, and an
 // offer with them.
@@ -76,7 +90,7 @@ export function readBeside(findings: Finding[], files: Pick<CommitFiles, 'read'>
     if (!at || at.end - at.start > MAX_EDIT_TEXT) return undefined;
     const lines = text.slice(at.start, at.end);
     // A blank line has nothing to be known by once it has moved, and the end of a file is the end wherever it is.
-    return { ...e, was: { digest, lines, ...(!e.length && !lines && at.from === text.length && text.endsWith('\n') ? { end: true as const } : {}), ...(lines.trim() && placesOf(text, lines).length === 1 ? { once: true as const } : {}) } };
+    return { ...e, was: { digest, lines, ...(!e.length && !lines && at.from === text.length && text.endsWith('\n') ? { end: true as const } : {}), ...(lines.trim() && placesOf(text, lines).length === 1 ? { once: true as const } : {}), ...onlyOnce(text, lines, e) } };
   };
   return findings.map(({ ready, offer, ...f }) => {
     const [edits, offered] = [ready, offer?.edits].map((list) => editsOf(list?.map(beside)));
@@ -113,8 +127,18 @@ export function placeNow(text: string, e: Extract<ReadyEdit, { file: string }>):
   return at === undefined || more.length || e.column - 1 + e.length > lines.length ? undefined : { from: at + e.column - 1, to: at + e.column - 1 + e.length };
 }
 
-// Only in the run's own checkout, where what was added since is another fix of this run.
-const endNow = (text: string, e: Extract<ReadyEdit, { file: string }>) => (e.was!.end && text.endsWith('\n') ? { from: text.length, to: text.length } : undefined);
+// Only in the run's own checkout, where what changed since is another fix of this run: it may have added to the end of the
+// file, or changed another place of the same line.
+function besideAnother(text: string, e: Extract<ReadyEdit, { file: string }>): { from: number; to: number } | undefined {
+  if (e.was!.end && text.endsWith('\n')) return { from: text.length, to: text.length };
+  const around = aroundOf(e.was!.lines ?? '', e);
+  for (const side of ['head', 'tail'] as const) {
+    const [at, ...more] = e.was![side] ? endsOf(text, around[side], side) : [];
+    const from = at === undefined || more.length ? undefined : side === 'head' ? at + e.column - 1 : at;
+    if (from !== undefined) return { from, to: from + e.length };
+  }
+  return undefined;
+}
 
 // Every edit of one finding in folder, which is in the run's checkout, or none and why. Everything is checked before
 // anything is written.
@@ -151,7 +175,7 @@ export function applyReady(folder: string, edits: ReadyEdit[]): { files: string[
     }
     const spans: { from: number; to: number; replace: string }[] = [];
     for (const e of list as Extract<ReadyEdit, { file: string }>[]) {
-      const now = placeNow(text, e) ?? endNow(text, e);
+      const now = placeNow(text, e) ?? besideAnother(text, e);
       if (!now) return { refused: `${shown} has changed since it was read, and the place to edit cannot be told any more` };
       spans.push({ ...now, replace: e.replace });
     }

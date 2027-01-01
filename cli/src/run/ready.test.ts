@@ -159,6 +159,25 @@ describe('ready edits put into a checkout', () => {
     }
   });
 
+  it('change a line that an earlier fix changed in another place of it', () => {
+    const text = '<form>\n  <label class="gray">Mail</label>\n  <label class="gray">Name</label>\n</form>\n';
+    const p = project({ 'a.html': text });
+    const at = text.split('\n')[1]!;
+    const first = p.beside([swap('a.html', 2, at.indexOf('gray') + 1, 4, 'dark')])!;
+    const second = p.beside([swap('a.html', 2, at.indexOf('Mail') + 1, 4, 'E-mail')])!;
+    const third = p.beside([swap('a.html', 2, at.indexOf('gray') + 1, 4, 'black')])!;
+    const made = '<form>\n  <label class="dark">E-mail</label>\n  <label class="gray">Name</label>\n</form>\n';
+    expect([applyReady(p.root, first), applyReady(p.root, second), p.read('a.html')]).toEqual([{ files: ['a.html'] }, { files: ['a.html'] }, made]);
+    // The same words, and a place that reads like the start of another line.
+    expect(applyReady(p.root, third)).toMatchObject({ refused: expect.stringContaining('cannot be told any more') });
+    p.write('a.html', text);
+    // Mail before gray: its start is that of no other line only together with the word itself.
+    expect([applyReady(p.root, second), applyReady(p.root, first)]).toEqual([{ files: ['a.html'] }, { refused: 'a.html has changed since it was read, and the place to edit cannot be told any more' }]);
+    const q = project({ 'b.css': '.a { color: gray; top: 1px; }\n.b { left: 0; }\n' });
+    const [color, top] = [q.beside([swap('b.css', 1, 13, 4, 'black')])!, q.beside([swap('b.css', 1, 24, 3, '2px')])!];
+    expect([applyReady(q.root, top), applyReady(q.root, color), q.read('b.css')]).toEqual([{ files: ['b.css'] }, { files: ['b.css'] }, '.a { color: black; top: 2px; }\n.b { left: 0; }\n']);
+  });
+
   it('add to the end of a file that an earlier fix added to', () => {
     const text = 'a { color: red; }\n';
     const p = project({ 'a.css': text });
