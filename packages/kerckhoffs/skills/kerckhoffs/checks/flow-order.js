@@ -432,6 +432,9 @@ export function run(root) {
         fix: { kind: 'guided', locations, note: 'Move the state change to the payment provider\'s webhook, verified with its signing secret (stripe.webhooks.constructEvent), and have the success page only show the order\'s state. If the page must update it, retrieve the payment by the id the provider gave, check it is paid and belongs to this order, and only then write.' },
       }, r.file),
     }), PLAIN[CHECK]));
+    // Left to a person, who may mark it is the question, and a name that is not known may be the lookup.
+    const f = findings.at(-1);
+    if (f.kerckhoffs.byHand && !message) f.message = f.message.replace(/, and no confirmation of a payment by the payment provider was found on the way there: (.*?)\. Where it is something paid for .*? and checking its status is paid, for this order\./, (_, lacks) => `, and no confirmation by a payment provider was recognised on the way there: ${lacks}. If a customer owes money for it, see who can send this request: it should be the provider's verified webhook, code that looks the payment up and goes on only when it is paid, or somebody who is owed the money.`);
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

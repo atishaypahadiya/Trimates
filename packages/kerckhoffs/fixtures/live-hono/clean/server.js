@@ -51,7 +51,7 @@ app.post('/api/login', limitBy((c) => `login:${addressOf(c)}`), async (c) => {
   if (!user) return c.json({ error: 'wrong email or password' }, 401);
   const token = randomBytes(16).toString('hex');
   db.prepare('insert into sessions values (?, ?)').run(token, user.id);
-  setCookie(c, 'session', token, { httpOnly: true, sameSite: 'Lax', path: '/' });
+  setCookie(c, 'session', token, { httpOnly: true, secure: true, sameSite: 'None', path: '/' });
   return c.json({ ok: true });
 });
 

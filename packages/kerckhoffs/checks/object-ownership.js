@@ -415,7 +415,7 @@ function tiesOne(f, about, record, many, own) {
   const itself = there ? new Set(sides.flatMap((v) => (v.k === 'any' ? v.alts.map((a) => a.v) : [v])).flatMap((v) => { const out = []; for (let at = v; at && !(at.call && dataOp(at)); at = at.recv) out.push(at); return rowOf(v) ? out : []; })) : null;
   // note.ownerId === (query.owner ?? me): held against whoever they say, unless only an administrator may say it.
   const named = (w) => w.k === 'any' && w.alts.some((a) => ['body', 'query', 'param', 'header'].includes(a.v.src?.in) && !own(a.v) && ![...a.facts].some(overAll));
-  return sides.some((v) => find(v, (w) => own(w) && !readFrom(w, record), (w) => w === record || named(w) || !itself?.has(w) && !!own.past?.(w))) && sides.some((v) => find(v, about, other)) && (!by || trust(`${by}() is given the record and the caller, and whether it asks if the one is the other's could not be told`));
+  return sides.some((v) => find(v, (w) => own(w) && !readFrom(w, record), (w) => w === record || named(w) || !itself?.has(w) && !!own.past?.(w))) && sides.some((v) => find(v, about, other)) && (!by || trust(`whether ${by}() keeps the record to the caller could not be told`));
 }
 // canOpen(me, note), whose code was not read: it was given both, and what it
 // asked of them is only its name's to say. A query that found a row, and a list
@@ -1102,7 +1102,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     if (lead) { on.unsure(`whether ${lead.name} is asked of the caller could not be told`); continue; }
     // Asked of something that was given both, whose code is not read.
     const put = [...e.facts].flatMap(each).filter((f) => !onlyThere(f)).flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => past(w) && !LIMITS.test(chain(w).map((l) => l.name ?? '').join(' ')) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
-    if (put) { const by = chain(put).findLast((l) => l.args && l.name && !l.name.startsWith('[')); on.unsure(by ? `${by.name}() is given the record and the caller, and whether it asks if the one is the other's could not be told` : 'something is asked of the record and the caller together, and whether that holds the one to the other could not be told'); continue; }
+    if (put) { const by = chain(put).findLast((l) => l.args && l.name && !l.name.startsWith('[')); on.unsure(by ? `whether ${by.name}() keeps the record to the caller could not be told` : 'whether what is asked on the way keeps the record to the caller could not be told'); continue; }
     if (!cols && !(op.table && owned.has(op.table)) && !byOwner(op, id)) { on.unsure(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
     const asks = leaveAt(e.facts, false) ?? (op.write || !out.length ? barredAt(r.trace, e.facts, i) : ((ways) => (ways.every(Boolean) ? ways[0] : null))(out.map((a) => (a.v.status?.v >= 400 ? null : barredAt(r.trace, a.facts, ((n) => (n < 0 ? Infinity : n))(r.trace.events.indexOf(a)))))));
     if (asks) { on.unsure(asks); continue; }
@@ -1248,7 +1248,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares it with the signed-in caller (${access.file}:${access.line}): if it belongs to one user, any other who changes the id reaches it. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
+      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares what it reaches at ${access.file}:${access.line} with the signed-in caller: if it belongs to one user, any other who changes the id reaches it. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-01'],
@@ -1333,7 +1333,7 @@ export function run(root) {
       quiet.sign(asksRank(layers) === 'yes', 'a layer in front of it asks for a role, and whether that settles whose record this is was not followed');
       const locations = [{ file: ctx.file, line: access.line }];
       if (read.line !== access.line) locations.push({ file: ctx.file, line: read.line, ...(read.column ? { column: read.column } : {}) });
-      const verb = { GET: 'reads', DELETE: 'deletes' }[r.method] ?? 'changes';
+      const verb = { GET: 'reads', DELETE: 'deletes' }[r.method] ?? 'reads or changes';
       report({ method: r.method, path: r.path, file }, { read: { field: read.field, file: ctx.file, line: read.line }, verb, table, column: cols?.find((c) => OWNER.test(c)) }, { file: ctx.file, line: access.line }, locations);
       said.add(`${r.method} ${r.path}`);
       if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
@@ -1362,7 +1362,7 @@ export function run(root) {
   // Left to a person, it says what was looked for and not that there is none.
   for (const f of findings) if (f.kerckhoffs.byHand && bars.has(f)) {
     const bar = bars.get(f);
-    f.message = f.message.replace(/ and never compares it with the signed-in caller \(([^()]+)\): if it belongs/, (_, at) => `, and no comparison of it with the signed-in caller (${at}) was found.${bar ? ` ${bar} to some requests: see whether that is for a record that is not theirs.` : ''} If it belongs`);
+    f.message = f.message.replace(/ and never compares what it reaches at (\S+) with the signed-in caller: if it belongs to one user, any other who changes the id reaches it\. Scope the query/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised.${bar ? ` ${bar} to some requests: see whether that is for a record that is not theirs.` : ''} If it belongs to one user, any other who changes the id reaches it: then scope the query`).replace(/(and answer 404 when nothing matches\.)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.');
   }
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }
