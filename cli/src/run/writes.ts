@@ -5,10 +5,12 @@
 
 export type WritesInput = { routes: string[] };
 type As = 'a stranger' | 'another person';
-type Did = 'made' | 'changed' | 'deleted';
-export type WriteSeen = { route: string; as: As; did: Did; table?: string; fields: string[] };
-export type Written = { why?: string; trying?: string; stopped?: string; seen: WriteSeen[]; sent: { route: string; as?: As; refused?: true; why?: string }[] };
+// marked: the row stays, and the column that says it is gone, or off, changed.
+type Did = 'made' | 'changed' | 'deleted' | 'marked';
+export type WriteSeen = { route: string; as: As; did: Did; marked?: string; table?: string; fields: string[] };
+export type Written = { why?: string; trying?: string; stopped?: string; seen: WriteSeen[]; sent: { route: string; as?: As | typeof OWNER; refused?: true; why?: string }[] };
 
+const OWNER = 'the first person';
 const MAX_ROUTES = 60;
 const PLAIN = /^(?:POST|PUT|PATCH|DELETE) \/[^*[\](){}?#\s]{0,200}$/;
 const FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
@@ -18,7 +20,7 @@ const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v 
 const str = (v: unknown): v is string => typeof v === 'string' && v.length <= 300;
 const route = (v: unknown): v is string => str(v) && PLAIN.test(v);
 const isAs = (v: unknown): v is As => v === 'a stranger' || v === 'another person';
-const isDid = (v: unknown): v is Did => v === 'made' || v === 'changed' || v === 'deleted';
+const isDid = (v: unknown): v is Did => v === 'made' || v === 'changed' || v === 'deleted' || v === 'marked';
 const isField = (v: unknown): v is string => str(v) && FIELD.test(v);
 const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 
@@ -26,8 +28,8 @@ const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice
 export function writeSeenOf(v: unknown, say: (s: string) => string): WriteSeen | undefined {
   const p = obj(v);
   const fields = p?.fields;
-  if (!p || !route(p.route) || !isAs(p.as) || !isDid(p.did) || (p.table !== undefined && !str(p.table)) || !Array.isArray(fields) || fields.length > 50 || !fields.every(isField)) return undefined;
-  return { route: p.route, as: p.as, did: p.did, ...(str(p.table) ? { table: say(p.table) } : {}), fields: fields.map(say) };
+  if (!p || !route(p.route) || !isAs(p.as) || !isDid(p.did) || (p.did === 'marked' ? !isField(p.marked) : p.marked !== undefined) || (p.table !== undefined && !str(p.table)) || !Array.isArray(fields) || fields.length > 50 || !fields.every(isField)) return undefined;
+  return { route: p.route, as: p.as, did: p.did, ...(isField(p.marked) ? { marked: say(p.marked) } : {}), ...(str(p.table) ? { table: say(p.table) } : {}), fields: fields.map(say) };
 }
 
 // Written by a machine that ran the project's code, so only what has the expected form is taken. say: hides and escapes.
@@ -51,7 +53,7 @@ export function readWrites(text: string, say: (s: string) => string): Written | 
     }),
     sent: list(o.sent, 3 * MAX_ROUTES).flatMap((v): Written['sent'] => {
       const s = obj(v);
-      return s && route(s.route) ? [{ route: s.route, ...(isAs(s.as) ? { as: s.as } : {}), ...(s.refused === true ? { refused: true } : {}), ...(str(s.why) ? { why: say(s.why) } : {}) }] : [];
+      return s && route(s.route) ? [{ route: s.route, ...(isAs(s.as) || s.as === OWNER ? { as: s.as as As | typeof OWNER } : {}), ...(s.refused === true ? { refused: true } : {}), ...(str(s.why) ? { why: say(s.why) } : {}) }] : [];
     }),
   };
 }

@@ -18,7 +18,7 @@ export function toWriteFor(findings: Pick<ProvedFinding, 'rule' | 'routes'>[], r
 }
 
 const AS = { 'a stranger': 'somebody not signed in', 'another person': 'a second person' } as const;
-const didSaid = (s: WriteSeen) => `${s.route} from ${AS[s.as]} ${s.did} a row${s.table ? ` of ${s.table}` : ''}${s.did === 'made' ? '' : s.as === 'a stranger' ? ' that another person had made' : ' that the first had made'}`;
+const didSaid = (s: WriteSeen) => `${s.route} from ${AS[s.as]} ${s.did === 'marked' ? `changed ${s.marked} of` : s.did} a row${s.table ? ` of ${s.table}` : ''}${s.did === 'made' ? '' : s.as === 'a stranger' ? ' that another person had made' : ' that the first had made'}`;
 export const wroteSaid = (seen: WriteSeen[]) => `In the copy, ${seen.map(didSaid).join(', and ')}`;
 
 function whyNot(routes: string[], as: WriteSeen['as'], w: Written): string | undefined {

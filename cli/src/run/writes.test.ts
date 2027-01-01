@@ -12,7 +12,7 @@ afterAll(() => open.forEach((s) => { s.close(); s.closeAllConnections(); }));
 type Row = Record<string, string>;
 type Ask = { id?: string; who?: string; origin?: string; body: Row };
 type Said = { status: number; json?: unknown; endless?: true; to?: string };
-type Result = { why?: string; stopped?: { after: string }; seen: { route: string; as: string; did: string; table: string; request: object }[]; sent: { route: string; as?: string; refused?: true; why?: string }[] };
+type Result = { why?: string; stopped?: { after: string }; seen: { route: string; as: string; did: string; marked?: string; table: string; request: object }[]; sent: { route: string; as?: string; refused?: true; why?: string }[] };
 const A = { cookie: 'sid=a-of-this-run' };
 const B = { cookie: 'sid=b-of-this-run' };
 const ROUTES = ['DELETE /notes/:id', 'PATCH /notes/:id', 'POST /notes'];
@@ -61,6 +61,7 @@ async function house(rules: { make?: (q: Ask) => Said; change?: (q: Ask) => Said
     keys: (path: string) => named(path).map((x) => new Set(x.rows.keys()))[0],
     find: (mark: string, path: string) => named(path).flatMap((x) => [...x.rows].filter(([, row]) => JSON.stringify(row).includes(mark)).map(([id]) => ({ t: x.t, key: 'id', id, table: x.table }))),
     there: (row: { id: string }) => rows.has(row.id),
+    columns: (row: { id: string }) => new Map(Object.entries(rows.get(row.id) ?? {}).map(([k, v]) => [k, JSON.stringify(v)])),
     holds: (row: { id: string }, mark: string) => holds(row.id, mark),
     named: (row: { id: string }, param: string, path: string) => (columnFor(t, 'id', param, path) ? row.id : undefined),
   };
@@ -181,6 +182,32 @@ describe('what counts as seen', () => {
     expect((await (await house({ drop: () => ({ status: 204 }) })).go()).seen).toEqual([]);
     const all = await house({ drop: () => (all.rows.clear(), { status: 200 }) });
     expect((await all.go()).seen).toEqual([]);
+  });
+
+  it('is a row that is only marked as gone, by the column that says so, and not by one that ticks or that changes in others too', async () => {
+    let h: Awaited<ReturnType<typeof house>>;
+    const soft = (column: string, all = false) => house({
+      make: (q) => { if (!q.who) return { status: 401 }; const r = h.add(q); h.rows.get((r.json as { id: string }).id)![column] = 'no'; return r; },
+      drop: (q) => { for (const id of all ? h.rows.keys() : [q.id!]) h.rows.get(id)![column] = `yes ${q.id}`; return { status: 200 }; },
+    });
+    h = await soft('revokedAt');
+    const r = await h.go({ routes: ['POST /notes', 'DELETE /notes/:id'] });
+    expect(did(r)).toEqual(['a stranger marked by DELETE /notes/:id', 'another person marked by DELETE /notes/:id']);
+    expect(r.seen.map((s) => s.marked)).toEqual(['revokedAt', 'revokedAt']);
+    expect(JSON.stringify(r)).not.toContain('yes');
+    for (const ticks of ['updatedAt', 'last_active_at']) {
+      h = await soft(ticks);
+      expect((await h.go()).seen.filter((s) => s.did === 'marked')).toEqual([]);
+    }
+    h = await soft('revokedAt', true);
+    expect((await h.go()).seen.filter((s) => s.did === 'marked')).toEqual([]);
+  });
+
+  it('says why the first person was given no row, where a route wanted one', async () => {
+    const h = await house({ make: (q) => (q.who === 'a' ? { status: 409 } : { status: 401 }) });
+    const r = await h.go({ routes: ['POST /notes', 'DELETE /notes/:id'] });
+    expect(r.sent.find((s) => s.as === 'the first person')).toEqual({ route: 'POST /notes', as: 'the first person', why: 'it answered 409' });
+    expect(r.sent.find((s) => s.route.startsWith('DELETE'))?.why).toBe('the pass could make no row of its own there, since POST /notes gave the first person none: it answered 409');
   });
 
   it('is not a delete where the app takes other rows too, or the row was gone before it was asked', async () => {
@@ -337,6 +364,12 @@ describe('what the VM says of them', () => {
     expect(readWrites(JSON.stringify({ format: 'trimates-writes/1', sent: [], seen: [{ ...proof, request: { ...proof.request, fields: ['hiddenKey'] } }] }), say)!.seen[0]!.fields).toEqual(['***Key']);
     for (const text of ['', 'null', '{}', '[]']) expect(readWrites(text, say)).toBeUndefined();
   });
+  it('takes a marked row only with the column that says so, and no column for the rest', () => {
+    const one = (more: object) => readWrites(JSON.stringify({ format: 'trimates-writes/1', sent: [], seen: [{ route: 'DELETE /notes/:id', as: 'another person', request: { fields: [] }, ...more }] }), (s) => s)?.seen;
+    expect(one({ did: 'marked', marked: 'revoked_at' })).toEqual([{ route: 'DELETE /notes/:id', as: 'another person', did: 'marked', marked: 'revoked_at', fields: [] }]);
+    for (const wrong of [{ did: 'marked' }, { did: 'marked', marked: 'no; such' }, { did: 'deleted', marked: 'revoked_at' }]) expect(one(wrong)).toEqual([]);
+  });
+
   it('is asked of plain routes that write', () => {
     expect(routesToWrite(['GET /a', 'POST /a', 'POST /a', 'DELETE /a/:id', 'PUT /a/*', 'POST /a?x=1'])).toEqual(['POST /a', 'DELETE /a/:id']);
   });

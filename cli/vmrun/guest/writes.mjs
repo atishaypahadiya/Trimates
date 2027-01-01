@@ -120,6 +120,8 @@ export function storeOf(db) {
       return x ? rowsOf(db, `select ${name(x.key)}::text as id from ${full(x.t)} ${ROW} where ${holding(mark)} limit 5`).map(({ id }) => ({ ...x, id })) : [];
     },
     there: (row) => rowsOf(db, `select 1 as n ${at(row)}`).length > 0,
+    // Each column with a hash of what stands in it: whether it changed is asked, and never what it holds.
+    columns: (row) => new Map(rowsOf(db, `select c.key as k, md5(coalesce(c.value, '')) as h from (select to_jsonb(${ROW}) as j ${at(row)}) r, jsonb_each_text(r.j) c`).map(({ k, h }) => [k, h])),
     holds: (row, mark) => rowsOf(db, `select 1 as n ${at(row)} and ${holding(mark)}`).length > 0,
     named(row, param, path) {
       const col = columnFor(row.t, row.key, param, path);
@@ -130,6 +132,8 @@ export function storeOf(db) {
   };
 }
 
+// A row that is only marked as gone stays, and one of these says so.
+const GONE = /delet|remov|archiv|revok|disabl|enabl|cancel|trash|hidden|^(?:status|state|(?:is_?)?(?:in)?active)$/i;
 class Silent extends Error {}
 class Late extends Error {}
 const STRANGER = 'a stranger';
@@ -160,6 +164,7 @@ export async function writes({ url, routes, pair, origins = [], store, budget = 
   const given = [first, second].flatMap((s) => Object.values(s ?? {})).flatMap((v) => String(v).split(/[^A-Za-z0-9]+/)).filter((v) => v.length >= 8).map(bare);
   const tells = (s) => !given.some((v) => bare(s).includes(v));
   const makers = new Map();
+  const unmade = new Map();
   let firstOut = false;
   let origin;
 
@@ -221,7 +226,8 @@ export async function writes({ url, routes, pair, origins = [], store, budget = 
   // A row of the first person's, made for this one request, and the path that names it.
   const ofFirst = async (route) => {
     const m = makers.get(collection(route.path));
-    if (!m) return { why: NO_ROW };
+    const none = unmade.get(collection(route.path));
+    if (!m) return { why: none ? `${NO_ROW}, since ${none}` : NO_ROW };
     if (!firstOut) {
       const got = await makes(m.route, OWNER, first, m.fields);
       const id = got.row && store.named(got.row, /:([\w-]+)/.exec(route.path)[1], route.path);
@@ -230,9 +236,9 @@ export async function writes({ url, routes, pair, origins = [], store, budget = 
     }
     return { why: firstOut ? 'the sign-in of the person whose row it would be is over' : NO_ROW };
   };
-  const saw = (route, as, did, row, fields = []) => {
+  const saw = (route, as, did, row, fields = [], marked) => {
     const known = new Set([...FIRST, ...row.t.columns.map((c) => c.name)].map(bare));
-    seen.push({ route: route.route, as, did, ...(tells(row.table) ? { table: row.table } : {}), request: { method: route.method, route: route.route, as, fields: fields.filter((f) => known.has(bare(f)) && tells(f)) } });
+    seen.push({ route: route.route, as, did, ...(marked ? { marked } : {}), ...(tells(row.table) ? { table: row.table } : {}), request: { method: route.method, route: route.route, as, fields: fields.filter((f) => known.has(bare(f)) && tells(f)) } });
     keep(result());
     return {};
   };
@@ -245,8 +251,13 @@ export async function writes({ url, routes, pair, origins = [], store, budget = 
     async make(route) {
       const got = await makes(route, STRANGER);
       tell(route, STRANGER, got.row ? saw(route, STRANGER, 'made', got.row, got.fields) : got);
-      const own = first && !firstOut && (await makes(route, OWNER, first));
-      if (own?.row) makers.set(route.path, { route, fields: own.fields });
+      if (!first || firstOut) return;
+      const own = await makes(route, OWNER, first);
+      if (own.row) makers.set(route.path, { route, fields: own.fields });
+      else {
+        unmade.set(route.path, `${route.route} gave the first person none: ${own.why}`);
+        tell(route, OWNER, own);
+      }
     },
     change: asEach(async (route, as, session) => {
       const { row, path, why } = await ofFirst(route);
@@ -267,10 +278,17 @@ export async function writes({ url, routes, pair, origins = [], store, budget = 
       }
       const [older, { row, path }, newer] = rows;
       if (!rows.every((x) => store.there(x.row))) return { why: 'the app takes such rows away by itself' };
+      const was = rows.map((x) => store.columns(x.row));
       const r = await ask({ method: 'DELETE', path, session });
       const no = turned(r, as);
       if (no) return no;
-      if (!(await within(() => !store.there(row)))) return nothing(r, as, 'the row is still there');
+      if (!(await within(() => !store.there(row)))) {
+        const now = rows.map((x) => store.columns(x.row));
+        const other = (k) => [...was[k]].filter(([c, h]) => now[k].get(c) !== h).map(([c]) => c);
+        const [a, mine, b] = [0, 1, 2].map(other);
+        const marked = mine.find((c) => GONE.test(c) && tells(c) && !a.includes(c) && !b.includes(c));
+        return marked && !refusal(r)?.signIn ? saw(route, as, 'marked', row, [], marked) : nothing(r, as, 'the row is still there');
+      }
       if (!store.there(older.row) || !store.there(newer.row)) return { why: 'another row went with it, so it is not known what this request did' };
       return saw(route, as, 'deleted', row);
     }),
