@@ -1,4 +1,4 @@
-import { type Node, programOf, walk } from './js-tree.js';
+import { aboveOf, type Node, programOf, walk } from './js-tree.js';
 import { filesNamed, type Packages, packagesOf } from './brought-in.js';
 import type { Files } from './shipped-settings.js';
 
@@ -206,7 +206,9 @@ const keyOf = (n: Node) => `${n.type}:${n.start}:${n.end}`;
 // Everything these lead to by what a name stands for where it is written: what the file declares, or what it brings in.
 // Whatever holds a value is taken whole, so a method of it is in it. A setting is read by its own name, and what it is
 // taken off leads to all the others, so that is not gone into.
-type Table = { own: Map<string, Node[]>; brought: Map<string, { spec: string; want: string | undefined }> };
+// A name holds from its declaration's own block inward, so the req of one function is not that of the next.
+type Bound = { from: number; to: number; nodes: Node[]; handed: boolean };
+type Table = { own: Map<string, Bound[]>; brought: Map<string, { spec: string; want: string | undefined }> };
 const SETTING = /^[A-Z][A-Z\d]*(?:_[A-Z\d]+)*$/;
 // What a framework hands a handler, and what is always there: a method of these is none of the project's.
 const HANDED = /^(?:req|request|res|reply|response|c|ctx|context|next|app|fastify|server|router|console|JSON|Object|Math|Date|Array|Promise|URL|URLSearchParams|Buffer|process|String|Number|Boolean|Map|Set|Error|Reflect|Symbol|Intl|crypto|globalThis)$/;
@@ -215,8 +217,23 @@ function tableOf(c: Code): Table {
   const had = tables.get(c);
   if (had) return had;
   const t: Table = { own: new Map(), brought: new Map() };
-  const bound = (id: Node | undefined, to: Node) => { if (id) walk(id, (x, at) => void (x.type === 'Identifier' && !(at.in?.node.type === 'ObjectProperty' && at.in.node.key === x && at.in.node.value !== x) && add(t.own, x.name, to))); };
-  walk(c.program, (n) => {
+  const bound = (id: Node | undefined, to: Node | undefined) => { if (id) walk(id, (x, at) => void (x.type === 'Identifier' && !(at.in?.node.type === 'ObjectProperty' && at.in.node.key === x && at.in.node.value !== x) && hold(x.name, at0, to))); };
+  let at0: Node = c.program;
+  const hold = (name: string, scope: Node, to: Node | undefined) => {
+    const had = t.own.get(name) ?? [];
+    let b = had.find((x) => x.from === scope.start && x.to === scope.end);
+    if (!b) { b = { from: scope.start, to: scope.end, nodes: [], handed: !to }; had.push(b); t.own.set(name, had); }
+    if (to) b.nodes.push(to);
+  };
+  const later: { name: string; at: number; to: Node }[] = [];
+  walk(c.program, (n, at) => {
+    const above = aboveOf(at).filter((x) => x !== n);
+    const scopeOf = (ok: (x: Node) => boolean) => above.findLast(ok) ?? c.program;
+    const isFn = (x: Node) => FN.test(x.type) || x.type === 'ObjectMethod' || x.type === 'ClassMethod';
+    const isBlock = (x: Node) => isFn(x) || /^(?:BlockStatement|For\w*Statement|SwitchStatement|StaticBlock)$/.test(x.type);
+    if (isFn(n)) { at0 = n; for (const x of (n.params ?? []) as Node[]) bound(x.type === 'AssignmentPattern' ? x.left : x, undefined); }
+    if (n.type === 'CatchClause') { at0 = n; bound(n.param, undefined); }
+    at0 = scopeOf(n.type === 'VariableDeclarator' && above.findLast((x) => x.type === 'VariableDeclaration')?.kind === 'var' ? isFn : isBlock);
     if (n.type === 'ImportDeclaration') for (const x of n.specifiers as Node[]) t.brought.set(x.local.name, { spec: n.source.value, want: x.type === 'ImportDefaultSpecifier' ? 'default' : x.type === 'ImportNamespaceSpecifier' ? undefined : x.imported.name ?? x.imported.value });
     if (n.type === 'VariableDeclarator') {
       const spec = required(n.init) ?? lazy(n.init?.type === 'AwaitExpression' ? n.init.argument : n.init);
@@ -224,10 +241,17 @@ function tableOf(c: Code): Table {
       else if (n.id.type === 'Identifier') t.brought.set(n.id.name, { spec, want: undefined });
       else if (n.id.type === 'ObjectPattern') for (const x of n.id.properties as Node[]) if (x.type === 'ObjectProperty' && x.value.type === 'Identifier') t.brought.set(x.value.name, { spec, want: x.key.name ?? x.key.value });
     } else if (/^(?:Function|Class)Declaration$/.test(n.type)) bound(n.id, n);
-    else if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier') add(t.own, n.left.name, n.right);
+    else if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier') later.push({ name: n.left.name, at: n.start, to: n.right });
   });
+  for (const x of later) { const b = within(t, x.name, x.at); if (b) b.nodes.push(x.to); }
   tables.set(c, t);
   return t;
+}
+// The innermost declaration of a name that holds at a place.
+function within(t: Table, name: string, at: number): Bound | undefined {
+  let best: Bound | undefined;
+  for (const b of t.own.get(name) ?? []) if (b.from <= at && at <= b.to && (!best || b.to - b.from <= best.to - best.from)) best = b;
+  return best;
 }
 function ledTo(p: Parts, from: At[], other: Other): Set<Node> {
   const seen = new Set<Node>();
@@ -243,15 +267,17 @@ function ledTo(p: Parts, from: At[], other: Other): Set<Node> {
     for (const s of c.program.body as Node[]) {
       if (s.type === 'ExportDefaultDeclaration' && want === 'default') todo.push({ n: s.declaration, c });
       if (s.type === 'ExportAllDeclaration') for (const f of files(c, s.source.value)) given(f, want);
-      if (s.type === 'ExportNamedDeclaration') for (const x of (s.specifiers ?? []) as Node[]) if ((x.exported?.name ?? x.exported?.value) === want) { const local = x.local?.name ?? x.local?.value; if (s.source) for (const f of files(c, s.source.value)) given(f, local); else named(local, c); }
+      if (s.type === 'ExportNamedDeclaration') for (const x of (s.specifiers ?? []) as Node[]) if ((x.exported?.name ?? x.exported?.value) === want) { const local = x.local?.name ?? x.local?.value; if (s.source) for (const f of files(c, s.source.value)) given(f, local); else named(local, c, c.program.start); }
     }
-    for (const n of t.own.get(want) ?? []) todo.push({ n, c });
+    const top = t.own.get(want)?.find((b) => b.from === c.program.start && b.to === c.program.end);
+    for (const n of top?.nodes ?? []) todo.push({ n, c });
     // module.exports and what else hands it out by another way.
-    if (!t.own.has(want) && /\bexports\b/.test(JSON.stringify(c.program.body.map((b: Node) => b.expression?.left?.object?.name ?? b.expression?.left?.object?.object?.name ?? '')) + (c.program.body as Node[]).map((b) => (b.expression?.left?.property?.name === 'exports' ? 'exports' : '')).join(' '))) todo.push({ n: c.program, c });
+    if (!top && /\bexports\b/.test(JSON.stringify(c.program.body.map((b: Node) => b.expression?.left?.object?.name ?? b.expression?.left?.object?.object?.name ?? '')) + (c.program.body as Node[]).map((b) => (b.expression?.left?.property?.name === 'exports' ? 'exports' : '')).join(' '))) todo.push({ n: c.program, c });
   };
-  const named = (name: string, c: Code) => {
+  const named = (name: string, c: Code, at: number) => {
     const t = tableOf(c);
-    for (const n of t.own.get(name) ?? []) todo.push({ n, c });
+    const own = within(t, name, at);
+    if (own) return void own.nodes.forEach((n) => todo.push({ n, c }));
     const b = t.brought.get(name);
     if (b) for (const f of files(c, b.spec)) given(f, b.want);
   };
@@ -259,13 +285,15 @@ function ledTo(p: Parts, from: At[], other: Other): Set<Node> {
     const { n, c } = todo.pop()!;
     if (seen.has(n)) continue;
     seen.add(n);
-    if (n.type === 'Identifier' || n.type === 'JSXIdentifier') named(n.name, c);
+    // A type runs nothing.
+    if (/^TSType|^TSInterface/.test(n.type)) continue;
+    if (n.type === 'Identifier' || n.type === 'JSXIdentifier') named(n.name, c, n.start);
     if (c.loose.has(n)) for (const f of files(c, c.loose.get(n)!)) given(f, undefined);
     if (/CallExpression$/.test(n.type) && isMember(n.callee)) {
       // svc.find(), where svc was handed in: by the name of the method alone.
       const on = n.callee.object as Node;
       const t = tableOf(c);
-      if (on.type === 'ThisExpression' || (on.type === 'Identifier' && !HANDED.test(on.name) && !t.own.has(on.name) && !t.brought.has(on.name)) || (isMember(on) && on.object.type === 'ThisExpression')) for (const x of p.inner.get(n.callee.property?.name ?? '') ?? []) todo.push(x);
+      if (on.type === 'ThisExpression' || (on.type === 'Identifier' && !HANDED.test(on.name) && (within(t, on.name, on.start)?.handed ?? !t.brought.has(on.name))) || (isMember(on) && on.object.type === 'ThisExpression')) for (const x of p.inner.get(n.callee.property?.name ?? '') ?? []) todo.push(x);
     }
     const away = handlers(p, other, n);
     const skip = new Set<Node>(away);
@@ -301,7 +329,8 @@ export function turnsOn(p: Parts, other: Other, kind: Kind): ((file: string, nod
   if (!puts.length || !own.length) return undefined;
   const decides = ledTo(p, own, other);
   if ([...decides].some(MADE)) return undefined;
-  // What stands before every route can only end a request early, so of it only what a test looks at counts.
+  // What stands before every route may end a request early, and a value may be tested far from where it is read: all of
+  // it counts but what is only written into a header.
   const before = ledTo(p, args(p.guards), other);
   const keys = (of: Set<Node>) => { const out = new Set<string>(); for (const c of p.code.values()) walk(c.program, (n) => void (of.has(n) && out.add(`${c.file}:${keyOf(n)}`))); return out; };
   const [inOwn, inBefore] = [keys(decides), keys(before)];
@@ -313,8 +342,8 @@ export function turnsOn(p: Parts, other: Other, kind: Kind): ((file: string, nod
     const key = `${file}:${keyOf(node)}`;
     const flag = above.some((n) => n.type === 'ObjectProperty' && !n.computed && COOKIE_FLAG.test(nameIn(n.key) ?? ''));
     if (inOwn.has(key)) return !(kind === 'redirect' && flag);
-    const tested = above.some((n) => TESTS.test(n.type));
-    return !flag && tested && (inBefore.has(key) || above.some((n) => TESTS.test(n.type) && around(n)));
+    const header = above.some((n, i) => n.type === 'CallExpression' && isMember(n.callee) && /^(?:set|header|setHeader)$/.test(n.callee.property?.name ?? '') && n.arguments.length === 2 && n.arguments[1] === (above[i + 1] ?? node));
+    return !flag && !header && (inBefore.has(key) || above.some((n) => TESTS.test(n.type) && around(n)));
   };
 }
 const nameIn = (n: Node | undefined): string | undefined => n?.name ?? (typeof n?.value === 'string' ? n.value : undefined);

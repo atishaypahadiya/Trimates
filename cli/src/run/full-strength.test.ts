@@ -49,11 +49,22 @@ describe('whether a setting was read on the way of a request', () => {
     expect(of({ ...app('', "if (process.env.MODE_A) return res.status(503).end();", 'app.use(shut);'), ...only })).toMatch(reads);
     expect(of({ ...app('', "res.set('x-by', process.env.MODE_A);", 'app.use(shut);'), ...only })).toBeUndefined();
     expect(of({ ...app('', '', 'if (process.env.MODE_A) app.use(shut);'), ...only })).toMatch(reads);
+    expect(of({ ...app('', 'if (on) return res.status(503).end();', 'app.use(shut);'), ...only, 'src/shut.js': "const on = process.env.MODE_A;\nexport const shut = (req, res, next) => { if (on) return res.status(503).end(); next(); };" })).toMatch(reads);
+    // A name holds only where it was declared.
+    expect(of({ ...app('const x = 1; use(x);'), ...only, 'src/app.js': app('const x = 1; use(x);')['src/app.js'] + '\nfunction far() { const x = process.env.MODE_A; return x; }' })).toBeUndefined();
     // Nothing found that decides it, or more is loaded by a name made there: then everything may have a part.
     expect(of({ ...app('import(req.query.next);'), 'src/three.js': '' })).toMatch(reads);
     expect(onTheWay(files(app('')), 'MODE_A', ['GET /elsewhere'], 'redirect')).toMatch(reads);
     // Not seen, it is not ruled out by what was not read.
     expect(heldBack(files({ ...app('', "res.set('x-by', process.env.MODE_A);", 'app.use(shut);'), ...only }), [{ name: 'MODE_A', from: 'made up' }], true)('unsafe-url-scheme', ['GET /out'], false)).toMatch(/MODE_A/);
+  });
+
+  it('asks of a limit that was seen to be got round only what it counts by', () => {
+    const of = (first: string, handler = '') => onTheWay(files({ 'src/app.js': `import { rateLimit } from 'express-rate-limit';\nconst app = express();\n${first}\napp.post('/login', limiter, (req, res) => { ${handler} });\napp.listen(3000);` }), 'MODE_A', ['POST /login'], 'limit');
+    const limiter = 'const limiter = rateLimit({ max: 5 });';
+    expect(of(`${limiter}\napp.set('trust proxy', process.env.MODE_A);`)).toMatch(/reads it/);
+    expect(of('const limiter = rateLimit({ max: 5, skip: () => process.env.MODE_A });')).toMatch(/reads it/);
+    expect(of(limiter, 'send(process.env.MODE_A);')).toBeUndefined();
   });
 
   it('is no for a program that stands alone, however far down it reads it, and yes for one that the app has to do with', () => {

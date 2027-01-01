@@ -657,38 +657,39 @@ export async function probe(root, { target, live = null, env = process.env, only
           const moves = [301, 302, 303, 307, 308].includes(res.status) && typeof res.headers.location === 'string';
           return { res: { ...res, path: r.path }, base: `${target.origin}${res.path}`, to: moves ? landsAt(res.headers.location, `${target.origin}${res.path}`) : null, moves };
         };
-        const tries = [];
-        const log = () => notes.push(`live ${LED[0]}: ${key} was asked ${sentNow.length} times for the redirect at ${place}, with ${sentNow.join(', ')} in ${site.fields.join(' and ')}; no answer was followed`);
-        const short = () => { log(); said(r, 'unclear', `${LED_MOST} requests are the most that one route is sent, and they did not settle it`); };
-        for (const way of foreign(target)) {
-          const got = await put(way.value);
-          if (!got) return short();
-          if (got.moves && leadsAway(got.res.headers.location, got.base)) {
-            log();
-            said(r, 'seen');
-            const check = wants(LED[0]) ? LED[0] : LED[1];
-            add(check, { key: `${r.method} ${r.path} ${place}`, endpoints: ep(r), locations: [{ file: site.file, line: site.line }], requests: [got.res],
-              message: `GET ${r.path}, asked without an account, answered ${got.res.status} and sent the visitor on to another site's address, given in ${site.fields.join(' or ')}. What got through is ${way.lets}. A link to your site can send people on to a look-alike sign-in page.`,
-              note: 'Work the address out the way a browser does, new URL(value, your own origin), redirect only where its origin is your own, and to a fixed page otherwise.' });
-            return;
+        const log = () => sentNow.length && notes.push(`live ${LED[0]}: ${key} was asked ${sentNow.length} times for the redirect at ${place}, with ${sentNow.join(', ')} in ${site.fields.join(' and ')}; no answer was followed`);
+        // Told whatever comes of it, a request that got no answer too.
+        try {
+          const tries = [];
+          const short = () => said(r, 'unclear', `${LED_MOST} requests are the most that one route is sent, and they did not settle it`);
+          for (const way of foreign(target)) {
+            const got = await put(way.value);
+            if (!got) return short();
+            if (got.moves && leadsAway(got.res.headers.location, got.base)) {
+              said(r, 'seen');
+              const check = wants(LED[0]) ? LED[0] : LED[1];
+              add(check, { key: `${r.method} ${r.path} ${place}`, endpoints: ep(r), locations: [{ file: site.file, line: site.line }], requests: [got.res],
+                message: `GET ${r.path}, asked without an account, answered ${got.res.status} and sent the visitor on to another site's address, given in ${site.fields.join(' or ')}. What got through is ${way.lets}. A link to your site can send people on to a look-alike sign-in page.`,
+                note: 'Work the address out the way a browser does, new URL(value, your own origin), redirect only where its origin is your own, and to a fixed page otherwise.' });
+              return;
+            }
+            tries.push(got);
           }
-          tries.push(got);
-        }
-        // Not led away says something only where the field does decide where the answer leads.
-        const where = (t) => (t.to ? `${t.to.origin}${t.to.pathname}` : null);
-        let steers = false;
-        for (const own of [`/${OWN}`, `${target.origin}/${OWN}`, ...site.written]) {
-          const got = await put(own);
-          if (!got) return short();
-          const meant = landsAt(own, got.base);
-          if (got.to && got.to.pathname === meant?.pathname && !tries.some((t) => where(t) === where(got))) { steers = true; break; }
-        }
-        log();
-        if (steers) return said(r, 'not-seen', `tried on the copy: it doesn't lead away. ${tries.length} ways to write another site's address were sent in ${site.fields.join(' and ')}, and none was followed, while an address of the app's own was`);
-        const first = tries[0];
-        const how = first.res.status === 401 || first.res.status === 403 ? `it answered ${first.res.status}: it asks for a sign-in first, and this is tried without an account`
-          : first.to ? `it answered ${first.res.status} and led to ${shown(first.to.pathname)}, whatever address was sent, one of the app's own too` : `it answered ${first.res.status} and led nowhere, also with an address of the app's own`;
-        said(r, 'unclear', `${how}, so nothing shows that the redirect was reached`);
+          // Not led away says something only where the field does decide where the answer leads.
+          const where = (t) => (t.to ? `${t.to.origin}${t.to.pathname}` : null);
+          let steers = false;
+          for (const own of [`/${OWN}`, `${target.origin}/${OWN}`, ...site.written]) {
+            const got = await put(own);
+            if (!got) return short();
+            const meant = landsAt(own, got.base);
+            if (got.to && got.to.pathname === meant?.pathname && !tries.some((t) => where(t) === where(got))) { steers = true; break; }
+          }
+          if (steers) return said(r, 'not-seen', `tried on the copy: it doesn't lead away. ${tries.length} ways to write another site's address were sent in ${site.fields.join(' and ')}, and none was followed, while an address of the app's own was`);
+          const first = tries[0];
+          const how = first.res.status === 401 || first.res.status === 403 ? `it answered ${first.res.status}: it asks for a sign-in first, and this is tried without an account`
+            : first.to ? `it answered ${first.res.status} and led to ${shown(first.to.pathname)}, whatever address was sent, one of the app's own too` : `it answered ${first.res.status} and led nowhere, also with an address of the app's own`;
+          said(r, 'unclear', `${how}, so nothing shows that the redirect was reached`);
+        } finally { log(); }
       });
       if (on.length > 5) notes.push(`live ${LED[0]}: the redirect at ${place} is on ${on.length} routes, and the first 5 were asked`);
     }
