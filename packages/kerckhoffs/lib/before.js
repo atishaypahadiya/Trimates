@@ -280,7 +280,7 @@ function pastIt({ ways, from }, asks) {
   const held = ways.filter((w) => w.after);
   const past = ways.filter((w) => !w.after);
   const first = `${past.length ? `what goes on at ${lines(held)} comes` : ways.length > 1 ? `every way on (${lines(held)}) comes` : `the only way on (${lines(held)}) comes`} after that`;
-  if (past.length) return { says: `${first}. It also lets a request on at ${past.slice(0, 3).map((w) => `line ${w.line}${w.where ? `, where \`${w.where}\`` : ''}`).join(', and at ')}${past.length > 3 ? ` and ${past.length - 3} other places` : ''}, without that question: ${asks ?? 'see that no stranger gets there'}`, open: 'who gets on without that question was not judged' };
+  if (past.length) return { says: `${first}. It also lets a request on at ${past.slice(0, 3).map((w) => `line ${w.line}${w.where ? `, where ${w.where}` : ''}`).join(', and at ')}${past.length > 3 ? ` and ${past.length - 3} other places` : ''}, without that question: ${asks ?? 'see that no stranger gets there'}`, open: 'who gets on without that question was not judged' };
   return { says: `${first}${from ? `. \`${from.name}\` is filled at line ${from.line}` : ''}: ${asks ?? (from ? 'see that a stranger cannot fill it' : 'see that a stranger cannot pass that')}`, open: from ? `where \`${from.name}\` comes from was not followed to its start` : 'what a request has to have to pass it was not judged' };
 }
 function whatItTurnsOn(root, f) {

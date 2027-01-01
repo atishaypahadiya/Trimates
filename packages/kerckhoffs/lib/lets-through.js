@@ -168,14 +168,34 @@ export function conditionsAt(root, file, line) {
   const find = (n) => { if (!fn && isFn(n) && n.loc.start.line === line) fn = n; if (!fn) for (const c of children(n)) find(c); };
   if (it) find(it.program);
   const out = [];
+  if (!fn) return { asks: out, calls: [], past: () => [] };
   const calls = new Set();
-  const look = (n) => {
+  const backs = [];
+  const look = (n, up) => {
+    if (n !== fn && isFn(n)) return;
     if (n.type === 'CallExpression' && n.callee.type === 'Identifier') calls.add(n.callee.name);
-    if (/^(?:IfStatement|ConditionalExpression)$/.test(n.type)) { const said = short(it.text, n.test); if (said || keyIn(it.text, n.test)) out.push({ said: said ?? '', hidden: !said, about: it.text.slice(n.test.start, n.test.end), line: n.test.loc.start.line }); }
-    for (const c of children(n)) look(c);
+    if (n.type === 'ReturnStatement') backs.push(n);
+    if (/^(?:IfStatement|ConditionalExpression)$/.test(n.type)) { const said = short(it.text, n.test); if (said || keyIn(it.text, n.test)) out.push({ said: said ?? '', hidden: !said, node: n, up, about: it.text.slice(n.test.start, n.test.end), line: n.test.loc.start.line }); }
+    for (const c of children(n)) look(c, [...up, n]);
   };
-  if (fn) look(fn);
-  return { asks: out, calls: [...calls] };
+  look(fn, []);
+  // What each condition does: one turns away, by a throw or by giving nothing back; one is all that lets a value out.
+  const nothing = (q) => !q || /^(?:NullLiteral)$/.test(bare(q).type) || bare(q).name === 'undefined';
+  // if (ok) return; throw …: an empty return turns nobody away where no other return gives a value.
+  const valued = backs.some((r) => !nothing(r.argument));
+  const ends = (s) => (s?.type === 'BlockStatement' ? s.body.at(-1) : s);
+  const turns = ({ node, up }) => {
+    const last = ends(node.consequent);
+    const thrown = last?.type === 'ThrowStatement';
+    if (!thrown && !(last?.type === 'ReturnStatement' && valued && nothing(last.argument))) return false;
+    // One that stands inside another condition or a loop is not always asked, and a throw may be caught on the spot.
+    return up.slice(1).every((u, i, all) => u.type === 'BlockStatement' || u.type === 'TryStatement' && u.block === (all[i + 1] ?? node) && !(thrown && u.handler));
+  };
+  const only = backs.map((r) => r.argument && bare(r.argument)).filter((q) => q?.type === 'ConditionalExpression' && nothing(q.alternate) && !nothing(q.consequent));
+  for (const a of out) a.does = a.node.type === 'IfStatement' && turns(a) ? 'refuses' : only.includes(a.node) ? 'gives' : 'asks';
+  // The ways a value gets out without one of these.
+  const past = (held) => backs.filter((r) => (!valued || !nothing(r.argument)) && !held.some((a) => a.does === 'gives' ? bare(r.argument) === a.node : a.node.start < r.start && !(r.start >= a.node.start && r.end <= a.node.end))).map((r) => r.loc.start.line);
+  return { asks: out, calls: [...calls], past };
 }
 const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !mayBeKey(said) ? said : null; };
 const keyIn = (text, n) => mayBeKey(text.slice(n.start, n.end));
@@ -198,9 +218,76 @@ function comesAfter(at, n, up, way) {
   const block = way[way.indexOf(at) - 1];
   return !at.alternate && leaves(at.consequent) && waited(at.test) && block?.type === 'BlockStatement' && up.includes(block) && n.start > at.end;
 }
+// Every condition a place stands under, the outermost first, and what a name alone in one of them is.
 function whereOf(text, n, up) {
-  const k = up.findLastIndex((u) => u.type === 'IfStatement');
-  return k >= 0 && (up[k + 1] ?? n) === up[k].consequent ? short(text, up[k].test) : null;
+  const fn = up.find(isFn);
+  const all = [];
+  for (const [k, u] of up.entries()) {
+    if (u.type !== 'IfStatement') continue;
+    const below = up[k + 1] ?? n;
+    if (below === u.test) continue;
+    const said = short(text, u.test);
+    if (!said) return null;
+    const is = bare(u.test).type === 'Identifier' && fn ? constOf(fn, bare(u.test).name) : null;
+    const made = is && short(text, is);
+    all.push(`${below === u.consequent ? '' : 'not '}\`${said}\`${made ? ` (which is \`${made}\`)` : ''}`);
+  }
+  return all.length ? all.join(' and ') : null;
+}
+// What a name is, where it is written once as a const.
+function constOf(at, name) {
+  const found = [];
+  const look = (n) => { if (n.type === 'VariableDeclaration') for (const d of n.declarations) if (d.id.type === 'Identifier' && d.id.name === name) found.push(n.kind === 'const' ? d.init : null); for (const c of children(n)) look(c); };
+  look(at);
+  return found.length === 1 ? found[0] : null;
+}
+// Every place outside of tests that gives a switch of this name a value, followed through the names it is handed on
+// by. What only hands it on under the same name is left out.
+const ASIDE_FILE = /(?:^|\/)(?:tests?|__tests__|e2e|conformance|fixtures?|mocks?|examples?|docs)\/|\.(?:test|spec|d)\.[cm]?[jt]sx?$/;
+export function switchedBy(root, files, name, left = 3, seen = new Set()) {
+  if (seen.has(name) || !left) return [];
+  seen.add(name);
+  const out = [];
+  const calls = new Map();
+  const lastOf = (q) => (q?.type === 'Identifier' ? q.name : /MemberExpression$/.test(q?.type ?? '') && !q.computed ? q.property.name : null);
+  const given = (file, text, program, v, up = [], own = false) => {
+    let q = bare(v);
+    // opts.inner ?? false, opts.inner === true: handed on, and no more on than it was.
+    if (/^(?:Logical|Binary)Expression$/.test(q.type) && lastOf(bare(q.left)) === name && bare(q.right).type === 'BooleanLiteral' && bare(q.right).value === (q.operator === '===')
+      && /^(?:\?\?|\|\||===)$/.test(q.operator) && !(own && bare(q.left).type === 'Identifier')) q = bare(q.left);
+    if (q.type === 'BooleanLiteral' && up.some((u, i) => u.type === 'ConditionalExpression' && lastOf(bare(u.test)) === name && up[i + 1] === u.consequent)) return;
+    if (/^(?:TS|Assignment)/.test(q.type) || q.type === 'BooleanLiteral' && !q.value) return;
+    const last = lastOf(q);
+    if (last === name) return;
+    const on = last && /MemberExpression$/.test(q.type) ? switchedBy(root, files, last, left - 1, seen) : [];
+    if (on.length) return out.push(...on);
+    const names = new Set();
+    const look = (n, over) => { if (n.type === 'Identifier' && n.name !== name && !/MemberExpression$/.test(over?.type ?? '')) names.add(n.name); for (const c of children(n)) look(c, n); };
+    look(q, null);
+    const is = [...names].map((n) => [n, constOf(program, n)]).filter(([, init]) => init).map(([n, init]) => [n, short(text, init)]).find(([, said]) => said);
+    out.push({ file, line: q.loc.start.line, said: short(text, q), hidden: keyIn(text, q), is });
+  };
+  const programsOf = files.filter((f) => !ASIDE_FILE.test(f)).map((file) => ({ file, ...(read(root, file) ?? {}) })).filter((f) => f.text?.includes(name));
+  for (const { program } of programsOf) {
+    const look = (n, up) => {
+      if (isFn(n)) n.params.forEach((p, i) => { const q = p.type === 'AssignmentPattern' ? p.left : p; const as = n.id?.name ?? n.key?.name ?? up?.id?.name; if (q.type === 'Identifier' && q.name === name && as) calls.set(as, i); });
+      for (const c of children(n)) look(c, n);
+    };
+    look(program, null);
+  }
+  const reach = calls.size ? files.filter((f) => !ASIDE_FILE.test(f)).map((file) => ({ file, ...(read(root, file) ?? {}) })).filter((f) => f.text && (f.text.includes(name) || [...calls.keys()].some((c) => f.text.includes(c)))) : programsOf;
+  for (const { file, text, program } of reach) {
+    const look = (n, up) => {
+      if (/^(?:Object)?Property$/.test(n.type) && !n.computed && (n.key.name ?? n.key.value) === name && !n.shorthand && n.value && !/Pattern$/.test(n.value.type)) given(file, text, program, n.value, [...up, n]);
+      if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.id.name === name && n.init) given(file, text, program, n.init, [], true);
+      if (n.type === 'AssignmentPattern' && n.left.type === 'Identifier' && n.left.name === name) given(file, text, program, n.right, [], true);
+      if (n.type === 'AssignmentExpression' && /MemberExpression$/.test(n.left.type) && !n.left.computed && n.left.property.name === name) given(file, text, program, n.right);
+      if (isCall(n) && calls.has(nameOf(n)) && n.arguments[calls.get(nameOf(n))]) given(file, text, program, n.arguments[calls.get(nameOf(n))]);
+      for (const c of children(n)) look(c, [...up, n]);
+    };
+    look(program, []);
+  }
+  return [...new Map(out.map((o) => [`${o.file}:${o.line}`, o])).values()];
 }
 // const limiter = new Attempts({ max: 5, windowMs: 60_000 }), which the condition or the name in it was asked of: its
 // numbers, what it is asked with, and whether anything else in the file is called on it. Null where there is none, or more

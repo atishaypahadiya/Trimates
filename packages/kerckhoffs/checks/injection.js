@@ -317,9 +317,14 @@ function piecesSaid(flow, { n, at }) {
 const ABOUT = { away: /origin|host|protocol|startsWith|includes|has\(/, link: /protocol|https?:|startsWith/ };
 function asksOf(flow, kind, at, deep = true) {
   if (!ABOUT[kind]) return '';
-  const { asks, calls } = conditionsAt(flow.root, at.file, at.line);
+  const { asks, calls, past } = conditionsAt(flow.root, at.file, at.line);
   const asked = asks.filter((c) => ABOUT[kind].test(c.about ?? c.said)).slice(0, 3);
-  if (asked.length) return ` and asks ${asked.map((c) => (c.hidden ? `something at line ${c.line} (${HIDDEN})` : `\`${c.said}\` (line ${c.line})`)).join(', ')}`;
+  const does = { refuses: 'refuses where', gives: 'gives it back only where', asks: 'asks' };
+  if (asked.length) {
+    const held = asked.filter((c) => c.does === 'gives').slice(0, 1);
+    const open = past(held.length ? held : asked.filter((c) => c.does === 'refuses')).slice(0, 3);
+    return ` and ${asked.map((c, i) => `${i && asked[i - 1].does === c.does ? '' : `${does[c.does]} `}${c.hidden ? `something at line ${c.line} (${HIDDEN})` : `\`${c.said}\` (line ${c.line})`}`).join(', ')}${open.length && asked.some((c) => c.does !== 'asks') ? `, but also comes to an end without that at line ${open.join(' and ')}` : ''}`;
+  }
   // One step further, where the function hands the address on to another one.
   if (deep) for (const n of calls) { const to = writtenWhere(flow, at.file, n); const more = to && asksOf(flow, kind, to, false); if (more) return `, which calls ${n}() at ${to.file}:${to.line}, and that one${more.replace(/^ and/, '')}`; }
   return '';

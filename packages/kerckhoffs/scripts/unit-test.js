@@ -9,6 +9,7 @@
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
 import { alike } from '../lib/alike.js';
+import { conditionsAt, switchedBy } from '../lib/lets-through.js';
 import { holdsOrigin } from '../lib/origin-pattern.js';
 import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -1615,8 +1616,8 @@ const saysOf = (name, check, files, expected, wording = null) => {
   const done = (srv) => ({ 'package.json': '{"name":"a","dependencies":{"react":"19.0.0","@tanstack/react-query":"5.0.0"}}', 'client/Done.tsx': "import { useQuery } from '@tanstack/react-query';\nexport function Done() {\n  const { data } = useQuery({ queryKey: ['x'], queryFn: load });\n  const go = () => { window.location.href = data.successUrl; };\n  return <button onClick={go}>On</button>;\n}\n", 'server/buy.ts': srv });
   reads('the function that by its name looks at the address', 'unsafe-url-scheme', done("export function assertAllowedSuccessUrl(url) {\n  if (!url) throw new Error('no');\n}\n"), /by its name assertAllowedSuccessUrl\(\) at server\/buy\.ts:1 looks at it: see whether everything that is stored there goes through that/);
   const askedBy = (test) => done(`export function assertAllowedSuccessUrl(url) {\n  const u = new URL(url);\n  if (${test}) throw new Error('no');\n}\n`);
-  reads('what it asks, with two addresses in it', 'unsafe-url-scheme', askedBy("u.protocol !== 'https:' && u.protocol !== 'http:'"), /looks at it and asks `u\.protocol !== 'https:' && u\.protocol !== 'http:'` \(line 3\)/, /looks like a key/);
-  reads('that a part is not shown where it looks like a key', 'unsafe-url-scheme', askedBy("u.protocol !== 'https:' || u.hash !== 'k9Lm2QxTr7Vw4Zp1'"), /asks something at line 3 \(a part of the line isn't shown, because it looks like a key\)/, /k9Lm2/);
+  reads('what it asks, with two addresses in it', 'unsafe-url-scheme', askedBy("u.protocol !== 'https:' && u.protocol !== 'http:'"), /looks at it and refuses where `u\.protocol !== 'https:' && u\.protocol !== 'http:'` \(line 3\)/, /looks like a key/);
+  reads('that a part is not shown where it looks like a key', 'unsafe-url-scheme', askedBy("u.protocol !== 'https:' || u.hash !== 'k9Lm2QxTr7Vw4Zp1'"), /refuses where something at line 3 \(a part of the line isn't shown, because it looks like a key\)/, /k9Lm2/);
   reads('nothing of a function that is not named for a check', 'unsafe-url-scheme', done('export function makeSuccessUrl(x) { return x; }\n'), /what the server puts there was not followed\./, /by its name/);
   const pays = (call) => lamps(`app.post('/orders/:id/paid', async (c) => {\n  ${call}\n  await db.query("update orders set status = 'paid' where id = $1", [c.req.param('id')])\n  return c.json({ ok: true })\n})\n`);
   const through = (call) => { const files = pays(call); return { ...files, 'src/index.ts': `import { gateway } from '@lamps/gateway'\n${files['src/index.ts']}` }; };
@@ -4603,6 +4604,40 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const { hiding } = await import('../lib/made-up.js');
   ok('a value that the file\'s own name gives stops no finding', !hiding('ducklake', 'docker-compose.ducklake.yml', 'DB_PASSWORD').length && !hiding('postgres').length);
   ok('any other value is kept out of a finding', hiding('Tr0ub4dor', 'docker-compose.yml', 'DB_PASSWORD').length === 1);
+}
+
+// What a function's conditions do, and which ways out go by them: one that is asked only sometimes, or caught on the
+// spot, holds nothing.
+{
+  const dir = join(UNIT, 'asks');
+  mkdirSync(dir, { recursive: true });
+  const said = (label, got, want) => { if (got !== want) failed++; console.log(`${got === want ? 'PASS' : 'FAIL'}  ${label}${got === want ? '' : `  (${got}, not ${want})`}`); };
+  for (const [i, [label, body, want]] of [
+    ['a throw refuses', 'if (o.bad) throw new Error();\nreturn raw;', 'refuses past -'],
+    ['a refusal inside another condition is not always asked', 'if (o.strict) { if (o.bad) throw new Error(); }\nreturn raw;', 'asks,asks past 3'],
+    ['a throw that is caught on the spot refuses nothing', 'try { if (o.bad) throw new Error(); } catch {}\nreturn raw;', 'asks past 3'],
+    ['a way out before the refusal is named', 'if (o.skip) return raw;\nif (o.bad) return null;\nreturn raw;', 'asks,refuses past 2'],
+    ['an assertion that is left early says so', 'if (o.ok) return;\nif (o.bad) throw new Error();', 'asks,refuses past 2'],
+    ['a predicate that says no refuses nobody', 'if (o.safe) return false;\nreturn true;', 'asks past 2,3'],
+    ['a refusal in a loop may ask nobody', 'for (const a of o.all) if (a.bad) throw new Error();\nreturn raw;', 'asks past 3'],
+    ['the one way out asks', 'return o.ok ? raw : null;', 'gives past -'],
+    ['another way out that does not ask is named', 'if (o.odd) return raw;\nreturn o.ok ? raw : null;', 'asks,gives past 2'],
+  ].entries()) {
+    writeFileSync(join(dir, `c${i}.ts`), `export function f(raw, o) {\n${body}\n}\n`);
+    const r = conditionsAt(dir, `c${i}.ts`, 1);
+    said(label, `${r.asks.map((a) => a.does)} past ${r.past(r.asks.filter((a) => a.does !== 'asks')).join() || '-'}`, want);
+  }
+  for (const [i, [label, files, want]] of [
+    ['a switch is said with what sets it, and what that is', ["const loop = host === name;\nrun({ inner: loop });"], '2 loop <host === name>'],
+    ['a switch is followed through another name', ['ask(cfg.within);', 'export function ask(inner) {}', 'export const cfg = { within: Boolean(stand) };'], '1 Boolean(stand)'],
+    ['a switch handed on by shorthand', ['const inner = Boolean(env.IN);\nrun({ inner });'], '1 Boolean(env.IN)'],
+    ['a switch that is on by default', ['export function ask(inner = true) {}'], '1 true'],
+    ['one that is off, or only handed on, sets nothing', ['run({ inner: false });\ngo({ inner: opts.inner });\ngo({ inner: opts.inner ?? false });\ngo({ inner: opts.inner === true });\ngo({ ...(opts.inner ? { inner: true } : {}) });'], ''],
+    ['one that is on where it was off is said', ['go({ ...(!opts.inner ? { inner: true } : {}) });\ngo({ inner: opts.inner ?? true });\ngo({ ...(opts.inner ? {} : { inner: true }) });'], '1 true; 2 opts.inner ?? true; 3 true'],
+  ].entries()) {
+    const names = files.map((text, k) => { writeFileSync(join(dir, `s${i}-${k}.ts`), text); return `s${i}-${k}.ts`; });
+    said(label, switchedBy(dir, names, 'inner').map((x) => `${x.line} ${x.said}${x.is ? ` <${x.is[1]}>` : ''}`).join('; '), want);
+  }
 }
 
 rmSync(UNIT, { recursive: true, force: true });
