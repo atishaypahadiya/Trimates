@@ -654,7 +654,7 @@ describe('start_run proving on a copy', () => {
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
       const facts = Object.fromEntries(asked[0]!.facts!);
       expect(facts.Runs).toContain("; if it does not start, Trimates tries again following the project's Dockerfile (Dockerfile, line 7), in a fresh VM");
-      expect(facts.Costs).toContain('up to 25 minutes more if it does not start at first');
+      expect(facts.Costs).toContain('up to 28 minutes more if it does not start at first');
       expect(asked[0]!.command).toContain('npm ci; npm run build; node dist/main.js (in another VM, if it did not start)');
       expect(asked).toHaveLength(1);
       expect(seen.map((s) => s.request.recipe.start)).toEqual(['npm start', 'node dist/main.js']);
@@ -768,7 +768,7 @@ describe('start_run proving on a copy', () => {
       const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
       const facts = Object.fromEntries(made.asked[0]!.facts!);
       expect(facts.Runs).toContain('then with up to 3 recipes Kimi works out, each in a fresh VM');
-      expect(facts.Costs).toContain("up to 115 minutes more if it does not start at first, with Kimi's own plan or credits");
+      expect(facts.Costs).toContain("up to 127 minutes more if it does not start at first, with Kimi's own plan or credits");
       expect(seen.map((s) => s.request.recipe.start)).toEqual(['npm start', 'node dist/main.js', 'npm run serve']);
       expect(seen.every((s) => s.request.log === true)).toBe(true);
       expect(seen[2]!.request.recipe.egress).toEqual(seen[0]!.request.recipe.egress);
