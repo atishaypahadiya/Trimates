@@ -35,6 +35,7 @@ const ways = ({ users, known, open, closed }, left = new Map()) => ({
     if (id === 'left') { if (has) left.set(body.email, (left.get(body.email) ?? 20) - 1); return [401, { left: left.get(body.email) ?? 20 }]; }
     if (id === 'cookie') return void res.writeHead(303, { location: '/login?error=1', 'set-cookie': `note=${has ? 'wrong-password' : 'no-account'}; Path=/login` }).end();
     if (id === 'time' && has) await sleep(18);
+    if (id === 'long' && has) await sleep(150);
     return [401, id === 'code' ? { code: has ? 'AUTH_1002_PASSWORD_MISMATCH' : 'AUTH_1001_ACCOUNT_NOT_FOUND' } : { error: 'wrong email or password' }];
   },
 });
@@ -207,6 +208,7 @@ export const traps = {
   },
   'the tries left or the code of the error say it': { hole: true, closed: 'refuted', parts: [at('left'), at('code')], app: ways },
   'a cookie for the next page says it': { hole: true, parts: [at('cookie')], app: ways },
+  'a slow hash is made only for an account that exists': { hole: 'seen', closed: 'refuted', parts: [at('long')], app: ways },
   'a quick hash is made only for an account that exists': { hole: true, parts: [at('time')], app: ways },
   'the check for a free address says it, and keeps its answers for a while': {
     hole: true,
