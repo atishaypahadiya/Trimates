@@ -10,12 +10,16 @@ const fileOf = (place: string) => place.replace(/:\d+$/, '');
 // One of the two may be named from the app's own folder and the other from the repository's.
 const sameFile = (a: string, b: string) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 
+// How Kerckhoffs says that it stopped for the machine's sake and not for the code's.
+const BY_THE_MACHINE = /\btime the run was given\b|\bmemory there is\b|\bno (?:time|memory) left\b|\bits time was over\b|\bran out of (?:time|memory)\b/;
+
 // Why a fix that only reading can judge must not be kept on a folder read in part; undefined when it may be. by: who
 // found what it mends. commits: whether that goes by the old commits too.
 export function unreadBars(u: Unreads | undefined, by: Inspector, commits: boolean): string | undefined {
   if (!u?.before || !u.now) return 'Trimates could not tell whether the same parts were left out before the fix';
   const [was, is] = [u.before, u.now].map((list) => list.map(keyOf).sort());
   if (was!.length !== is!.length || was!.some((k, i) => k !== is![i])) return 'these are not the same parts as before the fix';
+  if (u.now.some((x) => BY_THE_MACHINE.test(x.why))) return 'the reading stopped for time or memory, so it can stop somewhere else each time';
   const files = u.now.flatMap((x) => x.files).map(fileOf);
   const touched = u.changed.find((c) => files.some((f) => sameFile(c, f)));
   if (touched !== undefined) return 'the fix changes a file that was not read whole';
