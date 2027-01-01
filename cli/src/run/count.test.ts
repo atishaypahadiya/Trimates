@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { give } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { text, askedBy, claim, count, fill, readsIn, get, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
+import { rowsOf, text, askedBy, claim, count, fill, readsIn, get, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
 const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
@@ -278,6 +278,17 @@ insert into halls select id, 'x' from owners;`);
     const halls = Number(psql(url, 'select count(*) from halls'));
     expect(fill(db, tableOf(db, 'public', 'halls'), 100)).toMatchObject({ rows: halls, why: 'one of its rules lets no copy of a row in' });
     expect(psql(url, 'select count(*) from halls')).toBe(String(halls));
+  });
+
+  it('reads and writes as UTF-8, whatever encoding the app gave its database', () => {
+    const own = claim({ url, mark: MARK, psql: PSQL });
+    psql(url, "alter database app set client_encoding = 'GBK'");
+    try {
+      // In GBK the letter would take the first of the two quotes with it.
+      expect(rowsOf(own, `select ${text("\u00ff' as x, 1 as y --")} as v`)).toEqual([{ v: "\u00ff' as x, 1 as y --" }]);
+    } finally {
+      psql(url, 'alter database app reset client_encoding');
+    }
   });
 
   it('gives up on an app that no longer answers, and has written down what it knew by then', async () => {

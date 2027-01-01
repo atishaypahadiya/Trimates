@@ -35,7 +35,9 @@ const parsed = (v) => {
 };
 
 const ours = new WeakSet();
-const run = (psql, url, sql, ms) => spawnSync(psql, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', url], { input: sql, encoding: 'utf8', timeout: ms, maxBuffer: 1 << 27 });
+// The app may give its database another encoding, in which a letter of ours swallows the quote after it.
+const ENV = { ...process.env, PGCLIENTENCODING: 'UTF8' };
+const run = (psql, url, sql, ms) => spawnSync(psql, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', url], { input: sql, encoding: 'utf8', env: ENV, timeout: ms, maxBuffer: 1 << 27 });
 
 // The one way to a database that rows may be written to. It must be the one Trimates made in this copy: on this
 // machine, at the address it was made at, the address every setting of the app names, and holding the mark Trimates
@@ -262,7 +264,7 @@ export async function hold(db, tables, base, path, { headers, ms = HELD_MS } = {
   const waiting = `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and application_name <> ${text(HOLDER)}`;
   const ask = (q) => rowsOf(db, q, { ms: 10_000 })[0].n;
   ask(held);
-  const holder = spawn(db.psql, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', db.url], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, PGAPPNAME: HOLDER } });
+  const holder = spawn(db.psql, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', db.url], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...ENV, PGAPPNAME: HOLDER } });
   holder.on('error', () => {});
   holder.stdin.on('error', () => {});
   holder.stdin.end(`set lock_timeout = '10s'; begin; lock table ${tables.map(full).join(', ')} in access exclusive mode; select pg_sleep(${Math.ceil(ms / 1000) + 60});`);
