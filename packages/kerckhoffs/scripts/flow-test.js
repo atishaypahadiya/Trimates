@@ -385,7 +385,7 @@ const ESC = "const esc = (s) => String(s ?? '').replace(/[&<>\"']/g, (c) => ({ '
 const LOAD = "async function load(u) { const r = await fetch(u); return r.json(); }\n";
 const PAGE = (body, top = '') => ({ 'public/a.js': `${ESC}${LOAD}${top}async function show(box) { const d = await load('/reeds');\n${body}\n}\nshow(document.querySelector('#a'));` });
 const LINK = (body, top = '') => ({ 'src/a.js': `import express from 'express';\nconst app = express();\n${top}\napp.get('/go', (req, res) => { ${body} });` });
-const HONO = (body) => ({ 'src/a.js': `import { Hono } from 'hono';\nconst ready = (env) => (env.ID && env.KEY ? { id: env.ID } : null);\nconst app = new Hono();\napp.get('/go', (c) => { ${body} });\nexport default app;` });
+const HONO = (body) => ({ 'src/a.js': `import { Hono } from 'hono';\nconst ready = (env) => (env.ID && env.KEY ? { id: env.ID } : null);\nconst app = new Hono();\napp.get('/go', async (c) => { ${body} });\nexport default app;` });
 for (const [name, files, want] of [
   ['the part that is not escaped is named, and no other', PAGE('box.innerHTML = `<b>${esc(d.name)}</b><i>${d.size}</i>`;'), /^Check by hand: public\/a\.js:\d+ puts HTML into the page \(innerHTML\) with `d\.size` in it\. .*fetch\(\) answers.* It is one if somebody else can write that/],
   ['every part is escaped', PAGE('box.innerHTML = `<b>${esc(d.name)}</b><i>${esc(d.note)}</i>`;'), null],
@@ -419,6 +419,11 @@ for (const [name, files, want] of [
   ['an escaper that is only sometimes one', PAGE('box.innerHTML = tools().put(d.size);', "function tools() { if (window.raw) { return { put: (v) => v }; } return { put: esc }; }\n"), /puts HTML into the page/],
   ['a Vue page whose address is set by another name', { 'src/A.vue': "<template><a :href=\"url\">x</a></template>\n<script>\nexport default { data() { return { url: '' }; }, async mounted() { const vm = this; vm.url = (await (await fetch('/reeds')).json()).url; } };\n</script>" }, /sets the address of a link to `url`/],
   ['the request that a server hands on in env', HONO("return c.redirect(c.env.incoming.url);"), /redirects to/],
+  ['an address kept in a store of the server', HONO("return c.redirect(await c.env.LINKS.get(c.req.param('id')));"), /redirects to/],
+  ['an address that another service of the server gives', HONO("return c.redirect(await c.env.LINKS.find(c.req.param('id')));"), /redirects to/],
+  ['the same by a name of its own', HONO("const links = c.env.LINKS; return c.redirect(await links.find(c.req.param('id')));"), /redirects to/],
+  ['the same taken out of env', HONO("const { LINKS } = c.env; return c.redirect(await LINKS.find(c.req.param('id')));"), /redirects to/],
+  ['a setting that is trimmed', HONO("return c.redirect(c.env.BASE_URL.replace('/v1', ''));"), null],
   ['< taken out inside an attribute', PAGE("box.innerHTML = '<img alt=\"' + d.size.replace(/</g, '') + '\">';"), /puts HTML into the page/],
   ['< put back by the pattern of the swap', PAGE("box.innerHTML = d.size.replace(/</g, ' $&');"), /puts HTML into the page/],
   ['one name for a stylesheet and for a link, in a text', { 'src/a.js': "export const start = `var l = document.createElement(\"link\"); document.head.appendChild(l);` +\n  `l = document.createElement(\"a\"); l.href = f; document.body.appendChild(l);`;" }, /holds a page or a script as text/],

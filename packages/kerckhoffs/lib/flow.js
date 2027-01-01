@@ -1430,8 +1430,9 @@ export class Flow {
       return this.start('unknown', n, f, path, 'it comes with an event');
     }
     if (i > 0 && /^(?:get|post|put|patch|delete|all|use|route|register)$/.test(name) && b.index <= 1 && REQUEST_FIELD.test(path[0] ?? '')) return this.start('request', n, f, path, 'the request');
-    // c.env.BASE_URL of Hono: what the one who runs the server set for it. c.env.incoming is the request.
-    if (/^(?:get|post|put|patch|delete|all|use|onError|notFound)$/.test(name) && b.index <= 1 && path[0] === 'env' && /^[A-Z][A-Z0-9_]*$/.test(path[1] ?? '')) return this.start('own', n, f, path, 'a setting of the server');
+    // c.env.BASE_URL of Hono: what the one who runs the server set for it. c.env.incoming is the request, and what
+    // c.env.LINKS.get() gives was put in a store by somebody.
+    if (/^(?:get|post|put|patch|delete|all|use|onError|notFound)$/.test(name) && b.index <= 1 && path[0] === 'env' && /^[A-Z][A-Z0-9_]*$/.test(path[1] ?? '')) return path.slice(2).every((x) => x === '*') && this.plainly(path[1], f) ? this.start('own', n, f, path, 'a setting of the server') : this.start('stored', n, f, path, `what ${path[1]} of the server gives`);
     return this.start('unknown', n, f, path, `it is handed over by ${name ? `${name}()` : 'a call'}`);
   }
 
@@ -1454,6 +1455,12 @@ export class Flow {
   tells(on, f) {
     const from = bare(this.def(on, f)?.node ?? on);
     return from?.type === 'RegExpLiteral' || from?.type === 'NewExpression' && /^(?:RegExp|Set|Map|WeakSet|WeakMap|URLSearchParams|Headers|FormData)$/.test(nameOf(bare(from.callee)) ?? '') || isMember(on) && keyName(on.property, on.computed) === 'searchParams';
+  }
+
+  // Whether nothing in a file asks a setting of the server for something, by its own name or by one it is given.
+  plainly(name, f) {
+    const called = [name, ...[...f.text.matchAll(new RegExp(`([\\w$]+)\\s*(?::[^=;]+)?=\\s*[^;\\n]*\\b${name}\\b`, 'g'))].map((m) => m[1]), ...[...f.text.matchAll(new RegExp(`\\b${name}\\s*:\\s*([\\w$]+)`, 'g'))].map((m) => m[1])];
+    return !called.some((x) => [...f.text.matchAll(new RegExp(`(?<![\\w$])${x.replace(/\$/g, '\\$')}\\s*!?\\s*\\??\\.\\s*([\\w$]+)\\s*(?:<[^()]*>)?\\(`, 'g'))].some((m) => !/^(?:toString|trim|trimStart|trimEnd|replace|replaceAll|split|slice|substring|startsWith|endsWith|includes|toLowerCase|toUpperCase)$/.test(m[1])));
   }
 
   // Whether a function gives back nothing open, whatever it is handed. Asked from
