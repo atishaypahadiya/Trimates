@@ -56,6 +56,15 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/\(\.accounts == null or \(\.control == null and/);
   });
 
+  it('tells Kerckhoffs that it stands in a copy by a word that root alone could leave', () => {
+    const stage = read('guest/guest.sh').match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const at = stage.indexOf('args+=(--in-copy "$word")');
+    expect(at).toBeGreaterThan(stage.indexOf('wall_run'));
+    expect(at).toBeLessThan(stage.indexOf('/opt/vmrun/tool/"${args[@]}"'));
+    expect(stage).toContain('chown "root:$PROBE_USER" /run/trimates/copy && chmod 0440 /run/trimates/copy');
+    expect(stage).toContain('install -d -o root -g "$PROBE_USER" -m 2750 /run/trimates');
+  });
+
   it("fills the tables last of all, as the probe's user, and never where a fix is judged", () => {
     const guest = read('guest/guest.sh');
     const stage = guest.match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];

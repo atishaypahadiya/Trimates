@@ -48,6 +48,10 @@ describe('what an answer and a plan say', () => {
     for (const r of [{ status: 401, to: '' }, { status: 403, to: '' }, { status: 302, to: '/login?next=/x' }, { status: 307, to: 'https://x/sign-in' }]) expect(refusal(r)).toMatchObject({ signIn: true });
     for (const r of [{ status: 302, to: '/home' }, { status: 404, to: '' }, { status: 500, to: '' }, { status: 0, to: '' }]) expect(refusal(r)).not.toHaveProperty('signIn');
   });
+  it('does not ask for a sign-in of somebody who is signed in', () => {
+    expect(refusal({ status: 403, to: '' }, true)).toEqual({ why: 'it turned away the person made here, who was signed in (403)' });
+    expect(refusal({ status: 401, to: '' }, true)).toMatchObject({ signIn: true });
+  });
   it('does not take a walk along another index for finding by one, and knows when a limit ends it early', () => {
     const scan = { 'Relation Name': 'goods', Schema: 'public', Alias: 'goods', 'Plan Rows': 20 };
     const walk = { ...scan, 'Node Type': 'Index Scan', Filter: '(goods.owner_id = $1)' };

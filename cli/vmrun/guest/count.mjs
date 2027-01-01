@@ -157,9 +157,11 @@ function get(base, path, headers = {}) {
   });
 }
 
-// signIn: an answer that says to sign in first, which no request here can.
-export function refusal({ status, to }) {
+// signIn: an answer that says to sign in first, which no request here can. To somebody signed in, a 403 says something
+// else: most often that it is for people with more rights.
+export function refusal({ status, to }, signedIn = false) {
   if (status >= 200 && status < 300) return undefined;
+  if (status === 403 && signedIn) return { why: 'it turned away the person made here, who was signed in (403)' };
   if (status === 401 || status === 403 || (status >= 300 && status < 400 && /(?:log|sign)[-_]?in|auth/i.test(to))) return { signIn: true, why: `it asks for a sign-in (${status})` };
   return { why: status ? `it answered ${status}` : 'it did not answer' };
 }
@@ -174,7 +176,7 @@ async function cost(db, base, path, headers) {
   for (let i = 0; i < 2; i++) {
     const before = seenBy(db);
     answer = await get(base, path, headers);
-    const no = refusal(answer);
+    const no = refusal(answer, Boolean(headers.cookie || headers.authorization));
     if (no) return no;
     await sleep(100);
     took.push(new Map([...seenBy(db)].map(([id, s]) => [id, { query: s.query, calls: s.calls - (before.get(id)?.calls ?? 0), rows: s.rows - (before.get(id)?.rows ?? 0) }]).filter(([, s]) => s.calls > 0)));
