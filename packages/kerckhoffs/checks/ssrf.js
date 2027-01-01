@@ -12,8 +12,9 @@
 // or 'error', maxRedirects: 0, followRedirects: false) and checks the
 // destination: a host allow-list (the URL's hostname, host or origin
 // compared or looked up in a list) or the resolved address (a DNS lookup,
-// or a private-address check such as isPrivate or ipaddr). Without
-// either, an error that says which is missing.
+// or a private-address check such as isPrivate or ipaddr), or where the
+// request is given a lookup of the app's own. Without either, an error that
+// says which is missing. The name of a file in a store (s3://) is none.
 //
 // Not read: a check in a helper the handler calls, and an agent or
 // library that filters addresses for every request (request-filtering-
@@ -232,6 +233,8 @@ function hostParts(parts, joined = false, from = '-') {
   for (const p of parts) {
     if (p === '') continue;
     // `${base}/${id}`, base being '' where it is not set: then it is no address.
+    // `${base}${base.includes('?') ? '&' : '?'}id=`: either way what follows is no host.
+    if (typeof p !== 'string' && seen === '\0' && settled(p).k === 'any' && settled(p).alts.every((a) => isStr(a.v) && /^[?#&]/.test(a.v.v)) && settled(p).alts.some((a) => a.v.v === '?')) break;
     if (typeof p !== 'string') { if (/^(?:[a-z][a-z0-9+.-]*:\/\/[^/?#\\\0]+|\0)$/i.test(seen) && (slashed(p) || cutTo(p, from)) || seen === '\0/' && !find(out[0], sent, settledOn)) break; out.push(p); seen += '\0'; continue; }
     seen += p;
     if (/^(?:[a-z\0][a-z0-9+.\0-]*:)?\/\/[^/?#\\]+[/?#\\]/i.test(seen) || (!/^\0/.test(seen) && !/^[a-z][a-z0-9+.-]*:/i.test(seen)) && !(joined && /^\/\0?$/.test(seen)) || /^\0(?:\/(?!\/).|[?#])/.test(seen)) break;
@@ -249,6 +252,8 @@ function destinations(to, set = [], from = '-') {
 }
 function leads(to, set, from) {
   for (let { v: at } of alts(settled(to))) {
+    // s3://bucket/key is no address of a server.
+    if (at.k === 'tpl' && typeof at.parts[0] === 'string' && /^(?:s3|gs):\/\//i.test(at.parts[0])) continue;
     // url.host = host
     for (const e of set) { const got = e.on === at && find(e.v, sent, opaque); if (got) { const v = settled(e.v); return { v: got, slug: v.k === 'tpl' && ((p) => p[0] === got && p.length === 2 && /^\.[\w-]+(?:\.[\w-]+)+$/.test(p[1]))(v.parts.filter((p) => p !== '')) }; } }
     while (at.k === 'x' && at.recv?.url && /^(?:href|toString|origin|host|hostname)$/.test(at.name ?? '')) at = at.recv;
@@ -420,6 +425,22 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
 
 const looksUp = (v, trace, at) => trace.events.find((e) => e.index < at.index && e.type === 'call' && /^(?:lookup|resolve[46]?)$/.test(e.v.name ?? '') && asksAddress(e.v) && (e.v.args ?? []).some((a) => find(a, aboutOf(v))));
 
+// { lookup: publicOnly }: Node connects to what this gives, whatever the host is called. dns.lookup is what
+// Node asks anyway, and refuses nothing, by whatever name it goes: only a function that was found is one.
+const looksItself = ({ options }) => options.some((o) => { const v = o.props?.get('lookup'); return !!v && settled(v).k === 'fn'; });
+const OWN_LOOKUP = 'the address it connects to chosen by a function of its own (lookup), which was not followed';
+// Whether a name is bound once in a file, to a function that is written there.
+function writtenHere(tokens, name) {
+  const bound = tokens.flatMap((t, i) => (isName(t, name) && (isName(tokens[i - 1], ['function', 'const', 'let', 'var', 'as', 'import']) || isPunct(tokens[i + 1], '=') || isPunct(tokens[i - 1], ':') && isPunct(tokens[i + 1], '}') && isPunct(tokens[i + 2], '=')) ? [i] : []));
+  if (bound.length !== 1) return false;
+  const [i] = bound;
+  if (isName(tokens[i - 1], 'function')) return true;
+  if (!isName(tokens[i - 1], 'const') || !isPunct(tokens[i + 1], '=')) return false;
+  const at = isName(tokens[i + 2], 'async') ? i + 3 : i + 2;
+  return isName(tokens[at], 'function') || isPunct(tokens[at], '(') && isPunct(tokens[closing(tokens, at) + 1], '=>');
+}
+const FOLLOWED = 'redirects followed';
+
 function redirectsOff({ options, stays }) {
   const off = (o) => {
     const get = (k) => o.props.get(k);
@@ -463,12 +484,15 @@ export function run(root) {
   const untold = [];
   const stored = [];
   const report = (r, name, at, missing, locations) => {
+  const held = missing.join() === FOLLOWED;
+  const told = missing.some((m) => m.includes(',')) ? [...missing].reverse() : missing;
+  const seen = `${r.method} ${r.path} ${r.framework ? 'sends a request to a host that its caller has a say in' : 'fetches a URL the request chose'} (${name}, ${at.file}:${at.line})${missing.length ? ` with ${told.join(' and ')}` : ''}`;
   findings.push(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
     fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-    message: `${r.method} ${r.path} fetches a URL the request chose (${name}, ${at.file}:${at.line}) with ${missing.join(' and ')}. Anyone can make the server request http://169.254.169.254/ (the cloud metadata service), localhost ports, or hosts on the private network, and read the answer. Allow https: only, check the host against an allow-list, resolve it and refuse private, loopback and link-local addresses, and turn redirects off.`,
+    message: r.framework ? `${seen}.` : `${seen}. ${held ? 'A host that passes the check can send it on to' : 'Anyone can make the server request'} http://169.254.169.254/ (the cloud metadata service), localhost ports, or hosts on the private network, and read the answer. Allow https: only, check the host against an allow-list, resolve it and refuse private, loopback and link-local addresses, and turn redirects off.`,
     floor: 'security',
     detection: ['static'],
     rules: ['INJ-06'],
@@ -480,7 +504,8 @@ export function run(root) {
       top10: ['A01:2025'],
       fix: { kind: 'guided', locations, note: "Parse the URL (new URL), refuse anything but https:, check the hostname against an allow-list, resolve it (dns.promises.lookup) and refuse private, loopback, link-local and metadata addresses, and fetch with redirect: 'manual' (axios: maxRedirects: 0). Fetching by the resolved address, or an agent that filters addresses (request-filtering-agent), closes the gap between the check and the request." },
     }, r.file),
-  })));
+  }), held ? 'the host is looked at first, and what each of those hosts may redirect to was not seen' : 'whether the host is held to some of your own, in a way this reader does not follow, was not seen'));
+  if (r.framework) findings.at(-1).message += held ? ' If one of them can be made to redirect to an address on the private network it is a problem: turn redirects off, or look at each address it is sent on to.' : ' If a caller can name any host there it is a problem: the server then asks addresses on the private network, or the cloud metadata service, for them. Hold the host to a list, and turn redirects off.';
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -512,7 +537,9 @@ export function run(root) {
       const quiet = new Quiet({ check: 'ssrf', file, line: r.line, route: `${r.method} ${r.path}` });
       const own = follower(root).own(at, text, tokens);
       quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');
-      const missing = [!hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? 'redirects followed' : null].filter(Boolean);
+      const lookup = calls.every((c) => opts(c).some((t, k, o) => isName(t, 'lookup') && writtenHere(tokens, isPunct(o[k + 1], ':') ? o[k + 2]?.value : 'lookup')));
+      quiet.sign(lookup, 'the addresses it may connect to are chosen by a function of its own (lookup), and what that refuses was not followed');
+      const missing = [lookup ? OWN_LOOKUP : !hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? FOLLOWED : null].filter(Boolean);
       const c = calls[0];
       const locations = [{ file: at, line: tokens[c.at].line, column: tokens[c.at].column }];
       report({ method: r.method, path: r.path, file }, c.name, { file: at, line: tokens[c.at].line }, missing.length ? missing : ['a check of the host that was not followed to a refusal'], locations);
@@ -536,7 +563,7 @@ export function run(root) {
       judged++;
       const seen = checkedHost(chosen, [...e.facts, ...chosen.facts], r.trace, routedByHost(root, r.file), e);
       const looked = !seen && looksUp(chosen.v, r.trace, e);
-      const missing = [seen ? null : looked ? `its address looked up at ${looked.file}:${looked.line}, and nothing that could be read as refusing an inner one` : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : 'redirects followed'].filter(Boolean);
+      const missing = [seen ? null : looksItself(o) ? OWN_LOOKUP : looked ? `its address looked up at ${looked.file}:${looked.line}, where it was not followed whether an inner one is refused` : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : FOLLOWED].filter(Boolean);
       if (missing.length) { report(r, o.name, e, missing, [place(e)]); return !!on.hit(e); }
       on.safe('host-held', seen === true ? r : [seen.asked, seen].find((v) => restsOn(v)) ?? r);
       }
