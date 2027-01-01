@@ -15,7 +15,7 @@ import { parseText } from '../lib/parse.js';
 import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
 import { Evaluator } from '../lib/app/evaluate.js';
 import { apps } from '../lib/app/index.js';
-import { adminAt, authAt, answers, limitedAt, place, writes } from '../lib/app/judge.js';
+import { adminAt, authAt, answers, limitedAt, place, signUp, writes } from '../lib/app/judge.js';
 import { unsafe } from '../lib/app/send.js';
 import { scan } from '../bin/kerckhoffs.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -576,6 +576,12 @@ for (const [name, line] of [
   const mounted = at('mounted', { 'src/pots.js': router, 'src/plugin.js': plug("const app = new Hono()\napp.route('/kiln', pots)\nexport default app\n") }, ['unauthenticated-write']);
   ok('true: the same router where its mount is read is', mounted.length === 1 && !mounted[0].kerckhoffs.notJudged && /\/kiln\/pots/.test(mounted[0].message), JSON.stringify(mounted.map((f) => f.message)));
 
+  // The first admin, made only where the database says there is none.
+  const firstOne = (none, i) => { at(`first-${i}`, { 'index.js': `${P}const app = new Hono()
+app.post('/setup', async (c) => { const sent = await c.req.json(); const { rows } = await db.query(\`INSERT INTO users (email, password, role) SELECT $1, $2, 'admin' WHERE NOT EXISTS (SELECT 1 FROM ${none}) RETURNING id\`, [sent.email, sent.password]); if (!rows.length) return c.json({}, 403); await db.query("INSERT INTO profiles (email, role) VALUES ($1, 'admin')", [sent.email]); return c.json({}, 201) })
+export default app\n` }, ['unauthenticated-write']); const all = apps(join(DIR, `first-${i}`)).routes; return signUp(all[0], all); };
+  const firsts = ["users WHERE role = 'admin'", 'users', 'users WHERE email = $1', "bans WHERE role = 'admin'"].map(firstOne);
+  ok('true: an admin made only where there is none is no open door, and one made for each new address is', same(firsts, ['ordinary', 'ordinary', 'raised', 'raised']), JSON.stringify(firsts));
   // The list stands in one of two answers, and the other was sent away above.
   const walks = (turn) => `${P}const who = async (c) => { const key = c.req.header('x-key'); if (key !== process.env.DESK_KEY) return { ok: false }; return { ok: true, marks: [] } }
 const desk = async (c, next) => { const got = await who(c); ${turn}for (const mark of got.marks) c.header('x-mark', mark); await next() }

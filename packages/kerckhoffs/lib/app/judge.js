@@ -1023,7 +1023,7 @@ const makesAccount = (op, path) => addsPassword(op) && (PEOPLE.test(op.table ?? 
 // password the caller chose: { e, i, op, table, power }, or null.
 export function joinsStaff(r) {
   if (r.method !== 'POST' || !r.trace) return null;
-  const all = ownWrites(r.trace).filter(({ e, op }) => addsPassword(op) && !isFirst(e.facts)).map((w) => ({ ...w, table: w.op.table, power: POWER.test(parted(w.op.table)) })).filter((w) => w.power || COLLEAGUES.test(parted(w.table)));
+  const all = ownWrites(r.trace).filter(({ e, op }) => addsPassword(op) && !isFirst(e.facts, op)).map((w) => ({ ...w, table: w.op.table, power: POWER.test(parted(w.op.table)) })).filter((w) => w.power || COLLEAGUES.test(parted(w.table)));
   return all.find((w) => w.power) ?? all[0] ?? null;
 }
 export const adds = (made) => `anyone can add a row to ${made.table}, with a password`;
@@ -1058,7 +1058,7 @@ export const signUpOf = (r, routes) => {
   const ask = asked(all);
   // A row of a team that could not be read says nothing of the account.
   const said = all.map((w) => ({ ...w, said: rights(w.op, ask) })).filter((w) => w.said !== 'unknown' || PEOPLE.test(w.op.table ?? '') || !/member/i.test(w.op.table ?? '') && !isTeam(w.op.table));
-  const left = said.filter((w) => !isFirst(w.e.facts));
+  const left = said.filter((w) => !isFirst(w.e.facts, w.op));
   const plainly = left.find((w) => w.said === 'more' && plainlyMore(r, w, all, ask));
   const at = plainly ?? left.find((w) => w.said === 'more') ?? left.find((w) => w.said === 'unknown');
   return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', asks: at?.said === 'unknown' ? askedRight(at.op, ask) : null, e: at?.e, i: at?.i, sure: plainly ? plainlyMore(r, plainly, all, ask) : null };
@@ -1094,7 +1094,14 @@ function plainlyMore(r, w, all, ask) {
 // So with the first admin: a role written in the code, and no name or address
 // looked up to see whether it is taken.
 const ofAdmins = (op) => { const by = pickedBy(op); return !by.length ? !picksSome(op) && !/\bwhere\b/i.test(op.sql ?? '') : by.every(([k, s]) => carries(k ?? '') && s) && !filters(op).some(hasInput); };
-const isFirst = (facts) => [...facts].some((f) => nobodyYet(f) || nobodyYet(f, ofAdmins));
+// INSERT INTO users ... WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin'):
+// the database asks it itself. One that names an address asks only after that one.
+const intoNone = (op) => {
+  const own = op?.sql?.match(/^\s*insert\s+into\s+["`]?(\w+)["`]?[\s\S]*\bwhere\s+not\s+exists\s*\(\s*select\b[^()]*?\bfrom\s+["`]?(\w+)["`]?\s*(?:where\s+([^()]*?))?(?:\s+limit\s+1)?\s*\)\s*(?:returning\b[^;]*)?;?\s*$/i);
+  return !!own && own[1].toLowerCase() === own[2].toLowerCase() && (!own[3] || ((w) => !!w && carries(w[1]))(own[3].trim().match(/^["`]?(\w+)["`]?\s*=\s*'[^']+'$/)));
+};
+const madeFirst = (f) => f.t && sidesOf(f).some((v) => !!find(v, (w) => w.k === 'x' && !!w.call && intoNone(dataOp(w))));
+const isFirst = (facts, op = null) => intoNone(op) || [...facts].some((f) => nobodyYet(f) || nobodyYet(f, ofAdmins) || madeFirst(f));
 export const signUp = (r, routes) => signUpOf(r, routes)?.kind ?? null;
 
 export const SESSION = /sess|token|auth|jwt|user|sid|login/i;
