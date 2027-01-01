@@ -598,7 +598,7 @@ describe('a finding made by reading, which nobody proved', () => {
     const w = world({ 'no-timeout': ['none', 'none', 'none'] }, { reads: (c) => [...(gone(c) ? [] : [TIMEOUT]), ...(c.some((x) => x.rule === 'no-ship') ? [] : [other]), { ...TIMEOUT, file: 'api/last.js' }] });
     const { read, reprove } = w.steps;
     let ran = false;
-    w.steps.reprove = async () => ((ran = true), reprove());
+    w.steps.reprove = async () => ((ran = true), reprove([]));
     w.steps.read = async () => (ran ? { error: words } : read!());
     const reasons = reasonsOf(w);
     // An attempt taken out leaves the reading to be made again on what is left.

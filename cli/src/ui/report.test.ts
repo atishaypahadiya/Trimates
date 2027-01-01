@@ -532,6 +532,15 @@ describe('what was fixed on a reading of the code', () => {
     expect(flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang' } })], plan: PLAN }, 102, true))).not.toMatch(/ran the check|saw it/);
   });
 
+  it('says what the comparison on one database can miss, only where it was made', () => {
+    const LIMIT = 'its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference';
+    const of = (checked: object) => flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', ...checked } })], plan: PLAN }, 102));
+    expect(of({ onOne: true })).toContain(`the app answers as before; ${LIMIT}`);
+    expect(of({ onOne: true })).toContain('Fixed, found by reading');
+    expect(of({ onOne: true, own: { passed: 0, unchecked: ['npm test (it failed before the fix too)'] } })).toContain(`the app answers as before; ${LIMIT}.`);
+    expect(of({})).not.toContain('one database');
+  });
+
   describe('what was seen happen and what was only read', () => {
     const BOTH = 'Trimates saw some of these problems happen on a copy of your app. Others it only found by reading your code. It can fix both, and tells you which is which.';
     const READ = "Trimates found these problems by reading your code and hasn't seen them happen. It can fix them, and says so on each.";

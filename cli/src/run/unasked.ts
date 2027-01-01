@@ -1,6 +1,6 @@
 import type { Finding } from '../inspectors/types.js';
 import type { Inspector } from '../ui/theme.js';
-import type { Baselines, Changes } from './control.js';
+import type { Baselines, Carried, Changes } from './control.js';
 
 // The checks whose own edits a run may put in without a question of their own: with them the app gives everybody the same
 // answers as before, or a VM has to prove the change first. A check that is not here has its finding told and its edits
@@ -26,16 +26,36 @@ export function answerUnseen(f: Finding, before: Baselines | undefined): string 
   return undefined;
 }
 
-// Why a VM with the change does not bear out that the answers stayed as they were.
-export function answerOther(f: Finding, changes: Changes | undefined): string | undefined {
+// The routes to ask of the code before a change and after it on one database, since an app that makes up ids as it starts
+// says other things in each copy with no fault. Only a GET: another request writes, and the second asked finds it done.
+export const askedOnOne = (findings: Finding[]) => [...new Set(findings.filter((f) => SAME_ANSWER.has(f.rule)).flatMap((f) => (f.routes ?? []).filter((r) => r.startsWith('GET '))))];
+
+// Why a VM with the change does not bear out that the answers stayed as they were. Other values from two copies may be each
+// copy's own: only those asked on one database tell. The same from two is good only where the old code never ran on the
+// new one's database, since it can have kept its answer there.
+export function answerOther(f: Finding, changes: Changes | undefined, carried: Carried | undefined): { state: 'broken' | 'unsure'; reason: string } | undefined {
   if (!SAME_ANSWER.has(f.rule)) return undefined;
   for (const route of f.routes ?? []) {
+    const other = { state: 'broken' as const, reason: `the values ${route} answers with, or their order, are no longer those of before the fix` };
+    const one = carried?.ready ? carried.answers[route] : undefined;
+    const seen = one && one.status[0] === one.status[1] && one.status[0] < 400 && (!EACH_ROW.has(f.rule) || (one.rows ?? 0) >= 2);
+    if (one?.values === 'other') return other;
+    if (one && seen) continue;
     const c = changes?.[route];
-    if (!c || 'unreachable' in c || !c.values) return `nothing showed whether ${route} still answers with the same values`;
-    if (c.values === 'other') return `the values ${route} answers with, or their order, are no longer those of before the fix`;
+    if (!c || 'unreachable' in c || !c.values) return { state: carried ? 'unsure' : 'broken', reason: `nothing showed whether ${route} still answers with the same values` };
+    if (!carried && c.values === 'other') return other;
+    const get = route.startsWith('GET ');
+    const why = !carried || carried.ready ? (get ? 'it gave no answer there that could tell' : 'asking it writes') : carried.needs;
+    if (c.values === 'same') {
+      if (!carried || (carried.ready ? !get : !carried.ran)) continue;
+      return { state: 'unsure', reason: `nothing showed that the values ${route} answers with stay the same: the code of before the fix ran on the same database, where an answer of its own could be kept, and the two were not compared there, since ${why}` };
+    }
+    return { state: 'unsure', reason: `the values ${route} answers with were not shown to stay the same: another copy of the app gave others, which it may make up as it starts, and Trimates could not ask the code of before and after the fix on one database, since ${why}` };
   }
   return undefined;
 }
+
+export const seenOnOne = (f: Finding, carried: Carried | undefined): boolean => SAME_ANSWER.has(f.rule) && carried?.ready === true;
 
 // The edits that change what somebody gets back, and what. Each is the owner's to decide, so a run offers it with these words.
 export const ASKS_FIRST: Partial<Record<Inspector, Readonly<Record<string, string>>>> = {

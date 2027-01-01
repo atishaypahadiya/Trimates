@@ -2270,6 +2270,36 @@ describe('start_run fixing what it proves', () => {
     }
   });
 
+  it('asks the code of before the fix too, on one database, only in a VM that tries a change which must leave its answer alone', async () => {
+    const at = async (check: string, carried?: object) => {
+      const report = structuredClone(erlangReport([{ check, severity: 'warning', file: 'api/pay.js', line: 1, message: 'One query for each item.' }])) as unknown as { findings: { where: Record<string, unknown> }[] };
+      report.findings[0]!.where.endpoints = [{ method: 'GET', route: '/' }];
+      const { ctx, head, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }], [check]: [null, null, null] } }, { erlang: { ...MENDS, report } });
+      const run = ctx.inspectors!.prover!.run;
+      const sent: unknown[] = [];
+      ctx.inspectors!.prover!.run = async (r) => {
+        sent.push(r.carry);
+        const out = await run(r);
+        if (!('control' in out) || !out.control) return out;
+        const c = JSON.parse(out.control) as { mode: string; answers: Record<string, object>; carried?: object };
+        c.answers['GET /'] = { ...c.answers['GET /'], ...(c.mode === 'baseline' ? { values: 'c'.repeat(16), rows: 2 } : { values: 'other' }) };
+        if (r.carry && carried) c.carried = carried;
+        return { ...out, control: JSON.stringify(c) };
+      };
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
+      return { head, sent: sent.filter(Boolean), costs: Object.fromEntries(asked[0]!.facts!).Costs, first: sent[0], fix: outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]!.fix };
+    };
+    const same = await at('n-plus-one', { ready: true, code: ['old', 'new'], answers: { 'GET /': { status: [200, 200], changed: [], values: 'same', rows: 2 } } });
+    // What two copies made up apart is no fault of the fix.
+    expect(same.fix).toMatchObject({ state: 'fixed', checked: { onOne: true } });
+    expect([same.first, same.sent]).toEqual([undefined, [{ sha: same.head, routes: ['GET /'] }]]);
+    expect(same.costs).toContain('usually about a minute more, and a few for a large app, in a VM where a fix must not change an answer, since the app is started there as it was before, too');
+    const not = await at('n-plus-one', { ready: false, needs: 'schema' });
+    expect(not.fix?.state).toBe('open');
+    expect((not.fix as { attempts: number }).attempts).toBeGreaterThan(0);
+    expect((await at('pool-exhaustion')).sent).toEqual([]);
+  });
+
   it('says nothing of Erlang in the question of a run without it', async () => {
     const { ctx, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
     await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
