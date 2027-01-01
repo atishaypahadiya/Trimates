@@ -39,6 +39,8 @@ On 26 December 2026, 624 public projects were scanned, and readers who hadn't wo
 
 What a file reports is to check by hand where nothing starts or imports it. So are `error-detail`, `costly-unlimited` and `auth-rate-limit` in an app that refuses each request not sent to localhost, `csp-missing` where nobody signs in and nothing can be changed, and `secret-in-url` where the link is signed for one file or used once.
 
+Each of them says what was seen, and what is open of that one place. `sql-concat`, `shell-exec` and `dynamic-eval` still say error where the code shows a value go from the request straight into the query, the command or the code, with no schema, test or function on the way.
+
 A finding seen on the running app, by `--live` or in a Trimates run, is still a problem. The other checks were right more often, or too few of their reports were read to say.
 
 ## Good practice

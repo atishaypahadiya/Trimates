@@ -19,6 +19,9 @@ const isOrigin = (s) => typeof s === 'string' && s.toLowerCase() === 'origin';
 const nothing = (n) => n?.type === 'NullLiteral' || n?.type === 'Identifier' && n.name === 'undefined' || n?.type === 'StringLiteral' && !n.value;
 const leaves = (n) => /^(?:Return|Throw)Statement$/.test(n?.type ?? '') || n?.type === 'BlockStatement' && leaves(n.body.at(-1));
 
+// string[], readonly string[], Set<string>: what a parameter says it is.
+const isList = (t) => t?.type === 'TSArrayType' || t?.type === 'TSTypeOperator' && isList(t.typeAnnotation) || t?.type === 'TSTypeReference' && /^(?:Readonly)?(?:Array|Set)$/.test(t.typeName?.name ?? '');
+
 class Reading {
   constructor(program, given = null) { this.program = program; this.given = given; this.loose = null; this.unread = false; this.asked = false; this.depth = 0; }
 
@@ -48,6 +51,13 @@ class Reading {
     }
     if (n.type === 'NewExpression') return n.arguments.some(next) ? 'derived' : null;
     if (n.type === 'LogicalExpression' && n.operator !== '&&' && next(n.left)) return nothing(bare(n.right)) ? next(n.left) : 'derived';
+    // typeof o === 'string' ? o : '', o ? o : '': nothing is left out but that there is none.
+    if (n.type === 'ConditionalExpression' && nothing(bare(n.alternate))) {
+      const test = bare(n.test);
+      const typed = test.type === 'BinaryExpression' && /^===?$/.test(test.operator) && test.left.type === 'UnaryExpression' && test.left.operator === 'typeof' && test.right.value === 'string' ? bare(test.left.argument) : null;
+      const same = (q) => next(q) === 'direct' && q.type === bare(n.consequent).type && (q.type !== 'Identifier' || q.name === bare(n.consequent).name);
+      return next(n.consequent) && (same(typed ?? test) ? next(n.consequent) : 'derived');
+    }
     if (n.type === 'TemplateLiteral' || n.type === 'BinaryExpression' && n.operator === '+') return some(n, (k) => k !== n && !!next(k)) ? 'derived' : null;
     return null;
   }
@@ -149,7 +159,7 @@ class Reading {
     if (isMember(n) && prop(bare(n.object)) === 'env') return true;
     if (n.type === 'LogicalExpression') return this.oneText(n.left) || this.oneText(n.right);
     const b = n.type === 'Identifier' ? boundAt(this.program, n.start, n.name) : null;
-    if (b && b.kind !== 'const') return b.kind !== 'import';
+    if (b && b.kind !== 'const') return b.kind !== 'import' && !isList(b.id.typeAnnotation?.typeAnnotation);
     return !!b?.node.init && b.id.type === 'Identifier' && !isFn(bare(b.node.init)) && this.oneText(b.node.init);
   }
 
@@ -189,8 +199,12 @@ export function echoed(program, at) {
     }
     const b = n.type === 'Identifier' && deep < 4 ? boundAt(program, n.start, n.name) : null;
     if (b?.node?.init && b.id.type === 'Identifier') sent(b.node.init, deep + 1);
-    else if (!r.kind(n)) r.miss();
+    else if (!r.kind(n)) { if (isCall(n) && bare(n.callee).type === 'Identifier') r.asks = bare(n.callee).name; r.miss(); }
   };
+  // The caller of echoed() saw the header in the name: as a parameter it is all of it.
+  const own = bare(call.arguments[1]);
+  const taken = own?.type === 'Identifier' ? boundAt(program, own.start, own.name) : null;
+  if (taken?.kind === 'param' && taken.id.type === 'Identifier') r.given = new Map([[taken.id, 'direct']]);
   sent(call.arguments[1]);
   for (let i = 0; i + 1 < path.length; i++) {
     const [n, next] = [path[i], path[i + 1]];
@@ -200,5 +214,5 @@ export function echoed(program, at) {
   // Every other condition that asks about it, whatever it decides.
   const around = path.findLast(isFn) ?? program;
   some(around, (n) => { if (['IfStatement', 'ConditionalExpression'].includes(n.type)) r.holds(n.test, true); else if (isCall(n) && isMember(bare(n.callee)) && LOOSE.test(prop(bare(n.callee)) ?? '') && r.kind(bare(n.callee).object)) r.call(n, true); return false; });
-  return r.loose ? { said: 'loose', how: r.loose } : safe && !r.unread ? { said: 'exact' } : { said: safe || r.unread || r.asked ? 'unread' : 'none' };
+  return r.loose ? { said: 'loose', how: r.loose } : safe && !r.unread ? { said: 'exact' } : { said: safe || r.unread || r.asked ? 'unread' : 'none', asks: r.asks };
 }

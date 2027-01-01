@@ -15,7 +15,7 @@ import { parseText } from '../lib/parse.js';
 import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
 import { Evaluator } from '../lib/app/evaluate.js';
 import { apps } from '../lib/app/index.js';
-import { adminAt, authAt, answers, limitedAt } from '../lib/app/judge.js';
+import { adminAt, authAt, answers, limitedAt, place, signUp, writes } from '../lib/app/judge.js';
 import { unsafe } from '../lib/app/send.js';
 import { notACopy } from '../lib/copy.js';
 import { scan } from '../bin/kerckhoffs.js';
@@ -581,6 +581,144 @@ for (const [name, line] of [
   const asked = app('asked', [route('get', '/a', "await db.query('SELECT name FROM kilns LIMIT 5')"), route('get', '/b/:id', "await db.query('SELECT name FROM kilns WHERE id = $1', [c.req.param('id')])"), route('post', '/c', "await db.query('INSERT INTO kilns (name) VALUES ($1)', ['x'])"), route('get', '/d', "await db.query('SELECT name FROM glazes LIMIT 5')"), route('delete', '/e/:id', "await db.query('DELETE FROM kilns WHERE id = $1', [c.req.param('id')])")].join('\n')).find((f) => f.check === 'routes-not-judged');
   const most = asked?.kerckhoffs.notJudged.causes?.[0];
   ok('notes: a reason has its count, and first the routes that change or read what the request names', most?.routes === 5 && same(most.first.map((r) => r.path), ['/e/:id', '/c', '/b/:id']) && /look first at DELETE \/e\/:id/.test(asked.message), JSON.stringify([most, asked?.message]));
+}
+
+{
+  // What is said of a route is what was found of it.
+  const at = (name, files, only) => {
+    for (const [f, text] of Object.entries({ 'package.json': JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', pg: '8.13.0', kilnkit: '1.0.0' } }), ...files })) { mkdirSync(dirname(join(DIR, name, f)), { recursive: true }); writeFileSync(join(DIR, name, f), text); }
+    return scan(join(DIR, name), { only }).findings;
+  };
+  const P = "import { Hono } from 'hono'\nimport { Pool } from 'pg'\nexport const db = new Pool()\n";
+  const router = `${P}export const pots = new Hono()\npots.delete('/pots/:id', async (c) => { await db.query('DELETE FROM pots WHERE id = $1', [c.req.param('id')]); return c.json({}) })\n`;
+  const plug = (body) => `import { Hono } from 'hono'\nimport { pots } from './pots.js'\n${body}`;
+  const unreached = at('unreached', { 'src/pots.js': router, 'src/plugin.js': plug("export class Kiln {\n  open(api) { const app = api.app; app.use('*', api.guard); app.route('/kiln', pots) }\n}\n") }, ['unauthenticated-write']);
+  ok('true: a router mounted by code that was not reached is not called open', unreached.length === 1 && !!unreached[0].kerckhoffs.notJudged && /src\/plugin\.js that was not reached/.test(JSON.stringify(unreached[0])), JSON.stringify(unreached.map((f) => f.message)));
+  const mounted = at('mounted', { 'src/pots.js': router, 'src/plugin.js': plug("const app = new Hono()\napp.route('/kiln', pots)\nexport default app\n") }, ['unauthenticated-write']);
+  ok('true: the same router where its mount is read is', mounted.length === 1 && !mounted[0].kerckhoffs.notJudged && /\/kiln\/pots/.test(mounted[0].message), JSON.stringify(mounted.map((f) => f.message)));
+
+  // Left to a person, a record says where the app refuses, and not that nothing is compared.
+  const loans = (i, bar) => at(`loans-${i}`, { 'index.js': `${P}import { verify } from 'hono/jwt'\nconst app = new Hono()\napp.get('/loans/:id', async (c) => { const me = await verify(c.req.header('authorization'), c.env.KEY); if (!me) return c.json({}, 401); ${bar}const { rows } = await db.query('SELECT * FROM loans WHERE id = $1', [c.req.param('id')]); return c.json({ me: me.sub, loan: rows[0] }) })\nexport default app\n`, 'schema.sql': 'CREATE TABLE loans (id int, user_id int, sum int);' }, ['object-ownership']).map((f) => f.message).join('');
+  const lent = [loans(0, "if (new Date().getDay() === 0) return c.json({}, 403); "), loans(1, '')];
+  ok('true: a record left to a person is told with the refusal that stands there, and what was looked for', /no comparison of it with the signed-in caller \(index\.js:\d+\) was found\. index\.js:\d+ answers 403 to some requests/.test(lent[0]) && /was found\. If it belongs/.test(lent[1]) && !/never compares/.test(lent.join('')), JSON.stringify(lent));
+  // A refusal whose reason was not read is named, in the three checks that say a route is open.
+  const turnsSome = (i, bar) => at(`turns-${i}`, { 'package.json': JSON.stringify({ type: 'module', dependencies: { express: '^4', pg: '^8', jsonwebtoken: '^9' } }), 'index.js': `import express from 'express'\nimport jwt from 'jsonwebtoken'\nimport { Pool } from 'pg'\nconst db = new Pool()\nconst app = express()\nconst requireAuth = (req, res, next) => { try { req.user = jwt.verify(req.headers.authorization, process.env.KEY); next() } catch { res.status(401).end() } }\napp.use('/orders', requireAuth)\napp.post('/login', async (req, res) => { res.json({ token: jwt.sign({ id: 1 }, process.env.KEY) }) })\napp.get('/people', async (req, res) => { ${bar}const { rows } = await db.query('SELECT name, email, phone FROM users'); res.json(rows) })\napp.delete('/people/:id', async (req, res) => { ${bar}await db.query('DELETE FROM users WHERE id = $1', [req.params.id]); res.json({}) })\napp.listen(3000)\n` }, ['unauthenticated-read', 'unauthenticated-write', 'deny-by-default']).map((f) => `${f.check} ${f.severity} ${f.message}`);
+  const turned = [turnsSome(0, "if (shut(req)) return res.status(403).end(); "), turnsSome(1, '')];
+  ok('true: a refusal that was not judged is named where a route is called open', ['unauthenticated-read', 'unauthenticated-write', 'deny-by-default'].every((c) => turned[0].some((m) => m.startsWith(c) && /index\.js:\d+ answers 403/.test(m)) && turned[1].some((m) => m.startsWith(c) && !/answers 403/.test(m))) && turned[0].some((m) => m.startsWith('unauthenticated-read info')) && turned[1].some((m) => m.startsWith('unauthenticated-read error')), JSON.stringify(turned));
+  // A new password for whoever the request names, in an app that is followed and in one that is not.
+  const ASKS = { nothing: ['', "'SELECT id FROM users WHERE email = $1', [sent.email]"], token: ['', "'SELECT id FROM users WHERE email = $1 AND reset_token = $2', [sent.email, sent.token]"], code: ["if (sent.code !== (await db.query('SELECT code FROM resets WHERE email = $1', [sent.email])).rows[0]?.code) return NO; ", "'SELECT id FROM users WHERE email = $1', [sent.email]"], old: ["const was = await db.query('SELECT password FROM users WHERE email = $1', [sent.email]); if (!(await bcrypt.compare(sent.oldPassword, was.rows[0].password))) return NO; ", "'SELECT id FROM users WHERE email = $1', [sent.email]"], fresh: ["const was = await db.query('SELECT status FROM users WHERE email = $1', [sent.email]); if (was.rows[0].status !== 'pending') return NO; ", "'SELECT id FROM users WHERE email = $1', [sent.email]"], signed: ["const me = await verify(HEAD, process.env.KEY); if (!me) return NO; ", "'SELECT id FROM users WHERE email = $1', [sent.email]"] };
+  const keep = ([ask, by]) => `${ask}const { rows } = await db.query(${by}); if (!rows[0]) return NO; await db.query('UPDATE users SET password = $1 WHERE id = $2', [await bcrypt.hash(sent.newPassword, 10), rows[0].id]); `;
+  const hono = (b) => `${P}import bcrypt from 'bcryptjs'\nimport { verify } from 'hono/jwt'\nconst app = new Hono()\napp.post('/auth/recover', async (c) => { const sent = await c.req.json(); ${keep(b).replaceAll('NO;', 'c.json({}, 400);').replaceAll('HEAD', "c.req.header('authorization')")}return c.json({}) })\nexport default app\n`;
+  const express = (b) => `import express from 'express'\nimport bcrypt from 'bcryptjs'\nimport { verify } from 'jsonwebtoken'\nimport { Pool } from 'pg'\nconst db = new Pool()\nconst app = express()\napp.post('/auth/recover', async (req, res) => { const sent = req.body; ${keep(b).replaceAll('NO;', 'res.status(400).end();').replaceAll('HEAD', 'req.headers.authorization')}res.json({}) })\napp.listen(3000)\n`;
+  const resets = (of, made, deps) => Object.entries(ASKS).map(([k, b]) => at(`resets-${of}-${k}`, { 'package.json': JSON.stringify({ type: 'module', dependencies: { ...deps, pg: '^8', bcryptjs: '^2' } }), 'index.js': made(b) }, ['sign-in-unproven']).map((f) => `${f.severity}${/confirmed yet is asked/.test(f.message) ? ', fresh' : ''}`).join());
+  const reset = [resets('hono', hono, { hono: '^4.6.0' }), resets('express', express, { express: '^4', jsonwebtoken: '^9' })];
+  ok('taken: a new password for whoever the request names is an error, and not where a token, a code, the old one or a signed-in person is asked for; one that is not confirmed yet goes to a person', reset.every((l) => same(l, ['error', '', '', '', 'info, fresh', ''])), JSON.stringify(reset));
+  // A change asked of another server, and one made here through a thing of the same name.
+  const action = (i, api) => at(`away-${i}`, { 'package.json': JSON.stringify({ dependencies: { next: '15.0.0', ky: '1.0.0', '@prisma/client': '6.0.0' } }), 'app/actions.js': "'use server'\nimport { drop } from '../lib/drop'\nexport async function dropBowl(slug) { await drop(slug) }\n", 'lib/drop.js': "import { API } from './api'\nexport async function drop(slug) { return API.delete(`bowls/${slug}`) }\n", 'lib/api.js': api }, ['unauthenticated-write']).map((f) => f.message);
+  const away = [action(0, "import ky from 'ky'\nexport const API = ky.create({ prefixUrl: process.env.API_URL })\n"), action(1, "import { PrismaClient } from '@prisma/client'\nexport const API = new PrismaClient().bowl\n")];
+  ok('true: a change asked of another server is told so, and one made here is not', away[0].length === 1 && /asks another server for a change \(lib\/drop\.js:2\) through API \(lib\/api\.js:2\)/.test(away[0][0]) && !/asks another server/.test(away[1][0] ?? ''), JSON.stringify(away));
+  // Who they are, kept on their first visit, and a part in it they gave themselves.
+  const visits = (i, kept, asks) => at(`visits-${i}`, { 'package.json': JSON.stringify({ type: 'module', dependencies: { hono: '^4.6.0', 'drizzle-orm': '^0.38.0' } }), 'index.js': `import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq } from 'drizzle-orm'
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+const users = sqliteTable('users', { id: integer('id').primaryKey(), email: text('email').unique() })
+const diaries = sqliteTable('diaries', { id: integer('id').primaryKey(), userId: integer('user_id').references(() => users.id), body: text('body') })
+const sharers = sqliteTable('sharers', { diaryId: integer('diary_id'), userId: integer('user_id').references(() => users.id) })
+const app = new Hono()
+app.use('*', async (c, next) => { const token = c.req.header('Authorization'); if (!token) return c.json({}, 401); const db = drizzle(c.env.DB); const told = await verify(token, c.env.KEY); const [user] = await db.insert(users).values(${kept}).onConflictDoUpdate({ target: users.id, set: { email: told.email } }).returning(); if (!user) throw new Error('none'); c.set('user', user); await next() })
+app.put('/diaries/:id', async (c) => { const db = drizzle(c.env.DB); const me = c.get('user'); const sent = await c.req.json(); ${asks}; if (!found) return c.json({}, 404); await db.update(diaries).set({ body: sent.body }).where(eq(diaries.id, c.req.param('id'))); return c.json({}) })
+export default app\n` }, ['object-ownership']).filter((f) => !f.kerckhoffs.notJudged).length;
+  const held = "const [found] = await db.select().from(diaries).where(and(eq(diaries.userId, me.id), eq(diaries.id, c.req.param('id'))))";
+  const shared = "await db.insert(sharers).values({ diaryId: c.req.param('id'), userId: me.id }); const [found] = await db.select().from(sharers).where(and(eq(sharers.userId, me.id), eq(sharers.diaryId, c.req.param('id'))))";
+  const kept = [['{ email: told.email }', held], ["{ id: c.req.query('as'), email: told.email }", held], ['{ email: told.email }', shared], ['{ email: told.email }', "const [found] = await db.select().from(diaries).where(eq(diaries.id, c.req.param('id')))"]].map(([k, q], i) => visits(i, k, q));
+  ok('true: a record looked up under the account made on a first visit is held to the caller, and one under an id they sent or a part they gave themselves is not', same(kept, [0, 1, 1, 1]), JSON.stringify(kept));
+  // The first admin, made only where the database says there is none.
+  const firstOne = (none, i) => { at(`first-${i}`, { 'index.js': `${P}const app = new Hono()
+app.post('/setup', async (c) => { const sent = await c.req.json(); const { rows } = await db.query(\`INSERT INTO users (email, password, role) SELECT $1, $2, 'admin' WHERE NOT EXISTS (SELECT 1 FROM ${none}) RETURNING id\`, [sent.email, sent.password]); if (!rows.length) return c.json({}, 403); await db.query("INSERT INTO profiles (email, role) VALUES ($1, 'admin')", [sent.email]); return c.json({}, 201) })
+export default app\n` }, ['unauthenticated-write']); const all = apps(join(DIR, `first-${i}`)).routes; return signUp(all[0], all); };
+  const firsts = ["users WHERE role = 'admin'", 'users', 'users WHERE email = $1', "bans WHERE role = 'admin'"].map(firstOne);
+  ok('true: an admin made only where there is none is no open door, and one made for each new address is', same(firsts, ['ordinary', 'ordinary', 'raised', 'raised']), JSON.stringify(firsts));
+  // The list stands in one of two answers, and the other was sent away above.
+  const walks = (turn) => `${P}const who = async (c) => { const key = c.req.header('x-key'); if (key !== process.env.DESK_KEY) return { ok: false }; return { ok: true, marks: [] } }
+const desk = async (c, next) => { const got = await who(c); ${turn}for (const mark of got.marks) c.header('x-mark', mark); await next() }
+const app = new Hono()
+app.use('/desk/*', desk)
+app.delete('/desk/:id', async (c) => { await db.query('DELETE FROM grants WHERE id = $1', [c.req.param('id')]); return c.json({}) })
+app.delete('/shelf/:id', async (c) => { await db.query('DELETE FROM grants WHERE id = $1', [c.req.param('id')]); return c.json({}) })
+export default app\n`;
+  const reached = (files) => { at('walks', files, ['deny-by-default']); return apps(join(DIR, 'walks')).routes.map((r) => `${r.path} ${r.trace.events.some((e) => e.own && e.type === 'respond')} ${[...r.trace.gates.keys()].length}`).join(', '); };
+  const walkedOn = reached({ 'index.js': walks('if (!got.ok) return c.json({}, 401); ') });
+  ok('a loop in a guard over what only its good answer holds does not end the reading', walkedOn === '/desk/:id true 1, /shelf/:id true 0', walkedOn);
+  // A check that stands there is named, where it could not be judged.
+  const swap = (look) => `${P}const app = new Hono()\napp.delete('/keys/:id', async (c) => { const sent = await c.req.json(); ${look}await db.query('DELETE FROM grants WHERE id = $1', [c.req.param('id')]); return c.json({}) })\nexport default app\n`;
+  const looked = at('looked', { 'index.js': swap("const { rows } = await db.query('SELECT id FROM partners WHERE name = $1 AND seal = $2', [sent.name, sent.seal]); if (!rows[0]) return c.json({}, 404); ") }, ['unauthenticated-write']);
+  ok('true: a lookup that turns some away before the change is named with its answer', /Before that, index\.js:\d+ answers 404/.test(looked[0]?.message ?? '') && !/no check of who is calling was found|may stand in front/.test(looked[0].message), JSON.stringify(looked.map((f) => f.message)));
+  const unlooked = at('unlooked', { 'index.js': swap('') }, ['unauthenticated-write']);
+  ok('true: without it, that none was found is said', unlooked.length === 1 && /no check of who is calling was found before it/.test(unlooked[0].message), JSON.stringify(unlooked.map((f) => f.message)));
+  const gate = (bar) => `import { press } from 'kilnkit'\n${P}const app = new Hono()\napp.post('/pots', async (c) => { ${bar}press(await c.req.json()); return c.json({}) })\nexport default app\n`;
+  const barred = at('barred', { 'index.js': gate("if (c.req.header('x-seal') !== c.env.SEAL) return c.json({}, 403); ") }, ['routes-not-judged', 'unauthenticated-write', 'object-ownership']);
+  const unbarred = at('unbarred', { 'index.js': gate('') }, ['routes-not-judged', 'unauthenticated-write', 'object-ownership']);
+  ok('true: a route that could not be judged is told with the refusal that stands on it', /where index\.js:\d+ answers 403/.test(JSON.stringify(barred)) && !JSON.stringify(unbarred).includes('answers 403') && JSON.stringify(unbarred).includes('POST /pots'), JSON.stringify([barred, unbarred].map((l) => l.map((f) => f.message))));
+
+  const koa = at('koa-line', { 'package.json': '{\n  "name": "shop",\n  "scripts": {\n    "koa": "node shop.js"\n  },\n  "dependencies": {\n    "koa": "2.16.0"\n  }\n}\n', 'shop.js': "import Koa from 'koa'\nnew Koa().listen(80)\n" }, ['unauthenticated-write']);
+  ok('true: the line of a package is the one that depends on it, and no script of that name', /package\.json:7 depends on koa/.test(koa[0]?.message ?? ''), JSON.stringify(koa.map((f) => f.message)));
+
+  const who = "const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [c.req.header('authorization') ?? '']); if (!rows[0]) return c.json({ error: 'No' }, 401)";
+  const keeps = "await db.query('INSERT INTO pots (name, owner) VALUES ($1, $2)', [(await c.req.json()).name, rows[0].user_id]); return c.json({}, 201)";
+  const first = (name, before) => at(name, { 'index.js': `${P}const app = new Hono()\napp.post('/pots', async (c) => { ${before}; ${who}; ${keeps} })\nexport default app\n` }, ['unauthenticated-write']);
+  const cleared = first('cleared', "await db.query('DELETE FROM sessions WHERE expires_at < now()')");
+  ok('true: rows that ran out, cleared before the check, are not an open write', !cleared.length, JSON.stringify(cleared.map((f) => f.message)));
+  const chosen = first('chosen', "await db.query('DELETE FROM sessions WHERE id = $1', [c.req.query('id')])");
+  ok('true: a row the caller names, deleted before the check, is', chosen.length === 1, JSON.stringify(chosen.map((f) => f.message)));
+
+  const past = (p) => `app.post('${p}', async (c) => { const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [c.req.header('authorization') ?? '']); if (!rows[0]) { if (c.req.header('x-kiln') !== '1') return c.json({ error: 'No' }, 401) }; await db.query('INSERT INTO pots (name) VALUES ($1)', [(await c.req.json()).name]); return c.json({}, 201) })`;
+  const passed = at('passed', { 'index.js': `${P}const app = new Hono()\n${past('/pots')}\nexport default app\n` }, ['unauthenticated-write']);
+  ok('true: a check with a way past it is named, and not said to be missing', passed.length === 1 && /the check at index\.js:\d+ answers 401/i.test(passed[0].message) && !/no check|nothing on the route/i.test(passed[0].message), JSON.stringify(passed.map((f) => f.message)));
+  const bare = at('bare', { 'index.js': `${P}const app = new Hono()\napp.delete('/pots/:id', async (c) => { await db.query('DELETE FROM pots WHERE id = $1', [c.req.param('id')]); return c.json({}) })\nexport default app\n` }, ['unauthenticated-write']);
+  ok('true: where there is none, that none was found is what is said', bare.length === 1 && /no check of who is calling was found before it/.test(bare[0].message), JSON.stringify(bare.map((f) => f.message)));
+
+  const people = (on, more = '') => ({ 'index.js': `import express from 'express'\nimport bcrypt from 'bcryptjs'\nimport { PrismaClient } from '@prisma/client'\nimport { needs } from './needs.js'\nconst prisma = new PrismaClient()\nconst app = express()\napp.post('/login', async (req, res) => { res.json({ ok: await bcrypt.compare(req.body.password, (await prisma.account.findUnique({ where: { email: req.body.email } })).password) }) })\napp.get('/people', ${on}async (req, res) => { res.json(await prisma.account.findMany({ select: { id: true, email: true, phone: true } })) })\napp.listen(3000)\n`, 'needs.js': "import { ask } from 'kilnkit'\nexport const needs = () => (req, res, next) => { ask(req).then((ok) => (ok ? next() : res.sendStatus(401))) }\n", 'schema.prisma': 'datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\nmodel Account {\n  id String @id @default(uuid())\n  email String\n  phone String\n  password String\n}\n', 'package.json': JSON.stringify({ type: 'module', dependencies: { express: '4.21.0', '@prisma/client': '6.0.0', bcryptjs: '2.4.3', kilnkit: '1.0.0' } }) });
+  const fronted = at('fronted', people('needs(), '), ['unauthenticated-read']);
+  ok('true: rows behind something that looks like a check are not said to go to anyone', fronted.every((f) => !/answers anyone/.test(f.message)), JSON.stringify(fronted.map((f) => f.message)));
+  const unfronted = at('unfronted', people(''), ['unauthenticated-read']);
+  ok('true: with nothing before them they are', unfronted.length === 1 && /answers anyone/.test(unfronted[0].message), JSON.stringify(unfronted.map((f) => f.message)));
+
+  const joins = (role) => at(`joins-${role.length}`, { 'package.json': JSON.stringify({ type: 'module', dependencies: { fastify: '5.12.10', '@prisma/client': '6.0.0', bcryptjs: '2.4.3', kilnkit: '1.0.0' } }), 'index.js': `import Fastify from 'fastify'\nimport bcrypt from 'bcryptjs'\nimport { PrismaClient } from '@prisma/client'\nconst prisma = new PrismaClient()\nconst app = Fastify()\nconst body = { type: 'object', additionalProperties: false, required: ['email', 'password'], properties: { email: { type: 'string' }, password: { type: 'string' }, role: { type: 'string', enum: ['GUEST', 'ORGANIZER'] } } }\napp.post('/register', { schema: { body } }, async (request, reply) => { const { email, password, role } = request.body; await prisma.user.create({ data: { email, password: await bcrypt.hash(password, 12), role: ${role} } }); return reply.code(201).send({}) })\napp.listen({ port: 3000 })\n` }, ['unauthenticated-write']).map((f) => f.message);
+  const picks = joins('role');
+  ok('true: a sign-up whose role the request has a say in is told as that', picks.length === 1 && /takes its role from the request/.test(picks[0]) && !/could not be read \(/.test(picks[0]), JSON.stringify(picks));
+  ok('true: one whose role is written in the code is not', joins("'GUEST'").every((t) => !/from the request \(/.test(t)));
+
+  const members = at('members', { 'index.js': `${P}import { getCookie } from 'hono/cookie'\nconst rooms = new Map()\nconst app = new Hono()\napp.post('/rooms/:id', async (c) => { rooms.set(c.req.param('id'), new Set()); return c.json({}) })\napp.delete('/notes/:id', async (c) => { const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [getCookie(c, 'sid') ?? '']); if (!rows[0]) return c.json({ error: 'No' }, 401); if (!rooms.get(c.req.query('room')).has(rows[0].user_id)) return c.json({ error: 'No' }, 403); await db.query('DELETE FROM notes WHERE id = $1', [c.req.param('id')]); return c.json({}) })\nexport default app\n` });
+  ok('true: who is in a set kept in a map is asked without an error of the reader', !/an error stopped/.test(JSON.stringify(members)), JSON.stringify(members.flatMap((f) => f.kerckhoffs.notJudged?.routes ?? []).map((r) => r.why)));
+
+  const own = (name, before) => JSON.stringify(at(name, { 'index.js': `${P}const app = new Hono()\napp.get('/people', async (c) => { ${before}return c.json((await db.query('SELECT name, role FROM people')).rows) })\nexport default app\n` }, ['deny-by-default']).flatMap((f) => f.kerckhoffs.notJudged?.routes ?? []).map((r) => r.why));
+  const turning = own('turning', "const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [c.req.header('authorization') ?? '']); if (!rows[0]) { if (c.req.header('x-kiln') !== '1') return c.json({ error: 'No' }, 401) }; ");
+  ok('true: a route with a check of its own is told with it', /the check at index\.js:5 answers 401/.test(turning) && !/no guard/.test(turning), turning);
+  const nobody = own('nobody', '');
+  ok('true: one without is told as standing behind none', /no guard stands before all routes of the app/.test(nobody), nobody);
+
+  const taken = at('taken', { 'package.json': JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', '@prisma/client': '6.0.0', stripe: '17.0.0' } }), 'index.js': `import { Hono } from 'hono'\nimport Stripe from 'stripe'\nimport { PrismaClient } from '@prisma/client'\nconst stripe = new Stripe(process.env.STRIPE_KEY)\nconst prisma = new PrismaClient()\nconst app = new Hono()\napp.post('/refunds/:id', async (c) => { const id = c.req.param('id'); const row = await prisma.order.updateMany({ where: { code: id, status: 'paid' }, data: { status: 'refunding' } }); try { await stripe.refunds.create({ charge: id }) } catch { if (row.count) await prisma.order.updateMany({ where: { id }, data: { status: 'paid' } }) } return c.json({}) })\nexport default app\n` }, ['flow-order']);
+  ok('true: an order put back by another key is read without an error of the reader', !/an error stopped/.test(JSON.stringify(taken)), JSON.stringify(taken.map((f) => f.message)));
+
+  const folders = { 'package.json': JSON.stringify({ private: true }), 'api/package.json': JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0' } }), 'api/index.js': "import { Hono } from 'hono'\nconst app = new Hono()\napp.get('/', (c) => c.text('x'))\nexport default app\n", 'start/package.json': JSON.stringify({ dependencies: { hono: '4.9.0' }, scripts: { start: 'node ../api/index.js' } }) };
+  const bareFolder = at('folders', folders).filter((f) => f.check === 'routes-not-judged' && /\bstart\b/.test(f.message));
+  ok('true: a folder with no code is said to have no route that was found', bareFolder.length === 1 && /^No Hono route was found in start/.test(bareFolder[0].message), JSON.stringify(bareFolder.map((f) => f.message)));
+  const two = at('two', { 'index.js': `${P}const app = new Hono()\napp.get('/', (c) => c.text('x'))\nexport default app\n`, 'broken.js': "import { Hono } from 'hono'\nconst app = new Hono(\n" }).filter((f) => f.check === 'routes-not-judged');
+  ok('true: a file that could not be read is no route', two.length === 1 && /^One place that may add Hono routes/.test(two[0].message) && !/a route \(/.test(two[0].message), JSON.stringify(two.map((f) => f.message)));
+}
+
+{
+  const r = build({ 'src/index.ts': `${H}import { PrismaClient } from '@prisma/client'\nimport { shown } from './shown'\nconst prisma = new PrismaClient()\nconst app = new Hono()\napp.post('/notes', async (c) => c.json(shown(await prisma.note.create({ data: { text: 'x' } }))))\napp.get('/log', (c) => { console.log(c.req.url); return c.text('x') })\nexport default app\n`, 'src/shown.ts': '\n\n\nexport const shown = (row) => ({ at: row.createdAt.toISOString() })\n' });
+  const [w] = writes(r.routes.find((q) => q.path === '/notes').trace);
+  ok('reader: a change is placed where it is made, not where its answer is used', same(place(w.e).file, 'src/index.ts') && place(w.e).line === 6, JSON.stringify(place(w.e)));
+}
+
+{
+  const r = build({ 'src/index.ts': `${H}import { HTTPException } from 'hono/http-exception'\nconst app = new Hono()\nconst need = (c) => {\n  const t = c.req.header('authorization')\n  if (!t) {\n    throw new HTTPException(401)\n  }\n  return t\n}\napp.get('/', (c) => { need(c); return c.text('x') })\nexport default app\n` });
+  const lines = r.routes[0].trace.events.filter((e) => e.type === 'throw').map((e) => e.line);
+  ok('reader: a throw on one branch is at its own line', same([...new Set(lines)], [7]), JSON.stringify(lines));
 }
 
 rmSync(DIR, { recursive: true, force: true });

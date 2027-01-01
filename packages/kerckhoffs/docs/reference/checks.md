@@ -186,6 +186,8 @@ never erases it: such a write (create, update or delete) is an error
 whatever the brief declares, and such a read on a path the brief
 declares public or public-read is info; both quote the brief's access
 and reason.
+A grant that only reads, under a comment that says no more than that everyone
+may, is an error like the others, and the text quotes the comment.
 A Realtime Database grant also overrides every narrower rule below it,
 and the finding names them. A test-mode rule whose date has passed denies
 every client: it is a note, not a finding. So is an allow written directly
@@ -427,6 +429,10 @@ which routes are not read.
 - **Rule ids in the source:** `AUZ-02`.
 - **Severity values in the source:** `error`.
 
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `A_FEW` | `5` |  |
+
 ### Header comment
 
 ```text
@@ -541,7 +547,7 @@ from the handler, and Hono and Fastify.
 
 - **Check ids:** `sign-in-unproven`.
 - **Rule ids in the source:** `AUZ-02`.
-- **Severity values in the source:** `error`.
+- **Severity values in the source:** `error`, `warning`.
 
 ### Header comment
 
@@ -563,7 +569,12 @@ sent, with no account looked up, is the same fault, in Hono and Fastify too;
 where the request names a user name or the route makes an account, whether
 there is an account to take over is left to a person.
 
-Not seen: a sign-in made with an authentication library's own callbacks,
+The other way to the same end is found here too: a new password kept for the
+account the request names, with no mailed code or token, old password or
+signed-in caller asked for (lib/account-taken.js).
+
+Not seen: a token that is sent and never looked at, a new address in place
+of a new password, a sign-in made with an authentication library's own callbacks,
 one a class hands over, and in Hono and Fastify an account looked up first.
 ```
 
@@ -692,17 +703,17 @@ are this machine's, and a fresh clone's git add takes the file in.
 What counts as a secret:
   - in any text file: a key its issuer documents as secret (lib/keys.js:
     Stripe secret and restricted keys, Supabase secret keys, a
-    service_role JWT), error;
+    service_role JWT), error; a warning for a test-mode key, and for a
+    private key in an example file;
   - in an .env file, a file a compose file names as an env_file, or a
     compose service's environment: a variable whose name says secret (as
     in secret-public-prefix) with a value,
     warning: the name is the evidence, not the value. ${VAR} is Compose
     filling the value in, not a value. A Resend variable's re_ value is a
     key (lib/keys.js, classifyNamed).
-    Nothing is written by an address with no password in it. Left to a
-    person: words that say they are fake or to be filled in; a password of words on a
-    container that opens no port to other machines, or in a compose file
-    for development, a local database's, and an environment file of tests.
+    Nothing is written by an address with no password in it, or by the path
+    of a file. Since the name alone is the evidence, a person decides, and
+    is told what the file shows: words or not, and which port is open.
   - in a Hono or Fastify app: a text in the code that a token is checked
     with (hono/jwt, @fastify/jwt, jsonwebtoken, jose), error. A public key
     is none.
@@ -827,8 +838,7 @@ The literal is never written to the finding.
 
 ```text
 secret-in-url (SEC-07): an API key or session token put in a URL. URLs
-are written to server and proxy logs and browser history, and leak to
-third parties in the Referer header. A fragment (#access_token=...) is
+are written to server and proxy logs and browser history. A fragment (#access_token=...) is
 not sent to the server, but it stays in history and every script on the
 page can read it, which is why OAuth no longer returns tokens there
 [S83].
@@ -877,9 +887,8 @@ where a route sends that error's text to the caller (lib/key-in-error.js).
 
 ```text
 pii-in-url (SEC-09): an email address or phone number put in a URL's
-query string or fragment. URLs are written to server and proxy logs,
-analytics and browser history, and are sent to other sites in the
-Referer header, so the address ends up where the app does not control it.
+query string or fragment. URLs are written to server and proxy logs, and to
+the history of a browser that opens one.
 
 Read in JavaScript and TypeScript outside tests, in the shapes
 secret-in-url reads (lib/js.js tokens): a parameter in a string or
@@ -887,10 +896,12 @@ template, searchParams.set or .append, new URLSearchParams({ ... }), and
 axios's params. The parameter's name says email or phone (email, e_mail,
 emailAddress, phone, phone_number, mobile, tel, msisdn), and its value is
 an expression, not a literal: a fixed address in code is the app's own.
-Not reported: a line that runs only in development. Left to a person: a link
-in a one-time email flow (reset, verify, invite, confirm, magic link,
-unsubscribe), where the address identifies the account it was sent to.
-A params object that no HTTP call is seen to take is left to a person.
+Not reported: a line that runs only in development.
+Left to a person: an address that also carries a token or a code, or whose
+path names a step of confirming an account (reset, verify, invite, confirm,
+magic link, unsubscribe), where the email says which one.
+A params object that no HTTP call is seen to take is left to a person, and so
+is code that only tests seem to load.
 
 A warning (SHOULD): the name is the evidence that the value is personal.
 ```
@@ -1076,7 +1087,9 @@ from the payment provider in the handler: a verified webhook event
 lookup of the payment itself (sessions.retrieve, paymentIntents.retrieve, a
 capture) is left to a person: whether it is the one for this order was not
 followed. Admin routes, which mark payments
-by hand (a bank transfer), are not judged.
+by hand (a bank transfer), are not judged. A row that is
+paid only where an amount is 0 is left to a person. A state that is taken from the body of a provider's
+event, with no check of its signature, is reported as well.
 
 On Hono and Fastify a project that names no payment provider, in a route
 that names no sale, is left as not judged: "completed" may be a delivery.
@@ -1108,8 +1121,9 @@ Left to a person when the handler both turns redirects off (redirect: 'manual'
 or 'error', maxRedirects: 0, followRedirects: false) and checks the
 destination: a host allow-list (the URL's hostname, host or origin
 compared or looked up in a list) or the resolved address (a DNS lookup,
-or a private-address check such as isPrivate or ipaddr). Without
-either, an error that says which is missing.
+or a private-address check such as isPrivate or ipaddr), or where the
+request is given a lookup of the app's own. Without either, an error that
+says which is missing. The name of a file in a store (s3://) is none.
 
 Not read: a check in a helper the handler calls, and an agent or
 library that filters addresses for every request (request-filtering-
@@ -1143,7 +1157,9 @@ Per route, in such an app, two findings:
     route, since one middleware fixes them all;
   - a GET route that writes (an insert, update or delete, as
     unauthenticated-write reads them), which no forgery check can
-    protect: a link or an image tag sends it. One finding per route.
+    protect: a link sends it, with the cookie unless that is Strict. Not one
+    that only notes when a session was last seen or puts off its end, or adds
+    a row that was missing and is the same whoever asks. One finding per route.
 A route is left out where the code shows that another site cannot use it:
 nothing it runs knows the caller by a cookie, a layer before its router
 compares the Origin, or a Next.js handler refuses all but JSON. Where its
@@ -1151,8 +1167,11 @@ method or its JSON body makes a browser ask first and no answer in the code
 says yes, it is left to a person.
 SameSite cookies are a second layer, not the control (HDR-13): where the
 code sets Lax or Strict, the finding is left to a person.
-On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
-code shows no page of someone else's on the same site. The browser still
+On Hono and Fastify, a SameSite=Strict cookie is taken for enough, and a Lax
+one for a form and a WebSocket, where the code sets it on the cookie that
+knows the user, or on every cookie it sets (lib/cookie-site.js), and shows no
+page of someone else's on the same site. A link brings a Lax cookie along, so
+a GET that changes something is still reported. The browser still
 sends it along from another subdomain and from another port of the host:
 where someone else's pages run there, compare the Origin header as well.
 Next.js: route handlers are judged, and middleware.ts counts as the
@@ -1201,7 +1220,8 @@ lib/headers.js: what each project's own configuration sets. Seven checks:
   frame-ancestors  HDR-03  a header CSP without frame-ancestors
                            (X-Frame-Options alone is not relied upon;
                            a meta CSP cannot carry it)
-  hsts             HDR-04  Strict-Transport-Security under a year
+  hsts             HDR-04  Strict-Transport-Security with no period or 0;
+                           a warning for one under a year
   nosniff          HDR-05  no X-Content-Type-Options: nosniff
   referrer-policy  HDR-06  none, or one weaker than
                            strict-origin-when-cross-origin
@@ -1253,9 +1273,10 @@ a __Host- or __Secure- prefix (HDR-10) and HttpOnly (HDR-11): errors.
 Every cookie needs SameSite, and SameSite=None needs Secure (HDR-12): a
 warning when that is all that is missing. An attribute set to anything
 but a literal false (secure: process.env.NODE_ENV === 'production')
-counts as set; live mode (--live) shows what is sent. Options the code builds elsewhere (a spread, a variable not
-declared in the file as an object) leave the cookie unjudged, with a
-note. A cookie being cleared (maxAge: 0, clearCookie) is not judged, nor
+counts as set; live mode (--live) shows what is sent. Options built
+elsewhere are followed to the object or the function that gives them; where
+that was not done, the text says so, and the cookie is to be checked by
+hand. A cookie being cleared (maxAge: 0, clearCookie) is not judged, nor
 one put on a request that is passed on, in a map or in a client's own jar:
 no browser gets it. What @fastify/cookie is registered with as parseOptions
 holds for every cookie of its project. A session cookie with all of Secure,
@@ -1299,7 +1320,10 @@ handler calls and in what runs before its router where that is mounted
 (lib/guards.js). Only a limiter package that the route itself runs is taken
 for enough: tries counted in the project's own code are left to a person. Not read: one applied by the host (a WAF, an edge rule).
 A route that takes only a long random token, and a costly one behind a
-permission, are left to a person.
+permission, are left to a person. So is a route whose address only holds the
+word session, token or refresh, where nothing else speaks for a sign-in.
+limiter-spoofable-key is a warning where the limit guards neither a sign-in
+nor something that costs money.
 ```
 
 ## checks/injection.js
@@ -1413,7 +1437,8 @@ app.enableCors({...}) and a name of the file that is handed to one of them.
 An Origin echoed to anyone with no credentials gives no more than '*' does,
 '*' with credentials: true is a pair browsers refuse, and where the caller is
 told by its Authorization header alone another site has nothing to send:
-each is to be checked by hand.
+each is to be checked by hand. So is one where the code sets its cookies to
+SameSite=Lax or Strict, which another site's fetch does not carry.
 cors() with no options sends '*' without credentials: browsers send no
 cookies with it, so it is not judged (HDR-08 asks that '*' cover only
 public responses, which only a reading of every route's data could say).
@@ -1446,6 +1471,9 @@ Errors and logs (ERR-01 to ERR-03). Three checks, all warnings (SHOULD):
                          a Next.js server action (its value goes to the
                          browser) counts as a response, and a TypeScript
                          cast ((e as Error).message) is read through.
+                         What is run once an answer is sent is no part of it.
+                         To be checked by hand: what a React component gives
+                         to something of its own.
   debug-mode     ERR-02  configuration that runs development mode or
                          ships source maps: a start script (package.json
                          scripts.start, a Procfile web line, a Dockerfile
@@ -1536,8 +1564,8 @@ file was written is not reported (a note says the file is out of date).
   error  an advisory with a fix (DEP-01: with no remediation policy
          recorded, a known advisory that can be fixed is overdue);
   info   an advisory with no fix published.
-With lockfiles and no advisory file, one info finding says dependencies
-were not checked against advisories. A known advisory does not mean the
+With lockfiles and no advisory file, one info finding says that only the
+packages in Kerckhoffs's own table (dependency-advisory) were checked. A known advisory does not mean the
 code reaches the vulnerable function; the finding says which advisory
 and leaves reachability to the owner (reference/07-dependencies.md).
 ```
@@ -1546,7 +1574,7 @@ and leaves reachability to the owner (reference/07-dependencies.md).
 
 - **Check ids:** `dependency-advisory`.
 - **Rule ids in the source:** `DEP-01`.
-- **Severity values in the source:** `error`.
+- **Severity values in the source:** `warning`.
 
 ### Header comment
 
@@ -1564,8 +1592,13 @@ for those, and both checks may name the same advisory.
          11.x for CVE-2025-29927, which names the nearest fixed
          version). Each is critical or high on GitHub, and DEP-01 treats
          a known advisory as overdue.
+  warning  the same, where the project's own files show that no code that
+         runs loads the package (no import, or one in a comment, a test, a
+         script run by hand or of its types alone), or that what the
+         advisory needs is not there; the text says which.
 Whether the code reaches the vulnerable part is not judged. A lockfile
-that stands among a project's tests is to be checked by hand.
+that stands among a project's tests, or that package.json has left behind,
+is to be checked by hand.
 ```
 
 ## checks/auth-config.js
@@ -1673,8 +1706,10 @@ from anon and authenticated too [S117]. Reported:
     is_, has_, can_, check_, require_ or assert_, where what that decides
     was not followed; one that calls a function in several steps which
     knows who is calling; one that compares the hash of an argument with a
-    stored one, so its caller holds a secret; and a yes-or-no question that
-    a policy asks, which its callers must be able to run;
+    stored one, so its caller holds a secret; one that finds its row by a
+    token the caller brings; one that takes nothing and answers with counts
+    and sums; and a yes-or-no question that a policy asks, which its callers
+    must be able to run;
   function-search-path (warning): a security definer function, in any
     schema, with no set search_path: a caller who can create objects in a
     schema on the path can make it run their code with the owner's rights

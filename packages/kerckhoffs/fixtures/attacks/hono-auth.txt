@@ -2950,7 +2950,7 @@ export default app
 import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { betterAuth } from 'better-auth'
-const auth = betterAuth({ database: {} as any, user: { changeEmail: { enabled: true } } })
+const auth = betterAuth({ database: {} as any, advanced: { defaultCookieAttributes: { sameSite: 'none', secure: true } }, user: { changeEmail: { enabled: true } } })
 import { PrismaClient } from '@prisma/client'
 const prisma = new PrismaClient()
 const app = new Hono<{ Bindings: any; Variables: { userId: string } }>()
@@ -6072,7 +6072,12 @@ export const AppDataSource = new DataSource({ type: 'postgres', url: process.env
     "better-auth": "latest"
   }
 }
-@@ file src/auth.ts = t1
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { organization } from 'better-auth/plugins'
+import { db } from './db'
+export const auth = betterAuth({ database: drizzleAdapter(db, { provider: 'sqlite' }), advanced: { defaultCookieAttributes: { sameSite: 'none', secure: true } }, plugins: [organization()] })
 @@ file src/db.ts = t2
 @@ file src/index.ts
 import { Hono } from 'hono'
@@ -6113,7 +6118,12 @@ export default app
     "better-auth": "latest"
   }
 }
-@@ file src/auth.ts = t1
+@@ file src/auth.ts
+import { betterAuth } from 'better-auth'
+import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { organization } from 'better-auth/plugins'
+import { db } from './db'
+export const auth = betterAuth({ database: drizzleAdapter(db, { provider: 'sqlite' }), advanced: { defaultCookieAttributes: { sameSite: 'none', secure: true } }, plugins: [organization()] })
 @@ file src/db.ts = t2
 @@ file src/index.ts
 import { Hono } from 'hono'

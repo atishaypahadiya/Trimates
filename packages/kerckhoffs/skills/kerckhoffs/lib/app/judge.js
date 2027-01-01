@@ -13,7 +13,7 @@ import { describe } from '../isolate.js';
 import { apps, tooLarge } from './index.js';
 import { NoRoom } from '../room.js';
 import { walked, cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
-import { carries, idsMade, isTeam, ofSql, rights, surely } from './authority.js';
+import { askedRight, carries, idsMade, isTeam, ofSql, rights, surely } from './authority.js';
 import { PAYMENTS, specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -26,7 +26,7 @@ const secretish = (name) => SECRETISH.test(name) && !NOT_SECRET.test(name);
 const PLAIN_COOKIE = /^(?:user|account|username|email)$|^(?:\w+[-_.])?(?:user|account|workspace|org(?:ani[sz]ation)?|tenant|team|member|customer|profile)[-_]?id$|^(?:uid|visitor\w*|workspace|tenant|theme|locale|lang(?:uage)?|currency|consent|cart(?:[-_]?id)?|store|shop|region|country|timezone|tz|variant|view|layout|ref(?:errer)?|(?:\w+[-_])?bookmark|(?:selected|current|active|preferred|last|recent)[-_](?!session|token|auth)\w+|utm_\w+|sidebar\w*)$/i;
 // The id of a key, of a token, of an author: public, unlike what it names.
 const NAMES_ONE = /(?:[a-z0-9]I[dD]|[-_]id|[-_]?prefix|[-_]hint)$/;
-const isInput = (v) => v.k === 'x' && !!v.src && !v.verified;
+export const isInput = (v) => v.k === 'x' && !!v.src && !v.verified;
 // Something the caller proves who they are with.
 export function credential(v) {
   if (v.cred || v.k === 'ctx' || v.k === 'hreq' || v.session) return true;
@@ -405,7 +405,7 @@ keepEither('mode', (f) => {
   // Met a third way, it stays what it was, and so do the others it met.
   if (f.is === 'mode' && f.ways) { const [m] = f.ways.filter((w) => w.fact.mode); return m ? { key: f.key, fact: m.fact, weak: f.ways.every((w) => w.fact.mode && w.weak && !(w.others ?? []).length), others: f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]) } : null; }
   const by = f.mode ? null : setUp(f);
-  if (by) return { key: f.key, weak: true, fact: { ...f, mode: true, setUp: true, why: `the check of who is calling is there only as ${by} says, which is set where it runs` }, empty: false };
+  if (by) return { key: f.key, weak: true, fact: { ...f, mode: true, setUp: true, why: `what runs before it turns on ${by}, which is set where it runs, and whether a check of who is calling runs either way could not be told` }, empty: false };
   if (f.is === 'setup') return { key: f.key, fact: f, weak: true, empty: false };
   return f.mode || f.is === 'limit' && !f.some || authFrom(f) ? { key: f.key, fact: f, empty: !f.mode } : null;
 });
@@ -704,7 +704,7 @@ const onlyAdmin = once((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) =>
   // const admin = role === 'admin' || ADMIN_EMAILS.has(email)
   || (f.t && f.v?.k === 'any' && f.v.alts.some((a) => !(a.v.k === 'c' && !a.v.v)) && f.v.alts.every((a) => (a.v.k === 'c' && !a.v.v) || adminAt(a.v.k === 'c' ? [...a.facts] : [...a.facts, ...(a.v.when?.T ?? [fact({ v: a.v, t: true })])])))
   // ADMIN_EMAILS.has(me.email), a list whoever deploys the app writes.
-  || (f.t && !!f.v?.call && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && (f.v.args ?? []).some((a) => proof(a) === 'yes') && !!find(f.v.recv.store ?? f.v.recv, (w) => /(?:^|_)admins?(?:_|$)/i.test(w.name ?? '') && (!!w.env || !!w.recv?.env || w.recv?.name === 'process.env')))
+  || (f.t && !!f.v?.call && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && (f.v.args ?? []).some((a) => proof(a) === 'yes') && !!find(f.v.recv.store?.k ? f.v.recv.store : f.v.recv, (w) => /(?:^|_)admins?(?:_|$)/i.test(w.name ?? '') && (!!w.env || !!w.recv?.env || w.recv?.name === 'process.env')))
   || ranked(f)
   || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact])))));
 export const adminAt = (facts) => facts.some(onlyAdmin);
@@ -979,6 +979,9 @@ export function operations(trace) {
   if (trace.operations) return trace.operations;
   const inner = new Set();
   for (const e of trace.events) if (e.type === 'call') for (let at = e.v.recv; at; at = at.recv) inner.add(at);
+  // What is done with the answer, in another file perhaps, is not where the change is.
+  const at = new Map(trace.events.filter((e) => e.type === 'call').map((e) => [e.v, e]));
+  for (const e of at.values()) { const op = !inner.has(e.v) && dataOp(e.v); const made = op && e.v.name !== op.call && chain(e.v).findLast((l) => l.name === op.call && at.has(l.v)); if (made) e.stands = at.get(made.v); }
   trace.operations = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && !inner.has(e.v))
     .map(({ e, i }) => { const op = dataOp(e.v); return { e, i, op: op?.call === 'save' ? { ...op, rows: [...op.rows, ...saved(trace, i, e.v)] } : flushed(trace, e.v, i) ?? op }; });
   return trace.operations;
@@ -1020,7 +1023,7 @@ const makesAccount = (op, path) => addsPassword(op) && (PEOPLE.test(op.table ?? 
 // password the caller chose: { e, i, op, table, power }, or null.
 export function joinsStaff(r) {
   if (r.method !== 'POST' || !r.trace) return null;
-  const all = ownWrites(r.trace).filter(({ e, op }) => addsPassword(op) && !isFirst(e.facts)).map((w) => ({ ...w, table: w.op.table, power: POWER.test(parted(w.op.table)) })).filter((w) => w.power || COLLEAGUES.test(parted(w.table)));
+  const all = ownWrites(r.trace).filter(({ e, op }) => addsPassword(op) && !isFirst(e.facts, op)).map((w) => ({ ...w, table: w.op.table, power: POWER.test(parted(w.op.table)) })).filter((w) => w.power || COLLEAGUES.test(parted(w.table)));
   return all.find((w) => w.power) ?? all[0] ?? null;
 }
 export const adds = (made) => `anyone can add a row to ${made.table}, with a password`;
@@ -1055,10 +1058,10 @@ export const signUpOf = (r, routes) => {
   const ask = asked(all);
   // A row of a team that could not be read says nothing of the account.
   const said = all.map((w) => ({ ...w, said: rights(w.op, ask) })).filter((w) => w.said !== 'unknown' || PEOPLE.test(w.op.table ?? '') || !/member/i.test(w.op.table ?? '') && !isTeam(w.op.table));
-  const left = said.filter((w) => !isFirst(w.e.facts));
+  const left = said.filter((w) => !isFirst(w.e.facts, w.op));
   const plainly = left.find((w) => w.said === 'more' && plainlyMore(r, w, all, ask));
   const at = plainly ?? left.find((w) => w.said === 'more') ?? left.find((w) => w.said === 'unknown');
-  return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', e: at?.e, i: at?.i, sure: plainly ? plainlyMore(r, plainly, all, ask) : null };
+  return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', asks: at?.said === 'unknown' ? askedRight(at.op, ask) : null, e: at?.e, i: at?.i, sure: plainly ? plainlyMore(r, plainly, all, ask) : null };
 };
 // What may be somebody's say in who gets here, without being a check of the
 // caller: a setting, an invitation, one address, a refusal for a reason that
@@ -1091,7 +1094,14 @@ function plainlyMore(r, w, all, ask) {
 // So with the first admin: a role written in the code, and no name or address
 // looked up to see whether it is taken.
 const ofAdmins = (op) => { const by = pickedBy(op); return !by.length ? !picksSome(op) && !/\bwhere\b/i.test(op.sql ?? '') : by.every(([k, s]) => carries(k ?? '') && s) && !filters(op).some(hasInput); };
-const isFirst = (facts) => [...facts].some((f) => nobodyYet(f) || nobodyYet(f, ofAdmins));
+// INSERT INTO users ... WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin'):
+// the database asks it itself. One that names an address asks only after that one.
+const intoNone = (op) => {
+  const own = op?.sql?.match(/^\s*insert\s+into\s+["`]?(\w+)["`]?[\s\S]*\bwhere\s+not\s+exists\s*\(\s*select\b[^()]*?\bfrom\s+["`]?(\w+)["`]?\s*(?:where\s+([^()]*?))?(?:\s+limit\s+1)?\s*\)\s*(?:returning\b[^;]*)?;?\s*$/i);
+  return !!own && own[1].toLowerCase() === own[2].toLowerCase() && (!own[3] || ((w) => !!w && carries(w[1]))(own[3].trim().match(/^["`]?(\w+)["`]?\s*=\s*'[^']+'$/)));
+};
+const madeFirst = (f) => f.t && sidesOf(f).some((v) => !!find(v, (w) => w.k === 'x' && !!w.call && intoNone(dataOp(w))));
+const isFirst = (facts, op = null) => intoNone(op) || [...facts].some((f) => nobodyYet(f) || nobodyYet(f, ofAdmins) || madeFirst(f));
 export const signUp = (r, routes) => signUpOf(r, routes)?.kind ?? null;
 
 export const SESSION = /sess|token|auth|jwt|user|sid|login/i;
@@ -1878,7 +1888,7 @@ export function handsOver(trace) {
   return to && all.every((e) => e.v.k === 'x') ? `it passes the request on to ${chain(to.v).slice(-2).map((l) => l.name).filter(Boolean).join('.')}(), which is not read` : null;
 }
 export const endpointOf = (r, asAll = 'POST') => ({ method: r.method === 'ALL' ? asAll : r.method, route: r.path });
-export const place = (e) => ({ file: e.file, line: e.line, ...(e.column ? { column: e.column } : {}) });
+export const place = ({ stands, ...own }) => { const e = stands ?? own; return { file: e.file, line: e.line, ...(e.column ? { column: e.column } : {}) }; };
 
 // An event every handler of the app listens to: the same few calls, reached in
 // over a thousand ways, took a check ten minutes each.
@@ -1893,6 +1903,15 @@ const TOO_MANY = 1000;
 // what the request names by an id, then one that changes anything, then one that
 // reads by an id. Kept beside the note, for notes.js.
 export const weights = new WeakMap();
+// What a route is seen to turn somebody away with, for a reader of a note that
+// could not tell whom: a check that stands there is not one that was not found.
+export const standing = new WeakMap();
+export const refusedAt = (trace, before = Infinity, statuses = [401, 403]) => {
+  const there = refusals(trace).filter((w) => w.i < before && w.e.file && w.e.line > 1);
+  // The one nearest to what it stands before says the most of it.
+  const q = statuses.map((n) => there.findLast((w) => w.status === n)).find(Boolean);
+  return q ? `${q.e.file}:${q.e.line} answers ${q.status}` : null;
+};
 const named = (op) => filters(op).some((v) => !!find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in)));
 function weightOf(r) {
   const all = accesses(r.trace);
@@ -1900,6 +1919,8 @@ function weightOf(r) {
   return all.some(({ op }) => op.write) ? 2 : all.some(({ op }) => named(op)) ? 1 : 0;
 }
 
+// Checks that turn on what runs before a route.
+const OF_THE_FRONT = new Set(['unauthenticated-write', 'deny-by-default', 'csrf', 'object-ownership', 'auth-rate-limit', 'limiter-unmounted', 'costly-unlimited', 'client-derived-value', 'flow-order']);
 const NO_MEMORY = 'there was no memory left to judge it';
 export function judgeApps(root, check, meta, says, judge, more = null, reasons = null) {
   const found = apps(root);
@@ -1919,13 +1940,14 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     if (!full) try { many = accesses(each.trace).length; } catch (e) { if (!(e instanceof NoRoom)) throw e; full = true; }
     // Asked again for each route, whether there is room takes longer than the judging.
     if (full) whys.add(NO_MEMORY);
+    else if (r.unplaced && OF_THE_FRONT.has(check)) whys.add(`its router is mounted by code in ${r.unplaced} that was not reached, so its full address and what runs before it are not known`);
     else if (many > TOO_MANY) whys.add(`it reads or changes records in ${many.toLocaleString('en')} ways, one code path after another, and those were not gone through`);
     else try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); full = e instanceof NoRoom; whys.add(full ? NO_MEMORY : `an error stopped its judging (${describe(e)})`); }
     if (cut.times > before) apps(root).ev.short.add(tooLarge(r));
     if (hit || whys.size) said = true;
     if (hit) { whys.clear(); break; }
     if (on) quiet.push(...on.kept);
-    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: full ? 0 : weightOf(each) });
+    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: full ? 0 : weightOf(each), stands: full ? null : refusedAt(each.trace, Infinity, /no code on the way asks who is calling/.test([...whys][0]) ? [401, 403, 404] : undefined) });
   }
   // Silent on every app it is mounted in, or not at all.
   if (!said) for (const k of quiet) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k }); }
@@ -1938,14 +1960,14 @@ function notJudged(root, check, meta, says, open) {
   for (const o of open) { const key = `${o.framework}\0${projectOf(root, o.file) ?? '.'}`; if (!by.has(key)) by.set(key, []); by.get(key).push(o); }
   return [...by].map(([key, list]) => {
     const [framework, project] = key.split('\0');
-    const say = (o) => `${[o.method, o.path].filter(Boolean).join(' ') || 'a route'} (${o.file}:${o.line}): ${o.why}`;
+    const say = (o) => `${[o.method, o.path].filter(Boolean).join(' ') || 'code that may add routes'} (${o.file}:${o.line}${o.stands ? `, where ${o.stands}` : ''}): ${o.why}`;
     const locations = list.slice(0, 50).map((o) => ({ file: o.file, line: o.line }));
     return finding({
       specialist: 'kerckhoffs', check, severity: 'info',
       fingerprint: fingerprint(check, 'not-judged', project, framework.toLowerCase()),
       message: `${check} did not judge ${says} for ${list.length === 1 ? 'one' : list.length} of the ${framework} routes in ${project === '.' ? 'this project' : project}: ${list.slice(0, 5).map(say).join('; ')}${list.length > 5 ? `; and ${list.length - 5} more, listed in notJudged` : ''}. Nothing here says they are safe: check them by hand.`,
       floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations },
-      extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework, routes: list.map((o) => { const said = { ...(o.method ? { method: o.method } : {}), ...(o.path ? { path: o.path } : {}), file: o.file, line: o.line, why: o.why.slice(0, 300) }; weights.set(said, o.weight ?? 0); return said; }) } }, list[0].file),
+      extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework, routes: list.map((o) => { const said = { ...(o.method ? { method: o.method } : {}), ...(o.path ? { path: o.path } : {}), file: o.file, line: o.line, why: o.why.slice(0, 300) }; weights.set(said, o.weight ?? 0); if (o.stands) standing.set(said, o.stands); return said; }) } }, list[0].file),
     });
   });
 }

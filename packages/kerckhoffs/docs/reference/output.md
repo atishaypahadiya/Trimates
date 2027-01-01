@@ -187,6 +187,7 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `advisory.package` | `string` | yes |  |
 | `advisory.version` | `string` | yes | The version the lockfile pins. |
 | `advisory.fixedIn` | `string or null` | yes | The lowest of the advisory's fixed versions above the pinned one; null on a line with no patch, where the message names the nearest fixed version. |
+| `advisory.clearIn` | `string or null` | no | The lowest version above the pinned one that no advisory in the table covers; null where the table names none. |
 | `advisory.source` | `string` | yes |  |
 | `advisory.checked` | `string` | yes | The date the row was rechecked on its GitHub advisory page. |
 | `notJudged` | `object` | no | On an info finding that says a check did not run: what it left unjudged, for a caller to show apart from findings. routes: a framework whose routes are not read; advisories: dependencies with no advisory file to check them against. |

@@ -530,12 +530,12 @@ for (const signup of [true, false]) {
   writeFileSync(join(l, 'rb-api', 'config.ru'), "require_relative 'app'\nrun Sinatra::Application\n");
   mkdirSync(join(l, 'go-cli', 'vendor', 'example.com', 'srv'), { recursive: true });
   writeFileSync(join(l, 'go-cli', 'vendor', 'example.com', 'srv', 'srv.go'), 'package srv\n\nimport "net/http"\n\nfunc Run() { http.ListenAndServe(":0", nil) }\n');
-  const notes = scan(l, { only: [DD] }).findings.filter((f) => f.fingerprint.includes('|not-read|')).map((f) => `${f.where.locations[0].file}:${f.where.locations[0].line} ${f.message.split(', and ')[0]}`).sort();
+  const notes = scan(l, { only: [DD] }).findings.filter((f) => f.fingerprint.includes('|not-read|')).map((f) => `${f.where.locations[0].file}:${f.where.locations[0].line} ${f.message}`).sort();
   ok('languages not read: PHP files with no composer.json and a Rack config.ru are noted where they serve; vendored Go code is not the project\'s', notes.join(' / ') === [
-    'go-api/main.go:6 Routes in Go are not read: go-api/main.go:6 imports net/http and serves it',
-    'php-site/public/index.php:1 Routes in PHP are not read: php-site/public/index.php:1 is served by PHP directly',
-    'py-api/requirements.txt:2 Routes in Python are not read: py-api/requirements.txt:2 depends on fastapi',
-    'rb-api/config.ru:1 Routes in Ruby are not read: rb-api/config.ru:1 is a Rack application',
+    'go-api/main.go:6 deny-by-default does not read routes in Go, so it did not judge whether its routes need a signed-in caller by default: go-api/main.go:6 imports net/http and serves it. Nothing here says they are safe: check them by hand.',
+    'php-site/public/index.php:1 deny-by-default does not read routes in PHP, so it did not judge whether its routes need a signed-in caller by default: php-site/public/index.php:1 is served by PHP directly. Nothing here says they are safe: check them by hand.',
+    'py-api/requirements.txt:2 deny-by-default does not read routes in Python, so it did not judge whether its routes need a signed-in caller by default: py-api/requirements.txt:2 depends on fastapi. Nothing here says they are safe: check them by hand.',
+    'rb-api/config.ru:1 deny-by-default does not read routes in Ruby, so it did not judge whether its routes need a signed-in caller by default: rb-api/config.ru:1 is a Rack application. Nothing here says they are safe: check them by hand.',
   ].join(' / '), notes.join(' / '));
   const g = copy(DD, 'outside-guarded', { twin: 'clean' });
   const h = join(g, 'admin', 'server.js');
@@ -547,6 +547,7 @@ for (const signup of [true, false]) {
 {
   const SR = 'secret-in-repo';
   const d = copy(SR, 'tracked', { tracked: true, twin: 'clean' });
+  writeFileSync(join(d, '.env'), readFileSync(join(d, '.env'), 'utf8').replace('sk_test_', 'sk_live_'));
   const git = (...a) => execFileSync('git', ['-C', d, ...a], { stdio: 'ignore' });
   git('init', '-q');
   git('add', '-f', '.env');
@@ -879,7 +880,7 @@ for (const signup of [true, false]) {
   let d = copy(KV, 'no-config');
   unlinkSync(join(d, 'kerckhoffs.config.json'));
   let r = scan(d, { only });
-  ok('known-vuln-dependency: with no advisory file configured, one info says dependencies were not checked, and the run passes', r.findings.length === 1 && r.findings[0].severity === 'info' && /not checked against advisories/.test(r.findings[0].message) && exitCode(r) === 0, r.findings.map((f) => `${f.severity}: ${f.message.slice(0, 80)}`).join(' | '));
+  ok('known-vuln-dependency: with no advisory file configured, one info says most dependencies were not checked, and the run passes', r.findings.length === 1 && r.findings[0].severity === 'info' && /not checked against advisories/.test(r.findings[0].message) && exitCode(r) === 0, r.findings.map((f) => `${f.severity}: ${f.message.slice(0, 80)}`).join(' | '));
   // A configured file that is gone, or not an advisory file: partial.
   d = copy(KV, 'missing-file');
   unlinkSync(join(d, 'audit.json'));
@@ -952,6 +953,8 @@ for (const signup of [true, false]) {
   // next 11.x for CVE-2025-29927: no patch on the line, the nearest named.
   d = copy(DA, 'next-11');
   writeFileSync(join(d, 'package-lock.json'), readFileSync(join(d, 'package-lock.json'), 'utf8').replace('"version": "14.2.24"', '"version": "11.1.4"'));
+  // A lockfile that package.json no longer asks for is left to a person, which is not what this control is about.
+  writeFileSync(join(d, 'package.json'), readFileSync(join(d, 'package.json'), 'utf8').replace(/("next": *")[^"]*/, '$1^11.1.4'));
   r = scan(d, { only });
   const mw = r.findings.find((f) => f.kerckhoffs.advisory.ghsa === 'GHSA-f82v-jwr5-mffw');
   ok('dependency-advisory: next 11.1.4 gives CVE-2025-29927 as an error with fixedIn null, saying the line has no patch and naming 12.3.5', mw?.severity === 'error' && mw.kerckhoffs.advisory.fixedIn === null && /has no patch/.test(mw.message) && /12\.3\.5/.test(mw.message), mw?.message);

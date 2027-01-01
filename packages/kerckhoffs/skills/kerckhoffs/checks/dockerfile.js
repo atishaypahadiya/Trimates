@@ -52,6 +52,7 @@ import { globMatcher } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { stagesOf } from '../lib/stages.js';
 import { byHand } from '../lib/by-hand.js';
+import { keepReason } from '../lib/reasons.js';
 import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -183,7 +184,8 @@ export function run(root) {
         argsSeen.add(a.node);
         const token = secretArg(a.name);
         if (!token) continue;
-        const f = buildArg(compose, a.line, a.name, token, svc.name);
+        const built = svc.build.dockerfile && perFile([], svc.build.dockerfile, () => instructions(decode(readFileSync(join(root, svc.build.dockerfile)))), null);
+        const f = buildArg(compose, a.line, a.name, token, svc.name, null, built && atStart(built, a.name, svc.build.dockerfile));
         push(isPostHog(a.name) ? aside(f, POSTHOG) : f);
       }
     }
@@ -253,7 +255,7 @@ export function run(root) {
                 fix: { kind: 'guided', locations, note: byName ? `Take ${env} out of the ${op.op}; give the container its values at run time, and the build any it needs as a build secret.` : `Exclude environment files from the build context in ${ignoreFile ?? at('.dockerignore')}. If an image was already pushed with ${env} in it, rotate every secret the file holds.` },
               }, file),
             });
-            push(/\.exemple$/i.test(env) ? aside(f, 'by its name it is an example') : ships === 'yes' ? f : ships === 'unnamed' ? byHand(f, 'which file it is depends on a variable of the build, and it may be an example') : byHand(f, 'it is copied into a stage that the last stage does not take it from, and whether that stage is ever built and shipped on its own was not seen'));
+            push(/\.exemple$/i.test(env) ? aside(f, 'by its name it is an example') : ships === 'yes' ? keepReason(f, `what the values in ${env} open, and whether the image is given to anyone, was not seen`) : ships === 'unnamed' ? byHand(f, 'which file it is depends on a variable of the build, and it may be an example') : byHand(f, 'it is copied into a stage that the last stage does not take it from, and whether that stage is ever built and shipped on its own was not seen'));
           }
         }
       }
@@ -268,7 +270,7 @@ export function run(root) {
         const ships = stages.history(op);
         const passedIn = ships === 'yes' ? null : (passes ??= passesArgs(root))(name);
         if (ships === 'no' && !passedIn && proved({ check: BUILD_ARG, file, line: op.line }, 'only the last stage is shipped, with its own history', { file, line: ops.findLast((o) => o.op === 'FROM')?.line })) continue;
-        const f = buildArg(file, op.line, name, token, null, passedIn && { by: passedIn, stage: stages.name(op) });
+        const f = buildArg(file, op.line, name, token, null, passedIn && { by: passedIn, stage: stages.name(op) }, atStart(ops, name, file));
         push(isPostHog(name) ? aside(f, POSTHOG) : ships === 'yes' || passedIn ? f : byHand(f, 'it is declared in a stage that is not part of the last one, and whether that stage is ever built and shipped on its own was not seen'));
       }
     }
@@ -291,9 +293,16 @@ function passesArgs(root) {
   return (name) => texts.find(([file, text]) => new RegExp(`--build-arg[\\s=]+["']?${name}\\b`).test(text) || (/\.ya?ml$/.test(file) && new RegExp(`^\\s*(?:-\\s*)?["']?${name}\\s*[=:]`, 'm').test(text.slice(text.search(/build-?args/i)))))?.[0] ?? null;
 }
 
+// The ENV that an argument ends in, where no RUN comes after it: nothing of the
+// build needs the value, and only the program that starts reads it.
+function atStart(ops, name, file) {
+  const at = ops.findIndex((o) => o.op === 'ENV' && new RegExp(`\\$(?:${name}\\b|\\{${name}\\b)`).test(o.args));
+  return at >= 0 && !ops.slice(at).some((o) => o.op === 'RUN') && !ops.some((o) => o.op === 'RUN' && o.args.includes(name)) ? { file, line: ops[at].line, variable: ops[at].args.match(new RegExp(`(\\w+)(?:=|\\s+)["']?\\$\\{?${name}\\b`))?.[1] ?? name } : null;
+}
+
 // A build argument with a secret name: declared by an ARG in a Dockerfile,
 // or passed by a compose file's build args for a service.
-function buildArg(file, line, name, token, service = null, elsewhere = null) {
+function buildArg(file, line, name, token, service = null, elsewhere = null, start = null) {
   const locations = [{ file, line }];
   const said = `a name that says ${token.replace(/_/g, ' ').toLowerCase()}`;
   return finding({
@@ -301,7 +310,9 @@ function buildArg(file, line, name, token, service = null, elsewhere = null) {
     check: BUILD_ARG,
     severity: 'warning',
     fingerprint: service ? fingerprint(BUILD_ARG, file, service, name) : fingerprint(BUILD_ARG, file, name),
-    message: service
+    message: start
+      ? `${file}:${line} ${service ? `passes the build argument ${name} to the image build of ${service}` : `declares the build argument ${name}`}, ${said}, and ${start.file}:${start.line} writes it into the environment of the image as ${start.variable}. The value is then in the image, where anyone who can pull the image reads it. Nothing in the build uses it, so if it is a secret, leave it out of the image and give ${start.variable} its value when the container starts (environment: or env_file: in a compose file, docker run --env-file).`
+      : service
       ? `${file}:${line} passes the build argument ${name} to the image build of ${service}, ${said}. A build argument's value is kept in the image's history, where anyone who can pull the image reads it. If it is a secret, pass it as a build secret instead: list it under build: secrets: for ${service} and as a top-level secrets: entry, and read it in the Dockerfile with RUN --mount=type=secret,id=${name}.`
       : elsewhere
       ? `${file}:${line} declares the build argument ${name}, ${said}, and ${elsewhere.by} passes it. The stage it is in${elsewhere.stage ? ` (${elsewhere.stage})` : ''} is not in the final image, but an exported build cache keeps its value, and the provenance record that docker buildx attaches to a pushed image can hold build arguments. If it is a secret, pass it as a build secret instead: RUN --mount=type=secret,id=${name} in the Dockerfile, and docker build --secret id=${name},env=${name}.`
@@ -316,7 +327,7 @@ function buildArg(file, line, name, token, service = null, elsewhere = null) {
       variable: name,
       basis: 'name',
       token,
-      fix: { kind: 'guided', locations, note: service ? `Take ${name} out of build: args for ${service}; declare it as a top-level secret (secrets: ${name}: environment: ${name}), list it under the service's build: secrets:, and mount it on the RUN that needs it (RUN --mount=type=secret,id=${name},env=${name} ...). If an image was pushed with the value, rotate it.` : `Replace ARG ${name} with a secret mount on the RUN that needs it (RUN --mount=type=secret,id=${name},env=${name} ...), and pass it with docker build --secret. If an image was pushed with the value, rotate it.` },
+      fix: { kind: 'guided', locations, note: start ? `Take ARG ${name} and the ENV that holds it out of the Dockerfile, and the argument out of whatever passes it; set ${start.variable} on the container when it starts. If an image was pushed with the value, rotate it.` : service ? `Take ${name} out of build: args for ${service}; declare it as a top-level secret (secrets: ${name}: environment: ${name}), list it under the service's build: secrets:, and mount it on the RUN that needs it (RUN --mount=type=secret,id=${name},env=${name} ...). If an image was pushed with the value, rotate it.` : `Replace ARG ${name} with a secret mount on the RUN that needs it (RUN --mount=type=secret,id=${name},env=${name} ...), and pass it with docker build --secret. If an image was pushed with the value, rotate it.` },
     }, file),
   });
 }
