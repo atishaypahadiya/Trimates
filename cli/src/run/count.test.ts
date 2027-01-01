@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { give } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { rowsOf, text, askedBy, claim, count, fill, readsIn, get, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
+import { rowsOf, text, askedBy, claim, count, endsLoose, fill, get, readsIn, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
 const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
@@ -75,8 +75,16 @@ describe('what an answer and a plan say', () => {
     for (const r of [{ status: 302, to: '/home' }, { status: 404, to: '' }, { status: 500, to: '' }, { status: 0, to: '' }]) expect(refusal(r)).not.toHaveProperty('signIn');
   });
   it('does not ask for a sign-in of somebody who is signed in', () => {
-    expect(refusal({ status: 403, to: '' }, true)).toEqual({ why: 'it turned away the person made here, who was signed in (403)' });
+    expect(refusal({ status: 403, to: '' }, true)).toEqual({ rights: true, why: 'it turned away the person made here, who was signed in (403)' });
     expect(refusal({ status: 401, to: '' }, true)).toMatchObject({ signIn: true });
+  });
+  it('knows when a limit cuts where two rows can be equal in the order', () => {
+    const lists = { schema: 'public', table: 'lists', columns: [{ name: 'id', n: 1 }, { name: 'made_at', n: 2 }], unique: [{ cols: [1], key: true }] };
+    const scan = { 'Node Type': 'Seq Scan', 'Relation Name': 'lists', Schema: 'public', Alias: 'l', 'Plan Rows': 9 };
+    const ends = (...keys: string[]) => ({ 'Node Type': 'Limit', Plans: [{ 'Node Type': 'Sort', 'Sort Key': keys, Plans: [{ 'Node Type': 'Aggregate', Plans: [scan] }] }] });
+    expect(endsLoose(ends('l.made_at DESC'), [lists])).toBe(true);
+    expect(endsLoose(ends('l.made_at DESC NULLS LAST', 'l.id'), [lists])).toBe(false);
+    for (const plan of [undefined, scan, ends('l.made_at').Plans[0], { 'Node Type': 'Limit', Plans: [scan] }]) expect(endsLoose(plan, [lists])).toBe(false);
   });
   it('does not take a walk along another index for finding by one, and knows when a limit ends it early', () => {
     const scan = { 'Relation Name': 'goods', Schema: 'public', Alias: 'goods', 'Plan Rows': 20 };
@@ -167,6 +175,7 @@ insert into halls select id, 'x' from owners;`);
       const parts = q.url!.slice(1).split('/');
       if (parts[0] === 'private') return void s.writeHead(401).end();
       if (parts[0] === 'hangs') return;
+      if (parts[0] === 'whole' && parts[1] === 'office' && q.headers.cookie !== 'sid=admin') return void s.writeHead(q.headers.cookie ? 403 : 401).end();
       if (parts[0] === 'stream') {
         s.writeHead(200, { 'content-type': 'text/event-stream' }).write(': here\n\n');
         const beat = setInterval(() => s.write(': here\n\n'), 100);
@@ -303,5 +312,18 @@ insert into halls select id, 'x' from owners;`);
     // One that hangs says nothing of the next.
     expect((await count({ ...ask, routes: ['GET /hangs/1', 'GET /summed'] })).routes[1].why).toBeUndefined();
     expect((await count({ ...ask, budget: -1, routes: ['GET /capped'] })).routes[0].why).toBe('the time for it ran out');
+  });
+
+  it('asks as an administrator only what turned an ordinary person away, and says so', async () => {
+    const ask = async (more: object) => (await count({ url: base, routes: ['GET /whole/office', 'GET /capped'], env: { DATABASE_URL: url }, mark: MARK, database: url, psql: PSQL, ...more })).routes as { why?: string; admin?: true; first?: object }[];
+    const session = { cookie: 'sid=ann' };
+    const [office, capped] = await ask({ session, chief: { cookie: 'sid=admin' } });
+    expect(office).toMatchObject({ admin: true, first: {} });
+    expect(capped).not.toHaveProperty('admin');
+    for (const chief of [undefined, { cookie: 'sid=nobody' }]) {
+      const [no] = await ask({ session, chief });
+      expect(no!.why).toBe('it turned away the person made here, who was signed in (403)');
+      expect(no).not.toHaveProperty('admin');
+    }
   });
 });

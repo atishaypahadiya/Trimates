@@ -48,10 +48,10 @@ valid_recipe() {
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
-    and (.mark == null or (((.services // []) | index("postgres") != null) and (.mark | type == "string" and test("^[0-9a-f]{32}$"))))
-    and (.accounts == null or (.control == null and ((.checks // []) | length) == 0 and (.accounts | type == "object" and ([.signUp, .signIn, .asks, (.betterAuth // [])] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder)))))
-    and (.count == null or (.control == null and ((.checks // []) | length) == 0 and (.mark != null) and (.count.slow == null or .count.slow == true) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
     and (.carry == null or (.control.mode == "compare" and (.carry.sha | type == "string" and test("^[0-9a-f]{40}$")) and (.carry.routes | type == "array" and length > 0 and length <= 60 and all(type == "string" and test("^GET /[!-~]{0,200}$")))))
+    and (.mark == null or (((.services // []) | index("postgres") != null) and (.mark | type == "string" and test("^[0-9a-f]{32}$"))))
+    and (.accounts == null or (.accounts | type == "object" and ([.signUp, .signIn, .asks, (.betterAuth // [])] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder))))
+    and (.count == null or ((.mark != null) and (.count.slow == null or .count.slow == true) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
     and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and .count == null and .accounts == null and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
     and (.mail == null or .mail == true)
     and (.store == null or (.store.port | type == "number" and . == floor and . > 1024 and . < 65536))
@@ -849,13 +849,15 @@ run_stage() {
     if [[ -s $OUT/.env-used && $(recipe '.accounts != null or .count != null') == true ]]; then
       jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.own" && chown "$PROBE_USER" "$live.own" && chmod 0400 "$live.own"
     fi
-    # Two people made in the copy, before the probe: its brief says how they sign in, by names of settings that only the
-    # probe is given.
+    # Two people made in the copy, after the ordinary answers, which are compared from one VM to another, and before the
+    # probe, which can use up what a limit on signing in allows. Its brief says how they sign in, by names of settings that
+    # only the probe is given, and not where a fix is judged: what it shows there is held against what it showed before.
     local -a people=()
     if [[ $(recipe '.accounts != null') == true && -s $live.own ]]; then
       local afrom; afrom=$(now_ms)
       as_probe 180 /opt/vmrun/accounts.mjs "$live.own" /srv/probe/accounts.json /srv/probe || echo "guest: the signing in stopped" >&2
-      if [[ -s /srv/probe/live.env && -s /srv/probe/brief.json ]] && project_brief "$dir" < /srv/probe/brief.json; then
+      if [[ -n $control_mode ]]; then :
+      elif [[ -s /srv/probe/live.env && -s /srv/probe/brief.json ]] && project_brief "$dir" < /srv/probe/brief.json; then
         while IFS= read -r a; do [[ $a =~ ^KERCKHOFFS_LIVE_[AB]_(NAME|PASSWORD)=[!-~]{1,200}$ ]] && people+=("$a"); done < /srv/probe/live.env
       elif [[ -s /srv/probe/held.env ]]; then
         while IFS= read -r a; do [[ $a =~ ^KERCKHOFFS_LIVE_[AB]_SESSION=[A-Za-z0-9+/=]+$ && ${#a} -le 8192 ]] && people+=("$a"); done < /srv/probe/held.env
@@ -881,11 +883,12 @@ run_stage() {
       as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
     fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; carried_said; fi
-    # Last of all, since it fills the tables: nothing judges the app after it.
+    # After all that judges the running app, since it fills the tables. The project's own checks run on them filled, as
+    # they do in every VM of a run that counts.
     if [[ $(recipe '.count != null') == true && -s $live.own ]]; then
       echo "guest: stage count" >&2
       local nfrom; nfrom=$(now_ms)
-      as_probe 580 /opt/vmrun/count.mjs "$live.own" /srv/probe/count.json /srv/probe/session.json || echo "guest: the counting stopped" >&2
+      as_probe 580 /opt/vmrun/count.mjs "$live.own" /srv/probe/count.json /srv/probe/session.json /srv/probe/admin.json || echo "guest: the counting stopped" >&2
       jq -n --arg name count --argjson ms "$(( $(now_ms) - nfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
       if [[ -s /srv/probe/count.json ]]; then hidden_json /srv/probe/count.json "$OUT/count.json"; fi
     fi

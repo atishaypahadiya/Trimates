@@ -207,14 +207,16 @@ export function projectHider(folder: string, located: Located[], report: string)
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { added?: string[]; unnamed?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; count?: string; accounts?: string; plans?: string; addresses?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
-// What a VM where no fix is judged also does with its own database and its own accounts.
-function inCopy(recipe: AppRecipe, counting: CountInput | undefined, people: AccountsInput | undefined) {
-  const own = recipe.services?.includes('postgres') && (counting?.routes.length || people);
-  return { ...(own ? { mark: randomBytes(16).toString('hex') } : {}), ...(own && counting?.routes.length ? { count: counting } : {}), ...(people ? { accounts: people } : {}) };
+type Copy = { added?: string[]; unnamed?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
+// What a VM also counts on its own database, and the people it makes to ask as; without a count they are for the probe.
+export type Counting = { count?: CountInput; people?: AccountsInput };
+export const countsOn = (proving: Proving) => proving.recipe?.services?.includes('postgres') === true;
+function inCopy(recipe: AppRecipe, { count, people }: Counting = {}) {
+  const own = recipe.services?.includes('postgres') && (count?.routes.length || people);
+  return { ...(own ? { mark: randomBytes(16).toString('hex') } : {}), ...(own && count?.routes.length ? { count } : {}), ...(people ? { accounts: people } : {}) };
 }
 // first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
-export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, counting?: CountInput, people?: AccountsInput, plans?: PlansInput, carry?: VmRequest['carry']): Promise<Copy> {
+export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, plans?: PlansInput, carry?: VmRequest['carry'], counting?: Counting): Promise<Copy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
   try {
     mkdirSync(out, { mode: 0o700 });
@@ -227,7 +229,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const bundled = await bundleRunWorktree(wt, bundle, { home: ctx.home, signal: ctx.signal });
   if ('error' in bundled) return bundled;
   const usual = proving.recipe ?? guessRecipe(folder, proving.start);
-  const signs = plans?.accounts ?? people;
+  const signs = plans?.accounts ?? counting?.people;
   const forPlans = plans || signs?.codes ? recipeForPlans(usual, commitFiles(wt.path, at.head) ?? { files: [], read: () => undefined }, plans?.plans ?? [], Boolean(signs?.codes)) : undefined;
   // Plans of a check say themselves what was not tried for want of its mail.
   if (forPlans?.why && name.startsWith('locks-')) return { error: `the app cannot be given the mail they need: ${forPlans.why}` };
@@ -259,7 +261,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const inVm = async (recipe: AppRecipe, to: string) => {
     const began = Date.now();
     checksBegan = undefined;
-    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : plans ? { plans } : inCopy(recipe, counting, people)), ...(addresses ? { addresses } : {}), ...(carry?.routes.length ? { carry } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(plans ? { plans } : inCopy(recipe, counting)), ...(addresses ? { addresses } : {}), ...(carry?.routes.length ? { carry } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
     proving.step?.(undefined);
     if (r.vm) (proving.made ??= []).push(r.vm);
     // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,
@@ -494,7 +496,7 @@ export const pagesFor = (proving: Proving, folder: string, rel: string) => pages
 
 // lacking: the app answered without what it needs, so how it answered is no baseline: a later VM that has it differs
 // for that alone, and a fix would get the credit. It is said, and its answers are neither kept nor compared with.
-export type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string; probe?: ReturnType<typeof probeRows> & { scope: AppScope; held: Held }; count?: Counted; accounts?: AccountsMade };
+export type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string; probe?: ReturnType<typeof probeRows> & { scope: AppScope; held: Held }; counted?: Counted; accounts?: AccountsMade };
 // How far what this copy shows holds for the app, by where its settings came from (full-strength.ts).
 function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: string[]) {
   const production = proving.recipe?.env.NODE_ENV === 'production' || (proving.recipe?.env.NODE_ENV === undefined && runsInProduction(startOf(proving)));
@@ -565,9 +567,9 @@ async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exc
 }
 
 // counting: the routes to ask with few rows and with many, once the probe is done.
-export async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput, counting?: CountInput, people?: AccountsInput): Promise<Proof> {
+export async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput, counting?: Counting): Promise<Proof> {
   const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
-  const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control, undefined, counting, people);
+  const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control, undefined, undefined, undefined, counting);
   if ('error' in copy) proving.notUp = copy.error;
   if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
@@ -579,16 +581,16 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   const text = shownAsOnMac(folder, located, copy.report, ctx.env);
   const proved = proveLive(copy.report, copy.exit, own, text, scope, productionOf(app.dir, app.shown, startOf(proving)));
   if ('error' in proved) return { part: all(proved.error) };
-  const count = copy.count ? readCount(copy.count, text) : undefined;
-  const accounts = copy.accounts ? readAccounts(copy.accounts, text) : undefined;
   // An app that answered without what it needs, a database say, fails its routes for that reason alone: what
   // the probe did not see there is not ruled out.
   const held = heldOf(copy, proving, wt, proving.app?.dir ?? rel);
   const first = strengthOf(proved.findings, own, copy.report, held, proving.unset === true, text);
   const full = copy.lacking ? first : await againOn(first, proved.findings, copy, held, { proving, wt, folder, rel, ctx, located, text });
   const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : full;
+  const counted = copy.count && !copy.lacking ? readCount(copy.count, text) : undefined;
+  const accounts = copy.accounts ? readAccounts(copy.accounts, text) : undefined;
   const partial = [part.partial, proved.partial, copy.lacking && `the app answered in the VM, but ${copy.lacking}`].filter(Boolean).join('; ');
-  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ...(count ? { count } : {}), ...(accounts ? { accounts } : {}), probe: { ...probeRows(copy.report, text, copy.exit), scope, held }, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
+  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ...(counted ? { counted } : {}), ...(accounts ? { accounts } : {}), probe: { ...probeRows(copy.report, text, copy.exit), scope, held }, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
 }
 
 // Plans tried on a copy of their own. Only an app's first copy looks for other ways to start it, and that is this one
@@ -606,7 +608,7 @@ export async function tryPlans(plans: Plan[], routes: string[], located: Located
   if (!good.length) return { results: (await unasked('')).map((r, i) => unsent(r, refused[i]!.why)), started: false };
   proving.made ??= [];
   const on = { ...proving, recipe };
-  const copy = await tryCopy(on, wt, folder, rel, proving.answered ? name : 'proof', ctx, located, undefined, undefined, undefined, undefined, { plans: good, routes });
+  const copy = await tryCopy(on, wt, folder, rel, proving.answered ? name : 'proof', ctx, located, undefined, undefined, { plans: good, routes });
   if ('error' in copy) {
     proving.notUp = copy.error;
     return none(copy.error, copy.ask);

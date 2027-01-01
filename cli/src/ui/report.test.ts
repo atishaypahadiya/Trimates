@@ -323,6 +323,18 @@ describe("a run's report", () => {
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [unread] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy, and not everything the app ships was checked against it. Not checked: a file over 16 MB.');
   });
 
+  it('says what rows showed, before a fix and after it', () => {
+    const size = { first: 2, few: 750, many: 2250 };
+    const counted = { of: 'rows' as const, on: ['GET /lists'], reason: 'r', who: 'nobody', routes: [{ route: 'GET /lists', ids: ['1'], grew: ['1'], number: size, rows: size, bytes: size, tables: ['lists'] }], tables: { lists: 20_000 } };
+    const list: ProvedFinding = { ...k({ rule: 'unbounded-query', file: 'a.js', line: 2, proof: { state: 'proved' } }), inspector: 'erlang', counted };
+    const shown = (f: ProvedFinding, expanded = false) => flat(reportLines({ parts: [{ inspector: 'erlang', findings: [f] }], plan: { ...PLAN, parts: [{ inspector: 'erlang' }] } }, 400, expanded));
+    expect(shown(list)).toContain('GET /lists: 750 rows, and 2,250 with more in the tables');
+    const fixed = shown({ ...list, fix: { state: 'fixed', checked: { routes: ['GET /lists'], answers: [], counted: { of: 'rows', before: { few: 750, many: 2250 }, after: { few: 200, many: 200 }, loose: true } } } });
+    expect(fixed).toContain('750 rows, and 2,250 with more in the tables. Counted again: 200 rows, and 200 with more');
+    expect(fixed).toContain('can change places');
+    expect(fixed).not.toContain('found it by reading');
+  });
+
   it('lists proved findings for a run without fixes, and what is still open with why the attempts failed', () => {
     const proved = k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, proof: { state: 'proved' }, seen: ['GET /orders'] });
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [proved] }], plan: { ...PLAN, fix: false } }, 102)).slice(0, 4)).toEqual(['● Kerckhoffs · 1 problem proved', '', '  Proved', '    high  Any site can read its answers   server.js:2']);

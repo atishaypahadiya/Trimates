@@ -53,7 +53,8 @@ describe("the proving VM's settings", () => {
     expect(stage.match(/people\[@\]/g)).toHaveLength(2);
     // The project's folder is written as its own user, so a link in it reaches nothing of root's.
     expect(guest).toMatch(/^project_brief\(\) \{ runuser -u "\$APP_USER" -- sh -c /m);
-    expect(guest).toMatch(/\(\.accounts == null or \(\.control == null and/);
+    expect(stage.indexOf('if [[ -n $control_mode ]]; then :')).toBeGreaterThan(at);
+    expect(stage.indexOf('if [[ -n $control_mode ]]; then :')).toBeLessThan(stage.indexOf('people+=('));
   });
 
   it('tells Kerckhoffs that it stands in a copy by a word that root alone could leave', () => {
@@ -65,7 +66,7 @@ describe("the proving VM's settings", () => {
     expect(stage).toContain('install -d -o root -g "$PROBE_USER" -m 2750 /run/trimates');
   });
 
-  it("fills the tables last of all, as the probe's user, and never where a fix is judged", () => {
+  it("fills the tables last of all, as the probe's user", () => {
     const guest = read('guest/guest.sh');
     const stage = guest.match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
     const at = stage.indexOf('as_probe 580 /opt/vmrun/count.mjs');
@@ -73,7 +74,6 @@ describe("the proving VM's settings", () => {
     expect(at).toBeGreaterThan(stage.indexOf('control.mjs more'));
     expect(stage.indexOf('systemctl stop trimates-app')).toBeGreaterThan(at);
     expect(stage.indexOf('wall_run')).toBeLessThan(at);
-    expect(guest).toMatch(/\(\.count == null or \(\.control == null and \(\(\.checks \/\/ \[\]\) \| length\) == 0 and/);
     expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json accounts\.json; do$/m);
   });
 
@@ -423,7 +423,7 @@ describe("the proving VM's settings", () => {
 
   it("goes on only once it has read the VM's mounts and its host agent's ports, never when it could not", () => {
     const launch = read('host/launch.sh');
-    const part = launch.slice(launch.indexOf('mounts=$('), launch.indexOf('limactl shell --workdir / "$name" sudo install -d -m 0755 /opt/vmrun'));
+    const part = launch.slice(launch.indexOf('mounts=$('), launch.indexOf('mac_prove "$ssh_port"'));
     const home = mkdtempSync(join(tmpdir(), 'trimates-lima-'));
     mkdirSync(join(home, 'vm'));
     const go = (o: { mounts?: string; shell?: number; pid?: boolean; listen?: string }) => {

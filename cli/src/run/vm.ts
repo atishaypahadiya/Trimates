@@ -3,8 +3,8 @@ import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, read
 import { basename, delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AccountsInput } from './accounts.js';
-import type { CountInput } from './count.js';
 import type { ControlInput } from './control.js';
+import type { CountInput } from './count.js';
 import type { PlansInput } from './plan.js';
 import { type CheckResult, readCheckResults } from './project-checks.js';
 import { gitHubLeftSaid, gitHubPrivateSaid } from './github-deps.js';
@@ -22,10 +22,11 @@ export const LAUNCHER = fileURLToPath(new URL('../../vmrun/host/launch.sh', impo
 export const APP_PORT = 3000;
 export const RUN_MINUTES = 25;
 const RUN_TIMEOUT_MS = RUN_MINUTES * 60_000;
-const ACCOUNTS_MS = 3 * 60_000;
+const PLANS_MS = 10 * 60_000;
+export const ACCOUNTS_MINUTES = 3;
+const ACCOUNTS_MS = ACCOUNTS_MINUTES * 60_000;
 export const COUNT_MINUTES = 10;
 const COUNT_MS = COUNT_MINUTES * 60_000;
-const PLANS_MS = 10 * 60_000;
 const KILL_GRACE_MS = 30_000;
 const MAX_JSON = 5 * 1024 * 1024;
 
@@ -184,11 +185,15 @@ function withoutFirstBuild(install: string[]): string[] {
 // without gets one too, so this is asked for last. Only an address Trimates knows is named: any other is the project's
 // text, and stands in its own line.
 const DOWNLOADS = ['github.com', 'raw.githubusercontent.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'storage.googleapis.com', 'nodejs.org', 'binaries.prisma.sh', 'cdn.playwright.dev', 'fastdl.mongodb.org', 'dl.google.com', 'electronjs.org'];
-const REFUSED_BY_PROXY = /\b(?:status(?: ?code)?|code|response|HTTP(?:\/\d(?:\.\d)?)?|error:?)\b[^\w]{0,4}407\b|\b407 Proxy Auth/i;
+const REFUSED_BY_PROXY = /\b(?:status(?: ?code)?|code|response|HTTP(?:\/\d(?:\.\d)?)?|error:?)\b[^\w]{0,4}407\b|\b407 Proxy Auth|\bERR_PNPM_FETCH_407\b/i;
 const OF_PACKAGE = /^error: (?:\w+ )?script from "|^npm error path \S*node_modules\/|node_modules\/\S+ (?:pre|post)?install: Failed/;
 function refusedDownload(install: string[]): Why | undefined {
   const at = install.findLastIndex((l) => REFUSED_BY_PROXY.test(l));
   if (at < 0) return undefined;
+  // Its registry and not a file of a dependency's: the proxy lets an install out to 80 and 443 alone, and so does the
+  // fence on this Mac.
+  const port = /\bhttps?:\/\/[a-z0-9.-]{1,200}:(\d{1,5})\//i.exec(install[at]!)?.[1];
+  if (port && port !== '80' && port !== '443') return why(`it takes packages from an address on port ${port}, and the VM lets an install out to ports 80 and 443 alone; use a registry on one of those`);
   const hosts = install.slice(Math.max(0, at - 10), at + 1).flatMap((l) => [...l.matchAll(/https?:\/\/([a-z0-9.-]{1,200})(?=[/:\s"')]|$)/gi)].map((m) => m[1]!.toLowerCase()));
   const host = hosts.findLast((h) => DOWNLOADS.includes(h));
   return why(`a dependency downloads a file ${host ? `from ${host} ` : ''}as it installs, ${host ? 'which' : 'from a site'} the install in the VM does not reach; a version of it that comes whole from the registry installs without that`, install.find((l) => OF_PACKAGE.test(l)) ?? install[at]);
@@ -334,6 +339,10 @@ export type VmRequest = {
   tool: { dir: string; script: string };
   // Trimates' own ordinary requests, sent in the VM before the probe (vmrun/guest/control.mjs).
   control?: ControlInput;
+  // The commit the fixes stand on, and the routes to ask of its code too, on the same database (vmrun/guest/carry.mjs).
+  carry?: { sha: string; routes: string[] };
+  // Claims to try on the copy, once the probe is done (vmrun/guest/plan.mjs).
+  plans?: PlansInput;
   // Count what these routes cost as the tables grow, on the copy's own Postgres, once the probe is done
   // (vmrun/guest/count.mjs).
   count?: CountInput;
@@ -341,10 +350,6 @@ export type VmRequest = {
   accounts?: AccountsInput;
   // What the copy's own Postgres is known by, made for this run alone: rows go to no other.
   mark?: string;
-  // The commit the fixes stand on, and the routes to ask of its code too, on the same database (vmrun/guest/carry.mjs).
-  carry?: { sha: string; routes: string[] };
-  // Claims to try on the copy, once the probe is done (vmrun/guest/plan.mjs).
-  plans?: PlansInput;
   // Read what the app ships from other origins: after this build, when one does not run already, from the
   // first of these folders it leaves.
   addresses?: { build?: string; out: string[] };
@@ -414,6 +419,9 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.mark ? { mark: r.mark } : {}),
       ...(r.carry?.routes.length ? { carry: r.carry } : {}),
       ...(r.plans?.plans.length ? { plans: r.plans } : {}),
+      ...(r.count ? { count: r.count } : {}),
+      ...(r.accounts ? { accounts: r.accounts } : {}),
+      ...(r.mark ? { mark: r.mark } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
       ...(r.secrets ? { secrets: { at: r.secrets.at, located: r.secrets.located.slice(0, 200) } } : {}),
       ...(r.checks?.list.length ? { checks: r.checks.list, checksBudget: r.checks.budget, ...(r.checks.browser !== undefined ? { browser: r.checks.browser } : {}) } : {}),
@@ -482,6 +490,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (stopped) return done({ error: stopped, stage: 'stopped' });
       if (code === 75) return done({ error: `this Mac was not free for a VM: ${last(/not started after|waiting, not running alongside/)?.replace(/^.*?: (not started after \d+ s: |waiting, not running alongside: )/, '') ?? 'something else was running'}`, stage: 'machine' });
       if (code === 3) return done({ error: 'the VM had a mount of this Mac, a port forwarded to it, or a wall that did not hold, so the app was not started in it', stage: 'wall' });
+      const macWall = code === 4 ? last(/^launch: the wall on this Mac: /)?.replace(/^launch: the wall on this Mac: /, '') : undefined;
+      if (macWall) return done({ error: macWall, stage: 'wall' });
       if (code !== 0) {
         // The install's own output goes to the launcher's log, not to what it says here.
         const kept = readOut(join(r.out, 'launch.log'))?.slice(-512 * 1024).split('\n').map(printable).filter(Boolean) ?? [];
@@ -513,9 +523,9 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const report = readOut(join(r.out, 'probe.json'));
       const control = readOut(join(r.out, 'control.json'));
       const addresses = readOut(join(r.out, 'addresses.json'));
+      const plans = readOut(join(r.out, 'plans.json'));
       const count = readOut(join(r.out, 'count.json'));
       const accounts = readOut(join(r.out, 'accounts.json'));
-      const plans = readOut(join(r.out, 'plans.json'));
       const seen = readSeen(parsed.listener);
       // The build of what the app uses can fail before it, and only the launcher's log says so.
       const past = parsed.appStarted ? [] : wentWrongBefore((readOut(join(r.out, 'launch.log')) ?? '').slice(-512 * 1024).split('\n').map(printable).filter(Boolean), r.recipe).slice(0, 2).map((b) => `${beforeSaid(b)}${b.why.line ? ` (it printed "${b.why.line}")` : ''}`);

@@ -31,6 +31,7 @@ export const KERCKHOFFS: InspectorAdapter = {
   offline: true,
   readsSecrets: true,
   startsProcesses: false,
+  timeoutMs: 300_000,
   args: ({ target, out }) => [target, '--out', out],
   parse: parseKerckhoffs,
   retell: retellKerckhoffs,

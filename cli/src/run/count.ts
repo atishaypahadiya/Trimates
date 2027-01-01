@@ -3,10 +3,10 @@ import type { Finding } from '../inspectors/types.js';
 // What vmrun/guest/count.mjs counted on a copy, and what it says of Erlang's reports. Numbers of rows, queries and
 // bytes, never a time: a VM on a busy Mac is slow for reasons that are not the app's.
 
-type Statement = { id: string; calls: number; rows: number };
+export type Statement = { id: string; calls: number; rows: number };
 type Numbers = { bytes: number; statements: Statement[] };
 type Read = { table: string; by: string[]; found: string[]; whole: boolean; keeps: number; rows: number };
-type Route = { route: string; why?: string; signIn?: true; tables: string[]; first?: Numbers; few?: Numbers; many?: Numbers; sent?: { bytes: number; text: boolean; packed: boolean }; reads: Read[] };
+export type Route = { route: string; why?: string; signIn?: true; admin?: true; loose?: string[]; tables: string[]; first?: Numbers; few?: Numbers; many?: Numbers; sent?: { bytes: number; text: boolean; packed: boolean }; reads: Read[] };
 // One request, sent while the tables it reads were held: whether a query was seen to wait, and whether it gave up.
 type Held = { route: string; held: boolean; reached: boolean; ended: boolean; seconds: number };
 // slow: also hold what one request reads, for a report of a pool whose queries may wait for ever.
@@ -56,7 +56,9 @@ export function readCount(text: string, say: (s: string) => string): Counted | u
       route: r.route,
       ...(str(r.why) ? { why: say(r.why) } : {}),
       ...(r.signIn === true ? { signIn: true } : {}),
+      ...(r.admin === true ? { admin: true } : {}),
       tables: list(r.tables, 100).filter(str),
+      ...(list(r.loose, 100).some(str) ? { loose: list(r.loose, 100).filter(str) } : {}),
       ...(first ? { first } : {}),
       ...(few ? { few } : {}),
       ...(many ? { many } : {}),
@@ -84,24 +86,34 @@ const MOVED = 100;
 // A loop over fixed things is short, and sends as many at any size.
 const LOOPS = 10;
 
+// The statements that grew between the two countings: their number at the start, or with few rows, and with many.
+export function grewIn({ first, few, many }: Route, what: 'calls' | 'rows'): (readonly [number, number, string])[] {
+  if (!first || !few || !many) return [];
+  // A query for each item of a page stops growing at the page's size, so it is held against the project's own few rows.
+  const from = (what === 'calls' ? first : few).statements;
+  return from
+    .flatMap((a) => many.statements.filter((b) => b.id === a.id).map((b) => [a[what], b[what], a.id] as const))
+    .filter(([a, b]) => b >= GROWS * Math.max(1, a) && b >= (what === 'calls' ? LOOPS : MOVED))
+    .sort((a, b) => b[1] - a[1]);
+}
+
 function growth(f: Finding, r: Route, claims: number, counted: Counted): CountSaid | string {
   const { first, few, many } = r;
   if (!first || !few || !many) return r.why ?? 'it was not asked with more rows';
   const what = f.rule === 'n-plus-one' ? 'calls' : 'rows';
   const pairs = few.statements.flatMap((a) => many.statements.filter((b) => b.id === a.id).map((b) => [a[what], b[what]] as const));
-  // A query for each item of a page stops growing at the page's size, so it is held against the project's own few rows.
-  const from = what === 'calls' ? first.statements.flatMap((a) => many.statements.filter((b) => b.id === a.id).map((b) => [a.calls, b.calls] as const)) : pairs;
-  const grew = from.filter(([a, b]) => b >= GROWS * Math.max(1, a) && b >= (what === 'calls' ? LOOPS : MOVED)).sort((a, b) => b[1] - a[1]);
+  const grew = grewIn(r, what);
   const unit = what === 'calls' ? 'times the same query was sent' : 'rows one query gave';
   // Fewer grew than there are reports on this route: which of them it is cannot be told.
-  if (grew.length >= claims) return { state: 'seen', reason: `${unit}: ${n(grew[0]![0])} and, with more rows in the tables, ${n(grew[0]![1])}`, on: [r.route] };
+  const as = r.admin ? ', asked by an administrator of the copy' : '';
+  if (grew.length >= claims) return { state: 'seen', reason: `${unit}: ${n(grew[0]![0])} and, with more rows in the tables, ${n(grew[0]![1])}${as}`, on: [r.route] };
   if (grew.length) return `only ${grew.length} of the ${claims} queries reported there grew with the tables`;
   const short = r.tables.find((t) => counted.tables[t]?.why || (counted.tables[t]?.rows ?? 0) < FULL);
   if (!r.tables.length || short) return `${short ? bare(short) : 'its tables'} could not be filled${short && counted.tables[short]?.why ? `: ${counted.tables[short]!.why}` : ''}`;
   const top = Math.max(0, ...pairs.map(([, b]) => b));
   if (pairs.length !== few.statements.length || pairs.length !== many.statements.length || pairs.some(([a, b]) => b > a * STAYS)) return 'the counts moved, and not with the rows in the tables';
   if (what === 'calls' && top > 1) return `it sent the same query ${n(top)} times however many rows there were`;
-  return { state: 'not-seen', reason: `${unit}: ${n(top)}, and the same with three times the rows in the tables`, on: [r.route] };
+  return { state: 'not-seen', reason: `${unit}: ${n(top)}, and the same with three times the rows in the tables${as}`, on: [r.route] };
 }
 
 function index(f: Finding, counted: Counted): CountSaid | string {

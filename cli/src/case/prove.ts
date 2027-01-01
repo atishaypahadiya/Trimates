@@ -62,7 +62,7 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
       continue;
     }
     const began = Date.now();
-    const proved = await proveOnCopy({ ...read, findings: mine }, located, p, wt, folder, rel, ctx, undefined, counting?.findings.length ? { routes: routesToAsk(counting.findings, counting.routes), ...(counting.findings.some(waitsForQueries) ? { slow: true as const } : {}) } : undefined, people);
+    const proved = await proveOnCopy({ ...read, findings: mine }, located, p, wt, folder, rel, ctx, undefined, { ...(counting?.findings.length ? { count: { routes: routesToAsk(counting.findings, counting.routes), ...(counting.findings.some(waitsForQueries) ? { slow: true as const } : {}) } } : {}), ...(people ? { people } : {}) });
     const signedIn = proved.report ? accountsSaid(proved.accounts, proved.probe?.rows ?? []) : undefined;
     const where = proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(folder, located, proved.report, ctx.env)) : [];
     tell(proved.part.findings, (i) => where[i]?.where ?? [], out.copies.length);
@@ -71,8 +71,8 @@ export async function proveAll(reports: Finding[], located: Located[], provings:
       const { scope, ...probe } = proved.probe;
       out.probes.push({ dir: p.app?.dir ?? '', ...probe, ...(proved.lacking ? { lacking: proved.lacking } : {}), elsewhere: (file) => otherApp({ file }, scope), copy: out.copies.length - 1 });
       if (counting?.findings.length) {
-        counts.push({ ...(proved.count ? { counted: proved.count } : { why: p.recipe?.services?.includes('postgres') ? 'the VM sent no counts back' : 'rows are counted only on a Postgres of its own, and the app was given none' }), copy: out.copies.length - 1, elsewhere: (file) => otherApp({ file }, scope) });
-        const [shut, all] = proved.count ? [behindSignIn(proved.count), proved.count.routes.length] : [0, 0];
+        counts.push({ ...(proved.counted ? { counted: proved.counted } : { why: proved.lacking ? `the app answered, but ${proved.lacking}` : p.recipe?.services?.includes('postgres') ? 'the VM sent no counts back' : 'rows are counted only on a Postgres of its own, and the app was given none' }), copy: out.copies.length - 1, elsewhere: (file) => otherApp({ file }, scope) });
+        const [shut, all] = proved.counted ? [behindSignIn(proved.counted), proved.counted.routes.length] : [0, 0];
         if (shut) out.partial.push(`${app.app ? `${app.app}: ` : ''}${shut} of the ${all} routes asked with more rows turned Trimates away for want of a sign-in, so nothing was counted there`);
       }
     }

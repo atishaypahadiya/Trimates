@@ -237,7 +237,7 @@ async function tryOn(name: 'before' | 'after', commit: string, plans: Plan[], pr
   const dir = appFolderOf(proving, rel);
   const mine = { ...files, files: files.files.filter((f) => !dir || f.startsWith(`${dir}/`)) };
   const accounts = accountsFor(o.routes, mine.files, accountsIn(mine));
-  const copy = await tryCopy(proving, wt, folder, rel, `locks-${name}`, ctx, o.located, undefined, o.hide, undefined, undefined, { plans, routes: o.routes, ...(accounts ? { accounts } : {}) });
+  const copy = await tryCopy(proving, wt, folder, rel, `locks-${name}`, ctx, o.located, undefined, o.hide, { plans, routes: o.routes, ...(accounts ? { accounts } : {}) });
   if ('error' in copy) return copy;
   if (copy.lacking) return { error: `the copy answered, but ${copy.lacking}` };
   const which = startedApp(proving, folder, rel, copy.seen);
