@@ -918,7 +918,7 @@ describe('start_run proving on a copy', () => {
     const said = Object.fromEntries(facts!);
     expect(said.Runs).toBe("the security check (Kerckhoffs), read-only, then npm start (node server.js) in a fresh VM that can't reach this Mac");
     expect(said.Changes).toBe('TRIMATES.md gets the start command; nothing else in your folder');
-    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 25 minutes), and 2 CPUs and 4 GiB while the VM runs');
+    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 28 minutes, which takes in up to 3 minutes more to sign in two made-up people in the copy), and 2 CPUs and 4 GiB while the VM runs');
     const { reason } = asked[0]!;
     expect(reason).toContain("To prove what it finds in the security check (Kerckhoffs), Trimates copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it.");
     // GPT review of 097691c6, findings 2 and 7: the builds and what the VM itself downloads were left out.
@@ -1281,7 +1281,7 @@ describe('start_run on a repository with two apps', () => {
     const said = Object.fromEntries(asked[0]!.facts!);
     expect(said.Runs).toBe("the security check (Kerckhoffs), read-only, then 2 apps, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
     expect(said.Starts).toBe("apps/api with npm start (node server.js), from package.json's start script; apps/web with npm start (node server.js), from package.json's start script. To start one another way, say no and give the command");
-    expect(said.Costs).toMatch(/^time \(not measured on this Mac yet; each VM stops after 25 minutes\)/);
+    expect(said.Costs).toMatch(/^time \(not measured on this Mac yet; each VM stops after 28 minutes, which takes in up to 3 minutes more to sign in two made-up people in the copy\)/);
     expect(vms.map((v) => v.app)).toEqual(['apps/api', 'apps/web']);
     const findings = outcome.run!.parts[0]!.findings;
     expect(findings.map((f) => [f.app, f.rule, f.proof.state])).toEqual([
@@ -2962,6 +2962,7 @@ describe('start_run fixing what it proves', () => {
       expect(m.asked).toEqual([{ writes: { routes: [PUT, 'POST /reeds'] }, mark: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
       expect(open(outcome)).toMatchObject({ severity: 'high', proof: { state: 'proved' }, seen: [PUT], wrote: [{ did: 'changed', table: 'public.reeds' }] });
       expect(recordIn(m.home, outcome.run!.plan.id).findings.find((f) => f.rule === 'unauthenticated-write')).toMatchObject({ wrote: [{ route: PUT, as: 'a stranger', did: 'changed' }] });
+      expect(facts.find(([k]) => k === 'Costs')?.[1]).toContain('up to 8 minutes more to sign in two made-up people in the copy and send requests that write');
       expect(facts.find(([k]) => k === 'Sends')?.[1]).toBe('in the copy only, requests that write, with made-up values; it deletes only rows it made there');
     });
 
@@ -2975,6 +2976,28 @@ describe('start_run fixing what it proves', () => {
       expect(without.asked).toEqual([{ writes: undefined, mark: undefined }]);
       expect(open(outcome).proof.state).toBe('couldnt-test');
     });
+  });
+
+  it('signs two people in for the probe of a run that only reports, whatever database the app has, and for none that fixes', async () => {
+    const withRoutes = (text: string) => JSON.stringify({ ...(JSON.parse(text) as object), kerckhoffs: { ...(JSON.parse(text) as { kerckhoffs?: object }).kerckhoffs, routes: [{ method: 'POST', path: '/sign-up' }, { method: 'POST', path: '/sign-in' }, { method: 'GET', path: '/me' }] } });
+    const asked = async (fix: boolean) => {
+      const made = fixSetup(CSP_FIX, { kerckhoffs: { report: JSON.parse(withRoutes(JSON.stringify(STATIC))) as object, exit: 1 } });
+      const run = made.ctx.inspectors!.prover!.run;
+      const out: unknown[] = [];
+      made.ctx.inspectors!.prover!.run = async (r) => (out.push([r.accounts?.signUp, r.mark, r.writes]), run(r));
+      const costs: string[] = [];
+      const ask = made.ctx.permit!.ask;
+      made.ctx.permit = { ...made.ctx.permit!, ask: async (r) => (costs.push(...((r as { facts?: [string, string][] }).facts ?? []).flatMap(([k, v]) => (k === 'Costs' ? [v] : []))), ask(r)) };
+      await start(made.ctx, { inspectors: ['kerckhoffs'], ...(fix ? { fix } : {}) });
+      return { out, costs: costs[0] };
+    };
+    const reports = await asked(false);
+    expect(reports.out).toEqual([[['/sign-up'], undefined, undefined]]);
+    expect(reports.costs).toContain('up to 3 minutes more to sign in two made-up people in the copy');
+    const fixes = await asked(true);
+    expect(fixes.out.length).toBeGreaterThan(0);
+    expect(fixes.out.every((x) => (x as unknown[])[0] === undefined)).toBe(true);
+    expect(fixes.costs).not.toContain('made-up people');
   });
 
   // Handed over by a check: an offer for what the VM proves.

@@ -138,15 +138,18 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   // The time a VM is stopped at, as runInVm works it out: a run that fixes gives one more for the project's checks, when it has any.
   const checked = fixing !== undefined && provings.some((p) => p.checked);
   const rows = parts.some((p) => !p.cannot && p.inspector === 'erlang') && provings.some(countsOn);
-  const writing = fixing === undefined && parts.some((p) => !p.cannot && p.inspector === 'kerckhoffs') && provings.some(countsOn);
-  const limit = RUN_MINUTES + (checked ? CHECKS_BUDGET_S / 60 : 0) + (rows ? COUNT_MINUTES : 0) + (rows || writing ? ACCOUNTS_MINUTES : 0) + (writing ? WRITES_MINUTES : 0);
+  const signing = fixing === undefined && provings.length > 0 && parts.some((p) => !p.cannot && p.inspector === 'kerckhoffs');
+  const writing = signing && provings.some(countsOn);
+  const limit = RUN_MINUTES + (checked ? CHECKS_BUDGET_S / 60 : 0) + (rows ? COUNT_MINUTES : 0) + (rows || signing ? ACCOUNTS_MINUTES : 0) + (writing ? WRITES_MINUTES : 0);
   const vm = vmSaid(provings, limit);
   // Measured on this Mac, or said not to be known: a guessed time would read as a promise.
   const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
   const timed = home ? vmMinutes(home) : undefined;
   const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
   const counting = rows ? `, and up to ${minutes(COUNT_MINUTES + ACCOUNTS_MINUTES)} more in each to count what its requests read` : '';
-  const howLong = timed && fixing ? `about ${minutes(timed.minutes)} for each VM, one to prove${several ? ' each app' : ''} and up to ${MAX_VMS} more to check ${several ? 'its' : 'the'} fixes${tries ? ', and two more to try the locks' : ''}${checked ? `, and up to ${minutes(CHECKS_BUDGET_S / 60)} more in each for the project's own tests and CI steps` : ''}${counting}` : timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}${counting}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)})`;
+  // The count's own minutes hold those for signing in.
+  const asPeople = signing && (writing || !rows) ? `, and up to ${minutes((rows ? 0 : ACCOUNTS_MINUTES) + (writing ? WRITES_MINUTES : 0))} more to ${[!rows && 'sign in two made-up people in the copy', writing && 'send requests that write'].filter(Boolean).join(' and ')}` : '';
+  const howLong = timed && fixing ? `about ${minutes(timed.minutes)} for each VM, one to prove${several ? ' each app' : ''} and up to ${MAX_VMS} more to check ${several ? 'its' : 'the'} fixes${tries ? ', and two more to try the locks' : ''}${checked ? `, and up to ${minutes(CHECKS_BUDGET_S / 60)} more in each for the project's own tests and CI steps` : ''}${counting}` : timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}${counting}${asPeople}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)}${asPeople && `, which takes in ${asPeople.slice(', and '.length)}`})`;
   const reading = checksNamed(parts.filter((p) => !p.cannot && !p.page).map((p) => p.inspector));
   const page = parts.find((p) => !p.cannot && p.page);
   const who = fixing && `${fixing.who.name} <${fixing.who.email}>`;
@@ -947,10 +950,12 @@ export const startRun: Tool = {
       const mine = countables(p);
       // What can be mended first: the list is cut at a number of routes, and the counting at its time.
       const asked = routesToAsk([...mine.filter((f) => f.ready || f.offer), ...mine.filter((f) => !f.ready && !f.offer)], routes);
-      const count = mine.length && asked.length ? { routes: asked, ...(mine.some(waitsForQueries) ? { slow: true as const } : {}) } : undefined;
+      const count = countsOn(p) && mine.length && asked.length ? { routes: asked, ...(mine.some(waitsForQueries) ? { slow: true as const } : {}) } : undefined;
       // A fix is judged on copies that send no such request again, so a run that fixes takes nothing for shown by one.
-      const writes = fixing ? [] : toWriteFor(writables(p), routes);
-      if ((!count && !writes.length) || !countsOn(p)) return undefined;
+      const writes = fixing || !countsOn(p) ? [] : toWriteFor(writables(p), routes);
+      // The probe of a run that only reports asks as these two, whatever the app keeps its people in.
+      const probes = !fixing && results.has('kerckhoffs') && !results.get('kerckhoffs')!.couldntTest;
+      if (!count && !probes) return undefined;
       const committed = commitFiles(repo!.root, repo!.head);
       const at = p.app?.dir ?? repo!.rel;
       const people = committed && accountsFor(routes, committed.files.filter((f) => !at || f.startsWith(`${at}/`)), accountsIn(committed));
