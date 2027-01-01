@@ -40,7 +40,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { leftOpen, openParts, quoted } from '../lib/open-part.js';
 import { proved } from '../lib/quiet.js';
-import { conditionsAt, HIDDEN, piecesOf } from '../lib/lets-through.js';
+import { conditionsAt, HIDDEN, keptIn, piecesOf } from '../lib/lets-through.js';
 import { CHANGED, Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { keepReason, settle } from '../lib/reasons.js';
@@ -355,7 +355,9 @@ function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the
   // Every word that was seen put there is the code's own: that is more than not knowing where it comes from.
   const handed = open.length < starts.length && open.every((x) => x.what === CHANGED);
   const written = handed ? starts.find((x) => x.what !== CHANGED && x.line) : null;
-  const why = handed ? `every value that was seen put into ${part} is written in the code or made by it${written ? ` (at ${says(written)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
+  const kept_ = written && keptIn(flow.root, written.file, written.line);
+  const why = kept_ ? `every value that was seen put into ${part} is written in the code or made by it (at ${says(written)}), and it is kept in ${kept_.name}, a private field of ${kept_.of} that nothing in that class writes to again`
+    : handed ? `every value that was seen put into ${part} is written in the code or made by it${written ? ` (at ${says(written)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
     : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${see === 'html' && ESCAPES.test(/^it is what ([\w$]+)\(\) gives/.exec(s.what)?.[1] ?? '') ? s.what.replace('it is', 'one piece of it is') : s.what}${lookNext(flow, see, s, part)}`
       : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed${see === 'html' ? lookNext(flow, see, s, part) : see === 'link' || see === 'away' ? heldByName(flow, part) : ''}`;
   return { level: 'hand', checked: s.checked, why: s.checked ? why : why + met };

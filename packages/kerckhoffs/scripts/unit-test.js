@@ -9,7 +9,7 @@
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
 import { alike } from '../lib/alike.js';
-import { comesFrom, conditionsAt, holdsOwn, switchedBy } from '../lib/lets-through.js';
+import { comesFrom, conditionsAt, holdsOwn, keptIn, sizedBy, switchedBy } from '../lib/lets-through.js';
 import { holdsOrigin } from '../lib/origin-pattern.js';
 import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -1609,6 +1609,7 @@ const saysOf = (name, check, files, expected, wording = null) => {
   for (const given of ['slip, quantity', 'await c.req.json()', 'slip, c']) reads(`the refusal that may be about the number too (${given})`, 'input-bounds', elsewhere(given), /answers 400 before that: whether that is for a number/);
   const page = (body) => ({ 'package.json': '{"name":"a"}', 'public/a.html': `<html><body><div id="x"></div><script>\nconst esc = (s) => String(s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');\nfunction row(d) {\n${body}\n}\nfetch('/reeds').then((r) => r.json()).then((d) => { document.getElementById('x').innerHTML = row(d); });\n</script></body></html>\n` });
   reads('that every piece goes through the escape', 'html-sink', page('  let s = `<b>${esc(d.name)}</b>`;\n  if (d.more) s += `<i>${esc(d.more)}</i>`;\n  return s;'), /all 2 pieces that row\(\) puts in go through such a function: see/);
+  reads('the pieces of a builder that stands in the same function', 'html-sink', page('  const one = (m) => `<li>${esc(m.a)}${m.b}</li>`;\n  return `<ul>${esc(d.name)}${d.all.map(one).join("")}</ul>`;'), /these do not: `m\.b` \(line 4\)/, /all \d|map\(one\)/);
   reads('the one piece that does not', 'html-sink', page('  let s = `<b>${esc(d.name)}</b>`;\n  s += `<i>${d.more}</i>`;\n  return s;'), /of 2 pieces that row\(\) puts in, 1 goes through such a function, and these do not: `d\.more` \(line 5\)/, /all 2/);
   for (const [how, body] of [['added to a string', "  return '<b>' + esc(d.name) + d.more + '</b>';"], ['added by s = s + x', "  let s = '<b>' + esc(d.name);\n  s = s + d.more;\n  return s;"], ['put in a list', "  const s = ['<b>' + esc(d.name)];\n  s.push(d.more);\n  return s.join('');"], ['held in a name first', '  const t = d.more;\n  return `<b>${esc(d.name)}${t}</b>`;'], ['handed to another function with the list', "  const s = [`<b>${esc(d.name)}</b>`];\n  fill(s, d.more);\n  return s.join('');"], ['made by another function', '  const s = `<b>${esc(d.name)}</b>`;\n  return wrap(s, d.more);']]) reads(`no more than was read of a piece ${how}`, 'html-sink', page(body), /and these do not: /, /all \d pieces|the one piece/);
   reads('that the pieces of a list all go through it', 'html-sink', page("  const s = ['<b>' + esc(d.name)];\n  s.push(esc(d.more));\n  return s.join('');"), /all 2 pieces that row\(\) puts in go through/);
@@ -4457,6 +4458,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(D, 'a watcher', starts('nodemon src/a.js'), /^info .*the start script starts the app under a watcher.*A watcher is made for the developer/, /stack traces|source to the browser|in development mode \(/);
   const two = (more, image = '') => ({ 'package.json': `{"name":"told","private":true,\n"scripts":{\n"start":"nodemon src/a.js",\n${more}\n}}`, ...(image ? { Dockerfile: image } : {}) });
   tells(D, 'the script that is for production, and the image that runs it', two('"startprod":"node dist/a.js"', 'FROM node:24\nCMD ["npm", "run", "startprod"]\n'), /The script startprod \(line 4\) is by its name the one for production, and Dockerfile:2 runs it: see that/, /Start the production build/);
+  tells(D, 'the same where the image runs it on a later line of one command', two('"startprod":"node dist/a.js"', 'FROM node:24\nCMD migrate && \\\n    yarn startprod && \\\n    yarn logs\n'), /and Dockerfile:3 runs it: see that/);
+  tells(D, 'no image where the line that runs it is a comment after the command', two('"startprod":"node dist/a.js"', 'FROM node:24\nCMD node a.js\n# yarn startprod\n'), /the one for production: see that/, /runs it/);
   tells(D, 'the script that is for production where no image runs it', two('"start:prod":"node dist/a.js"', 'FROM node:24\nCMD ["npm", "start"]\n'), /The script start:prod \(line 4\) is by its name the one for production: see that/);
   tells(D, 'a build for production, which starts nothing', two('"build:prod":"tsc"'), /Start the production build/, /by its name/);
   tells(D, 'a script named for production that runs the watcher too', two('"prod":"nodemon src/a.js"'), /Start the production build/, /by its name/);
@@ -4652,6 +4655,34 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     writeFileSync(join(dir, 'near.ts'), 'export function ownerOf(c) { return c.executionCtx.props; }\n');
     writeFileSync(join(dir, `f${i}.ts`), `import { ownerOf } from './near.js';export async function f(c, req, id) {\n${body}\n}\n`);
     said(label, comesFrom(dir, `f${i}.ts`, 1 + body.split('\n').length, 'who'), want);
+  }
+  // A number that a helper turns away by its size, and a helper that only looks as if it did.
+  const TURNS = "export function price(list) { for (const x of list) one(x); }\nfunction one(x) { return count(x.quantity); }\nfunction count(v) {\n  if (v < 1 || v > 99) throw new Error('no');\n  return v;\n}\n";
+  for (const [i, [label, helper, route, want]] of [
+    ['a size that is asked two calls on is named with its line', TURNS, "app.post('/a', (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n});", 'price 3 4 v < 1 || v > 99'],
+    ['the same where the route is given its handler by name', TURNS, "const make = (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n};\napp.post('/a', guard, make);", 'price 3 4 v < 1 || v > 99'],
+    ['one that is only written down is not', TURNS.replace("throw new Error('no')", "console.log('no')"), "app.post('/a', (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n});", 'null'],
+    ['one of another number is not', TURNS.replace('x.quantity', 'x.weight'), "app.post('/a', (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n});", 'null'],
+    ['one that another route calls is not', TURNS, "app.post('/b', (q) => price(q.list));\napp.post('/a', (q) => {\n  return put(q.quantity);\n});", 'null'],
+    ['one that is called after the use is not', TURNS, "app.post('/a', (q) => {\n  put(q.quantity);\n  return price(q.list);\n});", 'null'],
+    ['one that is asked only sometimes is not', TURNS.replace('  if (v < 1', '  if (STRICT) if (v < 1'), "app.post('/a', (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n});", 'null'],
+  ].entries()) {
+    writeFileSync(join(dir, `z${i}h.ts`), helper);
+    const text = `import { price } from './z${i}h.js';\n${route}\n`;
+    writeFileSync(join(dir, `z${i}.ts`), text);
+    const got = sizedBy(dir, `z${i}.ts`, text.split('\n').findIndex((l) => l.includes('put(')) + 1, 'quantity');
+    said(label, got ? `${got.by} ${got.calledAt} ${got.line} ${got.said}` : 'null', want);
+  }
+  for (const [i, [label, body, want]] of [
+    ['a private field that is filled once and only read by key is named', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }', 'set of Box'],
+    ['one that is written again is not', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }\nput(k, v) { this.set[k] = v; }', 'null'],
+    ['one that is handed out whole is not', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nall() { return this.set; }', 'null'],
+    ['one that others can reach is not', 'readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }', 'null'],
+    ['one whose object is handed on whole is not', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }\ngo() { fill(this); }', 'null'],
+  ].entries()) {
+    writeFileSync(join(dir, `k${i}.ts`), `export class Box {\n${body}\n}\n`);
+    const got = keptIn(dir, `k${i}.ts`, 3);
+    said(label, got ? `${got.name} of ${got.of}` : 'null', want);
   }
   // Nothing outside of the project is opened, and nothing that a terminal acts on is shown.
   {

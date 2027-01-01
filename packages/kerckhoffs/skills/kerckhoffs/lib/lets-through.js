@@ -2,6 +2,7 @@
 // that settle whether it holds. Said, never judged.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { within } from './env.js';
 import { decode } from './isolate.js';
 import { parseText } from './parse.js';
 import { bare, children } from './flow.js';
@@ -17,7 +18,7 @@ export const HIDDEN = "a part of the line isn't shown, because it looks like a k
 const programs = new Map();
 function read(root, file) {
   const key = join(root, file);
-  if (!programs.has(key)) { let p = null; try { const text = decode(readFileSync(key)); p = { text, program: parseText(file, text) }; } catch {} programs.set(key, p); }
+  if (!programs.has(key)) { let p = null; try { if (within(root, key)) { const text = decode(readFileSync(key)); p = { text, program: parseText(file, text) }; } } catch {} programs.set(key, p); }
   return programs.get(key);
 }
 export const forgetRead = () => programs.clear();
@@ -57,6 +58,87 @@ export function letsThrough(root, file, line) {
   return { cond, hidden: !!test && !cond && keyIn(it.text, test), on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, fields: test ? fieldsOf(fn, test, at) : null, set: test ? setBy(it, test) : null, ends: !at || endsThere(at, way) };
 }
 
+// A function that a route calls, in a file it imports, which turns away a number of this name by how large it is: itself,
+// or one that it hands the number to. Null where none was found.
+const SIZE = (name) => new RegExp(`(?:^|[^\\w$.])(?:[\\w$]+\\??\\.)*${name.replace(/\$/g, '\\$')}\\s*(?:<|>)|(?:<|>)=?\\s*(?:[\\w$]+\\??\\.)*${name.replace(/\$/g, '\\$')}(?![\\w$])`);
+export function sizedBy(root, file, line, name) {
+  const it = read(root, file);
+  if (!it) return null;
+  // The handler: the innermost function that is handed to a call with a path before it. Never the whole of a plugin.
+  let fn = null;
+  const find = (n) => {
+    if (isCall(n) && /^(?:get|post|put|patch|delete|all|on)$/.test(nameOf(n) ?? '') && /^(?:String|Template)Literal$/.test(n.arguments[0]?.type ?? '')) for (const a of n.arguments.slice(1)) { const f = bare(a).type === 'Identifier' ? onlyHere(it.program, bare(a).name) : bare(a); if (f && isFn(f) && f.loc.start.line <= line && line <= f.loc.end.line) fn = f; }
+    for (const c of children(n)) find(c);
+  };
+  find(it.program);
+  if (!fn) return null;
+  const called = [];
+  const look = (n) => { if (isCall(n) && bare(n.callee).type === 'Identifier' && n.loc.start.line <= line) called.push({ name: bare(n.callee).name, line: n.loc.start.line }); for (const c of children(n)) look(c); };
+  look(fn.body);
+  for (const c of called) {
+    const at = importedFrom(root, file, it.program, c.name);
+    const fn = at && onlyHere(read(root, at).program, c.name);
+    if (!fn) continue;
+    const asks = (f, field) => conditionsAt(root, at, f.loc.start.line).asks.find((a) => a.does === 'refuses' && a.said && SIZE(field).test(a.said));
+    const own = asks(fn, name);
+    if (own) return { by: c.name, calledAt: c.line, file: at, line: own.line, said: own.said };
+    // linePrice(line) calls quantity(line.quantity), whose own name for it may be another.
+    let found = null;
+    const on = (f, left) => {
+      const see = (n) => {
+        if (found) return;
+        const g = isCall(n) && bare(n.callee).type === 'Identifier' ? onlyHere(read(root, at).program, bare(n.callee).name) : null;
+        if (g && g !== f) n.arguments.forEach((a, i) => {
+          const given = bare(a);
+          const last = /MemberExpression$/.test(given.type) && !given.computed ? given.property.name : given.type === 'Identifier' ? given.name : null;
+          const as = g.params[i] && (g.params[i].type === 'Identifier' ? g.params[i].name : null);
+          const ask = last === name && as ? asks(g, as) : null;
+          if (ask && !found) found = { by: c.name, calledAt: c.line, file: at, line: ask.line, said: ask.said };
+        });
+        if (g && g !== f && left && !found) on(g, left - 1);
+        for (const c of children(n)) see(c);
+      };
+      see(f.body);
+    };
+    on(fn, 2);
+    if (found) return found;
+  }
+  return null;
+}
+// The private field of a class that a line fills, where nothing in the class puts anything into it after that or hands
+// the whole of it out. Null where that can't be told.
+export function keptIn(root, file, line) {
+  const it = read(root, file);
+  let cls = null;
+  const find = (n) => { if (/^Class(?:Declaration|Expression)$/.test(n.type) && n.loc.start.line <= line && line <= n.loc.end.line) cls = n; for (const c of children(n)) find(c); };
+  if (it) find(it.program);
+  if (!cls) return null;
+  const mine = (n) => /MemberExpression$/.test(n.type) && bare(n.object).type === 'ThisExpression' && !n.computed;
+  let name = null;
+  const fills = (n, inMaker) => {
+    if (inMaker && n.type === 'AssignmentExpression' && mine(n.left) && n.loc.start.line <= line && line <= n.loc.end.line) name = n.left.property.name ?? n.left.property.id?.name;
+    for (const c of children(n)) fills(c, inMaker || n.type === 'ClassMethod' && n.kind === 'constructor');
+  };
+  fills(cls, false);
+  const field = name && cls.body.body.find((m) => /Property$/.test(m.type) && (m.key.name ?? m.key.id?.name) === name);
+  if (!field || !field.readonly || field.accessibility !== 'private' && field.type !== 'ClassPrivateProperty') return null;
+  let wrote = 0;
+  let loose = false;
+  const look = (n, up) => {
+    if (n.type === 'ThisExpression') {
+      const over = up.at(-1);
+      if (!/MemberExpression$/.test(over?.type ?? '') || over.object !== n || over.computed) { loose = true; return; }
+      if ((over.property.name ?? over.property.id?.name) !== name) return;
+      const next = up.at(-2);
+      if (next?.type === 'AssignmentExpression' && next.left === over) { wrote++; return; }
+      // Read by a key and no further: what is done with more of it, or with the whole, isn't followed.
+      if (!/MemberExpression$/.test(next?.type ?? '') || next.object !== over || up.at(-3)?.type !== 'ReturnStatement') loose = true;
+    }
+    for (const c of children(n)) look(c, [...up, n]);
+  };
+  for (const m of cls.body.body) look(m, []);
+  return !loose && wrote === 1 ? { name, of: cls.id?.name ?? 'a class' } : null;
+}
 // Where a function of this name stands, what it catches itself and what can still throw out of it, as a clause
 // of a sentence. Empty where two could be meant.
 const nameOf = (n) => { const c = bare(n.callee); return c.type === 'Identifier' ? c.name : /MemberExpression$/.test(c.type) && !c.computed ? c.property.name : null; };
@@ -86,13 +168,17 @@ function catchesAll(fn) {
 // A value that is only asked for with something of the request, as a session is, is not what the request brings.
 const BROUGHT = /^(?:req|request|ctx\.req|c\.req)\??\.(?:headers?|query|param|params|body|json|cookies?|formData|parseBody)\b/;
 const WITH = ['', '.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.js'];
-// What a function that is imported from beside this file gives back, where it gives back one thing.
-function givesBack(root, file, program, name) {
+function importedFrom(root, file, program, name) {
   let from = null;
   for (const n of program.body ?? []) if (n.type === 'ImportDeclaration' && /^\.\.?\//.test(n.source.value)) for (const s of n.specifiers) if (s.type === 'ImportSpecifier' && s.local.name === name && s.imported.name === name) from = n.source.value;
   const base = from && join(dirname(file), from);
-  const at = from ? [base, base.replace(/\.[cm]?js$/, '')].flatMap((b) => WITH.map((e) => b + e)).find((f) => !f.startsWith('..') && /\.[cm]?[jt]sx?$/.test(f) && read(root, f)) : file;
-  const it = at && read(root, at);
+  if (!from) return null;
+  return [base, base.replace(/\.[cm]?js$/, '')].flatMap((b) => WITH.map((e) => b + e)).find((f) => !f.startsWith('..') && /\.[cm]?[jt]sx?$/.test(f) && read(root, f)) ?? null;
+}
+// What a function that is imported from beside this file, or written in it, gives back, where it gives back one thing.
+function givesBack(root, file, program, name) {
+  const at = importedFrom(root, file, program, name) ?? file;
+  const it = read(root, at);
   const fn = it && onlyHere(it.program, name);
   if (!fn) return '';
   const backs = [];
@@ -131,7 +217,7 @@ export function comesFrom(root, file, line, name, left = 3) {
       const see = (n) => { if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.id.name === a.name && n.init) made.push(n.init); if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === a.name) made.push(null); for (const c of children(n)) see(c); };
       see(fn);
       const text = made.length === 1 && made[0] && bare(made[0]).type === 'StringLiteral' ? made[0].value : null;
-      if (text && /^\s*select\b/i.test(text) && text.length <= 120 && !/['"`]/.test(text)) steps.push(`\`${a.name}\` is \`${text.trim()}\``);
+      if (text && /^\s*select\b/i.test(text) && text.length <= 120 && !/['"`]/.test(text) && !ACTS.test(text.replace(/\s+/g, ' ')) && !text.split(/[^\w-]+/).some((w) => w.length >= 14 && /\d/.test(w))) steps.push(`\`${a.name}\` is \`${text.trim().replace(/\s+/g, ' ')}\``);
     }
     let root_ = call;
     while (/MemberExpression$/.test(root_.type)) root_ = bare(root_.object);
@@ -229,11 +315,22 @@ export function piecesOf(fn, text, escapes) {
       if (escapes.test(name)) { all++; return; }
       const on = bare(bare(q.callee).object ?? q.callee);
       if (name === 'join' && q.arguments.every((a) => a.type === 'StringLiteral')) {
+        const row = isCall(on) && nameOf(on) === 'map' && on.arguments.length === 1 && on.arguments[0].type === 'Identifier' ? on.arguments[0].name : null;
+        if (row && inner(row)) return;
         if (isCall(on) && nameOf(on) === 'map' && isFn(on.arguments[0] ?? {})) { returned(on.arguments[0]).forEach((e) => piece(e)); return; }
         if (/^(?:Identifier|ArrayExpression)$/.test(on.type)) { piece(on, self); return; }
       }
     }
+    if (isCall(q) && bare(q.callee).type === 'Identifier' && inner(name_(q))) return;
     open(q);
+  };
+  // const row = (m) => `<li>…`, written in the function itself: its pieces are this one's.
+  const name_ = (q) => nameOf(q) ?? '';
+  const inner = (name) => {
+    const f = onlyHere(fn.body, name);
+    if (!f || f === fn) return false;
+    if (!seen.has(`${name}()`)) { seen.add(`${name}()`); returned(f).forEach((n) => piece(n)); }
+    return true;
   };
   const back = returned(fn);
   const markup = /<[a-z/]/i.test(text.slice(fn.start, fn.end));
@@ -277,7 +374,9 @@ export function conditionsAt(root, file, line) {
   const past = (held) => backs.filter((r) => (!valued || !nothing(r.argument)) && !held.some((a) => a.does === 'gives' ? bare(r.argument) === a.node : a.node.start < r.start && !(r.start >= a.node.start && r.end <= a.node.end))).map((r) => r.loc.start.line);
   return { asks: out, calls: [...calls], past };
 }
-const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !mayBeKey(said) ? said : null; };
+// What a project wrote goes to a terminal: nothing that such a one acts on, or that turns the order of letters round.
+const ACTS = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !ACTS.test(said) && !mayBeKey(said) ? said : null; };
 const keyIn = (text, n) => mayBeKey(text.slice(n.start, n.end));
 const LEAVES = /^(?:Return|Throw)Statement$/;
 const leaves = (n) => LEAVES.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
