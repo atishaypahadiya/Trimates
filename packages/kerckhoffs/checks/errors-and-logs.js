@@ -42,7 +42,7 @@
 //                          one, the whole environment, or a request's body
 //                          with a password in it, and not only tested
 //                          (x ? ... : ...). Not one that runs only in
-//                          development, nor one that ::add-mask:: hides. Left to a person: one passed through a
+//                          development. Left to a person: one passed through a
 //                          function named for masking (mask, redact, hash,
 //                          scrub, truncate), the id of a session the file does not take
 //                          from a sign-in, a script run by hand, the browser's
@@ -1100,13 +1100,10 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
           const name = chain.join('.');
           // let pass = 0: a count of what went well, unless another pass stands in the same file.
           const number = last === 'pass' && chain.length === 1 && tokens.find((y, q) => isName(y, 'pass') && (isPunct(tokens[q + 1], '=') && tokens[q + 2]?.type === 'num' || isPunct(tokens[q + 1], '++')));
-          // ::add-mask:: tells the runner of a build to take the value out of its log.
-          // Only the one value right after it, and no second line.
-          const hidden = end === arg.length - 1 && (arg[0]?.type === 'tpl' ? arg[0].value === '::add-mask::${}' && k === 1 : arg[0]?.type === 'str' && arg[0].value === '::add-mask::' && k === 2 && isPunct(arg[1], '+')) ? arg[0] : null;
-          if (hidden && proved({ check: 'secret-in-log', file, line: t.line }, 'the line is a command to the build runner, which hides the value from then on', { file, line: hidden.line })) { k = end; continue; }
+          const masks = k <= 2 && String(arg[0]?.value ?? '').startsWith('::add-mask::');
           // Beside a count of the others, pass is a count too.
           const counted = last === 'pass' && arg.some((y) => y.type === 'name' && /^(?:fail|total|count)/i.test(y.value));
-          const why = counted ? COUNTED : number ? 'pass is a number that is counted up elsewhere in this file, and whether it is the same one was not followed' : into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
+          const why = masks ? "::add-mask:: is GitHub's way to take a value out of the log of a build, and whether this runs there was not seen" : counted ? COUNTED : number ? 'pass is a number that is counted up elsewhere in this file, and whether it is the same one was not followed' : into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
             : SESSION.test(last) && !fromSignIn(text, name) ? MAY_BE_A_RECORD
             : refused(tokens, i, last) ? 'the check around this line has just refused it, so it opens nothing here, though it may be an old one or one that was mistyped'
             : null;
