@@ -108,11 +108,13 @@ export function placed(root: string, path: string): { at: string; there: boolean
 export function placeNow(text: string, e: Extract<ReadyEdit, { file: string }>): { from: number; to: number } | undefined {
   if (digestOf(text) === e.was!.digest) return spanOf(text, e);
   // Of two like lines, the one left may be the other one.
-  const { lines = '', once, end } = e.was!;
-  if (end) return text.endsWith('\n') ? { from: text.length, to: text.length } : undefined;
+  const { lines = '', once } = e.was!;
   const [at, ...more] = once ? placesOf(text, lines) : [];
   return at === undefined || more.length || e.column - 1 + e.length > lines.length ? undefined : { from: at + e.column - 1, to: at + e.column - 1 + e.length };
 }
+
+// Only in the run's own checkout, where what was added since is another fix of this run.
+const endNow = (text: string, e: Extract<ReadyEdit, { file: string }>) => (e.was!.end && text.endsWith('\n') ? { from: text.length, to: text.length } : undefined);
 
 // Every edit of one finding in folder, which is in the run's checkout, or none and why. Everything is checked before
 // anything is written.
@@ -149,7 +151,7 @@ export function applyReady(folder: string, edits: ReadyEdit[]): { files: string[
     }
     const spans: { from: number; to: number; replace: string }[] = [];
     for (const e of list as Extract<ReadyEdit, { file: string }>[]) {
-      const now = placeNow(text, e);
+      const now = placeNow(text, e) ?? endNow(text, e);
       if (!now) return { refused: `${shown} has changed since it was read, and the place to edit cannot be told any more` };
       spans.push({ ...now, replace: e.replace });
     }
