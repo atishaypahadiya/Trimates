@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { accounts, fieldsIn, person, seeded, send, tokenIn, valuesFor } from '../../vmrun/guest/accounts.mjs';
+import { accounts, fieldsIn, pairOf, person, seeded, send, tokenIn, valuesFor } from '../../vmrun/guest/accounts.mjs';
 
 const open: Server[] = [];
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-seed-')));
@@ -52,6 +52,14 @@ describe('two accounts made in the copy', () => {
     expect(got.session).toEqual({ cookie: 'sid=good' });
     // An app holds an origin it is sent against its own address, often localhost in its settings.
     expect(a.sent.filter((s) => s.startsWith('from'))).toEqual([]);
+  });
+
+  it('are kept as a pair for the requests that write, without a second one who runs the place', () => {
+    const two = [{ session: { cookie: 'sid=a' } }, { session: { cookie: 'sid=b' } }];
+    expect(pairOf({ said: {}, two })).toEqual([{ cookie: 'sid=a' }, { cookie: 'sid=b' }]);
+    expect(pairOf({ said: { rights: ['a'] }, two })).toHaveLength(2);
+    for (const rights of [['b'], ['a', 'b']]) expect(pairOf({ said: { rights }, two })).toEqual([{ cookie: 'sid=a' }]);
+    for (const none of [undefined, [], two.slice(0, 1)]) expect(pairOf({ said: {}, two: none })).toBeUndefined();
   });
 
   it('are given the fields the app asks for, and none it does not take', async () => {

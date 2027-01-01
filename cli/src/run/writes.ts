@@ -1,0 +1,49 @@
+// What vmrun/guest/writes.mjs did to a copy with requests that write. proofs: what a request was seen to have done in
+// the database, each with the request that did it and no value it carried. why: what left a request unproved, which
+// never says that the route is shut; refused says that it turned this one away.
+
+export type WritesInput = { routes: string[] };
+type As = 'a stranger' | 'another person';
+type Did = 'made' | 'changed' | 'deleted';
+export type WriteProof = { route: string; as: As; did: Did; table: string; fields: string[] };
+export type Written = { why?: string; trying?: string; stopped?: string; proofs: WriteProof[]; sent: { route: string; as?: As; refused?: true; why?: string }[] };
+
+const MAX_ROUTES = 60;
+const PLAIN = /^(?:POST|PUT|PATCH|DELETE) \/[^*[\](){}?#\s]{0,200}$/;
+const FIELD = /^[A-Za-z_][A-Za-z0-9_]{0,40}$/;
+export const routesToWrite = (routes: string[]) => [...new Set(routes)].filter((r) => PLAIN.test(r)).slice(0, MAX_ROUTES);
+
+const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+const str = (v: unknown): v is string => typeof v === 'string' && v.length <= 300;
+const route = (v: unknown): v is string => str(v) && PLAIN.test(v);
+const isAs = (v: unknown): v is As => v === 'a stranger' || v === 'another person';
+const isDid = (v: unknown): v is Did => v === 'made' || v === 'changed' || v === 'deleted';
+const isField = (v: unknown): v is string => str(v) && FIELD.test(v);
+const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
+
+// Written by a machine that ran the project's code, so only what has the expected form is taken. say: hides and escapes.
+export function readWrites(text: string, say: (s: string) => string): Written | undefined {
+  let o: Record<string, unknown> | undefined;
+  try {
+    o = obj(JSON.parse(text));
+  } catch {
+    return undefined;
+  }
+  if (o?.format !== 'trimates-writes/1') return undefined;
+  const after = obj(o.stopped)?.after;
+  return {
+    ...(str(o.why) ? { why: say(o.why) } : {}),
+    ...(route(o.trying) ? { trying: o.trying } : {}),
+    ...(route(after) ? { stopped: after } : {}),
+    proofs: list(o.proofs, 2 * MAX_ROUTES).flatMap((v): WriteProof[] => {
+      const p = obj(v);
+      const fields = obj(p?.request)?.fields;
+      if (!p || !route(p.route) || !isAs(p.as) || !isDid(p.did) || !str(p.table) || !Array.isArray(fields) || fields.length > 50 || !fields.every(isField)) return [];
+      return [{ route: p.route, as: p.as, did: p.did, table: say(p.table), fields }];
+    }),
+    sent: list(o.sent, 3 * MAX_ROUTES).flatMap((v): Written['sent'] => {
+      const s = obj(v);
+      return s && route(s.route) ? [{ route: s.route, ...(isAs(s.as) ? { as: s.as } : {}), ...(s.refused === true ? { refused: true } : {}), ...(str(s.why) ? { why: say(s.why) } : {}) }] : [];
+    }),
+  };
+}

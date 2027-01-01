@@ -47,6 +47,7 @@ valid_recipe() {
     and (.accounts == null or (.control == null and ((.checks // []) | length) == 0 and (.accounts | type == "object" and ([.signUp, .signIn, .asks, (.betterAuth // [])] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder)) and (.admin.by == null or ((.admin.by.dir | type == "string" and folder) and (.admin.by.run | type == "string" and test("^[ -~]{1,500}$")))))))
     and (.count == null or (.control == null and ((.checks // []) | length) == 0 and (.mark != null) and (.count.slow == null or .count.slow == true) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
     and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and .count == null and .accounts == null and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
+    and (.writes == null or (.control == null and ((.checks // []) | length) == 0 and .mark != null and (.writes | type == "object") and (.writes.routes | type == "array" and length <= 60 and all(type == "string" and test("^(POST|PUT|PATCH|DELETE) /[!-~]{0,200}$")))))
     and (.mail == null or .mail == true)
     and (.store == null or (.store.port | type == "number" and . == floor and . > 1024 and . < 65536))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
@@ -854,6 +855,16 @@ run_stage() {
       jq -n --arg name plans --argjson ms "$(( $(now_ms) - pfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
       if [[ -s /srv/probe/plans.json ]]; then hidden_json /srv/probe/plans.json "$OUT/plans.json"; fi
     fi
+    # Requests that write, once all that is judged on this copy is written down and closed. Only where Kerckhoffs was
+    # given the word of a copy, and never where somebody looks at the app later.
+    if [[ $(recipe '.writes != null') == true && -n ${word:-} && $(recipe '.hold // 0') == 0 && ! -e /opt/vmrun/kept && -s $OUT/.env-used ]]; then
+      local wfrom; wfrom=$(now_ms)
+      jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.own" && chown "$PROBE_USER" "$live.own" && chmod 0400 "$live.own"
+      as_probe 240 /opt/vmrun/writes.mjs "$live.own" /srv/probe/writes.json /srv/probe/pair.json "$word" || echo "guest: the requests that write stopped" >&2
+      rm -f "$live.own"
+      jq -n --arg name writes --argjson ms "$(( $(now_ms) - wfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/writes.json ]]; then hidden_json /srv/probe/writes.json "$OUT/writes.json"; fi
+    fi
   fi
   # The end of what the app printed, only when the run says a model will read it for the next recipe, and hidden in
   # as every report is.
@@ -867,6 +878,7 @@ run_stage() {
   [[ -s $OUT/count.json ]] || echo 'null' > "$OUT/count.json"
   [[ -s $OUT/accounts.json ]] || echo 'null' > "$OUT/accounts.json"
   [[ -s $OUT/plans.json ]] || echo 'null' > "$OUT/plans.json"
+  [[ -s $OUT/writes.json ]] || echo 'null' > "$OUT/writes.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \

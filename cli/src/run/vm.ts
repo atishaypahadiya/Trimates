@@ -6,6 +6,7 @@ import type { AccountsInput } from './accounts.js';
 import type { CountInput } from './count.js';
 import type { ControlInput } from './control.js';
 import type { PlansInput } from './plan.js';
+import type { WritesInput } from './writes.js';
 import { type CheckResult, readCheckResults } from './project-checks.js';
 import { gitHubLeftSaid, gitHubPrivateSaid } from './github-deps.js';
 import { type AppRecipe, REGISTRIES } from './recipe.js';
@@ -26,6 +27,7 @@ const ACCOUNTS_MS = 3 * 60_000;
 export const COUNT_MINUTES = 10;
 const COUNT_MS = COUNT_MINUTES * 60_000;
 const PLANS_MS = 10 * 60_000;
+const WRITES_MS = 5 * 60_000;
 const KILL_GRACE_MS = 30_000;
 const MAX_JSON = 5 * 1024 * 1024;
 
@@ -40,7 +42,7 @@ export type VmStart = { port?: number; status?: number; path?: string; address?:
 // addresses: what the app ships from other origins, as vmrun/guest/addresses.mjs read it, when it was asked.
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
 // appStarted: something answered. Whether that is the project's server is not known here (answered.ts).
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
+export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; writes?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
 
 // What the VM says of starting comes in part from the app's own log, its secrets hidden there: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -342,6 +344,8 @@ export type VmRequest = {
   mark?: string;
   // Claims to try on the copy, once the probe is done (vmrun/guest/plan.mjs).
   plans?: PlansInput;
+  // Send these routes requests that write, after all else is written down (vmrun/guest/writes.mjs). Wants a mark.
+  writes?: WritesInput;
   // Read what the app ships from other origins: after this build, when one does not run already, from the
   // first of these folders it leaves.
   addresses?: { build?: string; out: string[] };
@@ -410,6 +414,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.accounts ? { accounts: r.accounts } : {}),
       ...(r.mark ? { mark: r.mark } : {}),
       ...(r.plans?.plans.length ? { plans: r.plans } : {}),
+      ...(r.writes?.routes.length && r.mark ? { writes: r.writes } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
       ...(r.secrets ? { secrets: { at: r.secrets.at, located: r.secrets.located.slice(0, 200) } } : {}),
       ...(r.checks?.list.length ? { checks: r.checks.list, checksBudget: r.checks.budget, ...(r.checks.browser !== undefined ? { browser: r.checks.browser } : {}) } : {}),
@@ -445,7 +450,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (child.pid) killGroup(child.pid, 'SIGTERM');
       killer ??= setTimeout(() => child.pid && killGroup(child.pid, 'SIGKILL'), KILL_GRACE_MS);
     };
-    const limit = (r.timeoutMs ?? RUN_TIMEOUT_MS) + (r.checks?.list.length ? r.checks.budget * 1000 : 0) + (r.count ? COUNT_MS : 0) + (r.accounts ? ACCOUNTS_MS : 0) + (r.plans ? PLANS_MS : 0);
+    const limit = (r.timeoutMs ?? RUN_TIMEOUT_MS) + (r.checks?.list.length ? r.checks.budget * 1000 : 0) + (r.count ? COUNT_MS : 0) + (r.accounts ? ACCOUNTS_MS : 0) + (r.plans ? PLANS_MS : 0) + (r.writes ? WRITES_MS : 0);
     const timer = setTimeout(() => stop(`the VM run took longer than ${Math.round(limit / 60_000)} minutes`), limit);
     const onAbort = () => stop('the run was stopped while the app was being proved');
     r.signal?.addEventListener('abort', onAbort, { once: true });
@@ -512,6 +517,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const count = readOut(join(r.out, 'count.json'));
       const accounts = readOut(join(r.out, 'accounts.json'));
       const plans = readOut(join(r.out, 'plans.json'));
+      const writes = readOut(join(r.out, 'writes.json'));
       const seen = readSeen(parsed.listener);
       // The build of what the app uses can fail before it, and only the launcher's log says so.
       const past = parsed.appStarted ? [] : wentWrongBefore((readOut(join(r.out, 'launch.log')) ?? '').slice(-512 * 1024).split('\n').map(printable).filter(Boolean), r.recipe).slice(0, 2).map((b) => `${beforeSaid(b)}${b.why.line ? ` (it printed "${b.why.line}")` : ''}`);
@@ -519,7 +525,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const start = past.length ? { ...told, needs: [...past, ...(told?.needs ?? []).filter((n) => !/ failed in the VM, so what it makes is missing$/.test(n))] } : told;
       const checks = r.checks?.list.length ? readCheckResults(parsed.checks, r.checks.list.length) : undefined;
       const log = typeof parsed.appLog === 'string' ? parsed.appLog.slice(-32 * 1024).split('\n').map(printable).join('\n').trim() : '';
-      done({ ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(count && count.trim() !== 'null' ? { count } : {}), ...(accounts && accounts.trim() !== 'null' ? { accounts } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(seen ? { seen } : {}) });
+      done({ ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(count && count.trim() !== 'null' ? { count } : {}), ...(accounts && accounts.trim() !== 'null' ? { accounts } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(writes && writes.trim() !== 'null' ? { writes } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

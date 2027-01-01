@@ -85,7 +85,29 @@ describe("the proving VM's settings", () => {
     expect(stage.indexOf('systemctl stop trimates-app')).toBeGreaterThan(at);
     expect(stage.indexOf('wall_run')).toBeLessThan(at);
     expect(guest).toMatch(/\(\.count == null or \(\.control == null and \(\(\.checks \/\/ \[\]\) \| length\) == 0 and/);
-    expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json accounts\.json; do$/m);
+    expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json accounts\.json writes\.json; do$/m);
+  });
+
+  it('sends what writes when all else is written down, with the word of the copy, and never to an app somebody looks at', () => {
+    const guest = read('guest/guest.sh');
+    const stage = guest.match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const at = stage.indexOf('/opt/vmrun/writes.mjs');
+    for (const before of ['"$OUT/control.json"; fi', 'hidden_json /srv/probe/report.json', 'hidden_json /srv/probe/accounts.json', 'hidden_json /srv/probe/count.json', 'hidden_json /srv/probe/plans.json']) {
+      expect(stage.indexOf(before)).toBeGreaterThan(0);
+      expect(stage.indexOf(before)).toBeLessThan(at);
+    }
+    expect(stage.indexOf('systemctl stop trimates-app')).toBeGreaterThan(at);
+    expect(stage.slice(at)).not.toContain('as_probe');
+    const only = stage.slice(0, at).split('\n').find((l) => l.includes("recipe '.writes"))!;
+    for (const needs of ['-n ${word:-}', "$(recipe '.hold // 0') == 0", '! -e /opt/vmrun/kept']) expect(only).toContain(needs);
+    // The launcher says that the VM is kept before the app is started.
+    const launch = read('host/launch.sh');
+    const says = launch.indexOf('\n[[ $keep != true ]] || guest touch /opt/vmrun/kept\n');
+    expect(says).toBeGreaterThan(0);
+    expect(says).toBeLessThan(launch.indexOf('\nsaid run'));
+    expect(launch).toContain('guest install -m 0644 /opt/vmrun/in/writes.mjs /opt/vmrun/writes.mjs\n');
+    // Never where a fix is judged.
+    expect(guest).toMatch(/\(\.writes == null or \(\.control == null and \(\(\.checks \/\/ \[\]\) \| length\) == 0 and \.mark != null/);
   });
 
   it("reads what the app ships as the app's user, from its standard output, and brings it back under the same cap", () => {
@@ -97,7 +119,7 @@ describe("the proving VM's settings", () => {
     expect(guest.indexOf('phase addresses shipped_addresses')).toBeLessThan(guest.indexOf('egress_report\n}'));
     const launch = read('host/launch.sh');
     expect(launch).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/addresses\.mjs \/opt\/vmrun\/addresses\.mjs$/m);
-    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json count\.json accounts\.json; do$/m);
+    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json count\.json accounts\.json writes\.json; do$/m);
   });
 
   it('tries claims last, as the probe’s user, when the outside is long shut, and never beside a fix', () => {

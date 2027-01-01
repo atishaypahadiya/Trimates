@@ -9,6 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { give } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
+import { storeOf } from '../../vmrun/guest/writes.mjs';
+// @ts-expect-error the VM's own program, plain JavaScript
 import { askedBy, claim, count, fill, readsIn, get, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
@@ -195,6 +197,26 @@ insert into halls select id, 'x' from owners;`);
     expect(() => claim({ url: theirs, mark: MARK, psql: PSQL })).toThrow("does not hold the mark of the copy's own");
     expect(() => claim({ url, mark: 'b'.repeat(32), psql: PSQL })).toThrow("does not hold the mark of the copy's own");
     expect(psql(theirs, 'select count(*) from t')).toBe('1');
+  });
+
+  it('finds the row that holds a word, and names it by what is that row’s alone', () => {
+    psql(url, `create table memos (id serial primary key, slug text, status text, body text);
+create unique index memos_slug on memos (slug) where status = 'live';
+create table memo_logs (id serial primary key, body text);
+insert into memos (slug, status, body) values ('a', 'live', 'one'), ('a', 'gone', 'two'), ('b', 'live', 'has trimates0a1b2c in it');
+insert into memo_logs (body) values ('trimates0a1b2c');`);
+    const store = storeOf(claim({ url, mark: MARK, psql: PSQL }));
+    const found = store.find('trimates0a1b2c');
+    expect(found.map((r: { table: string; id: string }) => [r.table, r.id])).toEqual([['public.memos', '3']]);
+    expect(store.find('trimates999999')).toEqual([]);
+    expect([store.holds(found[0], 'trimates0a1b2c'), store.holds(found[0], 'trimates999999'), store.there(found[0])]).toEqual([true, false, true]);
+    const by = (row: object, param: string) => store.named(row, param, `/memos/:${param}`);
+    expect(['id', 'memoId', 'slug', 'status', 'userId'].map((p) => by(found[0], p))).toEqual(['3', '3', 'b', undefined, undefined]);
+    // Two rows have this one, since the index holds only for some.
+    expect(by({ ...found[0], id: '1' }, 'slug')).toBeUndefined();
+    psql(url, 'delete from memos where id = 3');
+    expect(store.there(found[0])).toBe(false);
+    psql(url, 'drop table memos, memo_logs');
   });
 
   it('counts what each request costs with few rows and with many, and says why it could not', async () => {

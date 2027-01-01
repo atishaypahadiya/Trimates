@@ -533,6 +533,9 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   };
 }
 
+// Who runs the place may change what is another's, so the second is left out where they do.
+export const pairOf = ({ said, two }) => (two?.length === 2 ? two.slice(0, said.rights?.includes('b') ? 1 : 2).map((x) => x.session) : undefined);
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , live, out, folder] = process.argv;
   const { PG_URL } = await import('./start.mjs');
@@ -542,6 +545,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const got = await accounts({ url: r.url, dir: '/srv/app', ...r.accounts, env: r.env, origins: originsIn(r.url, r.env), ...(r.mail ? { box: mailbox() } : {}), ...(r.mark ? { database: PG_URL, mark: r.mark } : {}) });
     if (got.session) keep('session.json', JSON.stringify(got.session));
+    const pair = pairOf(got);
+    if (pair) keep('pair.json', JSON.stringify(pair));
     if (got.chief) keep('admin.json', JSON.stringify(got.chief));
     if (got.live && Object.values(got.env).every((v) => /^[\x21-\x7e]{1,200}$/.test(v))) {
       // The project's own brief stays what it is; only how to sign in to this copy is Trimates'.
