@@ -623,7 +623,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   // Without an order, which rows are left out is chance; and where the rows are
   // counted or handed to other code, a shorter list could be a wrong number.
   function endsHere(d, flow, endpoints) {
-    if (!flow.sent || flow.returned || !flow.uses.every(onlyShown)) return undefined;
+    if (!flow.sent || flow.returned || !flow.uses.every(onlyShown) || !endpoints.every((e) => listsIt(e, [d.table?.name, d.table?.prop, d.model]))) return undefined;
     const file = fileOf(d.node);
     let edit = null;
     if (d.db === 'prisma' && d.model || d.db === 'drizzle' && d.method === 'findMany') {
@@ -641,6 +641,14 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const where = endpoints.length === 1 ? endpoints[0] : endpoints.length ? 'each of these pages' : 'the list';
     const note = `${where} ends at the first ${MAX_PAGE} rows, in the order it has now; who has more no longer sees the rest there`;
     return { edits: [edit], note: note.length <= 160 ? note : note.replace(where, 'the list') };
+  }
+  // GET /app/calendars is the list of calendars. On a page about something else
+  // the rows are most often there to choose from, and a choice left out of the
+  // list cannot be made.
+  function listsIt(endpoint, names) {
+    const plain = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/ies$/, 'y').replace(/s$/, '');
+    const last = endpoint.split(' ').at(-1).split('/').filter(Boolean).at(-1) ?? '';
+    return /^[\w-]+$/.test(last) && names.some((n) => n && plain(n) === plain(last));
   }
   function onlyShown(use) {
     for (let child = use, n = use.parent; n; child = n, n = n.parent) {

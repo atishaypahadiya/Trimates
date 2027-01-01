@@ -1098,8 +1098,8 @@ console.log('\nunbounded-query: sinks, caps and statements');
   {
     const DZ = "import Fastify from 'fastify';\nimport { drizzle } from 'drizzle-orm/node-postgres';\nimport { desc, eq } from 'drizzle-orm';\nimport { pgTable, serial, integer, text } from 'drizzle-orm/pg-core';\nconst notes = pgTable('notes', { id: serial('id').primaryKey(), kind: integer('kind'), text: text('text') });\nconst db = drizzle(process.env.DATABASE_URL);\nconst app = Fastify();\napp.post('/notes', async (q) => db.insert(notes).values(q.body));\n";
     const PR = `import Fastify from 'fastify';\n${PRISMA.replace('export ', '')}const app = Fastify();\n`;
-    const offered = (name, head, body, want) => {
-      const files = { 'app.js': `${head}app.get('/notes', async (request, reply) => {\n${body}\n});\n` };
+    const offered = (name, head, body, want, route = '/notes') => {
+      const files = { 'app.js': `${head}app.get('${route}', async (request, reply) => {\n${body}\n});\n` };
       const r = scanOf(subject(files), UQ);
       const f = r.findings[0];
       const o = f?.erlang.offer;
@@ -1115,6 +1115,8 @@ console.log('\nunbounded-query: sinks, caps and statements');
     offered('drizzle, on a page', DZ, `  const rows = ${ordered};\n  return reply.view('notes', { notes: rows });`, 'orderBy(desc(notes.id)).limit(200)');
     offered('drizzle, one step a line', DZ, `  const rows = await db\n    .select()\n    .from(notes)\n    .orderBy(desc(notes.id));\n  return rows;`, '    .orderBy(desc(notes.id))\n    .limit(200);');
     offered('prisma', PR, "  return prisma.note.findMany({ orderBy: { id: 'desc' } });", "{ take: 200, orderBy: { id: 'desc' } }");
+    offered('a page of something else, to choose from', DZ, `  const rows = ${ordered};\n  return reply.view('invite', { token: request.params.token, notes: rows });`, null, '/invites/:token');
+    offered('a form that is filled in with one', DZ, `  const rows = ${ordered};\n  return reply.view('new', { notes: rows });`, null, '/letters/new');
     offered('no order', DZ, '  return await db.select().from(notes);', null);
     offered('the rows are counted too', DZ, `  const rows = ${ordered};\n  return reply.view('notes', { notes: rows, total: rows.length });`, null);
     offered('the rows are added up', DZ, `  const rows = ${ordered};\n  return { rows, sum: total(rows) };`, null);
