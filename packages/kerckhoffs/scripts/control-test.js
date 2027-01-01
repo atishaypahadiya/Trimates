@@ -879,7 +879,7 @@ for (const signup of [true, false]) {
   let d = copy(KV, 'no-config');
   unlinkSync(join(d, 'kerckhoffs.config.json'));
   let r = scan(d, { only });
-  ok('known-vuln-dependency: with no advisory file configured, one info says dependencies were not checked, and the run passes', r.findings.length === 1 && r.findings[0].severity === 'info' && /not checked against advisories/.test(r.findings[0].message) && exitCode(r) === 0, r.findings.map((f) => `${f.severity}: ${f.message.slice(0, 80)}`).join(' | '));
+  ok('known-vuln-dependency: with no advisory file configured, one info says most dependencies were not checked, and the run passes', r.findings.length === 1 && r.findings[0].severity === 'info' && /not checked against advisories/.test(r.findings[0].message) && exitCode(r) === 0, r.findings.map((f) => `${f.severity}: ${f.message.slice(0, 80)}`).join(' | '));
   // A configured file that is gone, or not an advisory file: partial.
   d = copy(KV, 'missing-file');
   unlinkSync(join(d, 'audit.json'));

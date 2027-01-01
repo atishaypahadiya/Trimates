@@ -257,7 +257,9 @@ for (const [name, code, quiet, file = 'src/links.js'] of [
   ["a session's token in a file named after a check", "export const link = (base, session) => { const url = new URL(base); url.search = new URLSearchParams({ token: session.token }); return url; };", 'a problem', 'src/verify.js'],
   ['the same link in no invitation', "export const link = (base, token) => `${base}?${new URLSearchParams({ to: '/', token })}`;", 'a problem'],
   ['the web key of a Firebase app', "const config = JSON.parse(text);\nconst apiKey = config.client?.[0]?.api_key?.[0]?.current_key;\nexport const ask = (path) => fetch(`https://firestore.googleapis.com/v1/${path}?key=${apiKey}`);", /key of a Firebase app/],
-  ['another key out of a file', "const config = JSON.parse(text);\nconst apiKey = config.service.current_key;\nexport const ask = (path) => fetch(`https://a.example/v1/${path}?key=${apiKey}`);", 'a problem'],
+  ['another key out of a file', "const config = JSON.parse(text);\nconst apiKey = config.service.current_key;\nexport const ask = (path) => fetch(`https://a.example/v1/${path}?key=${apiKey}`);", 'by hand'],
+  ['the same key, which the service also takes in a header', "const config = JSON.parse(text);\nconst apiKey = config.service.current_key;\nexport const ask = (path) => fetch(`https://a.example/v1/${path}?key=${apiKey}`);\nexport const tell = (body) => fetch('https://a.example/v1', { method: 'POST', headers: { 'x-api-key': apiKey }, body });", 'a problem'],
+  ['the same key, sent to an address of the app', "const config = JSON.parse(text);\nconst apiKey = config.service.current_key;\nexport const ask = (path) => fetch(`/v1/${path}?key=${apiKey}`);", 'a problem'],
 ]) CASES.push(['secret-in-url', name, code, quiet, file]);
 const nextApp = (proxy, guard) => ({
   'package.json': '{"name":"a","scripts":{"start":"next start"},"dependencies":{"next":"16.0.0"}}',

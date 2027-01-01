@@ -3562,7 +3562,9 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a key that says it is fake', at("const API_KEY = 'fake-api-key';\nfetch(`${emulator}/v1?key=${API_KEY}`);"), 'by hand');
   const P = 'pii-in-url';
   says(P, 'the type of a parameter called params', at('export async function add(params: { email: string; name: string }) { return params; }', 'src/a.ts'), 'nothing');
-  says(P, 'params of a call that is not HTTP', at("api.proxy({ action: 'find', params: { type: 'customer', email } });"), 'by hand');
+  const handed = at("api.proxy({ action: 'find', params: { type: 'customer', email } });");
+  says(P, 'params of a call that is not HTTP', handed, 'nothing');
+  says(P, 'the same where a client that reads params is installed', { ...handed, 'package.json': '{"name":"unit-said","dependencies":{"axios":"1.20.0"}}' }, 'by hand');
   says(P, 'params of a get', at("axios.get('/api/me', { params: { email: user.email } });"), 'problem');
   says(P, 'params of a get with a type argument', at("api.get<Me>('/api/me', { ...more, params: { email: user.email } });", 'src/a.ts'), 'problem');
   says(P, 'after production has left', at("app.get('/dev', (req, reply) => {\n  if (process.env.NODE_ENV === 'production') return reply.code(404).send();\n  return reply.redirect(`${base}/?email=${user.email}`);\n});"), 'nothing');
@@ -3820,7 +3822,108 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ok('gathered: two faults of one check are two reports', tokens.length === 2 && !/same is so/.test(tokens.find((x) => /ignoreExpiration/.test(x.message)).message) && / 1 more place: /.test(tokens.find((x) => /jwt\.decode/.test(x.message)).message), tokens.map((x) => x.message).join('; '));
   const adv = (name, severity) => f('dependency-advisory', `${name}.json`, { advisory: { package: name, version: '1.0.0', severity } });
   const [worst] = gathered([adv('low', 'low'), adv('bad', 'critical')]);
-  ok('gathered: the most severe advisory speaks first, and the others are named', worst.fingerprint === 'bad.json' && worst.message.endsWith('1 more place: low 1.0.0 (low.json:1).'), worst.message);
+  ok('gathered: the most severe advisory speaks first, and the others are named', worst.fingerprint === 'bad.json' && worst.message.endsWith(' The table also covers low 1.0.0 (low.json:1) with 1 advisory.'), worst.message);
+}
+
+// What a report says is so of the code it names.
+{
+  const told = (check, files, opts = {}) => {
+    const dir = join(UNIT, `told-${told.n = (told.n ?? 0) + 1}`);
+    for (const [f, body] of Object.entries({ 'package.json': '{"name":"told","private":true}', ...files })) { mkdirSync(join(dir, dirname(f)), { recursive: true }); writeFileSync(join(dir, f), body); }
+    return scan(dir, { only: [check], ...opts }).findings.filter((f) => f.check === check);
+  };
+  const tells = (check, name, files, re, not = null, opts) => { const all = told(check, files, opts); const text = all.map((f) => `${f.severity} ${f.message}`).join(' | '); ok(`${check} tells: ${name}`, re.test(text) && !not?.test(text), text); };
+  const A = 'dependency-advisory';
+  const lock = (packages) => JSON.stringify({ lockfileVersion: 3, packages }, null, 2);
+  const wants = (range) => `{"name":"told","private":true,"dependencies":{"next":"${range}"}}`;
+  const many = told(A, { 'package-lock.json': lock({ 'node_modules/next': { version: '14.2.24' } }) }, { measured: true });
+  const clear = many[0]?.kerckhoffs.advisory.clearIn;
+  ok(`${A} tells: several advisories of one pin are one place, and named`, many.length === 1 && /The table has \d+ more advisories for the same pin: GHSA-/.test(many[0].message) && !/more place|package-lock\.json:3.*package-lock\.json:3/.test(many[0].message) && many[0].where.locations.length === 1 && many[0].kerckhoffs.same.length > 1, many.map((f) => f.message).join(' | '));
+  const table = readTable().rows.filter((r) => r.package === 'next');
+  ok(`${A} tells: the version to go to is one that no advisory covers`, clear && table.every((r) => advisoryCovers(r, clear) === null) && many[0].message.includes(`upgrade to ${clear} or later`) && many[0].kerckhoffs.fix.note.includes(`next@^${clear}`), `${clear}: ${many[0]?.message}`);
+  ok(`${A} tells: a version one advisory is fixed in may be covered by another`, many[0].kerckhoffs.same.concat(many).some((f) => /other advisories in the table cover /.test(f.message)), many[0]?.message);
+  const first = JSON.stringify({ lockfileVersion: 1, dependencies: { asks: { version: '1.0.0', requires: { jsonwebtoken: '^8.5.1' } }, jsonwebtoken: { version: '8.5.1' } } }, null, 2);
+  tells(A, 'the line that pins a package, where another asks for it first', { 'package-lock.json': first }, new RegExp(`package-lock\\.json:${first.split('\n').findLastIndex((l) => l.includes('"jsonwebtoken"')) + 1} pins jsonwebtoken 8\\.5\\.1`));
+  const pinned = { 'package-lock.json': lock({ 'node_modules/next': { version: '14.2.24' } }) };
+  tells(A, 'a lockfile that package.json has left behind, beside one that answers it', { 'package.json': wants('^99.0.0'), ...pinned, 'pnpm-lock.yaml': "lockfileVersion: '9.0'\npackages:\n  next@99.0.1:\n    resolution: {}\n" }, /^info Check by hand: .*holds 14\.2\.24, so the lockfile is out of date, and pnpm-lock\.yaml beside it answers/, /^error/);
+  tells(A, 'the same lockfile where package.json asks for what it holds', { 'package.json': wants('^14.2.0'), ...pinned }, /^error /, /out of date/);
+
+  const H = 'csp-missing';
+  const page = { 'pages/login.js': "export default () => fetch('/login', { method: 'POST' });\n" };
+  tells(H, 'a config with rewrites and no headers()', { ...page, 'next.config.js': "module.exports = {\n  async rewrites() { return [{ source: '/api/:p*', destination: 'https://a.example/:p*' }]; },\n};\n" }, /^warning .*next\.config\.js sets no Content-Security-Policy, as it has no headers\(\)/, /header configuration|looked in/);
+  tells(H, 'a config with headers() that sets others', { ...page, 'next.config.js': "module.exports = {\n  async headers() { return [{ source: '/:path*', headers: [{ key: 'X-A', value: '1' }] }]; },\n};\n" }, /^warning .*next\.config\.js sets no Content-Security-Policy, and no other/, /has no headers/);
+  const policy = (value) => ({ 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value }] }] }), 'login.html': '<html><form method="post" action="/login"></form></html>' });
+  tells(H, "plugins kept to the site by default-src 'self'", policy("default-src 'self'; base-uri 'self'"), /^info Check by hand: .*plugins load from this site alone, by its default-src/, /from elsewhere|<base>/);
+  tells(H, 'plugins from anywhere', policy("script-src 'self'; base-uri 'self'"), /^warning .*a plugin that an injection adds can load from elsewhere/, /<base>/);
+  const hono = (path, over = '') => ({ 'public/index.html': '<html><form method="post" action="/login"></form></html>', 'src/site.js': `import { Hono } from 'hono';\nconst POLICY = ["default-src 'self'", "object-src 'none'", "base-uri 'none'"].join('; ');\nconst app = new Hono();\napp.use('${path}', async (c, next) => { await next(); ${over}c.header('Content-Security-Policy', POLICY); });\n`, 'test/a.test.js': "import express from 'express';\nexpress().listen(0);\n" });
+  const quiet = told(H, hono('*'));
+  ok(`${H} tells: a policy that a middleware puts on every answer is found`, !quiet.length, quiet.map((f) => f.message).join(' | '));
+  tells(H, 'a policy put on some answers', hono('/files/*'), /a page with no Content-Security-Policy of its own\..*src\/site\.js:4 sets one/, /nothing .*sets one for it/);
+  tells(H, 'a policy put on every answer under a condition', hono('*', 'if (c.req.query(\'x\')) '), /Check by hand|^$/);
+  const node = (head) => `import { createServer } from 'node:http';\ncreateServer((req, res) => { ${head}res.end('{}'); }).listen(3000);\n`;
+  const stub = { 'test/stub.test.js': node('') };
+  const named = { ...stub, 'src/site.js': "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/a', (c) => { c.header('X-Content-Type-Options', 'nosniff'); return c.text('a'); });\n" };
+  ok("nosniff tells: nothing of a test's server, where the app's own code sets the header", !told('nosniff', named).length);
+  tells('nosniff', "a test's server, where no code of the app does", stub, /The server at test\/stub\.test\.js:2 sets no X-Content-Type-Options, and no other file that was read sets one/, /The project sets no/);
+
+  const U = 'secret-in-url';
+  const at = (text, more = {}) => ({ 'src/a.js': `${text}\n`, ...more });
+  tells(U, 'a request that the server makes', at('export const ask = async (q) => { const r = await fetch(`https://a.example/v1?q=${q}&apikey=${process.env.MAPS_KEY}`); return r.json(); };'), /^info .*into the URL of a request.*takes a key in the address alone|^info .*take a key in the address alone/, /history|Referer/);
+  tells(U, 'the same with a secret that OAuth keeps out of addresses', at('export const ask = async (code) => { const r = await fetch(`https://a.example/token?code=${code}&client_secret=${process.env.OAUTH_SECRET}`); return r.json(); };'), /^error .*into the URL of a request/, /history|Referer/);
+  tells(U, 'a page the visitor is sent to', at("app.get('/cb', async (c) => { const { token } = await signIn(c); return c.redirect(`${site}/home?token=${token}`); });"), /^error .*line 1 sends the visitor's browser there.*history/, /Referer/);
+  tells(U, 'a token made anew for one link', at("export function open(user) {\n  const token = randomBytes(24).toString('hex');\n  waiting.set(token, user.id);\n  return { url: `${site}/app/from-phone?token=${token}` };\n}"), /^info .*line 2 makes the token anew/);
+  tells(U, 'a token that the file did not make', at("export function open(user) {\n  const token = user.token;\n  return { url: `${site}/app/from-phone?token=${token}` };\n}"), /^error /);
+  const none = (name, files) => { const all = told(U, files); ok(`${U} tells: nothing of ${name}`, !all.length, all.map((f) => f.message).join(' | ')); };
+  none('an otpauth address in two pieces', at("const uri = `otpauth://totp/${encodeURIComponent(label)}` + `?secret=${secret}` + `&digits=6`;"));
+  none('a form that is the body of a request', at('send({ body: { raw: `username=a&password=${PASSWORD}` } });'));
+  none("the key of Google's map in a page", at('script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&loading=async`;'));
+  none('the params of a message', at("agent.send({ method: 'session/prompt', params: { sessionId, prompt } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }));
+  none('a path parameter, where no client reads params', at('callRoute(getRoute, { params: { token } });'));
+  none('a kit that only tests load', { 'kit/routes.js': "import { it } from 'vitest';\nit('a', () => fetch(`/api/me?token=${token}`));\n" });
+  none('a fake that only a test imports', { 'src/testing/fake.js': 'export const ask = () => fetch(`/api/me?token=${token}`);\n', 'src/a.test.js': "import { it } from 'node:test';\nimport { ask } from './testing/fake.js';\nit('a', ask);\n" });
+  tells(U, 'the same file, which the app imports too', { 'src/testing/fake.js': 'export const ask = () => fetch(`/api/me?token=${token}`);\n', 'src/a.test.js': "import { it } from 'node:test';\nimport { ask } from './testing/fake.js';\nit('a', ask);\n", 'src/main.js': "import { ask } from './testing/fake.js';\nask();\n" }, /^error /);
+  tells('pii-in-url', 'a page that asks for a code', at("app.post('/register', (c) => c.redirect(`/verify?email=${encodeURIComponent(email)}`));"), /name a step such as confirming an account/, /used once|Referer/);
+  tells('pii-in-url', 'a request to another server', at('export const find = async (email) => { const r = await fetch(`${base}/people?email=${email}`); return r.json(); };'), /^warning .*the address of a request/, /history|Referer/);
+  tells('known-vuln-dependency', 'what the table of its own covers', pinned, /only Kerckhoffs's own table was looked in\. It holds the critical and high advisories for axios, next.*other packages were not checked/);
+
+  const B = 'secret-build-arg';
+  const image = (more) => ({ 'Dockerfile': `FROM postgres:17\nARG DB_PASSWORD\n${more}` });
+  tells(B, 'an argument that only the program that starts reads', image('ENV POSTGRES_PASSWORD=${DB_PASSWORD}\n'), /^warning .*Dockerfile:3 writes it into the environment of the image as POSTGRES_PASSWORD.*when the container starts/, /--mount|RUN/);
+  tells(B, 'an argument that a step of the build reads', image('RUN ./load.sh "$DB_PASSWORD"\n'), /^warning .*--mount=type=secret/, /when the container starts \(environment/);
+
+  const J = 'jwt-unverified';
+  const claims = "JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())";
+  const fake = `export const who = (token) => ${claims}.sub;\n`;
+  const run = "import { it } from 'node:test';\nimport { who } from './testing/who.js';\nit('a', () => who('a'));\n";
+  ok(`${J} tells: nothing of a fake that only a test imports`, !told(J, { 'src/testing/who.js': fake, 'src/a.test.js': run }).length);
+  tells(J, 'the same file, which the app imports too', { 'src/testing/who.js': fake, 'src/a.test.js': run, 'src/main.js': "import { who } from './testing/who.js';\nwho(x);\n" }, /\bsrc\/testing\/who\.js:1 reads a token's claims/);
+  tells(J, 'a module of a server that takes no request', { 'src/idp.js': fake }, /^info Check by hand: .*never checks the signature\. Where nothing else has checked it.*no request was seen to bring this token/, /code of the page/);
+  tells(J, 'a handler that takes the token of a request', { 'src/a.js': `app.get('/me', (req, res) => {\n  const token = req.headers.authorization;\n  res.json(${claims});\n});\n` }, /^error .*anyone can sign in as anyone/);
+
+  const F = 'function-definer-exposed';
+  const db = (args, returns, body) => ({ 'supabase/migrations/20260101000000_a.sql': `create table public.meals (id uuid primary key, owner text, token uuid, grams int);\nalter table public.meals enable row level security;\ncreate function public.f(${args}) returns ${returns} language sql security definer set search_path = '' as $$ ${body} $$;\n` });
+  tells(F, 'counts and sums for everyone', db('', 'json', "select json_build_object('n', (select count(*) from public.meals), 'g', (select sum(grams) from public.meals))"), /^info .*Its body reads tables\..*answers with counts and sums/);
+  tells(F, 'a count beside a name', db('', 'json', "select json_build_object('n', (select count(*) from public.meals), 'o', (select owner from public.meals limit 1))"), /^error .*can make it read the tables/, /write/);
+  tells(F, 'a count for each name', db('', 'json', 'select json_object_agg(owner, n) from (select owner, count(*) as n from public.meals group by owner) x'), /^error /);
+  tells(F, 'a row found by the token its caller brings', db('p_token text', 'void', 'delete from public.meals m where m.token::text = p_token'), /^info .*Its body writes to tables\..*by a token that its caller must bring/);
+  tells(F, 'a row found by its number', db('p_id uuid', 'void', 'delete from public.meals m where m.id = p_id'), /^error .*can make it write to the tables/);
+
+  const D = 'debug-mode';
+  const starts = (start, deps = '{}') => ({ 'package.json': `{"name":"told","private":true,"scripts":{"start":"${start}"},"dependencies":${deps}}` });
+  tells(D, 'a watcher', starts('nodemon src/a.js'), /^info .*A watcher is made for the developer/, /stack traces|source to the browser/);
+  tells(D, 'an API in development', starts('NODE_ENV=development node src/a.js'), /^warning .*Libraries that look at NODE_ENV/, /source to the browser/);
+  tells(D, 'a site in development', starts('next dev', '{"next":"16.0.0"}'), /^warning .*shows stack traces and source to the browser/);
+
+  const S = 'secret-in-repo';
+  const compose = (ports, more = '') => ({ 'compose.yaml': `services:\n  db:\n    image: postgres:17\n    environment:\n      POSTGRES_PASSWORD: postgres\n${ports}${more}` });
+  const api = '  api:\n    image: shop\n    environment:\n      DATABASE_URL: postgres://shop:shop@db:5432/shop\n';
+  tells(S, 'the port that the database of an address opens', compose('    ports:\n      - "5432:5432"\n', api), /compose\.yaml:11 sets DATABASE_URL.*The value is the address of a database, with a password in it\..*db, the service it opens, opens a port to other machines at compose\.yaml:7/, /only if that container/);
+  tells(S, 'a database that opens none', compose('', api), /compose\.yaml:9 sets DATABASE_URL.*db, the service it opens, opens no port to other machines in this file/);
+  tells(S, 'a value used where none is given', { 'compose.yaml': 'services:\n  api:\n    image: shop\n    environment:\n      JWT_SECRET: ${JWT_SECRET:-supersecret}\n' }, /to a value that is used where nothing else is given/);
+  ok(`${S} tells: nothing of the path of a folder`, !told(S, { 'compose.yaml': 'services:\n  api:\n    image: shop\n    environment:\n      PRIVATE_UPLOAD_DIR: /data/private\n' }).length);
+  const hook = `whsec_${'aB3xK9'.repeat(5)}Zq`;
+  tells(S, 'a text that a program looking for secrets passes over', { '.gitleaks.toml': `[allowlist]\nregexes = ['${hook}']\n` }, /^info .*holds a text in the form of .*If it was ever a real one/);
+  tells(S, 'the same text in the app', { 'src/a.js': `const s = '${hook}';\n` }, /^error .*holds a Stripe or Clerk webhook signing secret/, /in the form of/);
 }
 
 // Checks measured as wrong in more than half of what was read (lib/turned-down.js).
