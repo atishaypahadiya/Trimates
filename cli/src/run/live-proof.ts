@@ -296,6 +296,13 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       return { state: 'proved' };
     }
     if (BY_LINE.has(h.rule)) return { state: 'couldnt-test', reason: onRedirect(h, read) };
+    const here = live.filter((e) => h.line !== undefined && samePlace(e.place, h));
+    if (here.length) {
+      here.forEach((e) => confirming.add(e));
+      seenOf.set(h, [...new Set(here.flatMap((e) => e.routes))]);
+      levelOf.set(h, here.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
+      return { state: 'proved' };
+    }
     if (!own.routes.length && live.length) return { state: 'couldnt-test', reason: `Trimates saw this on ${live.flatMap((e) => e.routes)[0] ?? 'the running app'}, and the report doesn't say that it comes from this place` };
     if (own.routes.length) return { state: 'couldnt-test', reason: onRoute(h.rule, own.routes, read) };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule}` };
@@ -304,7 +311,27 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     return gap ? { state: 'couldnt-test', reason: gap } : { state: 'not-reproducible' };
   };
 
+  // One report that names no route and one sighting of the same kind may well be one fault, and a person is not to read it
+  // twice. What is proved is that the app does it on that route. The report keeps its line, by which it is known from run
+  // to run and where a fix begins, and says that the line may not be the one behind it.
+  const inOne = (h: Finding): ProvedFinding | undefined => {
+    const loose = (x: Finding) => x.rule === h.rule && !otherApp(x, scope) && entries.some((e) => !onlyLive(e) && !e.detection.includes('live') && !e.routes.length && samePlace(e.place, x));
+    if (ROUTE_FREE.has(h.rule) || BY_LINE.has(h.rule) || !LIVE.has(h.rule) || !loose(h) || host.filter(loose).length > 1) return undefined;
+    const sightings = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
+    const seen = sightings[0];
+    if (!seen || sightings.some((e) => host.some((x) => samePlace(e.place, x)))) return undefined;
+    const proof = onlyLiveProof(seen, host, production);
+    if (proof.state !== 'proved') return undefined;
+    confirming.add(seen);
+    const { look: _, joined: _j, ...rest } = h;
+    const severity = [h.severity, seen.finding.severity].sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!;
+    const on = seen.routes[0] ?? 'the running app';
+    return { ...rest, severity, message: `Seen on ${on}: ${seen.finding.message} Trimates read this line for it, and can't tell whether the fault on ${on} comes from here: ${h.message}`, inspector: 'kerckhoffs', proof, ...(seen.routes.length ? { seen: seen.routes } : {}) };
+  };
+
   const fromHost = host.map((h): ProvedFinding => {
+    const one = inOne(h);
+    if (one) return one;
     const proof = proofOf(h);
     const seen = seenOf.get(h);
     return { ...(proof.state === 'proved' ? noLongerInDoubt(h, levelOf.get(h)!) : h), inspector: 'kerckhoffs', proof, ...(seen?.length ? { seen } : {}) };
