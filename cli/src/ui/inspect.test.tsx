@@ -48,6 +48,7 @@ const steady = (text: string) =>
   text
     .replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, '⠋')
     .replace(/· \d+s\b/g, '· 4s')
+    .replace(/Worked for \d+s\b/g, 'Worked for 1s')
     .replace(/\d+\.\ds\b/g, '2.1s');
 const CTRL_B = '\x02';
 const CTRL_O = '\x0f';
