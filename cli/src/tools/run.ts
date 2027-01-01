@@ -431,6 +431,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       const undone = besides.stood.flatMap((f) => ((said) => (said && said.state !== 'fixed' ? [`with it, the fix for ${f.rule} no longer held: ${said.reason}`] : []))(counted(f, trying?.offered.findings ?? [])))[0];
       return { ...(undone ? { lost: undone } : {}), counted: (f: Finding, mended: Finding[]) => counted(f as ProvedFinding, mended), report: copy.report, exit: copy.exit, tree: copy.tree, ...(copy.control ? { control: copy.control } : {}), ...(own ? { own } : {}), text: (s: string) => after(hideText(s)) };
     },
+    byCount: (f) => (f as ProvedFinding).counted !== undefined,
     tell: onFix,
     settled: (so) => settled?.(soFar(so)),
   };

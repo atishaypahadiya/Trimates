@@ -42,6 +42,8 @@ export type FixSteps = {
   // counted: of a finding that rows proved, what they say with the changes for mended in; nothing of any other. lost: why a
   // fix that an earlier count kept no longer holds.
   reprove(onOne: string[]): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string; counted?: (f: Finding, mended: Finding[]) => AgainSaid | undefined; lost?: string } | { error: string }>;
+  // Whether rows proved this one: its fix is held against the count, and the reading shows only what else a change brings.
+  byCount?(f: Finding): boolean;
   tell(phase: 'fix' | 'reprove'): void;
   // An attempt that did not hold, and why, in Trimates' words: a run's record keeps each one.
   gaveUp?(finding: Finding, reason: string): void;
@@ -208,7 +210,8 @@ type Target = { findings: Finding[]; at: number[]; ready?: ReadyEdit[]; readied?
 // How many of each check's findings a reading has in each file: a fix moves the lines below it, so a line tells nothing.
 type Tally = Map<string, number>;
 // silent: what each check did not run on. Where that grows, finding nothing says nothing.
-export type Reading = { found: Tally; silent: Tally };
+// partial: why not all of the code was read.
+export type Reading = { found: Tally; silent: Tally; partial?: string };
 // reason is for the person's record and can hold an inspector's own words; retry goes to the model, so it is a RETRY one.
 type Not = { reason: string; retry: string };
 const same = (retry: string): Not => ({ reason: retry, retry });
@@ -329,15 +332,18 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   let first: Reading | undefined;
   // The most any reading of files whose changes were kept has shown, so what is new at the end is new.
   const usual: Reading = { found: new Map(), silent: new Map() };
-  const readNow = async (): Promise<Reading | { error: string }> => {
-    if (readAt && readAt.head === head) return readAt.reading;
+  const byCount = (f: Finding) => steps.byCount?.(f) === true;
+  const counts = (t: Target) => t.findings.every(byCount);
+  // What was read in part is no proof of anything that was only read.
+  const whole = (r: Reading, byRows: boolean): Reading | { error: string } => (r.partial !== undefined && !byRows ? { error: `only part of the code was read: ${r.partial}` } : r);
+  const readNow = async (byRows: boolean): Promise<Reading | { error: string }> => {
+    if (readAt && readAt.head === head) return whole(readAt.reading, byRows);
     const r = steps.read ? await steps.read() : { error: 'nothing here reads the code' };
     if ('error' in r) return r;
-    if (r.partial !== undefined) return { error: `only part of the code was read: ${r.partial}` };
-    const reading = readingOf(r.found);
+    const reading = { ...readingOf(r.found), ...(r.partial !== undefined ? { partial: r.partial } : {}) };
     first ??= reading;
     readAt = { head, reading };
-    return reading;
+    return whole(reading, byRows);
   };
   const usually = (reading: Reading) => {
     for (const part of ['found', 'silent'] as const) for (const [k, n] of reading[part]) usual[part].set(k, Math.max(n, usual[part].get(k) ?? 0));
@@ -354,12 +360,14 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   const readProofs = async (): Promise<(Reproof & { retry?: string })[]> => {
     const live = targets.filter((t) => t.by && t.state !== 'open');
     if (!live.length) return reading.map(() => ({ state: 'unsure', reason: 'it was not read again' }));
-    const now = await readNow();
+    const now = await readNow(true);
     const mended = new Map<string, number>();
     for (const t of live) for (const [k, n] of mineOf(t)) mended.set(k, (mended.get(k) ?? 0) + n);
     const not = 'error' in now ? { reason: now.error, retry: RETRY.unread } : worse(usual, now);
     return reading.map((f): Reproof & { retry?: string } => {
       if ('error' in now) return { state: 'unsure', ...not! };
+      const part = whole(now, byCount(f));
+      if ('error' in part) return { state: 'unsure', reason: part.error, retry: RETRY.unread };
       const k = tallyKey(f);
       if ((now.found.get(k) ?? 0) > Math.max(0, (first!.found.get(k) ?? 0) - (mended.get(k) ?? 0))) return { state: 'still', reason: RETRY.read };
       if (not) return { state: 'unsure', ...not };
@@ -410,7 +418,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const mended = targets.filter((t) => t.by && t.state !== 'open').flatMap((t) => t.findings);
     const countedToo = (p: Reproof & { retry?: string }, i: number): Reproof & { retry?: string } => {
       const said = p.state === 'fixed' ? again.counted?.(reading[i]!, mended) : undefined;
-      if (p.state !== 'fixed' || !said) return p;
+      if (p.state !== 'fixed') return p;
+      if (!said) return byCount(reading[i]!) ? { state: 'unsure', reason: RETRY.uncounted, retry: RETRY.uncounted } : p;
       if (said.state !== 'fixed') return { ...said, retry: said.state === 'still' ? RETRY.counted : RETRY.uncounted };
       const { read: _, ...checked } = p.checked;
       return { ...p, checked: { ...checked, routes: said.on, counted: said.counted } };
@@ -515,14 +524,14 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   };
   if (!compared?.targets.length) for (const t of targets.filter((x) => x.by)) bar(t, 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one');
   // The checkout read before an attempt at what was only read, once the app has answers to compare after it.
-  const comparable = async (): Promise<Reading | { error: string }> => {
-    const now = await readNow();
+  const comparable = async (t: Target): Promise<Reading | { error: string }> => {
+    const now = await readNow(counts(t));
     if (!('error' in now)) usually(now);
     return now;
   };
   // Why the inspectors, reading the changed code, do not bear an attempt out.
   const heldByReading = async (t: Target, was: Reading): Promise<Not | undefined> => {
-    const now = await readNow();
+    const now = await readNow(counts(t));
     if ('error' in now) return { reason: now.error, retry: RETRY.unread };
     for (const [k, n] of mineOf(t)) if ((now.found.get(k) ?? 0) > Math.max(0, (was.found.get(k) ?? 0) - n)) return same(RETRY.read);
     return worse(was, now);
@@ -530,7 +539,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   // Another change took it away, so it needs none of its own; only files a VM ran say the app still works.
   const coveredByReading = (t: Target) => {
     const own = inState('held').flatMap((x) => x.checked ?? []).find((c) => c.own)?.own;
-    if (tree !== undefined && proved.has(tree)) {
+    if (counts(t)) bar(t, 'another change of this run took it out of the code, and no count with that change in was held against the first');
+    else if (tree !== undefined && proved.has(tree)) {
       t.state = 'covered';
       t.on = tree;
       t.checked = t.findings.map(() => ({ routes: [], answers: [], read: t.by!, ...(own ? { own } : {}) }));
@@ -566,7 +576,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       tried.add(t);
       let was: Reading | undefined;
       if (t.by) {
-        const got = await comparable();
+        const got = await comparable(t);
         if ('error' in got) {
           bar(t, got.error);
           continue;
