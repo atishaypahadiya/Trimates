@@ -11,7 +11,7 @@ import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
 import { envFileValues, exampleValues, hiding, hidingShapes, locatedValues, unchanged } from './env-examples.js';
 import { offerTexts } from '../run/offers.js';
 import { textsOf } from './ready.js';
-import { type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
+import { cleanPages, type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
 import { capital, theCheck } from '../ui/theme.js';
 
 // How long one inspection may run unless the config says otherwise.
@@ -266,7 +266,7 @@ export function inspect(request: InspectRequest): Inspection {
       ...judged,
       findings,
       ...(judged.partial ? { partial: clean(judged.partial) } : {}),
-      ...(judged.pages ? { pages: { ...judged.pages, read: judged.pages.read.map(clean), door: judged.pages.door.map(clean), failed: judged.pages.failed.map(clean) } } : {}),
+      ...(judged.pages ? { pages: cleanPages(judged.pages, clean) } : {}),
       ...(located?.length ? { located } : {}),
       ...(judged.error ? { error: clean(judged.error) } : {}),
       ms: r.ms,

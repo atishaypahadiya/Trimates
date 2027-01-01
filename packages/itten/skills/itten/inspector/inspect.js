@@ -448,7 +448,7 @@ async function focusIssues(page) {
 export const NO_WORKER = { serviceWorkers: 'block' };
 const READS = /^(GET|HEAD)$/;
 // A page can send something as it opens, or as it is left. On a person's own running app only reading goes through.
-// held: told of each request that did not.
+// held: told the address of a page whose sending was held back.
 export async function readOnly(ctx, held = () => {}) {
   // A page that is closing outlives the route, so what it sends then is stopped inside the page, before its own scripts run.
   await ctx.addInitScript(() => {
@@ -459,7 +459,13 @@ export async function readOnly(ctx, held = () => {}) {
     Navigator.prototype.sendBeacon = function (...a) { return left ? true : sendBeacon.apply(this, a); };
     X.prototype.send = function (...a) { if (!left) send.apply(this, a); };
   });
-  await ctx.route('**/*', (r) => { if (READS.test(r.request().method())) return r.fallback(); held(r.request()); return r.abort('blockedbyclient'); });
+  const from = (page) => { try { held(page().url()); } catch { /* the page is gone */ } };
+  await ctx.route('**/*', (r) => { if (READS.test(r.request().method())) return r.fallback(); from(() => r.request().frame().page()); return r.abort('blockedbyclient'); });
+  // A socket opens with a GET, and any message on it may be a write. A dev server's own socket says nothing about the page.
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    ws.connectToServer();
+    ws.onMessage((m) => { if (!/\/_next\//.test(ws.url()) && !/"(type|event)"\s*:\s*"ping"/.test(String(m))) from(() => ctx.pages()[0]); });
+  });
 }
 
 // Returns whether the network went quiet within 10 s of the load event,

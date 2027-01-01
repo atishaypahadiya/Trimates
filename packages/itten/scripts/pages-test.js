@@ -4,6 +4,7 @@
 // Usage: node scripts/pages-test.js
 // Exports run() for scripts/check.js; it returns the failures.
 
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -37,6 +38,13 @@ function shop(extra = {}) {
     if (to) return res.writeHead(302, { location: to }).end();
     if (req.url === '/site.css') return res.writeHead(200, { 'content-type': 'text/css' }).end(CSS);
     res.writeHead(on[req.url] ? 200 : 404, { 'content-type': 'text/html' }).end(on[req.url] ?? html('<p>No such page</p>'));
+  });
+  // A socket that greets, and writes down each message a page sends over it (a close is none).
+  server.on('upgrade', (req, socket) => {
+    asked.push(req.url);
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')}\r\n\r\n`);
+    socket.write(Buffer.from([0x81, 2, 0x68, 0x69]));
+    socket.on('error', () => {}).on('data', (d) => { if ([1, 2].includes(d[0] & 15)) wrote.push(`message ${req.url}`); });
   });
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ asked, wrote, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
 }
@@ -101,11 +109,12 @@ export async function run({ quiet = true } = {}) {
     const sends = html(`<p>Board</p><iframe name="f"></iframe><form id="g" method="post" action="/form" target="f"></form><script>
       fetch('/visits', { method: 'POST', body: 'x' }).catch(() => {}); fetch('/rows/1', { method: 'DELETE' }).catch(() => {}); fetch('/about').then(() => {});
       navigator.sendBeacon('/seen', 'x'); document.getElementById('g').submit(); addEventListener('pagehide', () => navigator.sendBeacon('/left', 'x'));</script>`);
-    const busy = await shop({ '/': html('<a href="/board">Board</a> <a href="/team">Team</a>'), '/board': sends });
+    const talks = (to, text) => html(`<p>Live</p><script>const s = new WebSocket('ws://' + location.host + '${to}'); s.onopen = () => s.send('${text}'); s.onmessage = () => fetch('/heard');</script>`);
+    const busy = await shop({ '/': html('<a href="/board">Board</a> <a href="/team">Team</a> <a href="/live">Live</a> <a href="/dev">Dev</a>'), '/board': sends, '/live': talks('/room', '{"clear":"all"}'), '/dev': talks('/_next/webpack-hmr', '{"event":"ping"}') });
     const b = await pages(busy.url, { quiet });
-    is('the pages that sent something are told, and no other', b.pages.held, ['/board']);
+    is('the pages that sent something are told, and no other', b.pages.held, ['/board', '/live']);
     is('nothing but reading reaches the app', busy.wrote, []);
-    is('a page reads what it needs', busy.asked.includes('/about'), true);
+    is('a page reads what it needs, over a socket too', ['/about', '/heard'].map((u) => busy.asked.includes(u)), [true, true]);
     const close = await inspect(`${busy.url}board`, { out: join(dir, 'close'), engines: [], motion: false, getOnly: true, quiet }).finally(busy.close);
     is('nor in the closer look', busy.wrote, []);
     is('what was refused is no fault of the page', close.findings.filter((f) => f.check === 'page-load').map((f) => f.message), []);

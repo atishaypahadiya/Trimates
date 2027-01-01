@@ -105,8 +105,8 @@ export async function pages(url, { src = null, only = null, also = [], seconds =
   const left = { acts: 0, more: 0, time: 0 };
   let first, spent = 0;
   const landed = new Set(), sent = new Set();
-  // By the page it was sent from, as the page was called then. What a page sends as it is left comes without a frame.
-  const held = (r) => { try { const u = new URL(r.frame().page().url()); if (u.origin === origin) sent.add(same(u.pathname)); } catch { /* the page is gone */ } };
+  // By the page it was sent from, as the page was called then.
+  const held = (at) => { const u = new URL(at); if (u.origin === origin) sent.add(same(u.pathname)); };
   try {
     first = await visit(browser, url, held);
     read.push(url);

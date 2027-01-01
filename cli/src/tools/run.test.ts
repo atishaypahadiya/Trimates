@@ -297,6 +297,16 @@ describe('start_run', () => {
       expect(i!.calls().map((c) => c.cwd)).toEqual([project]);
     });
 
+    it('shows no key that an address of the app holds, in any list of pages', async () => {
+      const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
+      const plan = app([]);
+      const at = [`/in/${key}`];
+      const { ctx } = setup({ itten: { pages: { ...plan, report: { ...(plan.report as object), pages: { read: ['/', ...at], door: at, failed: at, held: at, left: { acts: 0, more: 0, time: 0 } } } } }, files });
+      const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      expect(outcome.run!.parts[0]!.pages!.held).toHaveLength(1);
+      expect(JSON.stringify(outcome.run) + forModel).not.toContain(key);
+    });
+
     it('tells the edit and the offer of one finding, puts neither in, and gives no model an edit', async () => {
       const { ctx, project, home, head } = setup({ itten: { pages: app(BOTH), report: ittenReport([{ check: 'overflow', severity: 'error', sel: 'table', message: 'It sticks out.' }, { check: 'widow', severity: 'info', sel: 'p', message: 'A widow.' }]), exit: 1 }, files });
       const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url });

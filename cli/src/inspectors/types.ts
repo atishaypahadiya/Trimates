@@ -62,6 +62,9 @@ export type ToldEdit = { file: string; line: number; from: string; to: string };
 // with an edit that does not fit the code in the person's folder. smaller: notes of the closer look that are only counted.
 export type PagesRead = { read: string[]; door: string[]; failed: string[]; held?: string[]; left: { acts: number; more: number; time: number }; unread?: number; noCode?: true; dropped?: number; smaller?: number };
 
+// Every list in it, so that one added later is cleaned as well.
+export const cleanPages = (pages: PagesRead, clean: (text: string) => string): PagesRead => Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, Array.isArray(v) ? v.map(clean) : v])) as PagesRead;
+
 // changes: what is different for a user. may: the parts of the answers it is declared to alter.
 // why is left out where the message of the finding says it: that is cut to a line only once secrets are out of the whole of it.
 export type Offer = { changes: string; why?: string; may: Beside[]; edits: ReadyEdit[] };
