@@ -313,8 +313,10 @@ export function judge(pages, code = null) {
   const chosen = (c, mains, why) => !!code && mains.some((m) => code.option(...[c, m].map((x) => ({ classes: x.classes, token: classIn(why(x)?.selector), page: x.page }))));
   const height = (c) => c.why?.height;
   const reasoned = (c, prop, why) => !!causeOf(code, why, prop, c.classes, c.page, c).reason;
-  // As high as most of the bar or menu it stands in: it was made to fit there.
-  const atHome = (c) => c.group?.same >= 2 && c.group.same * 2 >= c.group.of;
+  // As high as most of the bar or menu it stands in: it was made to fit there. One page is enough, since a menu that
+  // unfolds its smaller rows on another page has not changed what the button was made for.
+  const homes = new Set(plain.filter((c) => c.group?.same >= 2 && c.group.same * 2 >= c.group.of).map(one));
+  const atHome = (c) => homes.has(one(c));
   const strayed = measured.filter((g) => g.stray).map((g) => ({ ...g, items: g.items.map((i) => i.c).filter((c) => !atHome(c) && !reasoned(c, 'height', height(c)) && !chosen(c, measured.find((m) => m.value === g.stray).items.map((i) => i.c), height)) })).filter((g) => g.items.length);
   const options = new Set(measured.filter((g) => g.stray && g.items.every(({ c }) => chosen(c, measured.find((m) => m.value === g.stray).items.map((i) => i.c), height))).flatMap((g) => g.items.map((i) => i.c.h)));
   const strayHeights = new Set([...strayed.map((g) => g.value), ...[...options].map(same)]);
