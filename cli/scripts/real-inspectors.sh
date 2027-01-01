@@ -12,4 +12,4 @@ node inspectors/itten/node_modules/playwright/cli.js install chromium >/dev/null
 
 # No override, so each test runs the bundled copy; PATH is not where Trimates looks.
 env -u TRIMATES_KERCKHOFFS -u TRIMATES_ITTEN -u TRIMATES_ERLANG TRIMATES_REAL_INSPECTORS=1 \
-  npx vitest run src/inspectors/real.test.ts src/ui/inspect.test.tsx "$@"
+  npx vitest run src/inspectors/real.test.ts src/inspectors/look-reach.test.ts src/ui/inspect.test.tsx "$@"
