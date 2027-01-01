@@ -35,6 +35,7 @@ import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
 import { mergeLive, scan as scanned } from '../bin/kerckhoffs.js';
+import { aside } from '../lib/quiet.js';
 import { MEASURED, TURNED_DOWN, turnDown } from '../lib/turned-down.js';
 import { gathered } from '../lib/gathered.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -1464,6 +1465,24 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   }
   ok('live: Set-Cookie attributes are read case-insensitively', parseSetCookie(['session=x; Path=/; HTTPONLY; SameSite=Lax'])[0].attrs.httponly === true);
   ok('live: script policies: unsafe-inline without a nonce is unsafe; with a nonce or strict-dynamic it is not; unsafe-eval always is', unsafeScripts("script-src 'self' 'unsafe-inline'") && !unsafeScripts("script-src 'self' 'unsafe-inline' 'nonce-abc'") && !unsafeScripts("default-src 'self'") && unsafeScripts("default-src 'self' 'unsafe-eval'"));
+}
+
+// ---- live: a sighting proves the place it was seen at
+
+{
+  const dir = join(UNIT, 'live-places');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
+  writeFileSync(join(dir, 'server.js'), 'one();\ntwo();\nthree();\n');
+  const at = (line, detection, more = {}) => finding({ specialist: 'kerckhoffs', check: 'mass-assignment', severity: 'warning', fingerprint: `mass-assignment|${line}|${detection}`, message: `Of line ${line}.`, floor: 'security', detection: [detection], rules: [], where: { locations: [{ file: 'server.js', line }], endpoints: [{ method: 'POST', route: `/r${line}` }] }, extension: { ...more } });
+  const check = { NAME: 'mass-assignment', run: () => ({ findings: [1, 2, 3].map((n) => aside(at(n, 'static'), 'what it writes was not followed')), run: {} }) };
+  const seen = { target: 'http://127.0.0.1:1', requests: 1, notes: [], gaps: [], probed: [], answersAt: new Map(), findings: [at(3, 'live', { live: { requests: [] } })] };
+  for (const measured of [true, false]) {
+    const plain = scanned(dir, { modules: [check], measured }).findings;
+    const got = scanned(dir, { modules: [check], measured, live: seen }).findings;
+    const lines = (all) => all.map((f) => `${f.where.locations.map((l) => l.line).join('+')} ${f.detection.join('+')}`).join(', ');
+    ok(`live: of three places under one doubt, the one it was seen at is proved and the others stay one report${measured ? '' : ', unmeasured'}`, lines(plain) === '1+2+3 static' && lines(got) === '1+2 static, 3 static+live' && got.every((f) => f.kerckhoffs.aside === undefined), `${lines(plain)} | ${lines(got)}`);
+  }
 }
 
 // ---- live-key-in-tests (k44): values assembled in memory, never written ----

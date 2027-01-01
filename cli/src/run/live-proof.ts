@@ -12,8 +12,6 @@ import type { ProofState, ProvedFinding } from './types.js';
 // pages. Only these can be ruled out, and only for a finding on no route. Every other live check depends
 // on which routes were probed and as whom, which the report does not say finding by finding.
 export const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
-// Headers again: which origins may read an answer is most often set once, for every route.
-const OF_THE_APP = new Set([...ROUTE_FREE, 'cors-origin']);
 // Checks whose answer a dev server shapes on its own: headers, CORS, error pages, rate limits, dotfiles served
 // from the project folder, cookies over plain http. One seen only live, on a dev server, says so.
 const DEV_SHAPED = new Set([...ROUTE_FREE, 'cors-origin', 'error-detail', 'auth-rate-limit', 'limiter-spoofable-key', 'served-dotfiles', 'cookie-flags']);
@@ -258,7 +256,9 @@ function onlyLiveProof(e: Entry, host: Finding[], production: Production | undef
 export function noLongerInDoubt<F extends Finding>(f: F, seenAt: Severity): Omit<F, 'look'> {
   if (f.look !== 'by-hand') return f;
   const { look: _, ...rest } = f;
-  return { ...rest, severity: seenAt, message: f.message.replace(/^Check by hand: /, '').replace(/ This is not counted as a problem: [^]*$/, '') };
+  // What was seen here says nothing of the other places under the same doubt, and they stay named.
+  const others = / The same is so at \d+ more places?: [^]*$/.exec(f.message)?.[0];
+  return { ...rest, severity: seenAt, message: `${f.message.replace(/^Check by hand: /, '').replace(/ This is not counted as a problem: [^]*$/, '')}${others ? `${others} Each of those is still to be looked at by itself.` : ''}` };
 }
 
 export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string, scope: AppScope, production?: Production): { findings: ProvedFinding[]; partial?: string } | { error: string } {
@@ -281,9 +281,9 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       return { state: 'proved' };
     }
     const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
-    // A header is the whole app's, whatever line of it is at fault. Any other report is of its own place, and what was seen
+    // A header is the whole app's, whatever line of it lacks one. Any other report is of its own place, and what was seen
     // on a route that is not known to lead there may come from another.
-    if (!own.routes.length && live.length && OF_THE_APP.has(h.rule)) {
+    if (!own.routes.length && live.length && ROUTE_FREE.has(h.rule)) {
       // Seen live or not, it is one finding: what keeps this one from being proved holds for them too.
       const same = () => live.forEach((e) => confirming.add(e));
       const front = SET_IN_FRONT.exec(h.message)?.[1];
@@ -311,7 +311,8 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   });
   const findings: ProvedFinding[] = [
     ...fromHost,
-    ...entries.filter((e) => onlyLive(e) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
+    // Seen at a place of the code that no report here starts at, as one of several under one doubt: it is told by itself.
+    ...entries.filter((e) => e.detection.includes('live') && (onlyLive(e) || !host.some((h) => samePlace(e.place, h))) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
   ];
   const said = [...(partial ? [partial] : []), ...(unread ? [`${unread} finding${unread === 1 ? '' : 's'} in the live report could not be read`] : [])];
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };

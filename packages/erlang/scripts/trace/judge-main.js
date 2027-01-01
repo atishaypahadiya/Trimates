@@ -98,7 +98,7 @@ const NOTE = {
   'unbounded-query': 'Bound the read: a LIMIT with a cap the client cannot raise, keyset pagination, or an aggregate computed in the database.',
   'DAT-01': 'Load what the page shows in a fixed number of calls: one endpoint that returns the values for every item shown, not one call per item.',
   'DAT-04': 'Return the fields the page reads; leave the rest to the endpoint of a page that shows them.',
-  'DAT-08': 'Compress text responses when the client offers it, with Vary: Accept-Encoding: for Fastify, register @fastify/compress.',
+  'DAT-08': 'Compress text responses when the client offers it, with Vary: Accept-Encoding: for Fastify, await the registration of @fastify/compress before the first route.',
   'RTY-01': 'Cap the attempts: three in all, then fail with the last error.',
   'RTY-03': 'Wait before each retry, a random time up to a cap that doubles with each attempt (full jitter): Math.random() * Math.min(10_000, 100 * 2 ** attempt) ms.',
   'RTY-06': 'Give up at once on 4xx replies other than 408 and 429; retry network errors, 429 and 5xx only.',

@@ -563,7 +563,8 @@ describe('addRunWorktree', () => {
       });
       expect(existsSync(records)).toBe(false);
       expect(leftovers(id)).toEqual([]);
-    });
+      // Four of its seconds are the deadline it waits for, which leaves too few of the usual five on a busy Mac.
+    }, 20_000);
 
     it('when git is stopped after making the lock file of its record but before writing the reason in it', async () => {
       const { dir, head } = repo();

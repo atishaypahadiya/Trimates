@@ -48,6 +48,7 @@ import { checked } from '../lib/extension.js';
 import { frameworkAt, weigh } from '../lib/app/weigh.js';
 import { limiterFor, servedBy } from '../lib/served.js';
 import { isAside } from '../lib/aside.js';
+import { HANDS_OUT } from '../lib/app/left.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { bodyIn } from '../lib/body.js';
 import { byHand } from '../lib/by-hand.js';
@@ -920,7 +921,7 @@ function unheard(trace) {
     if (e.type !== 'call') continue;
     const spec = specOf(e.v) ?? '';
     if (/^(?:mitt|eventemitter3|emittery|eventemitter2|tiny-emitter|nanoevents)$/.test(spec) && /^emit\w*$/.test(e.v.name ?? '')) return `what listens for ${isStr(e.v.args?.[0]) ? `'${e.v.args[0].v}'` : 'the event'} emitted at ${e.file}:${e.line} is not followed`;
-    if (/^(?:awilix|inversify|typedi|tsyringe|brandi|injection-js)$/.test(spec) && chain(e.v).length > 2) return `what ${e.v.name}() at ${e.file}:${e.line} does is not followed: a container makes the object it is called on`;
+    if (HANDS_OUT.test(spec) && chain(e.v).length > 2) return `what ${e.v.name}() at ${e.file}:${e.line} does is not followed: a container makes the object it is called on`;
   }
   return null;
 }

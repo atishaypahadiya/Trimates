@@ -17,11 +17,11 @@ import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { accountsFor, accountsSaid, accountsIn, readAccounts } from '../run/accounts.js';
-import { countable, readCount, routesToAsk, waitsForQueries } from '../run/count.js';
+import { countable, judgeCount, readCount, routesToAsk, waitsForQueries } from '../run/count.js';
 import { toWriteFor } from '../run/written.js';
 import { countAgain, countedSaid, type CountProof, countProof, whoIn } from '../run/count-again.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
-import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, stillToCheck, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
+import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, notReadSaid, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, stillToCheck, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
 import { NOT_PUT_IN } from '../run/design.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
@@ -46,6 +46,7 @@ import { browserFolder, CHECKS_BUDGET_S, checksKey, judgeChecks, projectChecks }
 import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
 import { redact } from '../sandbox/launch.js';
 import { gitFence } from '../sandbox/git-programs.js';
+import type { Unreads } from '../run/unread.js';
 import { type Inspector, INSPECTORS, capital, checksNamed, theCheck, tradeNamed } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
@@ -572,7 +573,7 @@ export type FixRecord = { rule: string; where: string; checked: Checked; offer?:
 const STEERS = new Set(['erlang.config.json', 'kerckhoffs.config.json', 'kerckhoffs.brief.json', 'itten.system.json', 'itten.config.json']);
 
 // The code read again, as the checkout stands, by each inspector that read it before the fixes; base: the commit they read.
-async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree, folder: string, base: string, scope: string, ctx: ToolContext): Promise<{ found: ReadFinding[]; partial?: string; reports: Map<string, Judge> } | { error: string }> {
+async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree, folder: string, base: string, scope: string, ctx: ToolContext): Promise<{ found: ReadFinding[]; partial?: string; unread?: Unreads; reports: Map<string, Judge> } | { error: string }> {
   const changed = await changedSince(wt, base, { home: ctx.home, signal: ctx.signal });
   if ('error' in changed) return changed;
   const steers = changed.files.find((f) => STEERS.has(foldName(f.split('/').at(-1)!)));
@@ -583,7 +584,9 @@ async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree
   const lost = parts.find((p) => p.couldntTest);
   if (lost) return { error: `${checksNamed([lost.inspector])} could not be run again: ${lost.couldntTest}` };
   const partial = parts.flatMap((p) => (p.partial ? [`${INSPECTORS[p.inspector].name}: ${p.partial}`] : [])).join('; ');
-  return { found: parts.flatMap((p) => p.findings), reports, ...(partial ? { partial } : {}) };
+  const listOf = (all: PartResult[]) => (all.every((p) => !p.partial || p.notRead) ? all.flatMap((p) => p.notRead ?? []) : undefined);
+  const [was, now] = [listOf(before.filter((b) => readers.some((p) => p.inspector === b.inspector))), listOf(parts)];
+  return { found: parts.flatMap((p) => p.findings), reports, ...(partial ? { partial, unread: { ...(was ? { before: was } : {}), ...(now ? { now } : {}), changed: changed.files } } : {}) };
 }
 
 // The other inspectors, on the fixed checkout: Erlang reads the code again when the fixes changed any, and
@@ -630,7 +633,7 @@ function fixesForModel(fixing: Fixing, by: { model: boolean; edits: boolean }, d
   const read = done.find((p) => p.inspector === 'erlang')?.findings.filter((f) => f.fix) ?? [];
   if (!tried.length && !read.length) return ["Nothing was fixed: the VM proved none of the security findings (Kerckhoffs), so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
   const openSaid = (f: ProvedFinding) => (f.fix?.state !== 'open' ? '' : f.fix.attempts ? `still open after ${f.fix.attempts} ${f.fix.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix.reason}` : `still open: ${f.fix.reason}`);
-  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${onOneSaid(c)}${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
+  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${notReadSaid(c)}${onOneSaid(c)}${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
   const all = [...tried, ...read];
   return [
     [
@@ -976,11 +979,15 @@ export const startRun: Tool = {
     const countedAs = (counts: [ProvedFinding, CountProof][]) => {
       const became = new Map(counts);
       const erlang = results.get('erlang');
-      if (erlang && became.size) results.set('erlang', { ...erlang, findings: erlang.findings.map((f) => (became.has(f) ? { ...noLongerInDoubt(f, 'medium'), inspector: f.inspector, proof: { state: 'proved' as const }, counted: became.get(f)! } : f)) });
+      if (erlang && became.size) results.set('erlang', { ...erlang, findings: erlang.findings.map((f) => (became.has(f) ? { ...noLongerInDoubt(f, 'medium'), ...(became.get(f)!.small ? { severity: 'low' as const } : {}), inspector: f.inspector, proof: { state: 'proved' as const }, counted: became.get(f)! } : f)) });
       toRead = mendable();
     };
     const provedByCount = (p: Proving, proved: Proof) => {
       const mine = countables(p);
+      // Only short answers were measured: it stays what the code says, and weighs little.
+      const light = new Map(proved.counted ? mine.flatMap((f) => ((said) => (said.state === 'not-tried' && said.small && !f.look ? [[f, said.reason] as const] : []))(judgeCount(f, mine, proved.counted!))) : []);
+      const erlang = results.get('erlang');
+      if (erlang && light.size) results.set('erlang', { ...erlang, findings: erlang.findings.map((f) => (light.has(f) ? { ...f, severity: 'low' as const, message: `${f.message} On a copy of the app, ${light.get(f)!}.` } : f)) });
       if (proved.counted) countedAs(mine.flatMap((f) => ((c) => (c ? [[f, c] as [ProvedFinding, CountProof]] : []))(countProof(f, mine, proved.counted!, whoIn(proved.accounts)))));
     };
     // With no security report only what rows proved has something to be held against.

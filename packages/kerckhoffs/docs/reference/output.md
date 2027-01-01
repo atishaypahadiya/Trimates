@@ -89,6 +89,8 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 
 | Key | Type | Required | Description |
 |---|---|---|---|
+| `settled` | `object` | no | On an info finding: the code answers its question, so there is nothing to do. Its message opens with `Nothing to do here`, and why names the line that settles it. |
+| `settled.why` | `string` | yes |  |
 | `byHand` | `object` | no | On an info finding: something to check by hand and not a problem yet, because its check, or the way this one was found, is wrong too often to say more. docs/explanation/how-sure.md has what was measured for each check. |
 | `byHand.framework` | `"Hono"`, `"Fastify"` | no | Where the doubt is about how an app on that framework was read. |
 | `byHand.why` | `string` | yes | What it is unsure of. |

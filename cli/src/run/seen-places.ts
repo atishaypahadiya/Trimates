@@ -7,8 +7,8 @@ import type { CommitFiles } from './commit-files.js';
 // Where a finding of this Mac's report is, and none of its words. where: as the report writes it.
 type Place = { check: string; severity: string; where: Record<string, unknown>; detection: string[] };
 // at: each finding as its check made it, before findings alike were made one or lowered: a sighting at one place says
-// nothing of the others. told: the places that a finding of the report starts at. gaps: what the checks could not read.
-export type Places = { at: Place[]; told: string[]; gaps: string[] };
+// nothing of the others. gaps: what the checks could not read.
+export type Places = { at: Place[]; gaps: string[] };
 
 type Route = { method: string; route: string };
 type Seen = Place & { message: string; mine?: 'read' | 'set' };
@@ -25,7 +25,6 @@ const routesOf = (f: Place): Route[] => list(f.where.endpoints).map((e) => recor
 const key = (r: Route) => `${r.method} ${r.route}`;
 const lineOf = (l: unknown) => `${record(l).file}:${record(l).line}`;
 const linesOf = (f: Place) => list(f.where.locations).map(lineOf);
-const placed = (check: string, line: string) => `${check} ${line}`;
 const live = (f: Place) => f.detection.includes('live');
 const isPlace = (v: unknown): v is Place => {
   const f = record(v);
@@ -37,10 +36,8 @@ export function placesOf(report: string): Places | undefined {
   const r = parsed(report);
   const asRead = record(record(r.kerckhoffs).asRead);
   if (!Array.isArray(asRead.places)) return undefined;
-  const told = list(r.findings).filter(isPlace).flatMap((f) => [f.where, ...list(record((f as unknown as Record<string, unknown>).kerckhoffs).same)].map((w) => placed(f.check, lineOf(list(record(w).locations)[0]))));
   return {
     at: asRead.places.filter(isPlace).map(({ check, severity, where, detection }) => ({ check, severity, where, detection })),
-    told: [...new Set(told)],
     gaps: list(asRead.gaps).filter((g): g is string => typeof g === 'string'),
   };
 }
@@ -57,7 +54,6 @@ export function joinSeen(report: string, places: Places | undefined, inCopy: ((f
   const probe = record(record(r.kerckhoffs).live);
   if (probe.apart !== true || !Array.isArray(r.findings)) return report;
   if (!places || !inCopy) return JSON.stringify({ ...r, kerckhoffs: { ...record(r.kerckhoffs), live: { ...probe, unjoined: places ? 'commit' : 'places' } } });
-  const told = new Set(places.told);
   const answersAt = new Map(Object.entries(record(probe.answersAt)).map(([route, lines]) => [route, new Set(list(lines))]));
   const joined: unknown[] = places.at
     .filter((p) => !live(p) && list(p.where.locations).every((l) => inCopy(String(record(l).file))))
@@ -76,18 +72,13 @@ export function joinSeen(report: string, places: Places | undefined, inCopy: ((f
       joined.push(got);
       continue;
     }
-    // No report names this place, as where it is one of several under one doubt. What was seen there is told as a report
-    // of its own.
-    if (same.mine && !live(same) && linesOf(same).length && !told.has(placed(same.check, linesOf(same)[0]!))) {
-      Object.assign(same, got, { where: { ...got.where, locations: list(same.where.locations).slice(0, 1) } });
-      continue;
-    }
     const more = live(same) && (on.every((x) => answersAt.has(x)) || BY_LINE.has(got.check));
     if (more || !same.where.endpoints || BY_LINE.has(same.check)) {
       const had = routesOf(same);
       same.where = { ...same.where, endpoints: [...had, ...routesOf(got).filter((e) => !had.some((h) => key(h) === key(e)))] };
     }
-    same.message += more ? ` The same on ${on.join(', ')}.` : ` Confirmed live: ${String(got.message)}`;
+    // Only what was seen is told here: the words of the report are this Mac's.
+    same.message = more ? `${same.message} The same on ${on.join(', ')}.` : live(same) ? `${same.message} Confirmed live: ${got.message}` : String(got.message);
     if (more) continue;
     same.detection = [...new Set([...same.detection, 'live'])];
     if ((RANK[got.severity] ?? 0) > (RANK[same.severity] ?? 0)) same.severity = got.severity;

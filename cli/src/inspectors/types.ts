@@ -3,6 +3,7 @@
 
 import type { Places } from '../run/seen-places.js';
 import type { Beside } from '../run/control.js';
+import type { Inspector } from '../ui/theme.js';
 
 export type InspectorKind = 'security' | 'design' | 'reliability';
 
@@ -30,7 +31,7 @@ export type Finding = {
   routes?: string[];
   // What it is about, where the report says so beside its words: a table and its columns, the kind of
   // payload, or whose query it lets wait for ever.
-  about?: { table?: string; columns?: string[]; payload?: string; waits?: 'pg' };
+  about?: { table?: string; columns?: string[]; payload?: string; waits?: 'pg'; covers?: string[] };
   // Set on a finding that only says a check did not run: what was left unjudged. It is no problem found.
   notRun?: NotRun;
   // Info the inspector wants a person to look at: a finding it is not sure of, what it took on the owner's word,
@@ -119,12 +120,17 @@ export type NotRun = { what: 'routes'; framework: string; app?: string; checks?:
 // can be relied on (refused, crashed, timed out, stopped, or its report could not be read).
 export type InspectorStatus = 'pass' | 'findings' | 'error';
 
+// files: each as file or file:line, and none where it is not in a file of the folder.
+export type Unread = { by: Inspector; why: string; files: string[] };
+
 export type InspectorResult = {
   status: InspectorStatus;
   counts: Counts;
   findings: Finding[];
   // Set when it ran but not everything could be judged: what was left out. Silence then vouches for nothing.
   partial?: string;
+  // The same, place by place: only there when it names every one, so that two runs can be held against each other.
+  notRead?: Unread[];
   // Why there is no result to rely on, when status is error.
   error?: string;
   // Set when it was cut short rather than ending by itself.

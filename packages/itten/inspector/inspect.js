@@ -2471,22 +2471,23 @@ export const REFERENCE_INDEX = 400;
 // A frame at 60 Hz.
 const FRAME_BUDGET = 1000 / 60;
 
-// Measures the page's main thread at full speed (the better of two runs, so
-// a stray task does not set the rate), slows it by the ratio to the
-// reference, and measures again under the slowdown. If that lands more than
+// Measures the page's main thread at full speed, slows it by the ratio to the
+// reference, and measures again under the slowdown, each time the better of
+// two runs, so a stray task does not set the rate. If that lands more than
 // 10% off the reference, the rate is corrected once by the same ratio.
-async function calibrate(page, cdp, reference) {
-  const index = Math.max(await page.evaluate(benchmarkIndex), await page.evaluate(benchmarkIndex));
+export async function calibrate(page, cdp, reference) {
+  const read = async () => Math.max(await page.evaluate(benchmarkIndex), await page.evaluate(benchmarkIndex));
+  const index = await read();
   const cpu = { reference, index, rate: 1, slowedIndex: index, corrected: false };
   if (index <= reference * 1.05) return cpu;
   cpu.rate = index / reference;
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu.rate });
-  cpu.slowedIndex = await page.evaluate(benchmarkIndex);
+  cpu.slowedIndex = await read();
   if (Math.abs(cpu.slowedIndex - reference) > reference * 0.1) {
     cpu.rate = Math.max(1, cpu.rate * cpu.slowedIndex / reference);
     cpu.corrected = true;
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: cpu.rate });
-    cpu.slowedIndex = await page.evaluate(benchmarkIndex);
+    cpu.slowedIndex = await read();
   }
   cpu.rate = Math.round(cpu.rate * 100) / 100;
   return cpu;

@@ -4,14 +4,14 @@ import { createServer, type Server } from 'node:http';
 import { createServer as plain } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { createGzip, gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { give, roleIn } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { storeOf } from '../../vmrun/guest/writes.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { rowsOf, text, askedBy, claim, count, endsLoose, fill, get, readsIn, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
+import { rowsOf, text, askedBy, claim, count, endsLoose, fill, flows, get, pageFiles, readsIn, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
 const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
@@ -48,6 +48,48 @@ describe('what an answer and a plan say', () => {
   it('quotes a value so that no backslash in it can end the quote, whatever the database is set to', () => {
     expect(text("o'hara")).toBe("E'o''hara'");
     expect(text("\\' ; \\! id")).toBe("E'\\\\'' ; \\\\! id'");
+  });
+
+  it('measures the scripts and styles of the app’s own start page, asked for compressed, and says what it asked for', async () => {
+    const big = 'let a = 1;\n'.repeat(3000);
+    const html = '<!doctype html><head><!-- <script src="/old.js"></script> --><link rel=stylesheet href="/app.css"><link rel="icon" href="/icon.svg"><script type="module" src="assets/app.js?v=2"></script><script src="https://cdn.example.com/x.js"></script><script src="/gone.js"></script></head>';
+    const seen: string[] = [];
+    const site = createServer((q, s) => {
+      seen.push(`${q.url} ${q.headers['accept-encoding'] ?? '-'}`);
+      const say = (type: string, body: string | Buffer, more = {}) => void s.writeHead(200, { 'content-type': type, ...more }).end(body);
+      if (q.url === '/') return void s.writeHead(302, { location: '/app/' }).end();
+      if (q.url === '/app/assets/app.js?v=2') return say('text/javascript', big);
+      if (q.url === '/app.css') return say('text/css', gzipSync(big), { 'content-encoding': 'gzip' });
+      return say('text/html; charset=utf-8', html);
+    });
+    await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+    try {
+      const { files } = await pageFiles(`http://127.0.0.1:${(site.address() as { port: number }).port}`);
+      expect(files).toEqual([
+        { path: '/app.css', bytes: gzipSync(big).length, text: true, packed: true, asked: 'gzip, br' },
+        { path: '/app/assets/app.js', bytes: big.length, text: true, packed: false, asked: 'gzip, br' },
+      ]);
+      expect(seen).toContain('/app.css gzip, br');
+      expect(seen.join()).not.toMatch(/old\.js|icon\.svg/);
+    } finally { site.close(); }
+  });
+
+  it('tells a live stream that arrives from one that is packed and stands still', async () => {
+    const live = createServer((q, s) => {
+      const beat = ': here\n\n';
+      if (q.url === '/silent') return void s.writeHead(200, { 'content-type': 'text/event-stream' }).flushHeaders();
+      if (q.url === '/plain') return void s.writeHead(200, { 'content-type': 'text/event-stream' }).write(beat);
+      s.writeHead(200, { 'content-type': 'text/event-stream', 'content-encoding': 'gzip' });
+      const pack = createGzip();
+      pack.pipe(s);
+      pack.write(beat);
+      if (q.url === '/flushed') pack.flush();
+    });
+    await new Promise<void>((ok) => live.listen(0, '127.0.0.1', ok));
+    const at = `http://127.0.0.1:${(live.address() as { port: number }).port}`;
+    try {
+      expect(await Promise.all(['/plain', '/flushed', '/held', '/silent'].map((p) => flows(at, p, {}, 700)))).toEqual([true, true, false, false]);
+    } finally { live.closeAllConnections(); live.close(); }
   });
 
   it('ends a request at its time, also where the answer keeps sending and never ends', async () => {

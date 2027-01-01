@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { createBrotliDecompress, createGunzip } from 'node:zlib';
 
 export const FEW = 1000;
 export const MANY = 3000;
@@ -149,7 +150,66 @@ ${[...changed.keys()].map((c) => [c, t.columns.find((x) => x.name === c).seq]).f
 
 const seenBy = (db) => new Map(rowsOf(db, `select s.queryid::text as id, s.query, s.calls, s.rows from pg_stat_statements s join pg_database d on d.oid = s.dbid join pg_roles r on r.oid = s.userid where d.datname = ${text(new URL(db.url).pathname.slice(1))} and r.rolname = current_user`, { on: db.stats }).map((s) => [s.id, s]));
 
-export function get(base, path, headers = {}, ms = REQUEST_MS) {
+// What every browser offers. It is kept beside each size, so that a reader can tell an app that was not asked for a
+// compressed answer from one that was and sent it as it is.
+export const ASKED = 'gzip, br';
+const isText = (type) => /^(?:text\/|application\/(?:json|javascript|xml)\b|[\w.-]+\/[\w.-]+\+(?:json|xml)\b)/i.test(type);
+const sentOf = (a) => ({ bytes: a.bytes, text: isText(a.type), packed: a.encoded, asked: ASKED });
+const MAX_PAGE = 2 * 1024 * 1024;
+const MAX_FILES = 30;
+const A_PATH = /^\/[\w./@~+%-]{1,200}$/;
+
+// The scripts and styles that the app's own start page loads, from the app itself: what a phone waits for first.
+export async function pageFiles(base, headers = {}, until = Infinity) {
+  let at = '/';
+  let page;
+  for (let hops = 0; hops < 3; hops++) {
+    page = await get(base, at, headers, FIRST_MS, true);
+    if (!(page.status >= 300 && page.status < 400 && page.to)) break;
+    const to = new URL(page.to, new URL(at, base));
+    if (to.origin !== new URL(base).origin) break;
+    at = to.pathname + to.search;
+  }
+  if (page.status !== 200 || !/^text\/html\b/i.test(page.type)) return { files: [] };
+  const paths = new Set();
+  for (const [tag, name] of (page.body ?? '').replace(/<!--[^]*?-->/g, '').matchAll(/<(script|link)\b[^>]*>/gi)) {
+    const attr = (key) => new RegExp(`\\s${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag)?.slice(1).find((v) => v !== undefined);
+    if (name.toLowerCase() === 'link' && !/\b(?:stylesheet|modulepreload)\b/i.test(attr('rel') ?? '')) continue;
+    const from = attr(name.toLowerCase() === 'link' ? 'href' : 'src');
+    let url;
+    try { url = from && new URL(from, new URL(at, base)); } catch {}
+    if (url?.origin === new URL(base).origin && A_PATH.test(url.pathname)) paths.add(url.pathname + url.search);
+  }
+  const files = [];
+  for (const path of [...paths].slice(0, MAX_FILES)) {
+    if (Date.now() > until) break;
+    const a = await get(base, path, { ...headers, 'accept-encoding': ASKED }, FIRST_MS);
+    // An app that answers every path with its page has no such file.
+    if (a.status === 200 && !/^text\/html\b/i.test(a.type)) files.push({ path: path.split('?')[0], ...sentOf(a) });
+  }
+  return { files };
+}
+
+// Whether something of a live stream can be read while it is still open, by a caller that offers to take it compressed:
+// one that is packed and never flushed has sent its first bytes, and says nothing.
+export function flows(base, path, headers = {}, ms = 4000) {
+  return new Promise((done) => {
+    let req;
+    const end = (said) => { clearTimeout(late); done(said); req.destroy(); };
+    const late = setTimeout(() => end(false), ms);
+    req = request(new URL(path, base), { method: 'GET', agent: false, headers: { 'user-agent': 'trimates', accept: 'text/event-stream', ...headers, 'accept-encoding': ASKED } }, (res) => {
+      const how = res.headers['content-encoding'];
+      const read = how === 'gzip' ? res.pipe(createGunzip()) : how === 'br' ? res.pipe(createBrotliDecompress()) : res;
+      for (const s of new Set([res, read])) s.on('error', () => end(false));
+      read.on('data', (d) => d.length && end(true));
+      read.on('end', () => end(false));
+    });
+    req.on('error', () => end(false));
+    req.end();
+  });
+}
+
+export function get(base, path, headers = {}, ms = REQUEST_MS, keep = false) {
   return new Promise((done) => {
     const url = new URL(path, base);
     // A stream of events starts its answer and never ends it, and may send something often enough to look alive.
@@ -157,9 +217,10 @@ export function get(base, path, headers = {}, ms = REQUEST_MS) {
     let begun = false;
     const req = request(url, { method: 'GET', agent: false, headers: { 'user-agent': 'trimates', accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers } }, (res) => {
       let bytes = 0;
+      const kept = [];
       begun = true;
-      const answer = () => { clearTimeout(late); done({ status: res.statusCode ?? 0, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? '') }); };
-      res.on('data', (d) => { bytes += d.length; if (bytes > MAX_BODY) res.destroy(); });
+      const answer = () => { clearTimeout(late); done({ status: res.statusCode ?? 0, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? ''), ...(keep ? { body: Buffer.concat(kept).toString('utf8') } : {}) }); };
+      res.on('data', (d) => { bytes += d.length; if (keep && bytes <= MAX_PAGE) kept.push(d); if (bytes > MAX_BODY) res.destroy(); });
       res.on('end', answer);
       res.on('error', answer);
       res.on('close', answer);
@@ -328,6 +389,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
   // Half of the time is for the same routes with more rows.
   const firstUntil = Date.now() + budget / 2;
   let silent = 0;
+  let streams = 0;
   for (const route of routes) {
     const [method, path] = [route.slice(0, route.indexOf(' ')), route.slice(route.indexOf(' ') + 1)];
     const one = { route };
@@ -346,6 +408,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
       }
       delete c.rights;
       silent = c.silent ? silent + 1 : 0;
+      if (c.endless && streams++ < 3) one.flows = await flows(base, at, headersFor(one));
       if (c.silent || c.endless) { delete c.silent; delete c.endless; if (!best) Object.assign(one, c); break; }
       if (!c.asked) { if (!best) Object.assign(one, c); if (c.signIn && !session) break; continue; }
       const total = c.asked.reduce((n, s) => n + s.rows, 0);
@@ -392,9 +455,10 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
   }
   for (const { one, at } of open) {
     if (Date.now() > until) break;
-    const a = await get(base, at, { ...headersFor(one), 'accept-encoding': 'gzip, br' });
-    if (!refusal(a)) one.sent = { bytes: a.bytes, text: /^(?:text\/|application\/(?:json|javascript|xml))/.test(a.type), packed: a.encoded };
+    const a = await get(base, at, { ...headersFor(one), 'accept-encoding': ASKED });
+    if (!refusal(a)) one.sent = sentOf(a);
   }
+  const page = Date.now() < until ? await pageFiles(base, own, until) : { files: [] };
   if (Date.now() < until) {
     grow(PLENTY, { spread: true });
     for (const { one, asked } of open) {
@@ -414,7 +478,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
       held = { route: first.one.route, seconds: HELD_MS / 1000, ...(await hold(db, first.one.tables.map((t) => reads.get(t)), base, first.at, { headers: headersFor(first.one) })) };
     } catch {}
   }
-  return { format: 'trimates-count/1', tables, routes: out, ...(held ? { held } : {}) };
+  return { format: 'trimates-count/1', tables, routes: out, ...(page.files.length ? { page } : {}), ...(held ? { held } : {}) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

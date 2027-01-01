@@ -597,7 +597,8 @@ export class Flow {
     return list.flatMap((w) => {
       const n = st.strip.length;
       if (!st.strip.slice(0, w.path.length).every((k, i) => k === w.path[i] || k === '*' || w.path[i] === '*')) return [];
-      if (w.path.length < n && !w.lost) return [];
+      // bits[1] = x beside what bits[0] holds: another thing stands in the list, and the one that was in it is as before.
+      if (n && w.path.length <= n && !w.lost) return [];
       return this.shared(st, { ...w, path: [...st.before, ...w.path.slice(n)] });
     });
   }

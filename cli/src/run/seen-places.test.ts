@@ -14,8 +14,7 @@ const get = (route: string) => ({ method: 'GET', route });
 const read = (check: string, lines: number[], routes: string[] = [], severity = 'warning'): F => ({ check, severity, message: `read ${check}`, detection: ['static'], where: { locations: lines.map((l) => at(l)), ...(routes.length ? { endpoints: routes.map(get) } : {}) } });
 const seen = (check: string, routes: string[], lines: number[] = [], severity = 'error'): F => ({ check, severity, message: `seen on ${routes.join(' and ')}`, detection: ['live'], where: { ...(routes.length ? { endpoints: routes.map(get) } : {}), ...(lines.length ? { locations: lines.map((l) => at(l)) } : { resources: [{ kind: 'page', name: 'x' }] }) }, kerckhoffs: { live: { requests: [] } } });
 const report = (findings: F[], live: object = {}) => JSON.stringify({ schema: 'report/1', status: 'complete', findings, kerckhoffs: { live: { target: 'x', requests: 9, notes: [], probed: [], ...live } } });
-const spot = (f: F) => `${f.check} ${f.where.locations![0]!.file}:${f.where.locations![0]!.line}`;
-const placesIn = (own: F[], gaps: string[] = []) => ({ at: own, told: own.map(spot), gaps });
+const placesIn = (own: F[], gaps: string[] = []) => ({ at: own, gaps });
 const scope = { started: '', ownerOf: () => '' } as never;
 
 // What a person is told, by the report Kerckhoffs joined itself and by the one that is joined here.
@@ -100,7 +99,7 @@ describe('a sighting at one of several places', () => {
     expect(states([seen('error-detail', ['/c'])], { 'GET /c': ['server.js:6'] })).toEqual(['server.js:4 couldnt-test', 'server.js:5 couldnt-test', 'server.js:6 proved']);
   });
   it('is told at its own line where the report names only the first, and proves no other', () => {
-    const only = { ...parsed.places!, told: ['error-detail server.js:4'] };
+    const only = parsed.places;
     const first = parsed.findings.filter((f) => f.line === 4);
     const answers = { 'GET /b': ['server.js:5'], 'GET /c': ['server.js:6'], 'GET /d': ['server.js:6'] };
     expect(states([seen('error-detail', ['/c'])], answers, only, first)).toEqual(['server.js:4 couldnt-test', 'server.js:6 proved']);
