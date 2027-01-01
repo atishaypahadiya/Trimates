@@ -4674,7 +4674,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     said(label, got ? `${got.by} ${got.calledAt} ${got.line} ${got.said}` : 'null', want);
   }
   for (const [i, [label, body, want]] of [
-    ['a private field that is filled once and only read by key is named', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }', 'set of Box'],
+    ['a private field that is filled once and only read by key is named', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }', 'set of Box, settings'],
+    ['  filled with what the code says, it is no setting', 'private readonly set: Settings;\nconstructor() { this.set = clean({ env: 1 }); }\nget(k) { return this.set[k]; }', 'set of Box'],
     ['one that is written again is not', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }\nput(k, v) { this.set[k] = v; }', 'null'],
     ['one that is handed out whole is not', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nall() { return this.set; }', 'null'],
     ['one that others can reach is not', 'readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }', 'null'],
@@ -4682,7 +4683,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ].entries()) {
     writeFileSync(join(dir, `k${i}.ts`), `export class Box {\n${body}\n}\n`);
     const got = keptIn(dir, `k${i}.ts`, 3);
-    said(label, got ? `${got.name} of ${got.of}` : 'null', want);
+    said(label, got ? `${got.name} of ${got.of}${got.settings ? ', settings' : ''}` : 'null', want);
   }
   // Nothing outside of the project is opened, and nothing that a terminal acts on is shown.
   {

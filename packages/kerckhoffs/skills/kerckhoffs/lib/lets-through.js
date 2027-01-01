@@ -115,8 +115,9 @@ export function keptIn(root, file, line) {
   if (!cls) return null;
   const mine = (n) => /MemberExpression$/.test(n.type) && bare(n.object).type === 'ThisExpression' && !n.computed;
   let name = null;
+  let given = null;
   const fills = (n, inMaker) => {
-    if (inMaker && n.type === 'AssignmentExpression' && mine(n.left) && n.loc.start.line <= line && line <= n.loc.end.line) name = n.left.property.name ?? n.left.property.id?.name;
+    if (inMaker && n.type === 'AssignmentExpression' && mine(n.left) && n.loc.start.line <= line && line <= n.loc.end.line) { name = n.left.property.name ?? n.left.property.id?.name; given = n.right; }
     for (const c of children(n)) fills(c, inMaker || n.type === 'ClassMethod' && n.kind === 'constructor');
   };
   fills(cls, false);
@@ -137,7 +138,10 @@ export function keptIn(root, file, line) {
     for (const c of children(n)) look(c, [...up, n]);
   };
   for (const m of cls.body.body) look(m, []);
-  return !loose && wrote === 1 ? { name, of: cls.id?.name ?? 'a class' } : null;
+  if (loose || wrote !== 1) return null;
+  // Settings are written by whoever starts the app, and not in its code.
+  const settings = (n) => /MemberExpression$/.test(n.type) && !n.computed && n.property.name === 'env' && /^(?:process|Bun)$/.test(bare(n.object).name ?? '') || children(n).some(settings);
+  return { name, of: cls.id?.name ?? 'a class', settings: settings(given) };
 }
 // Where a function of this name stands, what it catches itself and what can still throw out of it, as a clause
 // of a sentence. Empty where two could be meant.
