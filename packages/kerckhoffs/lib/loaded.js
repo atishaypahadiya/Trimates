@@ -65,6 +65,16 @@ export function loadsOf(root) {
 // what tells people how to start things.
 const NAMES = /\.(?:vue|svelte|astro|html?|mdx?)$/;
 
+// Whether a file may be loaded or started with nothing that imports it: by its
+// place, by itself, by a name in a string or a manifest, or with its folder.
+export function loadedElse(known, f, { servers = false } = {}) {
+  const dir = quoted(posix.basename(posix.dirname(f)));
+  const named = quoted(posix.basename(stem(f)));
+  return BY_PLACE.test(f) || (servers ? /\bexport\s+default\b/ : STARTS).test(known.texts.get(f)) || known.made.some((loads) => loads(f)) || known.named(f)
+    || known.manifests.some((t) => t === null || new RegExp(`(?<![\\w-])${named}(?![\\w-])`).test(t))
+    || known.loaders.some((t) => new RegExp(`['"\`/]${dir}['"\`/]`).test(t));
+}
+
 // servers: whether a file that starts a server of its own may be one that
 // nothing starts, where nothing names it either.
 export function unloaded(root, { servers = false } = {}) {
@@ -81,10 +91,7 @@ export function unloaded(root, { servers = false } = {}) {
       const text = known.texts.get(f);
       const dir = posix.basename(posix.dirname(f));
       const named = quoted(posix.basename(stem(f)));
-      if (BY_PLACE.test(f) || (servers ? /\bexport\s+default\b/ : STARTS).test(text) || known.made.some((loads) => loads(f))) return false;
-      if (known.named(f)) return false;
-      if (known.manifests.some((t) => t === null || new RegExp(`(?<![\\w-])${named}(?![\\w-])`).test(t))) return false;
-      if (known.loaders.some((t) => new RegExp(`['"\`/]${quoted(dir)}['"\`/]`).test(t))) return false;
+      if (loadedElse(known, f, { servers })) return false;
       if (servers) {
         told ??= walk(root, (n) => NAMES.test(n)).map((n) => { try { return decode(readFileSync(join(root, n))); } catch { return ''; } });
         if (told.some((t) => new RegExp(`(?<![\\w-])${named}(?:\\.\\w+)?['"\`\\s]`).test(t) && t.includes(`/${posix.basename(stem(f))}`)) || known.manifests.some((t) => t.includes(`${dir}/*`))) return false;

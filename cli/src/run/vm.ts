@@ -182,11 +182,15 @@ function withoutFirstBuild(install: string[]): string[] {
 // without gets one too, so this is asked for last. Only an address Trimates knows is named: any other is the project's
 // text, and stands in its own line.
 const DOWNLOADS = ['github.com', 'raw.githubusercontent.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'storage.googleapis.com', 'nodejs.org', 'binaries.prisma.sh', 'cdn.playwright.dev', 'fastdl.mongodb.org', 'dl.google.com', 'electronjs.org'];
-const REFUSED_BY_PROXY = /\b(?:status(?: ?code)?|code|response|HTTP(?:\/\d(?:\.\d)?)?|error:?)\b[^\w]{0,4}407\b|\b407 Proxy Auth/i;
+const REFUSED_BY_PROXY = /\b(?:status(?: ?code)?|code|response|HTTP(?:\/\d(?:\.\d)?)?|error:?)\b[^\w]{0,4}407\b|\b407 Proxy Auth|\bERR_PNPM_FETCH_407\b/i;
 const OF_PACKAGE = /^error: (?:\w+ )?script from "|^npm error path \S*node_modules\/|node_modules\/\S+ (?:pre|post)?install: Failed/;
 function refusedDownload(install: string[]): Why | undefined {
   const at = install.findLastIndex((l) => REFUSED_BY_PROXY.test(l));
   if (at < 0) return undefined;
+  // Its registry and not a file of a dependency's: the proxy lets an install out to 80 and 443 alone, and so does the
+  // fence on this Mac.
+  const port = /\bhttps?:\/\/[a-z0-9.-]{1,200}:(\d{1,5})\//i.exec(install[at]!)?.[1];
+  if (port && port !== '80' && port !== '443') return why(`it takes packages from an address on port ${port}, and the VM lets an install out to ports 80 and 443 alone; use a registry on one of those`);
   const hosts = install.slice(Math.max(0, at - 10), at + 1).flatMap((l) => [...l.matchAll(/https?:\/\/([a-z0-9.-]{1,200})(?=[/:\s"')]|$)/gi)].map((m) => m[1]!.toLowerCase()));
   const host = hosts.findLast((h) => DOWNLOADS.includes(h));
   return why(`a dependency downloads a file ${host ? `from ${host} ` : ''}as it installs, ${host ? 'which' : 'from a site'} the install in the VM does not reach; a version of it that comes whole from the registry installs without that`, install.find((l) => OF_PACKAGE.test(l)) ?? install[at]);

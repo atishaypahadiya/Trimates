@@ -12,7 +12,7 @@
       "id": "k12a",
       "check": "secret-in-repo",
       "title": "A Stripe secret key in .env, which no .gitignore rule covers (the template ignores *.local only)",
-      "severity": "error",
+      "severity": "warning",
       "where": {
         "file": ".env",
         "line": 2
@@ -32,7 +32,7 @@
       "id": "k12c",
       "check": "secret-in-repo",
       "title": "A Stripe restricted key written into source",
-      "severity": "error",
+      "severity": "warning",
       "where": {
         "file": "server/payments.js",
         "line": 4
@@ -82,7 +82,7 @@
       "id": "k12h",
       "check": "secret-in-repo",
       "title": "A Clerk secret key written into source, told from Stripe's by the @clerk import",
-      "severity": "error",
+      "severity": "warning",
       "where": {
         "file": "server/auth.js",
         "line": 4

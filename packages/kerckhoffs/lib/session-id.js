@@ -12,4 +12,4 @@ export function fromSignIn(text, chain) {
   const given = new RegExp(`(?:^|[^\\w.])(?:${names.join('|')})\\b[^=;]*=(?![=>])`);
   return names.length > 0 && lines.some((l, i) => given.test(l) && SIGNED_IN.test(lines.slice(i, i + 3).join('\n').split(';')[0]));
 }
-export const MAY_BE_A_RECORD = 'nothing in this file takes it from a cookie or a sign-in, so it may be the id of a record that is called a session and opens nothing';
+export const MAY_BE_A_RECORD = 'its name says session, and whether it signs somebody in, or is the id of a record that is called a session and opens nothing, was not worked out';

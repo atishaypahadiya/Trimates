@@ -41,7 +41,7 @@ function app(method, service, more = {}) {
 function says(label, check, want, method, service, more) {
   let got;
   try {
-    const hit = app(method, service, more).find((f) => f.check === check && (f.where.endpoints?.length || check === 'sql-concat') && !/are not read/.test(f.message));
+    const hit = app(method, service, more).find((f) => f.check === check && (f.where.endpoints?.length || check === 'sql-concat') && !/does not read routes in NestJS/.test(f.message));
     got = hit ? (hit.severity === 'info' ? 'look' : hit.severity === 'warning' ? 'error' : hit.severity) : null;
   } catch (e) { got = e.stack; }
   const ok = got === want;
@@ -53,6 +53,18 @@ const ADD = 'add(dto: NoteDto) { return this.prisma.note.create({ data: { title:
 says('a write nobody is asked for', 'unauthenticated-write', 'look', '@Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', `signIn() {} ${ADD}`);
 says('the same behind a guard', 'unauthenticated-write', null, '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', ADD);
 says('the same behind a guard that was not read', 'unauthenticated-write', 'look', '@UseGuards(OddGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', ADD);
+{
+  const NEW = (ask, where = 'email: dto.email') => `async recover(dto: RecoverDto, user?: any) { ${ask} const found = await this.prisma.user.findFirst({ where: { ${where} } }); if (!found) throw new Error('no'); return this.prisma.user.update({ where: { id: found.id }, data: { password: dto.newPassword } }); }`;
+  const POST = "@Post('recover') recover(@Body() dto: RecoverDto) { return this.notes.recover(dto); }";
+  const more = (fields) => ({ 'src/dto.ts': `export class NoteDto { title!: string; text?: string; }\nexport class RecoverDto { email!: string; newPassword!: string; ${fields} }\n` });
+  const same = "if (dto.newPassword !== dto.confirm) throw new Error('differ');";
+  says('a new password for whoever the address names', 'sign-in-unproven', 'error', POST, NEW(same), more('confirm!: string;'));
+  says('one that asks for the token that was mailed', 'sign-in-unproven', null, POST, NEW(same, 'email: dto.email, resetToken: dto.token'), more('confirm!: string; token!: string;'));
+  says('one that asks for a code', 'sign-in-unproven', null, POST, NEW("if (!(await this.prisma.user.count({ where: { email: dto.email, resetCode: dto.code } }))) throw new Error('no');"), more('code!: string;'));
+  says('one that asks for the old password', 'sign-in-unproven', null, POST, NEW("const own = await this.prisma.user.findFirst({ where: { email: dto.email } }); if (!(await compare(dto.oldPassword, own.password))) throw new Error('no');"), more('oldPassword!: string;'));
+  says('one for a signed-in person', 'sign-in-unproven', null, "@UseGuards(AuthGuard) @Post('recover') recover(@Body() dto: RecoverDto) { return this.notes.recover(dto); }", NEW(same), more('confirm!: string;'));
+  says('a controller under a decorator of the project\'s own', 'sign-in-unproven', 'error', POST, NEW(same), { ...more('confirm!: string;'), 'src/api.ts': "import { applyDecorators, Controller } from '@nestjs/common';\nexport const Api = (path: string) => applyDecorators(Controller(path));\n", 'src/notes.controller.ts': `import { Body, Post } from '@nestjs/common';\nimport { Api } from './api';\nimport { RecoverDto } from './dto';\nimport { NotesService } from './notes.service';\n@Api('notes')\nexport class NotesController {\n  constructor(private readonly notes: NotesService) {}\n  ${POST}\n}\n` });
+}
 
 says('a change that asks nobody', 'route-callers', 'look', "@Delete(':id') drop(@Param('id') id: string) { return this.notes.drop(id); }", 'drop(id: string) { return this.prisma.note.delete({ where: { id } }); }');
 says('the same behind a guard', 'route-callers', null, "@UseGuards(AuthGuard) @Delete(':id') drop(@Param('id') id: string) { return this.notes.drop(id); }", 'drop(id: string) { return this.prisma.note.delete({ where: { id } }); }');
@@ -125,7 +137,7 @@ says('a device put down for messages is no sign-up', 'auth-rate-limit', null, "@
 
 // Whether a check says that it did not judge the routes, or not all of them.
 function left(label, check, want, method, service = ADD, more) {
-  const got = app(method, service, more).filter((f) => f.check === check && /NestJS/.test(f.message) && f.kerckhoffs?.notJudged).map((f) => (/are not read/.test(f.message) ? 'none' : 'some'))[0] ?? null;
+  const got = app(method, service, more).filter((f) => f.check === check && /NestJS/.test(f.message) && f.kerckhoffs?.notJudged).map((f) => (/does not read routes in NestJS/.test(f.message) ? 'none' : 'some'))[0] ?? null;
   if (got !== want) failed++;
   console.log(`${got === want ? 'ok  ' : 'FAIL'} ${check}: ${label}${got === want ? '' : `\n     want ${want}, got ${got}`}`);
 }
@@ -162,8 +174,9 @@ is('ssrf', 'and not one whose address is written there', web("@Post('test') test
 
 {
   const told = (method, service = ADD, more) => { const all = app(method, service, more); const f = all.find((x) => x.check === 'unauthenticated-write' && x.where.endpoints?.length); return [f?.kerckhoffs.byHand?.why ?? null, /never ask|ask nobody/.test(all.find((x) => x.check === 'route-callers')?.message ?? '')]; };
-  is('unauthenticated-write', 'a hook that is sent a signature says so', told("@Post('hook') hook(@Headers('x-signature') signature: string, @Body() dto: NoteDto) { this.checks.hold(signature); return this.notes.add(dto); }"), ['it is sent x-signature, and whether a wrong one is refused was not followed', false]);
-  is('unauthenticated-write', 'and where the header has a name of its own', told("@Post('hook') hook(@Req() req: any, @Body() dto: NoteDto) { const signature = req.headers[SIGNATURE_HEADER]; this.checks.hold(signature); return this.notes.add(dto); }")[0], 'it is sent signature, and whether a wrong one is refused was not followed');
+  is('unauthenticated-write', 'a hook that is sent a signature says so', told("@Post('hook') hook(@Headers('x-signature') signature: string, @Body() dto: NoteDto) { this.checks.hold(signature); return this.notes.add(dto); }"), ['it reads x-signature from the request, and whether a wrong one is refused was not followed', false]);
+  is('unauthenticated-write', 'and names the refusal that stands there', /reads signature from the request and turns some callers away \(\S+:\d+\)/.test(told("@Post('hook') hook(@Req() req: any, @Body() dto: NoteDto) { if (!this.checks.hold(req.headers[SIGNATURE_HEADER])) throw new UnauthorizedException(); return this.notes.add(dto); }")[0]), true);
+  is('unauthenticated-write', 'and where the header has a name of its own', told("@Post('hook') hook(@Req() req: any, @Body() dto: NoteDto) { const signature = req.headers[SIGNATURE_HEADER]; this.checks.hold(signature); return this.notes.add(dto); }")[0], 'it reads signature from the request, and whether a wrong one is refused was not followed');
   is('unauthenticated-write', 'one whose address is internal is not said to be for visitors', /calls it internal/.test(told("@Post('internal/checkout') add(@Body() dto: NoteDto) { return this.notes.add(dto); }", `signIn() {} ${ADD}`)[0] ?? ''), true);
   is('route-callers', 'an internal route is not said to sound like one for everyone', /sounds? by name/.test(app("@Post('internal/reset') reset() { return this.notes.reset(); }", 'reset() { return this.prisma.note.deleteMany({}); }').find((x) => x.check === 'route-callers')?.message ?? 'sounds by name'), false);
   const SESSION = { 'src/enter.ts': "export const enter = (req: any, email: string) => { req.session.user = { email }; };\n" };
@@ -178,8 +191,10 @@ is('ssrf', 'and not one whose address is written there', web("@Post('test') test
   is('ssrf', 'an address that is written in the code', stored(ICON, `${fetched("return this.load('https://icons.example.com/' + row.title);")} private async load(url: string) { return fetch(url); }`), 0);
   is('ssrf', 'a host that is set where it runs', stored(ICON, fetched('return fetch(`${process.env.ICONS_URL}/${row.title}`);')), 0);
   is('ssrf', 'a stored record and no request', stored(ICON, fetched('return row;')), 0);
-  const unproven = (body) => app(`@Post('enter') async enter(@Body() body: { email: string; password: string }, @Req() req: any) { ${body} }`, 'check(a: string, b: string) { return true; }').find((x) => x.check === 'sign-in-unproven')?.severity ?? null;
+  const PEOPLE = 'check(a: string, b: string) { return true; } one(email: string) { return this.prisma.user.findUnique({ where: { email } }); }';
+  const unproven = (body, service = PEOPLE) => app(`@Post('enter') async enter(@Body() body: { email: string; password: string }, @Req() req: any) { ${body} }`, service).find((x) => x.check === 'sign-in-unproven')?.severity ?? null;
   is('sign-in-unproven', 'a session made of the address it is sent', unproven('const { email } = body; req.session.user = { email }; return { ok: true };'), 'error');
+  is('sign-in-unproven', 'the same in an app that keeps no accounts', unproven('const { email } = body; req.session.user = { email }; return { ok: true };', 'check(a: string, b: string) { return true; }'), 'warning');
   is('sign-in-unproven', 'the same where the session is only seen to be there', unproven('const { email } = body; if (req.session) { req.session.user = { email }; } return { ok: true };'), 'error');
   is('sign-in-unproven', 'the same for somebody who is signed in already', unproven('const { email } = body; if (!req.session.user) throw new UnauthorizedException(); if (req.session) { req.session.user = { email }; } return { ok: true };') === 'error', false);
   is('sign-in-unproven', 'the same where a password is sent', unproven('const { email, password } = body; if (!this.notes.check(email, password)) throw new UnauthorizedException(); req.session.user = { email }; return { ok: true };'), 'info');
@@ -192,8 +207,8 @@ is('ssrf', 'and not one whose address is written there', web("@Post('test') test
   const LOGIN = "@Post('login') async login(@Body() dto: { token: string }) { const who = await this.checks.enter(dto.token); return this.notes.add(who); }";
   const all = app(LOGIN, ADD);
   const f = all.find((x) => x.check === 'unauthenticated-write');
-  is('unauthenticated-write', 'what is left to a person does not say that nobody asks', /no check of who is calling was found/.test(f?.message) && !/nothing on the way/.test(f.message), true);
-  is('route-callers', 'one that is sent a token is not said to ask nobody', !/never ask/.test(all.find((x) => x.check === 'route-callers')?.message ?? ''), true);
+  is('unauthenticated-write', 'what is left to a person does not say that nobody asks', /whether something on the way turns strangers away was not told/.test(f?.message) && !/nothing on the way/.test(f.message), true);
+  is('route-callers', 'one that is sent a token is not said to ask nobody', !/No check of who/.test(all.find((x) => x.check === 'route-callers')?.message ?? ''), true);
   const parts = app(`${PLAIN} @UseGuards(AuthGuard) @Post('b') b(@Tenant() of: string, @Body() dto: NoteDto) { return this.notes.add(dto); }`, ADD).find((x) => x.check === 'ssrf');
   is('ssrf', 'counts the routes that were not read among all of them', /^Of the 2 NestJS routes in this project, 1 was not read whole/.test(parts?.message), true);
 }

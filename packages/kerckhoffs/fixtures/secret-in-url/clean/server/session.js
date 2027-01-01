@@ -7,6 +7,7 @@ app.post('/api/login', async (req, res) => {
   res.end();
 });
 async function signIn() { return { sessionId: null }; }
+export const visits = () => fetch('https://stats.example/v1/visits', { headers: { authorization: `Bearer ${process.env.ANALYTICS_ACCESS_TOKEN}` } });
 export function tracker(url) {
   url.searchParams.set('site', process.env.ANALYTICS_SITE_ID);
   return url;

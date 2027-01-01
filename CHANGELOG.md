@@ -24,6 +24,8 @@ Three kinds of design fix can now be locked: field text on a phone, labels joine
 
 Even root in the VM can no longer reach a program on your Mac. Every run checks this before your project goes in, and stops if it can't be sure.
 
+The VM's network also reaches only ports 53, 80 and 443 elsewhere. An install that takes packages from another port never worked in the VM, and Trimates now says so.
+
 ### Starting an app
 
 An app that uses MongoDB now gets one in the VM, downloaded from MongoDB's own server and named in the question first.

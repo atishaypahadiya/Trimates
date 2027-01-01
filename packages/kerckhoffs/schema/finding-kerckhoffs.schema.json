@@ -235,6 +235,7 @@
         "package": { "type": "string", "minLength": 1 },
         "version": { "type": "string", "minLength": 1, "description": "The version the lockfile pins." },
         "fixedIn": { "type": ["string", "null"], "description": "The lowest of the advisory's fixed versions above the pinned one; null on a line with no patch, where the message names the nearest fixed version." },
+        "clearIn": { "type": ["string", "null"], "description": "The lowest version above the pinned one that no advisory in the table covers; null where the table names none." },
         "source": { "type": "string", "pattern": "^https://github\\.com/advisories/GHSA" },
         "checked": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "The date the row was rechecked on its GitHub advisory page." }
       }

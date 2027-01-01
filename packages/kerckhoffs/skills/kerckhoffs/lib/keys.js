@@ -105,7 +105,7 @@ const PEM_KIND = { '': 'private key (PKCS #8)', 'RSA ': 'RSA private key', 'EC '
 // examples.
 const DB_URL = /^(postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?):\/\/([^\s:/@]*):([^\s@/]+)@([^\s/:?#]+)/;
 const DB_ISSUER = { postgres: 'postgres', postgresql: 'postgres', mysql: 'mysql', mariadb: 'mariadb', mongodb: 'mongodb', 'mongodb+srv': 'mongodb', redis: 'redis', rediss: 'redis', amqp: 'amqp', amqps: 'amqp' };
-const PLACEHOLDER_PASSWORD = /^(?:password|passwd|pass|pwd|secret|changeme|change-me|change_me|example|dummy|x+|\*+|\.+|<.*>|\[.*\]|\{.*\}|\$\{.*\}|\$[A-Za-z_][A-Za-z0-9_]*|%[^%]*%)$/i;
+const PLACEHOLDER_PASSWORD = /^(?:password|passwd|pass|pwd|secret|changeme|change-me|change_me|example|dummy|x+|\*+|\.+|<.*>:?|\[.*\]|\{.*\}|\$\{.*\}|\$[A-Za-z_][A-Za-z0-9_]*|%[^%]*%)$/i;
 const LOCAL_HOST = /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|::1|host\.docker\.internal|[A-Za-z0-9_-]+)$/i;
 // Names reserved for documentation and testing [S85]: an example, never a
 // server.

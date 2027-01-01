@@ -188,7 +188,8 @@ function rewritten(tokens, from, to, names, req, fields = new Set()) {
 
 // { tokens, routes } of a file with controllers, or null for any other.
 export function readNest(root, file, tokens, files) {
-  if (!tokens.some((t, i) => isName(t, 'Controller') && isPunct(tokens[i - 1], '@') || isName(t, 'class') && isName(tokens[i - 1], 'abstract'))) return null;
+  // @Api('pets') may be the project's own name for @Controller('pets').
+  if (!tokens.some((t, i) => t.type === 'name' && isPunct(tokens[i - 1], '@') || isName(t, 'class') && isName(tokens[i - 1], 'abstract'))) return null;
   const rows = new Map();
   for (const r of nestOf(root).routes) if (r.file === file) { const at = r.cls.ctx.tokens[r.m.at].start; const key = `${at}:${r.method}`; rows.set(key, [...rows.get(key) ?? [], r]); }
   if (!rows.size) return null;

@@ -64,6 +64,26 @@ describe.skipIf(process.platform !== 'darwin')("the fence round Lima's own proce
     expect(await asked(['/usr/bin/sandbox-exec', '-f', 'fence.sb', process.execPath, '-e', script])).toEqual({ mac: every('EPERM'), ssh: hosts.map((h) => (h.includes(':') ? 'EPERM' : 'open')), path: ['EPERM', 'open'], udp: 'EPERM' });
   });
 
+  // 192.0.2.1 is nobody's: a refusal comes at once, and what is let out gets no answer.
+  it('lets out to 53, 80 and 443 alone, and to none of them on this Mac', async () => {
+    const at = folder();
+    const here = ['127.0.0.1', ...Object.values(networkInterfaces()).flatMap((l) => l ?? []).filter((a) => a.family === 'IPv4' && !a.internal).map((a) => a.address)];
+    // Where another program of this Mac has the port already, it answers in place of this one.
+    for (const port of [53, 80, 443]) await serve({ port, host: '::' }).catch(() => undefined);
+    writeFileSync(join(at, 'fence.sb'), (await wall(`mac_fence 47999 ${at}`)).out);
+    const script = `const net = require('net'), dgram = require('dgram');
+      const to = (host, port) => new Promise((ok) => net.connect({ host, port, timeout: 700 }).on('connect', () => ok('open')).on('timeout', () => ok('out')).on('error', (e) => ok(e.code === 'EPERM' ? 'EPERM' : 'out')));
+      const udp = (host, port) => new Promise((ok) => { const s = dgram.createSocket('udp4').on('error', (e) => ok(e.code === 'EPERM' ? 'EPERM' : 'out')); s.connect(port, host, (e) => e ? ok(e.code) : s.send('x', () => setTimeout(ok, 50, 'out'))); });
+      (async () => { const out = {}; for (const p of [22, 25, 53, 80, 443, 853, 3128, 5432, 8080, 8443]) out[p] = await to('192.0.2.1', p); for (const p of [53, 123, 443]) out['udp ' + p] = await udp('192.0.2.1', p);
+        for (const h of ${JSON.stringify(here)}) for (const p of [53, 80, 443]) out.here = [...(out.here ?? []), await to(h, p), await udp(h, p)];
+        console.log(JSON.stringify(out)); process.exit(0); })();`;
+    const c = spawn('/usr/bin/sandbox-exec', ['-f', join(at, 'fence.sb'), process.execPath, '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let said = '';
+    c.stdout.on('data', (d) => (said += d));
+    await once(c, 'close');
+    expect(JSON.parse(said)).toEqual({ 22: 'EPERM', 25: 'EPERM', 53: 'out', 80: 'out', 443: 'out', 853: 'EPERM', 3128: 'EPERM', 5432: 'EPERM', 8080: 'EPERM', 8443: 'EPERM', 'udp 53': 'out', 'udp 123': 'EPERM', 'udp 443': 'EPERM', here: here.flatMap(() => Array(6).fill('EPERM')) });
+  }, 30_000);
+
   // Seatbelt has been seen to refuse the allowed port for about half of all numbers, by the order of the rules.
   it('leaves the ssh port open whatever its number is', async () => {
     const at = folder();
@@ -121,6 +141,16 @@ describe.skipIf(process.platform !== 'darwin')('the try before a VM is made', ()
     const said = 'the wall on this Mac: no VM was made: the fence that keeps a VM from this Mac did not hold when it was tried';
     expect(await tried('echo "(version 1)(allow default)"')).toMatchObject({ code: 4, out: '', said });
   });
+  it('makes no VM where the fence lets out to other ports, or shuts one the install needs', async () => {
+    expect(await tried('mac_fence 47999 "$out" | grep -v \'remote ip "\\*:\\*"\'')).toMatchObject({ code: 4, out: '', said: 'the wall on this Mac: no VM was made: the fence that keeps a VM from this Mac did not hold when it was tried' });
+    for (const port of ['tcp4 "*:443"', 'tcp4 "*:80"', 'udp4 "*:53"']) {
+      expect(await tried(`mac_fence 47999 "$out" | grep -vF '${port}'`), port).toMatchObject({ code: 4, out: '', said: "the wall on this Mac: no VM was made: the fence round it also shut a port its install needs (53, 80 or 443); run again" });
+    }
+  });
+  it('holds and lets out alike whatever the number of the ssh port is', async () => {
+    const r = await wall('mac_canary; for ((i = 0; i < 24; i++)); do p=$(mac_free_port); mac_fence "$p" "$out" > "$out/fence.sb"; mac_try "$p"; echo held; done; mac_canary_end');
+    expect(r).toMatchObject({ code: 0, out: Array(24).fill('held').join('\n') });
+  }, 60_000);
   it('makes no VM where sandbox-exec is missing or refuses', async () => {
     const said = "the wall on this Mac: no VM was made: macOS's sandbox-exec did not start, and without it a VM could reach this Mac; run Trimates outside any other sandbox";
     expect(await tried('mac_fence 47999 "$out"', 'SANDBOX_EXEC=/nowhere;')).toMatchObject({ code: 4, out: '', said });

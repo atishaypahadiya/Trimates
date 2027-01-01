@@ -20,8 +20,10 @@
 //     is_, has_, can_, check_, require_ or assert_, where what that decides
 //     was not followed; one that calls a function in several steps which
 //     knows who is calling; one that compares the hash of an argument with a
-//     stored one, so its caller holds a secret; and a yes-or-no question that
-//     a policy asks, which its callers must be able to run;
+//     stored one, so its caller holds a secret; one that finds its row by a
+//     token the caller brings; one that takes nothing and answers with counts
+//     and sums; and a yes-or-no question that a policy asks, which its callers
+//     must be able to run;
 //   function-search-path (warning): a security definer function, in any
 //     schema, with no set search_path: a caller who can create objects in a
 //     schema on the path can make it run their code with the owner's rights
@@ -34,6 +36,7 @@ import { read, callable } from '../lib/migrations.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { onlyTotals, rowByToken } from '../lib/definer-body.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { inCondition, isId, isP, isW, tokensOf } from '../lib/clauses.js';
@@ -174,6 +177,11 @@ function wantsSecret(f) {
   return /\bif\s+not\s+found\s+then\b|\bis\s+null\s+then\b|\binto\s+strict\b/i.test(f.body);
 }
 
+// Whether a text calls a function that the migrations make.
+const callsOne = (functions) => (text) => [...text.matchAll(/(?:\b(\w+)\s*\.\s*)?\b(\w+)\s*\(/g)].some(([, schema, name]) => functions.has(`${schema ?? 'public'}.${name}`));
+// Whether it takes nothing and answers one value made of counts and sums alone.
+const justTotals = (f) => Array.isArray(f.args) && !f.args.length && f.language === 'sql' && !['setof', 'table', 'record'].includes(f.returns) && onlyTotals(runs(f.body));
+
 // The policy that asks a function that only answers yes or no, or null.
 function askedByPolicy(f, tables) {
   if (!['boolean', 'bool'].includes(f.returns) || f.language !== 'sql' || WRITES.test(f.body)) return null;
@@ -206,6 +214,13 @@ export function run(root) {
     });
   });
   return { findings, run: { read: seen, notes }, incomplete: gaps };
+}
+
+// Where a body turns somebody away before its work, in its own words.
+function refuses(body) {
+  const ts = tokensOf(body);
+  const k = ts.findIndex((t, i) => isW(t, 'then') && (isW(ts[i + 1], 'raise') && !isW(ts[i + 2], 'notice') || isW(ts[i + 1], 'return') && isP(ts[i + 2], ';')));
+  return k < 0 ? ', and whether that stops anyone was not followed' : ` and has a condition under which it ${isW(ts[k + 1], 'raise') ? 'raises an error' : 'returns with nothing'}, and whom that turns away was not judged`;
 }
 
 // The findings a function earns, given the API roles that can call it. The
@@ -245,6 +260,14 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
   const sign = inverted ? null : !touches ? 'its body names no table itself, and what the code it calls does with its rights was not followed'
     : asksCaller(f.body, functions) || through === 'sure' ? 'its body asks who is calling, and that everything it reads or writes turns on the answer was not followed' : null;
   const open = roles.includes('anon') || p.config.signup;
+  const policy = inverted ? null : askedByPolicy(f, tables);
+  const why = inverted ? null : wantsSecret(f) ? 'it compares the hash of an argument with a stored one, so its caller must hold that secret; whether everything it reads or writes waits for that was not followed'
+    : f.maybeClosed ? `the do block at ${f.maybeClosed.file}:${f.maybeClosed.line} revokes rights on functions and may take them from this one`
+    : through ? `it calls a function that knows who is calling${refuses(f.body)}`
+    : policy ? `it only answers yes or no, and policy ${policy} asks it, so its callers must be able to run it; what it tells about somebody else's id is for you to weigh`
+    : touches && !sign && rowByToken(runs(f.body), f, callsOne(functions)) ? 'it finds the row by a token that its caller must bring, and how hard that token is to guess and who is given it was not seen'
+    : touches && !sign && justTotals(f) ? 'it takes no argument, writes nothing and answers with counts and sums, and whether those are for everyone to see is for you to weigh' : null;
+  const does = !touches ? 'runs code that may read or write tables' : WRITES.test(runs(f.body)) ? 'writes to tables' : 'reads tables';
   const rpc = `/rest/v1/rpc/${f.name}${f.schema === 'public' ? '' : ` (with the Content-Profile: ${f.schema} header)`}`;
   const said = finding({
     specialist: 'kerckhoffs',
@@ -253,18 +276,16 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
     fingerprint: fingerprint('function-definer-exposed', p.dir || '.', id),
     message: inverted
       ? `${id} is security definer, callable by ${roles.join(' and ')} at ${rpc}, and its access check is inverted: it raises an error when the caller is signed in, so signed-in users are refused and anonymous callers get through, with the owner's rights past row-level security. Check for the caller the other way round (raise when auth.uid() is null), and compare it with the rows the function touches.`
-      : `${id} is security definer, so it runs with its owner's rights past row-level security, and ${roles.join(' and ')} can call it at ${rpc}: ${who(p, roles)} can make it read or write the tables in its body, and nothing in the body asks who is calling. Make it security invoker so the caller's policies apply; or check the caller in the body (auth.uid() against the rows it touches); or, if only the server calls it, revoke execute on it from public, anon and authenticated.`,
+      : why || sign
+      ? `${id} is security definer, so it runs with its owner's rights past row-level security, and ${roles.join(' and ')} can call it at ${rpc}. Its body ${does}. If it does so for ${who(p, roles)} where it should not, make it security invoker so the caller's policies apply, check the caller in the body (auth.uid() against the rows it touches), or, if only the server calls it, revoke execute on it from public, anon and authenticated.`
+      : `${id} is security definer, so it runs with its owner's rights past row-level security, and ${roles.join(' and ')} can call it at ${rpc}: ${who(p, roles)} can make it ${WRITES.test(runs(f.body)) ? 'write to' : 'read'} the tables in its body, and nothing in the body asks who is calling. Make it security invoker so the caller's policies apply; or check the caller in the body (auth.uid() against the rows it touches); or, if only the server calls it, revoke execute on it from public, anon and authenticated.`,
     floor: 'security',
     detection,
     rules: ['AUZ-11'],
     where,
     extension: checked({ strength: 'MUST', cwe: ['CWE-862'], top10: ['A01:2025'], supabase: p.dir || '.', function: id, roles, ...fix(`In a new migration, one of: alter function ${id} security invoker; a check of auth.uid() in the body before any read or write; or revoke execute on function ${id} from public, anon, authenticated (revoking from public alone leaves Supabase's grants to anon and authenticated).`), ...extra }, id),
   });
-  const policy = inverted ? null : askedByPolicy(f, tables);
-  if (!inverted && wantsSecret(f)) byHand(said, 'it compares the hash of an argument with a stored one, so its caller must hold that secret; whether everything it reads or writes waits for that was not followed');
-  else if (f.maybeClosed) byHand(said, `the do block at ${f.maybeClosed.file}:${f.maybeClosed.line} revokes rights on functions and may take them from this one`);
-  else if (through) byHand(said, 'it calls a function that knows who is calling, and whether that stops anyone was not followed');
-  else if (policy) byHand(said, `it only answers yes or no, and policy ${policy} asks it, so its callers must be able to run it; what it tells about somebody else's id is for you to weigh`);
+  if (why) byHand(said, why);
   if (sign && !said.kerckhoffs.byHand) aside(said, sign);
   findings.push(said);
   return { findings, note: null };

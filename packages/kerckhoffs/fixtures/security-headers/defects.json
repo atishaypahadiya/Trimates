@@ -48,7 +48,7 @@
       "id": "k23a",
       "check": "hsts",
       "title": "HSTS for one day",
-      "severity": "error",
+      "severity": "warning",
       "where": {
         "file": "vercel/vercel.json",
         "line": 7

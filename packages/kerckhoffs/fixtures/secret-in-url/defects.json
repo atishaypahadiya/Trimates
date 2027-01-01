@@ -45,7 +45,7 @@
       "severity": "error",
       "where": {
         "file": "server/session.js",
-        "line": 11
+        "line": 12
       }
     },
     {
@@ -103,7 +103,7 @@
       "title": "A one-time reset token in an emailed link: the flow needs it in the URL",
       "where": {
         "file": "server/mail.js",
-        "line": 9
+        "line": 11
       }
     },
     {

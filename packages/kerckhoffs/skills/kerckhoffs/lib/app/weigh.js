@@ -22,7 +22,7 @@ export const UNSURE = {
   'unauthenticated-write': 'a check of who is calling may stand in front in a way this reader does not follow',
   'deny-by-default': 'a route may be open on purpose, and code seldom says so',
   'flow-order': 'a row called paid may be marked by hand, or by a payment confirmed in a way this reader does not follow',
-  'limiter-spoofable-key': 'a proxy in front may write that header itself, and an address may be only what is left when nobody is signed in',
+  'limiter-spoofable-key': 'something in front may write or check that value, or a second limit may count by something else, in a way this reader does not follow',
   'limiter-unmounted': 'a limiter may be used from code that was not read',
   ssrf: 'an address may be checked in a way this reader does not follow',
 };
@@ -62,6 +62,8 @@ function unreached(f) {
   return framework && !hasOthers(scan, projectOf(scan.root, file) ?? '.') ? framework : null;
 }
 
+const placeless = (f) => { const scan = currentScan(); const at = f.where.locations?.[0]; const ends = f.where.endpoints; return !!scan && !!at && !!ends?.length && apps(scan.root).routes.some((r) => r.unplaced && r.file === at.file && r.path === ends[0].route); };
+
 // What the code of a Hono or Fastify app settles: measured apart, so lib/turned-down.js leaves it.
 const settled = new WeakSet();
 export const isSettled = (f) => settled.has(f);
@@ -70,6 +72,7 @@ export const isSettled = (f) => settled.has(f);
 // doubt: what this one finding is unsure of, in a check that is sure enough;
 // false where the code settles it in a check that otherwise is not.
 export function weigh(framework, f, doubt = null) {
+  if (framework && placeless(f)) f.message += ' The code that mounts its router was not reached, so there may be more in front of this address.';
   const stray = framework ? null : unreached(f);
   if (!framework && !stray) return f;
   const why = stray ? UNREACHED : doubt === false ? null : doubt ?? UNSURE[f.check];
