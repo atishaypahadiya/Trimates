@@ -268,7 +268,7 @@ async function byMail(base, box, take, p, shut, went, { origins, since, asked, a
       if (!got.fields) continue;
       took = true;
       const in_ = await tried(got.r);
-      if (in_) return in_;
+      if (in_) return { ...in_, made: also.includes(path) };
     }
     return undefined;
   };
@@ -515,15 +515,20 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
       if (!out.given.length && last.p.email !== last.username) out.given = give(db, last.p.email);
     } catch {}
   }
-  const rights = ['a', 'b'].filter((_, i) => found[i]?.rank);
+  // Each the owner of the one thing they made to get in is nobody who runs the place.
+  const each = found.length === 2 && found.every((f) => f.rank && f.made);
+  const rights = each ? [] : ['a', 'b'].filter((_, i) => found[i]?.rank);
   // What the one who runs the place may do is no hole, so such a pair is not given to the probe.
   const live = found.length === 2 && !rights.length && found[0].live && found[1].live ? found[1].live : undefined;
+  // With nothing a brief can say to sign in by, the sessions themselves are handed over.
+  const held = found.length === 2 && !rights.length && !live ? Object.fromEntries(found.map((f, i) => [`KERCKHOFFS_LIVE_${'AB'[i]}_SESSION`, Buffer.from(JSON.stringify(f.session)).toString('base64')])) : undefined;
   return {
-    said: { ...out, way, people: found.length, ...(rights.length ? { rights } : {}), probe: Boolean(live) },
+    said: { ...out, way, people: found.length, ...(rights.length ? { rights } : {}), probe: Boolean(live ?? held) },
     session: last.session,
     entered: [...went],
     two: found.map(({ p, session }) => ({ p, session })),
     ...(way !== 'seed' && another ? { join: another } : {}),
+    ...(held ? { held } : {}),
     ...(live ? {
       live: { signIn: live, accounts: Object.fromEntries(['a', 'b'].map((n) => [n, { username: `KERCKHOFFS_LIVE_${n.toUpperCase()}_NAME`, password: `KERCKHOFFS_LIVE_${n.toUpperCase()}_PASSWORD` }])) },
       env: Object.fromEntries(found.flatMap((f, i) => [[`KERCKHOFFS_LIVE_${'AB'[i]}_NAME`, f.username], [`KERCKHOFFS_LIVE_${'AB'[i]}_PASSWORD`, f.p.password]])),
@@ -549,6 +554,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       keep('brief.json', JSON.stringify({ ...brief, live: { ...got.live, ...(brief.live?.examples ? { examples: brief.live.examples } : {}) } }));
       keep('live.env', Object.entries(got.env).map(([k, v]) => `${k}=${v}\n`).join(''));
     }
+    if (got.held) keep('held.env', Object.entries(got.held).map(([k, v]) => `${k}=${v}\n`).join(''));
     writeFileSync(out, JSON.stringify(got.said));
   } catch (error) {
     process.stderr.write(`accounts: ${error.message}\n`);

@@ -796,6 +796,8 @@ run_stage() {
       as_probe 180 /opt/vmrun/accounts.mjs "$live.own" /srv/probe/accounts.json /srv/probe || echo "guest: the signing in stopped" >&2
       if [[ -s /srv/probe/live.env && -s /srv/probe/brief.json ]] && project_brief "$dir" < /srv/probe/brief.json; then
         while IFS= read -r a; do [[ $a =~ ^KERCKHOFFS_LIVE_[AB]_(NAME|PASSWORD)=[!-~]{1,200}$ ]] && people+=("$a"); done < /srv/probe/live.env
+      elif [[ -s /srv/probe/held.env ]]; then
+        while IFS= read -r a; do [[ $a =~ ^KERCKHOFFS_LIVE_[AB]_SESSION=[A-Za-z0-9+/=]+$ && ${#a} -le 8192 ]] && people+=("$a"); done < /srv/probe/held.env
       fi
       jq -n --arg name accounts --argjson ms "$(( $(now_ms) - afrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
       if [[ -s /srv/probe/accounts.json ]]; then hidden_json /srv/probe/accounts.json "$OUT/accounts.json"; fi

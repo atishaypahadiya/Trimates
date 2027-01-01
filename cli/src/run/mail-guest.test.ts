@@ -353,7 +353,11 @@ describe('two people of the copy, where the app wants a mail answered', () => {
       'POST /auth/verify-login-code': (b, { session }) => (!b.challenge ? { status: 400, json: { errors: [{ path: ['challenge'], message: 'Required' }] } } : b.challenge === `for-${b.email as string}` && held.get(String(b.email)) === b.code ? { status: 200, cookie: session(String(b.email)) } : { status: 401 }),
     });
     const got = await with_(a.url, { codes });
-    expect(got.said).toEqual({ format: 'trimates-accounts/1', shut: 1, people: 2, given: [], way: 'mail', probe: false });
+    expect(got.said).toEqual({ format: 'trimates-accounts/1', shut: 1, people: 2, given: [], way: 'mail', probe: true });
+    // No brief can say how to sign in by a code, so what the probe gets is each one's session, and the result holds neither.
+    expect(got.live).toBeUndefined();
+    const handed = ['A', 'B'].map((w) => JSON.parse(Buffer.from(got.held[`KERCKHOFFS_LIVE_${w}_SESSION`], 'base64').toString()));
+    expect(handed).toEqual(got.two.map((t: { session: object }) => t.session));
     expect(new Set(got.two.map((t: { session: { cookie: string } }) => t.session.cookie)).size).toBe(2);
     for (const c of held.values()) expect(JSON.stringify(got.said)).not.toContain(c);
     const third = { email: 'trimates-c@example.com', user: 'c', password: 'x' };
@@ -418,6 +422,17 @@ describe('two people of the copy, where the app wants a mail answered', () => {
     }
   }, 30_000);
 
+  it('keep the rights an app gives them at a door that makes nothing of theirs', async () => {
+    const held = new Map<string, string>();
+    const a = await app({
+      'POST /auth/request-login-code': async (b, { mail }) => { const c = code(); held.set(String(b.email), c); await mail(String(b.email), `Your login code is ${c}`); return { status: 200 }; },
+      'POST /auth/verify-login-code': (b, { session }) => (held.get(String(b.email)) === b.code && b.code ? { status: 200, cookie: session(String(b.email)), json: { user: { role: 'admin' } } } : { status: 401 }),
+    });
+    const got = await with_(a.url, { codes });
+    expect(got.said).toMatchObject({ people: 2, way: 'mail', rights: ['a', 'b'], probe: false });
+    expect(got.held).toBeUndefined();
+  }, 30_000);
+
   it('are let into the place that their code made, and into no other', async () => {
     // opens: whom the door lets in. The made-up place of the other routes answers as one that is not there.
     const house = async (opens: 'own' | 'all' | 'nobody') => {
@@ -426,14 +441,16 @@ describe('two people of the copy, where the app wants a mail answered', () => {
       const door = (i: number) => (_: Body, { bearer }: { bearer: string }): Answer => (!made[i] ? { status: 404 } : opens === 'all' || (opens === 'own' && bearer === `tok-${made[i]!}`) ? { status: 200, json: {} } : { status: 401 });
       const a = await app({
         'POST /auth/request-creation-code': async (b, { mail }) => { const c = code(); held.set(String(b.email), c); await mail(String(b.email), `Your code is ${c}`); return { status: 200 }; },
-        'POST /houses': (b) => (!b.name ? { status: 422, json: { details: { fieldErrors: { name: ['Required'] } } } } : held.get(String(b.email)) === b.code && b.code ? (made.push(String(b.email)), { status: 201, json: { house: { slug: `h${made.length - 1}` }, token: `tok-${b.email as string}` } }) : { status: 401 }),
+        'POST /houses': (b) => (!b.name ? { status: 422, json: { details: { fieldErrors: { name: ['Required'] } } } } : held.get(String(b.email)) === b.code && b.code ? (made.push(String(b.email)), { status: 201, json: { house: { slug: `h${made.length - 1}` }, member: { role: 'admin' }, token: `tok-${b.email as string}` } }) : { status: 401 }),
         'GET /houses/h0/rooms': door(0),
         'GET /houses/h1/rooms': door(1),
       });
       return with_(a.url, { codes: { ask: ['/auth/request-creation-code'], take: [], also: ['/houses'], own: ['/houses/:slug/rooms'] } });
     };
     const got = await house('own');
-    expect(got.said).toMatchObject({ people: 2, way: 'mail', probe: false });
+    // Each is the admin of their own house, and nobody runs the place.
+    expect(got.said).toMatchObject({ people: 2, way: 'mail', probe: true });
+    expect(got.said.rights).toBeUndefined();
     expect(got.two.map((t: { p: { email: string }; session: { bearer: string } }) => t.session.bearer === `tok-${t.p.email}`)).toEqual([true, true]);
     for (const no of ['all', 'nobody'] as const) expect((await house(no)).said, no).toMatchObject({ people: 0, why: 'the app took the code it mailed, and gave no session with it' });
   }, 30_000);

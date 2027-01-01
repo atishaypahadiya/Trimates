@@ -82,7 +82,8 @@ describe('two accounts made in the copy', () => {
     const top = await accounts({ url: (await at({ refreshToken: 'r'.repeat(30), accessToken: 't'.repeat(30) })).url, ...DOORS });
     expect([top.said.probe, top.live.signIn.token]).toEqual([true, 'accessToken']);
     const deep = await accounts({ url: (await at({ data: { token: 't'.repeat(30) } })).url, ...DOORS });
-    expect([deep.said, deep.live, deep.session]).toEqual([expect.objectContaining({ people: 2, probe: false }), undefined, { bearer: 't'.repeat(30) }]);
+    expect([deep.said, deep.live, deep.session]).toEqual([expect.objectContaining({ people: 2, probe: true }), undefined, { bearer: 't'.repeat(30) }]);
+    expect(Object.keys(deep.held)).toEqual(['KERCKHOFFS_LIVE_A_SESSION', 'KERCKHOFFS_LIVE_B_SESSION']);
   });
 
   it('are none when the app wants something from outside, or something nobody can make up, and it says which', async () => {

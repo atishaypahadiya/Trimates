@@ -812,6 +812,26 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   const me = await c.request({ path: '/', as: 'a' });
   ok('live: an account signs in with credentials from the variables the brief names, and its cookie goes back', s.ok && me.json?.cookie === 'session=s1');
   {
+    // A session handed over is used in a copy that is thrown away, and nowhere else.
+    const dir = join(UNIT, 'live-held');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
+    writeFileSync(join(dir, 'server.js'), "app.delete('/api/orders/:id', async (req, res) => { await db.query('delete from orders where id = $1', [req.params.id]); res.json(200, {}); });\n");
+    const came = [];
+    const app = createServer((q, r) => { came.push(q.headers.cookie ?? q.headers.authorization ?? ''); r.writeHead(q.method === 'DELETE' && !q.url.includes('no-such-path') ? 200 : 404, { 'content-type': 'application/json' }); r.end('{}'); });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    const pack = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
+    const run = async (copy, a) => { came.length = 0; const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['unauthenticated-write'], copy, env: { KERCKHOFFS_LIVE_A_SESSION: a, KERCKHOFFS_LIVE_B_SESSION: pack({ bearer: 'of-b' }) } }); return { p, came: [...came] }; };
+    const inside = await run(true, pack({ cookie: 'sid=of-a; more=1' }));
+    ok('live: in a copy a session handed over is somebody signed in', inside.p.findings.length === 1 && inside.came.includes('sid=of-a; more=1'), `${inside.came.join(' | ')}; ${inside.p.notes.join('; ')}`);
+    ok('live: a session handed over is in no finding and no note', !/of-[ab]/.test(JSON.stringify(inside.p)));
+    const outside = await run(false, pack({ cookie: 'sid=of-a' }));
+    ok('live: outside a copy a session handed over is never sent', outside.came.length > 0 && !outside.came.some((x) => /of-/.test(x)) && outside.p.notes.some((n) => /names no test accounts/.test(n)), outside.came.join(' | '));
+    const bad = await run(true, 'nothing that reads');
+    ok('live: a session that cannot be read signs nobody in', !bad.came.some((x) => x) && bad.p.notes.some((n) => /account a is not used/.test(n)), bad.p.notes.join('; '));
+    await new Promise((down) => app.close(down));
+  }
+  {
     // Two projects with routes under one directory: which the target
     // serves is unknown, so no route is probed (a 404 from the other
     // project's route would read as a finding).

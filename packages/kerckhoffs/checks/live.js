@@ -336,7 +336,18 @@ export async function probe(root, { target, live = null, env = process.env, only
 
   // Sessions for the two test accounts, when the brief names them.
   const sessions = {};
-  if (live?.accounts && live?.signIn) {
+  // Somebody let in by a mailed code has nothing to sign in with again. Only who made the copy can hand such a session
+  // over: anywhere else it would be a real person's.
+  const held = copy && env.KERCKHOFFS_LIVE_A_SESSION && env.KERCKHOFFS_LIVE_B_SESSION ? { a: env.KERCKHOFFS_LIVE_A_SESSION, b: env.KERCKHOFFS_LIVE_B_SESSION } : null;
+  let byToken = !held && Boolean(live?.signIn?.token);
+  if (held) {
+    for (const name of ['a', 'b']) {
+      const s = http.hold(name, held[name]);
+      sessions[name] = s.ok;
+      byToken ||= s.token === true;
+      if (!s.ok) notes.push(`live: account ${name} is not used (${s.why}); probes that need it are not run`);
+    }
+  } else if (live?.accounts && live?.signIn) {
     for (const name of ['a', 'b']) {
       const s = await http.signIn(name, live, env).catch((e) => ({ ok: false, why: why(e) }));
       sessions[name] = s.ok;
@@ -594,7 +605,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
-  if (wants('csrf') && signed('a') && !live?.signIn?.token) await tryRun('csrf', async () => {
+  if (wants('csrf') && signed('a') && !byToken) await tryRun('csrf', async () => {
     for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) await each(`csrf ${r.method} ${r.path}`, async () => {
       if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); ran('csrf', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
       if (!may('csrf', r, 'id', 'a')) return;

@@ -174,7 +174,18 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     if (!live.signIn.token && !sessions.get(name).saved.size) { sessions.delete(name); return { ok: false, why: 'the sign-in response set no cookie' }; }
     return { ok: true, response: r };
   }
-  return { request, signIn, log, target, sent: () => sent };
+  // Takes a session somebody was already given: base64 of { cookie } or { bearer }.
+  function hold(name, text) {
+    let s;
+    try { s = JSON.parse(Buffer.from(String(text), 'base64').toString('utf8')); } catch { return { ok: false, why: 'the session it was handed could not be read' }; }
+    const printable = (v) => typeof v === 'string' && /^[\x20-\x7e]{1,6000}$/.test(v);
+    const saved = new Map(printable(s?.cookie) ? s.cookie.split(/;\s*/).filter((c) => c.indexOf('=') > 0).map((c) => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)]) : []);
+    const bearer = printable(s?.bearer) && !s.bearer.includes(' ') ? s.bearer : undefined;
+    if (!saved.size && !bearer) return { ok: false, why: 'the session it was handed holds no cookie and no token' };
+    sessions.set(name, { saved, ...(bearer ? { bearer } : {}) });
+    return { ok: true, token: Boolean(bearer) };
+  }
+  return { request, signIn, hold, log, target, sent: () => sent };
 }
 
 // What a response says about a limit, before any timing (CONTRACT.md,
