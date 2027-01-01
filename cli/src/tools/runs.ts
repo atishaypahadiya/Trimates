@@ -1,13 +1,13 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { READ_AGAIN_SAID, stillToCheck } from '../run/control.js';
+import { measuredSaid, ownChecksSaid, READ_AGAIN_SAID, stillToCheck } from '../run/control.js';
 import { allRecords, isLive, readRecord, type RecordFinding, RUN_ID, type RunRecord } from '../run/record.js';
 import type { Hunk } from '../ui/blocks.js';
 import { printable } from '../ui/printable.js';
 import { checksNamed } from '../ui/theme.js';
 import { probeRepo } from '../run/repo.js';
 import type { ToldEdit } from '../inspectors/types.js';
-import { NOT_PUT_IN } from '../run/design.js';
+import { notPutIn } from '../run/design.js';
 import { againSaid } from '../run/offers.js';
 import { failed } from './fs.js';
 import { oneLine, tidy } from './paths.js';
@@ -192,7 +192,13 @@ const linesOf = (text: string) => (text.trim() ? text.replace(/\n$/, '').split('
 function designLines(d: NonNullable<RecordFinding['design']>, whole: boolean): string[] {
   const edits = (list: ToldEdit[]) => [`${list.map((e) => `${e.file}:${e.line}`).join(', ')}${whole ? '' : ' (the user sees the edit itself)'}.`, ...(whole ? list.flatMap((e) => [...linesOf(e.from).map((l) => `  - ${l}`), ...linesOf(e.to).map((l) => `  + ${l}`)]) : [])];
   const under = (lead: string, list: ToldEdit[] | undefined) => (list ? (([at, ...rest]) => [`${lead}${at}`, ...rest])(edits(list)) : []);
-  return [`- What to change: ${d.change}`, ...under('- Its edit is for ', d.edits), ...under(`- The user's choice, since ${d.choice}: an edit for `, d.offered), ...(d.rest ? [`- Left without an edit: ${d.rest}.`] : []), ...(d.unready ? [`- No edit is ready: ${d.unready}.`] : []), ...(d.edits || d.offered ? [`- ${NOT_PUT_IN}`] : [])];
+  return [`- What to change: ${d.change}`, ...under('- Its edit is for ', d.edits), ...under(`- The user's choice, since ${d.choice}: an edit for `, d.offered), ...(d.rest ? [`- Left without an edit: ${d.rest}.`] : []), ...(d.unready ? [`- No edit is ready: ${d.unready}.`] : [])];
+}
+function designFix(f: RecordFinding): string[] {
+  const not = notPutIn([f], false);
+  const m = f.fix?.checked?.measured;
+  const became = !f.fix ? [] : f.fix.state === 'open' ? [`- Fix: not on the fix branch: ${f.fix.reason ?? 'no reason was recorded'}.`] : [`- Fix: put on the fix branch${m ? `: ${measuredSaid(m)}` : ', and what was measured of it could not be read back.'}${ownChecksSaid(f.fix.checked?.own)}`];
+  return [...became, ...(not ? [`- ${not}`] : [])];
 }
 
 function explained(rec: RunRecord, f: RecordFinding, moved: boolean, whole = false): string[] {
@@ -207,7 +213,7 @@ function explained(rec: RunRecord, f: RecordFinding, moved: boolean, whole = fal
         : `couldn't test: ${f.proof.reason} (as the run recorded it).`;
   const fix = f.fix;
   const fixLines = f.design
-    ? designLines(f.design, whole)
+    ? [...designLines(f.design, whole), ...designFix(f)]
     : !fix
     ? [f.proof.state !== 'proved' ? (f.inspector === 'erlang' ? '- Fix: not tried: what is only found by reading is tried when Trimates has its own edits for it and the app runs in the VM.' : '- Fix: not tried: only what the VM proves is sent to be fixed.') : rec.fix ? `- Fix: not tried${rec.state === 'finished' ? '' : ' yet'}.` : '- Fix: none was asked for; this was a report-only run.']
     : fix.state === 'fixed'

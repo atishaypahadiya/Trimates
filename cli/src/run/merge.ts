@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
-import { type Beside, BRANCH_PROOFS, type BranchProof, checkSaid, isBeside, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, READ_AGAIN_SAID, USE_LINE } from './control.js';
+import { type Beside, BRANCH_PROOFS, type BranchProof, checkSaid, isBeside, leftToCheck, LOOSE, type MeasuredOn, measuredOf, measuredSaid, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, READ_AGAIN_SAID, USE_LINE } from './control.js';
 import { isLockPath } from './lock.js';
 import { MAX_SAID } from './offers.js';
 import { asData } from '../tools/paths.js';
@@ -89,7 +89,7 @@ export function githubRepo(url: string): string | undefined {
 // What a fix run made, kept in Trimates' own folder, out of every agent's reach: the branch, the commit it
 // was made at, and the repository it is in; whether a VM checked the branch as a whole, and what was
 // checked of each fix.
-type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true };
+type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; measured?: MeasuredOn };
 // offer: what it changes for the users, in the words the person took it by.
 export type RecordedFix = { rule: string; where: string; checked: Checked; offer?: string };
 const LEFT = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable', 'unreached'] as const;
@@ -148,6 +148,8 @@ function fixOf(v: unknown): RecordedFix | undefined {
   // Who read it is what keeps it from being told as proved, so a fix that names no inspector is not read at all.
   if (c.read !== undefined && !(typeof c.read === 'string' && Object.hasOwn(INSPECTORS, c.read))) return undefined;
   if (f.offer !== undefined && !(typeof f.offer === 'string' && f.offer.length <= MAX_SAID && SHOWN.test(f.offer))) return undefined;
+  const measured = measuredOf(c.measured);
+  if (c.measured !== undefined && !measured) return undefined;
   if (c.besides !== undefined && !(Array.isArray(c.besides) && c.besides.every(isBeside))) return undefined;
   const k = (c.check ?? undefined) as Partial<PolicyCheck> | undefined;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && SHOWN.test(x)).slice(0, 40) : []);
@@ -160,7 +162,7 @@ function fixOf(v: unknown): RecordedFix | undefined {
   const o = (c.own ?? undefined) as Partial<OwnChecks> | undefined;
   const unchecked = list(o?.unchecked).slice(0, 20);
   const own = o === undefined ? undefined : Array.isArray(o.unchecked) && unchecked.length === Math.min(20, o.unchecked.length) && Number.isInteger(o.passed) && o.passed! >= 0 && o.passed! <= 20 && (o.passed! > 0 || unchecked.length > 0 || o.none === true) ? { passed: o.passed!, unchecked, ...(o.none === true && !o.passed && !unchecked.length ? { none: true as const } : {}) } : { passed: 0, unchecked: unchecked.length ? unchecked : ["what the project's own checks said could not be read back"] };
-  return { ...(f.offer !== undefined ? { offer: f.offer } : {}), rule: f.rule, where: SHOWN.test(f.where) ? f.where : 'a place whose name Trimates could not show', checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read } : {}), ...(c.besides?.length ? { besides: c.besides.map(({ route, part }) => ({ route, part })) } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}) } };
+  return { ...(f.offer !== undefined ? { offer: f.offer } : {}), rule: f.rule, where: SHOWN.test(f.where) ? f.where : 'a place whose name Trimates could not show', checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(measured ? { measured } : {}), ...(c.read ? { read: c.read } : {}), ...(c.besides?.length ? { besides: c.besides.map(({ route, part }) => ({ route, part })) } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
 function compareOf(v: unknown): RecordedCompare | undefined {
@@ -205,7 +207,7 @@ export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'comp
   const c = state.compared;
   if (!state.checked) lines.push('Trimates has no record of what was checked of these fixes.');
   else {
-    const proved = state.checked.filter((f) => !f.checked.read);
+    const proved = state.checked.filter((f) => !f.checked.read && !f.checked.measured);
     if (proved.length) lines.push('Each fix was checked in a fresh copy of the app after the change:');
     for (const f of proved) {
       const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
@@ -214,6 +216,9 @@ export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'comp
     const read = state.checked.filter((f) => f.checked.read);
     if (read.length) lines.push('Trimates found these problems by reading the code and has not seen them happen. What was checked after the change:');
     for (const f of read) lines.push(`- ${f.rule} at ${f.where}: ${READ_AGAIN_SAID}.${stillToCheck(f.checked)}`);
+    const designed = state.checked.flatMap((f) => (f.checked.measured ? [{ ...f, measured: f.checked.measured }] : []));
+    if (designed.length) lines.push('These design fixes were measured in a VM, beside the same pages without them:');
+    for (const f of designed) lines.push(`- ${f.rule} at ${f.where}: ${measuredSaid(f.measured)}${stillToCheck(f.checked)}`);
     const offers = state.checked.filter((f) => f.offer !== undefined);
     if (offers.length) lines.push("These change what the app's users get, and each was offered and taken on its own:");
     for (const f of offers) lines.push(`- ${f.rule} at ${f.where}: "${asData(f.offer!, MAX_SAID)}"`);

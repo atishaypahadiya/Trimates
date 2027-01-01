@@ -576,6 +576,21 @@ export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
 export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; measured?: MeasuredOn };
 export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[] };
+// As a record kept it, or nothing: read in part it would call more measured, or less changed, than was.
+export function measuredOf(v: unknown): MeasuredOn | undefined {
+  const m = (v ?? {}) as Partial<MeasuredOn>;
+  const words = (x: unknown, most: number): x is string[] => Array.isArray(x) && x.length <= most && x.every((s) => typeof s === 'string' && /^[^\p{C}\p{Zl}\p{Zp}]{1,600}$/u.test(s));
+  if (!words(m.pages, 20) || !m.pages.length || !words(m.beside, 41)) return undefined;
+  if (!Array.isArray(m.widths) || !m.widths.length || m.widths.length > 10 || !m.widths.every((w) => Number.isInteger(w) && w > 0 && w < 10_000)) return undefined;
+  return { pages: m.pages, widths: m.widths, beside: m.beside };
+}
+// Without the pages' own words, which may say anything: those stand only in the report.
+export function measuredSaid(m: MeasuredOn): string {
+  const n = m.beside.length;
+  return `what it was made for was gone on ${measuredAt(m)}, and nothing measured there got worse.${n ? ` ${n === 1 ? 'One other thing' : `${n} other things`} changed there, and the run's report names ${n === 1 ? 'it' : 'them'}.` : ''}`;
+}
+const inWords = (list: (string | number)[]) => (list.length < 2 ? String(list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+export const measuredAt = (m: MeasuredOn) => `${inWords(m.pages)} at ${inWords(m.widths)} px`;
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
 // boolean, which reads as a yes when what is left to check is dropped on the way.

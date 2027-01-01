@@ -2,8 +2,8 @@ import stringWidth from 'string-width';
 import { PAGES_MOST } from '../inspectors/itten.js';
 import type { PagesRead, Severity, ToldEdit } from '../inspectors/types.js';
 import { bySeverity, faultsIn } from '../inspectors/types.js';
-import { NOT_PUT_IN } from '../run/design.js';
-import { type ComparedSummary, leftToCheck, type Left, besideSaid, ON_ONE, refusedSaid, routesSaid, unsafeSaid } from '../run/control.js';
+import { notPutIn } from '../run/design.js';
+import { type ComparedSummary, leftToCheck, type Left, besideSaid, measuredAt, ON_ONE, refusedSaid, routesSaid, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -114,6 +114,12 @@ const passSaid = (own: { passed: number } | undefined) => (own?.passed ? `; the 
 
 function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expanded: boolean): string | undefined {
   if (section === 'To review' && f.design) return expanded ? undefined : designSaid(f, false).join(' ');
+  if (f.design && f.fix) {
+    const edit = expanded ? '' : ` ${designSaid(f, false).join(' ')}`;
+    if (f.fix.state === 'open') return FROM_THE_STOP.test(f.fix.reason) ? 'not checked: the run was stopped' : `${printable(f.fix.reason)}.${edit}`;
+    const own = f.fix.checked?.own;
+    return `${edit}${own?.passed ? ` The project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it.` : ''}${ownSaid(own, expanded)}`.trim() || undefined;
+  }
   const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `Trimates found it by reading the code and no longer finds it there; the app answers as before${f.fix.checked.onOne ? `; ${ON_ONE}` : ''}` : undefined;
   if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}`;
   if (section === 'Fixed' && f.fix?.state === 'fixed') {
@@ -177,7 +183,7 @@ const commonDir = (files: string[]) => {
 function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean, expanded = false): Row[] {
   const rows: Row[] = [];
   // The list of the whole app is in an order of its own, what touches most of it first.
-  const designed = findings.filter((f) => f.design && section === 'To review');
+  const designed = findings.filter((f) => f.design && (section === 'To review' || f.fix));
   for (const f of designed) {
     const detail = detailOf(f, section, unproved, expanded);
     rows.push({ severity: f.severity, title: printable(f.design!.head.replace(/\.$/, '')), place: f.cause ? `${printable(f.cause.file)}:${f.cause.line}` : `on ${listed(f.design!.pages.map((p) => printable(p)))}`, placeIsPath: Boolean(f.cause), ...(detail ? { detail } : {}), findings: [f] });
@@ -330,7 +336,7 @@ function evidenceOf(f: ProvedFinding): string | undefined {
   const parts: string[] = [];
   if (f.proof.state === 'proved') parts.push(f.seen?.length ? `Trimates saw it live on ${listed(f.seen)}` : 'Trimates saw it on the running copy of the app');
   if (f.proof.state === 'not-reproducible') parts.push('Trimates probed the running copy of the app and did not see it');
-  if (f.fix?.state === 'fixed' && f.fix.checked && !f.fix.checked.read) {
+  if (f.fix?.state === 'fixed' && f.fix.checked && !f.fix.checked.read && !f.fix.checked.measured) {
     parts.push(`after the fix it ran the check on ${listed(f.fix.checked.routes)} again and no longer saw it`);
     const signIns = f.fix.checked.answers.filter((a) => a.signIn);
     if (signIns.length) parts.push(`${listed(signIns.map((a) => `${a.route} answered ${a.status}`))} to a sign-in with a wrong password, as before`);
@@ -439,7 +445,12 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
     }
   }
   if (part.unproved && !report.stopped) out.push(...whyLines(part.unproved, width));
-  if (part.inspector === 'itten' && part.findings.some((f) => f.design?.edits || f.design?.offered)) out.push([], ...wrap([{ text: NOT_PUT_IN }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
+  // What was measured is one set for all that stayed, so it is said once.
+  const on = part.findings.flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked?.measured ? [f.fix.checked.measured] : []))[0];
+  const shownBeside = on && (expanded ? on.beside : on.beside.slice(0, 3));
+  const measured = on && `Measured in a VM with the design fixes that stayed: ${printable(measuredAt(on))}.${shownBeside!.length ? ` What also changed there: ${shownBeside!.map((b) => printable(b)).join('; ')}${on.beside.length > shownBeside!.length ? `; and ${on.beside.length - shownBeside!.length} more` : ''}.` : ''}`;
+  const not = part.inspector === 'itten' ? notPutIn(part.findings, report.plan?.fix === true) : undefined;
+  for (const said of [measured, not]) if (said) out.push([], ...wrap([{ text: said }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
   return out;
 }
 

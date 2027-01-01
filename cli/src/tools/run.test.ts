@@ -2552,7 +2552,7 @@ describe('start_run fixing what it proves', () => {
       expect(forModel).not.toContain("the fixes couldn't be tested: the page is served");
       const back = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([], true) } });
       const said = (await go(back.ctx)).forModel;
-      expect(said).toContain('- field-text-phone at site.css:1: not on the branch: its edit did not hold when it was measured, and the report says why.');
+      expect(said).toContain('- field-text-phone at site.css:1: not on the branch; the report says why.');
       expect(said).not.toContain('Invoices');
     });
 

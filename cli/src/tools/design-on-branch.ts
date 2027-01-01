@@ -14,6 +14,10 @@ import type { OnPages } from './app-pages.js';
 import { checksOf, type Proving, shownAsOnMac, startedApp, tryCopy } from './on-copy.js';
 import type { ToolContext } from './types.js';
 
+// The pages' own words are in them, so each is made one line that a record can keep.
+const MOST_BESIDE = 40;
+const besideKept = (told: string[]) => [...told.slice(0, MOST_BESIDE).map((t) => t.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '?').slice(0, 600)), ...(told.length > MOST_BESIDE ? [`${told.length - MOST_BESIDE} more`] : [])];
+
 // Time for the browser to start and stop, beyond what Itten may take.
 const LOOK_MORE_S = 30;
 
@@ -116,7 +120,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   const fixes = new Map<ProvedFinding, FixState>();
   const last = r.head ? await headOfRunWorktree(wt, { home: ctx.home }) : undefined;
   const held = last && !('error' in last) ? ran.get(last.tree) : undefined;
-  const checked: Checked = { routes: [], answers: [], ...(held?.own ? { own: held.own } : {}), measured: { pages: r.pages, widths: r.widths, beside: r.told } };
+  const checked: Checked = { routes: [], answers: [], ...(held?.own ? { own: held.own } : {}), measured: { pages: r.pages, widths: r.widths, beside: besideKept(r.told) } };
   for (const c of changes) {
     const out = r.outcomes.get(c)!;
     for (const f of c.findings) fixes.set(f, out.kept ? { state: 'fixed', checked } : { state: 'open', attempts: 0, reason: `its edit was put back: ${out.reason}` });

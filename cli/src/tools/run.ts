@@ -16,8 +16,9 @@ import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
-import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
-import { NOT_PUT_IN } from '../run/design.js';
+import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, onOneSaid, measuredSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
+import { MAX_ROUNDS } from '../run/design-fix.js';
+import { notPutIn } from '../run/design.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
 import { pageFor, type ProjectFiles } from '../run/dev-server.js';
@@ -123,9 +124,11 @@ function filesIn(target: string, home: string): ProjectFiles | undefined {
 // launch.sh's own defaults, which Trimates leaves as they are; vmrun.test holds the two together.
 export const VM_SIZE = '2 CPUs and 4 GiB';
 
+const MEASURES = 'To see whether a design fix holds, Trimates opens the fixed page from the VM in a hidden browser on this Mac. For that it opens one port on 127.0.0.1, only while it measures, and the VM gets no way back to this Mac.';
+
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
-async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = [], handed?: string, tries = false, offered = false, codeHere = false): Promise<'yes' | ToolOutcome> {
+async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = [], handed?: string, tries = false, offered = false, codeHere = false, measures = false): Promise<'yes' | ToolOutcome> {
   // Named wherever the person decides: this run may change code for what nobody has shown to be a problem.
   const unproved = fixing !== undefined && parts.some((p) => !p.cannot && p.inspector === 'erlang');
   const offers = unproved || (fixing !== undefined && offered);
@@ -151,7 +154,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const runs = `${before.join(', then ')}${vm.besides}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [vm.otherWays ? `TRIMATES.md gets how ${several ? 'each app that starts was' : 'the app was'} started, if that is new` : saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
-  const costs = [proving && howLong, unproved && 'usually about a minute more, and a few for a large app, in a VM where a fix must not change an answer, since the app is started there as it was before, too', offers && `up to ${MAX_ASKED} more VMs, one for each offer you take`, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
+  const costs = [proving && howLong, unproved && 'usually about a minute more, and a few for a large app, in a VM where a fix must not change an answer, since the app is started there as it was before, too', offers && `up to ${MAX_ASKED} more VMs, one for each offer you take`, measures && `up to ${MAX_ROUNDS + 1} more VMs to measure design fixes`, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
   const decision = await ctx.permit!.ask({
     title: fixing ? `Start a run that fixes what it proves${unproved ? ', and load problems it only reads in the code' : ''}` : 'Start a report-only run',
     facts: [
@@ -184,6 +187,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         : page
           ? `For ${checksNamed(['itten'])}, Trimates opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.`
           : '',
+      measures ? MEASURES : '',
       chromium ? chromium.disclosure : '',
       proving
         ? `${vm.why}${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
@@ -283,12 +287,13 @@ export const UNDER_THE_REPORT =
 const notRun = (p: Part): PartResult => ({ inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${capital(theCheck(p.adapter))} did not run.`, ...(p.nothing ? { nothing: true as const } : {}) });
 
 // Where edits stand, and never the edits: no model is to put in what nobody can measure yet.
-function pagesForModel(r: InspectorResult): string {
+function pagesForModel(r: InspectorResult, fixing: boolean): string {
   const { pages } = r;
   if (!pages) return '';
+  const edits = notPutIn(r.findings, fixing);
   const { door, failed, held, left } = pages;
   const not = [door.length && `${door.length} ask for a sign-in`, failed.length && `${failed.length} did not open`, left.acts && `${left.acts} may do more than show a page`, left.more && `${left.more} are past the most it opens or one more of a kind`, left.time && `${left.time} had no time left`].filter(Boolean);
-  return `Pages read: ${pages.read.join(', ')}.${not.length ? ` Not read: ${not.join('; ')}.` : ''}${held ? ` These tried to send something, which was held back, so they may look half empty: ${held.join(', ')}.` : ''}${r.findings.some((f) => f.ready || f.offer) ? ` The user sees the edits for some findings. ${NOT_PUT_IN} Do not put them in yourself unless the user asks.` : ''}`;
+  return `Pages read: ${pages.read.join(', ')}.${not.length ? ` Not read: ${not.join('; ')}.` : ''}${held ? ` These tried to send something, which was held back, so they may look half empty: ${held.join(', ')}.` : ''}${edits ? ` The user sees the edits for some findings. ${edits} Do not put them in yourself unless the user asks.` : ''}`;
 }
 
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
@@ -593,7 +598,7 @@ async function crossCheck(runnable: Part[], results: Map<Inspector, PartResult>,
       }
     }
   }
-  if (runnable.some((p) => p.inspector === 'itten')) out.push("Design (Itten): the fixes couldn't be tested: the page is served from the user's folder, not from the fix branch.");
+  if (runnable.some((p) => p.inspector === 'itten') && !results.get('itten')?.findings.some((f) => f.fix?.state === 'fixed')) out.push("Design (Itten): the fixes couldn't be tested: the page is served from the user's folder, not from the fix branch.");
   return out;
 }
 
@@ -604,14 +609,22 @@ const BRANCH_SAID: Record<BranchProof, string> = {
   'not-reproved': 'The branch as it stands was not reproved as a whole; say so.',
 };
 
+// What a page did with an edit in is told in the page's words, so the model hears only that the report says it.
+function designFixSaid(f: ProvedFinding): string {
+  if (f.fix?.state !== 'fixed') return 'not on the branch; the report says why.';
+  const { measured, own } = f.fix.checked ?? {};
+  return `put on the branch${measured ? `: ${measuredSaid(measured)}` : '.'}${ownChecksSaid(own)}`;
+}
+
 // What the model hears of the fixes: where they are, each proved finding's outcome, and what is the user's to do.
 function fixesForModel(fixing: Fixing, by: { model: boolean; edits: boolean }, done: PartResult[], branch: string | undefined, proven: BranchProof, patched: boolean, notes: string[], checks: string[], compared: ComparedSummary | undefined, ctx: ToolContext): string[] {
   const tried = done.find((p) => p.inspector === 'kerckhoffs')?.findings.filter((f) => f.fix) ?? [];
   const read = done.find((p) => p.inspector === 'erlang')?.findings.filter((f) => f.fix) ?? [];
-  if (!tried.length && !read.length) return ["Nothing was fixed: the VM proved none of the security findings (Kerckhoffs), so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
+  const design = done.find((p) => p.inspector === 'itten')?.findings.filter((f) => f.design && f.fix) ?? [];
+  if (!tried.length && !read.length && !design.length) return ["Nothing was fixed: the VM proved none of the security findings (Kerckhoffs), so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
   const openSaid = (f: ProvedFinding) => (f.fix?.state !== 'open' ? '' : f.fix.attempts ? `still open after ${f.fix.attempts} ${f.fix.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix.reason}` : `still open: ${f.fix.reason}`);
   const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${onOneSaid(c)}${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
-  const all = [...tried, ...read];
+  const all = [...tried, ...read, ...design];
   return [
     [
       branch
@@ -619,6 +632,7 @@ function fixesForModel(fixing: Fixing, by: { model: boolean; edits: boolean }, d
         : "No fix held, so no branch was made; nothing in the user's folder changed.",
       ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Trimates ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}${refusedSaid(f.fix!.checked) ? `.${refusedSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.besides?.length ? `.${besideSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.own ? `.${ownChecksSaid(f.fix!.checked.own)}${f.fix!.checked.own.unchecked.length ? ' Tell the user this fix is not proved until those checks pass' : ''}` : ''}` : ''}` : openSaid(f)}`),
       ...read.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' && f.fix!.checked?.read ? readFixSaid(f.fix!.checked) : openSaid(f)}`),
+      ...design.map((f) => `- ${f.rule} at ${f.cause ? `${f.cause.file}:${f.cause.line}` : f.file}: ${designFixSaid(f)}`),
       ...(all.some((f) => f.fix!.state === 'fixed') && compared ? [comparedText(compared), `Only those requests were checked. ${ownChecksAll(all.filter((f) => f.fix!.state === 'fixed').map((f) => (f.fix!.state === 'fixed' ? f.fix!.checked?.own : undefined)))} Say so.`] : []),
       ...(patched ? [`The attempts that did not hold are kept as patches in ${tidy(fixing.patches, ctx.home)}.`] : []),
       ...notes,
@@ -633,7 +647,7 @@ export const startRun: Tool = {
   spec: {
     name: 'start_run',
     description:
-      "Start a report-only run on the project: Trimates reads a clean checkout of its last commit with the checks you choose, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on up to ten pages of the app the user's dev server is already serving on this computer, from the one you give as url; its fixes are told and not put in yet. To the user, Trimates is the one who does all of it, and those names are only labels. The security findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. The load and design findings stay couldn't test for now. With fix, each finding the VM proves is then fixed in the run's own checkout, by Trimates' own edits or by the user's coding agent; so are the load problems found by reading that Trimates has edits for, which are never proved. Then Trimates reproves the fixes in fresh VMs and puts those that hold on a new branch; set fix only when the user has asked for the findings to be fixed.",
+      "Start a report-only run on the project: Trimates reads a clean checkout of its last commit with the checks you choose, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on up to ten pages of the app the user's dev server is already serving on this computer, from the one you give as url; its fixes are told, and with fix the ready ones go on the branch when the pages, measured in a VM with them, are better and nowhere worse. To the user, Trimates is the one who does all of it, and those names are only labels. The security findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. The load and design findings stay couldn't test for now. With fix, each finding the VM proves is then fixed in the run's own checkout, by Trimates' own edits or by the user's coding agent; so are the load problems found by reading that Trimates has edits for, which are never proved. Then Trimates reproves the fixes in fresh VMs and puts those that hold on a new branch; set fix only when the user has asked for the findings to be fixed.",
     parameters: {
       type: 'object',
       properties: {
@@ -785,7 +799,7 @@ export const startRun: Tool = {
       ...parts.filter((p) => p.cannot && !p.nothing).map((p) => `run ${checksNamed([p.inspector])}: ${p.cannot}`),
       ...(plan.unread ? [`read ${names(unreadSaid(plan.unread))}`] : []),
       ...(kerckhoffs && !proving && noProof ? [`try what it finds on a running app: ${noProof}`] : []),
-    ], handed && handedId, handed?.findings.some((f) => f.plan && requested.includes(f.inspector)), handed?.findings.some((f) => f.offer && f.inspector !== 'itten' && requested.includes(f.inspector)), committed !== undefined);
+    ], handed && handedId, handed?.findings.some((f) => f.plan && requested.includes(f.inspector)), handed?.findings.some((f) => f.offer && f.inspector !== 'itten' && requested.includes(f.inspector)), committed !== undefined, lookScript !== undefined && provings.length === 1);
     if (yes !== 'yes') return yes;
     // The run's record, kept from here to its end; a run on a page alone has no commit to keep it by.
     let record: RunRecord | undefined;
@@ -1197,7 +1211,7 @@ export const startRun: Tool = {
           }
           live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
           tell('read');
-          if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.pages ? [ITTEN_PAGES.scope!, pagesForModel(r)].filter(Boolean) : p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
+          if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.pages ? [ITTEN_PAGES.scope!, pagesForModel(r, fixing !== undefined)].filter(Boolean) : p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
         }),
       );
       first = readingOf([...results.values()].flatMap((p) => p.findings));

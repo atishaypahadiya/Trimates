@@ -142,7 +142,7 @@ describe('explain_finding', () => {
   });
 
   it('tells a design fix that stayed by where it was measured, and one that went back by what it did', async () => {
-    const { ctx, trimatesHome } = setup();
+    const { ctx, trimatesHome, record } = setup();
     const design = { change: 'Set it to 16 px.', edits: [{ file: 'site.css', line: 3, from: 'a', to: 'b' }] };
     const f = { inspector: 'itten' as const, rule: 'field-text-phone', severity: 'info' as const, file: '#q', message: 'm', proof: { state: 'couldnt-test' as const, reason: 'r' }, design };
     writeRecord(trimatesHome, record({ findings: [{ ...f, fix: { state: 'fixed', attempts: 0, checked: { routes: [], answers: [], measured: { pages: ['/'], widths: [390, 1280], beside: [] } } } }] }), {});

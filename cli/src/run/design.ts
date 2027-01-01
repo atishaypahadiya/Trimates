@@ -1,9 +1,12 @@
 import { countOf, type Finding, type InspectorResult, type PagesRead, type ReadyEdit, type ToldEdit } from '../inspectors/types.js';
 import { placeNow, readBeside } from './ready.js';
 
-// What a run tells of the design of the whole running app. Its edits are told and never put in: nothing could measure the
-// page again with one in it.
-export const NOT_PUT_IN = "Trimates doesn't put design fixes in yet, because it can't measure the page again with the fix in it.";
+// Why the edits a run tells are in nobody's code. fixing: the run puts ready ones in, and says of each what became of it.
+export function notPutIn(findings: { design?: { edits?: unknown; offered?: unknown }; fix?: unknown }[], fixing: boolean): string | undefined {
+  const ready = !fixing && findings.some((f) => f.design?.edits && !f.fix);
+  const offered = findings.some((f) => f.design?.offered);
+  return [ready && '/run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse.', offered && 'A fix that is your choice is never put in.'].filter(Boolean).join(' ') || undefined;
+}
 
 // Edits on the same lines are one change to a reader. undefined when what stands there is not known.
 export function toldEdits(edits: ReadyEdit[]): ToldEdit[] | undefined {

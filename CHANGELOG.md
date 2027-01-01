@@ -14,7 +14,7 @@ The report has one note with every route whose code never asks who is calling, s
 
 `/run` now reads up to ten pages of your running app, and tells each fix with its file, line and change. It clicks nothing, signs in nowhere, and leaves out any address that looks like it may change something.
 
-Trimates doesn't put design fixes in yet, because it can't measure the page again with the fix in it.
+`/run fix` now tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse. A fix that is your choice is never put in.
 
 ### Starting an app
 

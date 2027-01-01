@@ -24,7 +24,7 @@ Type `/run` to check the folder you are in, or `/run fix` to also fix what it pr
 
 ## Proving
 
-Trimates starts each app in your repository that runs on Node or Bun in a fresh VM, and marks each security finding proved, ruled out or not tested. Design and load findings are not tested this way yet.
+Trimates starts each app in your repository that runs on Node or Bun in a fresh VM, and marks each security finding proved, ruled out or not tested. Design and load findings are not tested this way yet, but `/run fix` keeps a design fix only if the page measures better with it in a VM and nothing gets worse.
 
 ## Start command
 
