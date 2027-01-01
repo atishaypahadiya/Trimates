@@ -1,0 +1,100 @@
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { checkLocks } from './check.js';
+import { lockText } from './run/lock.js';
+import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, NO_BUNDLE, report1 } from './test/fake-inspectors.js';
+
+const made: string[] = [];
+const temp = () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-check-')));
+  made.push(d);
+  return d;
+};
+afterAll(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+const CSP = { by: 'kerckhoffs' as const, check: 'csp-missing', file: 'server.js' };
+const SLOW = { by: 'erlang' as const, check: 'no-timeout', file: 'api/pay.js' };
+const TRY = { by: 'kerckhoffs' as const, check: 'object-ownership', plan: { id: 'object-ownership-1', parts: [{ kind: 'shows' as const, steps: [{ id: 'page', by: 'nobody' as const, send: 'GET /' }], ask: { step: 'page', status: 500 } }] } };
+const BACK = erlangReport([{ check: 'no-timeout', severity: 'warning', file: 'api/pay.js', line: 4, message: 'fetch has no timeout.' }]);
+
+function setup(o: { lock?: string; files?: Record<string, string>; kerckhoffs?: FakeInspectorPlan; erlang?: FakeInspectorPlan; env?: Record<string, string> } = {}) {
+  const folder = temp();
+  for (const [f, text] of Object.entries({ 'server.js': '', 'api/pay.js': '', 'trimates.lock.json': o.lock ?? lockText(undefined, { read: [CSP, SLOW], tries: [] }), ...o.files })) {
+    mkdirSync(dirname(join(folder, f)), { recursive: true });
+    writeFileSync(join(folder, f), text);
+  }
+  const k = fakeInspector(temp(), { report: report1([]), exit: 0, ...o.kerckhoffs });
+  const e = fakeErlang(temp(), { report: erlangReport([]), exit: 0, ...o.erlang });
+  const run = () => checkLocks({ folder, env: { ...process.env, ...k.vars, ...e.vars, ...o.env }, home: temp(), trimatesHome: temp(), bundled: NO_BUNDLE });
+  return { folder, k, e, run };
+}
+const ITTEN = "Design (Itten): not checked yet. It has no locks.";
+
+describe('trimates check', () => {
+  it('says in a line for each tool that its locks hold, and exits 0', async () => {
+    const { run, k, e } = setup();
+    expect(await run()).toEqual({ exit: 0, lines: ['Security (Kerckhoffs): 1 lock holds.', ITTEN, 'Load (Erlang): 1 lock holds.'] });
+    expect([k.calls().length, e.calls().length]).toEqual([1, 1]);
+  });
+
+  it('exits 1 for a mistake that is back, and says where', async () => {
+    const { run } = setup({ erlang: { report: BACK, exit: 1 } });
+    expect(await run()).toEqual({ exit: 1, lines: ['Security (Kerckhoffs): 1 lock holds.', ITTEN, 'Load (Erlang): 1 lock is broken.', '  no-timeout is back in api/pay.js, line 4'] });
+  });
+
+  it('starts no tool that has no lock, and names the locks only a run can try', async () => {
+    const { run, k, e } = setup({ lock: lockText(undefined, { read: [], tries: [TRY] }) });
+    expect(await run()).toEqual({ exit: 0, lines: ['Security (Kerckhoffs): no locks.', ITTEN, 'Load (Erlang): no locks.', 'Not tried, since that takes a running copy of the app: object-ownership-1.'] });
+    expect([k.calls().length, e.calls().length]).toEqual([0, 0]);
+  });
+
+  it.each([
+    ['is gone', (f: string) => rmSync(join(f, 'api/pay.js')), 'it is gone or has another name'],
+    ['has another name', (f: string) => renameSync(join(f, 'api/pay.js'), join(f, 'api/paid.js')), 'it is gone or has another name'],
+    ['is a link', (f: string) => (rmSync(join(f, 'api/pay.js')), symlinkSync('../server.js', join(f, 'api/pay.js'))), 'it is not a plain file'],
+    ['lies behind a link', (f: string) => (renameSync(join(f, 'api'), join(f, 'other')), symlinkSync('other', join(f, 'api'))), 'it is not a plain file'],
+    ['is excluded by name', (f: string) => writeFileSync(join(f, 'erlang.config.json'), '{"exclude":["api/pay.js"]}'), 'erlang.config.json leaves it out'],
+    ['is excluded in a file that starts with a byte order mark', (f: string) => writeFileSync(join(f, 'erlang.config.json'), '\ufeff{"exclude":["api/pay.js"]}'), 'erlang.config.json leaves it out'],
+    ['may be excluded by a file that is no JSON', (f: string) => writeFileSync(join(f, 'erlang.config.json'), '{'), 'erlang.config.json could not be read, and it may leave it out'],
+    ['may be excluded by a file that cannot be read', (f: string) => mkdirSync(join(f, 'erlang.config.json')), 'erlang.config.json could not be read, and it may leave it out'],
+    ['is in an excluded folder', (f: string) => writeFileSync(join(f, 'erlang.config.json'), '{"exclude":["./api/"]}'), 'erlang.config.json leaves it out'],
+  ] as [string, (f: string) => void, string][])('could not tell, and exits 2, when the file of a lock %s', async (_what, change, why) => {
+    const { run, folder } = setup();
+    change(folder);
+    expect(await run()).toEqual({ exit: 2, lines: ['Security (Kerckhoffs): 1 lock holds.', ITTEN, 'Load (Erlang): Trimates could not tell of 1.', `  no-timeout in api/pay.js: ${why}`] });
+  });
+
+  it.each([
+    ['failed', { report: undefined, exit: 70 }],
+    ['read only a part', { report: erlangReport([], { status: 'partial', reason: 'a file could not be read' }), exit: 3 }],
+  ] as [string, FakeInspectorPlan][])('could not tell when a tool %s', async (_what, erlang) => {
+    const r = await setup({ erlang }).run();
+    expect(r.exit).toBe(2);
+    expect(r.lines).toContain('Load (Erlang): Trimates could not tell of 1.');
+    expect(r.lines.at(-1)).toMatch(/^ {2}no-timeout in api\/pay\.js: ./);
+  });
+
+  it('sees a mistake that is back in a file whose name the screen would not be shown whole', async () => {
+    const file = 'madeupfolder42/pay.js';
+    const report = erlangReport([{ check: 'no-timeout', severity: 'warning', file, line: 4, message: 'm' }]);
+    const r = await setup({ lock: lockText(undefined, { read: [{ ...SLOW, file }], tries: [] }), files: { [file]: '' }, erlang: { report, exit: 1 }, env: { SHOP_TOKEN: 'madeupfolder42' } }).run();
+    expect(r.exit).toBe(1);
+    expect(r.lines.join('\n')).not.toContain('madeupfolder42');
+  });
+
+  it('exits 1 when one lock is broken and of another it could not tell, and says both', async () => {
+    const { run, folder } = setup({ erlang: { report: BACK, exit: 1 } });
+    rmSync(join(folder, 'server.js'));
+    expect(await run()).toEqual({ exit: 1, lines: ['Security (Kerckhoffs): Trimates could not tell of 1.', '  csp-missing in server.js: it is gone or has another name', ITTEN, 'Load (Erlang): 1 lock is broken.', '  no-timeout is back in api/pay.js, line 4'] });
+  });
+
+  it('exits 2 for a lock file that is wrong or not there, and starts nothing', async () => {
+    const wrong = setup({ lock: '{"format":"trimates-lock/1"}' });
+    expect(await wrong.run()).toEqual({ exit: 2, lines: ['trimates.lock.json is wrong: it holds format, read and tries, and nothing else. No lock was checked.'] });
+    expect(wrong.k.calls()).toEqual([]);
+    rmSync(join(wrong.folder, 'trimates.lock.json'));
+    expect(await wrong.run()).toEqual({ exit: 2, lines: ['There is no trimates.lock.json in this folder, so nothing was checked.'] });
+  });
+});

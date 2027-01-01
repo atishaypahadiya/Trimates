@@ -148,24 +148,24 @@ describe("Kerckhoffs' exit codes", () => {
 
   it('2 is an error with the reason it refused', () => {
     const r = parseKerckhoffs({ code: 2, lines: [], report: JSON.stringify({ ...report1([]), status: 'refused', reason: 'kerckhoffs.config.json cannot be read' }) });
-    expect(r).toEqual({ status: 'error', counts: noCounts(), findings: [], error: 'Kerckhoffs refused the scan: kerckhoffs.config.json cannot be read' });
+    expect(r).toEqual({ status: 'error', counts: noCounts(), findings: [], error: 'The security check refused the scan: kerckhoffs.config.json cannot be read' });
   });
 
   it('64, 70, an unknown code or none is an error, never findings, that does not quote what it printed: that can quote a file it read', () => {
-    expect(parseKerckhoffs({ code: 70, lines: ['kerckhoffs: internal failure during the scan (TypeError: x), so no report can be relied on'], report: empty }).error).toBe("Kerckhoffs failed (exit 70); what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read.");
-    expect(parseKerckhoffs({ code: 64, lines: ['usage: node bin/kerckhoffs.js <dir>'] }).error).toBe("Kerckhoffs was given a wrong argument (exit 64); what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read.");
-    expect(parseKerckhoffs({ code: 5, lines: ['TOKEN=abcdefgh12345678'] }).error).toBe("Kerckhoffs ended with exit 5, which it never uses; what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read.");
+    expect(parseKerckhoffs({ code: 70, lines: ['kerckhoffs: internal failure during the scan (TypeError: x), so no report can be relied on'], report: empty }).error).toBe("The security check failed (exit 70); what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read.");
+    expect(parseKerckhoffs({ code: 64, lines: ['usage: node bin/kerckhoffs.js <dir>'] }).error).toBe("The security check was given a wrong argument (exit 64); what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read.");
+    expect(parseKerckhoffs({ code: 5, lines: ['TOKEN=abcdefgh12345678'] }).error).toBe("The security check ended with exit 5, which it never uses; what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read.");
     expect(parseKerckhoffs({ code: 5, lines: [] }).status).toBe('error');
-    expect(parseKerckhoffs({ code: null, lines: [] }).error).toBe('Kerckhoffs ended without an exit code');
+    expect(parseKerckhoffs({ code: null, lines: [] }).error).toBe('The security check ended without an exit code');
   });
 
   it('1 with a broken report takes the findings from what it printed, and says so', () => {
     const r = parseKerckhoffs({ code: 1, lines: ['error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off.', 'complete: 1 finding(s).'], report: '{"schema":"report/1","findings":[{"che' });
-    expect(r).toMatchObject({ status: 'findings', counts: { high: 1 }, partial: expect.stringMatching(/^the report is not JSON.*; these are from what Kerckhoffs printed$/) });
+    expect(r).toMatchObject({ status: 'findings', counts: { high: 1 }, partial: expect.stringMatching(/^the report is not JSON.*; these are from what the security check printed$/) });
   });
 
   it('1 with neither a report nor a finding printed is an error, not a pass', () => {
-    expect(parseKerckhoffs({ code: 1, lines: [], reportError: 'no report was written' })).toEqual({ status: 'error', counts: noCounts(), findings: [], error: 'Kerckhoffs found failing findings, but no report was written and its output names none' });
+    expect(parseKerckhoffs({ code: 1, lines: [], reportError: 'no report was written' })).toEqual({ status: 'error', counts: noCounts(), findings: [], error: 'The security check found failing findings, but no report was written and its output names none' });
   });
 
   it('orders findings most severe first, then by place', () => {

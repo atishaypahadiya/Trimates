@@ -480,7 +480,8 @@ export function run(root) {
     const later = [];
     const signs = [];
     for (const { r, ctx } of expressRoutes(follow, home, routes)) {
-      if (!r.handler) continue;
+      // Whether a guard of NestJS knows the caller by a cookie is not read yet.
+      if (!r.handler || r.kind === 'nest') continue;
       const { tokens, text } = ctx;
       // A Next.js server action accepts only POST, and Next.js aborts one
       // whose Origin is not the Host [S64]: the forgery check is the

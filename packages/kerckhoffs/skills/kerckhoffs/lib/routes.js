@@ -32,6 +32,10 @@ import { decode, Plain } from './isolate.js';
 import { tokenize, closing, parts, isName, isPunct, source } from './js.js';
 import { readNext, middlewareFor, covers } from './next.js';
 import { apps } from './app/index.js';
+import { isAside } from './aside.js';
+import { readNest } from './nest-handlers.js';
+import { registers } from './registers.js';
+import { joined, mountsOf } from './mounts.js';
 
 export const METHODS = { get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', delete: 'DELETE', del: 'DELETE', all: 'ALL', options: 'OPTIONS', head: 'HEAD' };
 export const WRITES = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'ALL']);
@@ -44,6 +48,9 @@ export const jsFiles = (root) => walk(root, (name) => JS.test(name) && !/\.d\.[c
 
 // Next.js routes, by the tokens readJs returned for their file.
 const NEXT = new WeakMap();
+
+// The root and the file that readJs() read tokens from.
+const HOME = new WeakMap();
 
 // Lines of a file whose registrations lib/app/ reads (Hono, Fastify), by
 // its tokens: read here too, a route would be judged twice, and as Express.
@@ -80,8 +87,14 @@ export function readJs(root, file, notes = null) {
   }
   const taken = apps(root).claimed.get(file);
   if (taken) TAKEN.set(tokens, taken);
+  HOME.set(tokens, { root, file });
   const next = readNext(file, tokens);
-  if (!next) return { text, tokens };
+  if (!next) {
+    const nest = /@nestjs\//.test(text) && !isAside(file) ? readNest(root, file, tokens, () => jsFiles(root)) : null;
+    if (!nest) return { text, tokens };
+    NEXT.set(nest.tokens, nest.routes);
+    return { text, tokens: nest.tokens };
+  }
   const mw = next.project === null ? null : middlewareFor(root, next.project);
   if (mw?.note && notes && !notes.includes(mw.note)) notes.push(mw.note);
   const routes = next.routes.map((r) => ({
@@ -176,32 +189,22 @@ function argName(tokens, a, b) {
   return null;
 }
 
+const pathOf = (tokens, [a, b]) => (a !== b || !['str', 'tpl'].includes(tokens[a].type) || tokens[a].type === 'tpl' && tokens[a].holes.length ? null : tokens[a].value);
+
 // Routes and uses in one file.
 export function routesIn(file, text, tokens) {
   if (NEXT.has(tokens)) return { routes: NEXT.get(tokens), uses: [] };
   const routes = [];
   const uses = [];
-  for (let i = 0; i + 3 < tokens.length; i++) {
-    if (tokens[i].type !== 'name' || !isPunct(tokens[i + 1], '.') || tokens[i + 2].type !== 'name' || !isPunct(tokens[i + 3], '(')) continue;
-    const verb = tokens[i + 2].value;
-    const close = closing(tokens, i + 3);
-    if (close < 0) continue;
-    const args = parts(tokens, i + 3, close);
-    if (verb === 'use') {
-      if (!args.length) continue;
-      const first = args[0];
-      const path = first[0] === first[1] && tokens[first[0]].type === 'str' ? tokens[first[0]].value : null;
-      const rest = path === null ? args : args.slice(1);
-      uses.push({ path, names: rest.map(([a, b]) => argName(tokens, a, b)).filter(Boolean), call: i, line: tokens[i].line, file, verbLine: tokens[i + 2].line });
-      continue;
-    }
+  const home = HOME.get(tokens);
+  // i: the name the calls are on; at: the verb of this one; under: the path
+  // that route() gave it, or null where it names its own.
+  const register = (i, at, verb, args, under) => {
     const method = METHODS[verb];
-    if (!method || args.length < 2) continue;
-    const [pa, pb] = args[0];
-    if (pa !== pb || !['str', 'tpl'].includes(tokens[pa].type) || (tokens[pa].type === 'tpl' && tokens[pa].holes.length)) continue;
-    const path = tokens[pa].value;
-    if (!path.startsWith('/') && path !== '*') continue;
-    const middleware = args.slice(1, -1).map(([a, b]) => ({ name: argName(tokens, a, b), line: tokens[a].line, text: source(text, tokens, a, b) }));
+    const path = under ?? (args.length < 2 ? null : pathOf(tokens, args[0]));
+    if (!method || !args.length || path === null || !path.startsWith('/') && path !== '*') return false;
+    // One of an app that is followed is left out in the end. Asking what it is made by would read the file once more, and keep it.
+    if (TAKEN.get(tokens)?.has(tokens[at].line)) return true;
     const [ha, hb] = args[args.length - 1];
     let handler = null;
     const inline = functionAt(tokens, ha);
@@ -216,7 +219,45 @@ export function routesIn(file, text, tokens) {
         handler = { from: f.from, to: f.to, line: f.line, name: tokens[ha].value, req, res };
       }
     }
-    routes.push({ method, path, file, line: tokens[i].line, call: i, middleware, handler, ...(TAKEN.has(tokens) ? { verbLine: tokens[i + 2].line } : {}) });
+    if (under === null && !registers(tokens, i, args, !!inline, home)) return false;
+    const middleware = args.slice(under === null ? 1 : 0, -1).map(([a, b]) => ({ name: argName(tokens, a, b), line: tokens[a].line, text: source(text, tokens, a, b) }));
+    routes.push({ method, path, file, line: tokens[at].line, call: i, middleware, handler, ...placed(path, i), ...(TAKEN.has(tokens) ? { verbLine: tokens[at].line } : {}) });
+    return true;
+  };
+  // Where it answers, by the routers around it. within: the path as written.
+  const placed = (path, i) => {
+    if (!home || TAKEN.has(tokens)) return {};
+    let k = i;
+    while ((isPunct(tokens[k - 1], '.') || isPunct(tokens[k - 1], '?.')) && tokens[k - 2]?.type === 'name') k -= 2;
+    const on = tokens.slice(k, i + 1).filter((t) => t.type === 'name').map((t) => t.value).join('.');
+    const at = mountsOf(home.root).places(home.file, on, i);
+    if (at.why) return { unplaced: at.why };
+    const places = at.map((p) => ({ path: path === '*' ? '*' : joined(p.path, path), asks: p.asks }));
+    return { path: places[0].path, within: path, places };
+  };
+  for (let i = 0; i + 3 < tokens.length; i++) {
+    if (tokens[i].type !== 'name' || !isPunct(tokens[i + 1], '.') || tokens[i + 2].type !== 'name' || !isPunct(tokens[i + 3], '(')) continue;
+    const verb = tokens[i + 2].value;
+    const close = closing(tokens, i + 3);
+    if (close < 0) continue;
+    const args = parts(tokens, i + 3, close);
+    if (verb === 'use') {
+      if (!args.length) continue;
+      const first = args[0];
+      const path = first[0] === first[1] && tokens[first[0]].type === 'str' ? tokens[first[0]].value : null;
+      const rest = path === null ? args : args.slice(1);
+      uses.push({ path, names: rest.map(([a, b]) => argName(tokens, a, b)).filter(Boolean), call: i, line: tokens[i].line, file, verbLine: tokens[i + 2].line });
+      continue;
+    }
+    // app.route('/x').get(fn).post(fn), and app.get('/a', fn).post('/b', fn).
+    const under = verb === 'route' && args.length === 1 ? pathOf(tokens, args[0]) : null;
+    if (under === null) { if (!register(i, i + 2, verb, args, null)) continue; } else if (!under.startsWith('/')) continue;
+    for (let end = close; isPunct(tokens[end + 1], '.') && tokens[end + 2]?.type === 'name' && isPunct(tokens[end + 3], '(');) {
+      const at = end + 2;
+      end = closing(tokens, at + 1);
+      if (end < 0) break;
+      if (!register(i, at, tokens[at].value, parts(tokens, at + 1, end), under)) break;
+    }
   }
   return { routes: untaken(tokens, routes), uses: untaken(tokens, uses) };
 }
@@ -229,7 +270,8 @@ export const authMiddleware = (name) => !!name && (AUTH_NAME.test(name) || /auth
 // The middleware that runs before route r: its own, and every app.use
 // before it in the file whose path is a prefix of the route's.
 export function middlewareOf(r, uses) {
-  const global = uses.filter((u) => u.file === r.file && u.call < r.call && (u.path === null || r.path === u.path || r.path.startsWith(u.path.endsWith('/') ? u.path : `${u.path}/`)));
+  const own = r.within ?? r.path;
+  const global = uses.filter((u) => u.file === r.file && u.call < r.call && (u.path === null || own === u.path || own.startsWith(u.path.endsWith('/') ? u.path : `${u.path}/`)));
   return [...global.flatMap((u) => u.names.map((name) => ({ name, line: u.line, global: true }))), ...r.middleware];
 }
 
@@ -392,7 +434,7 @@ export function insideCallerIf(tokens, from, w) {
 // Whether a route is authenticated before body index w: by middleware, by a
 // guard at the handler's top level before w, or inside an if (caller) block.
 export function authenticatedAt(r, uses, tokens, w) {
-  if (middlewareOf(r, uses).some((m) => authMiddleware(m.name))) return true;
+  if (r.guard?.signedIn || middlewareOf(r, uses).some((m) => authMiddleware(m.name))) return true;
   if (!r.handler) return true; // not read: never judged
   const g = guardAt(tokens, r.handler.from, r.handler.to);
   if (g >= 0 && g < w) return true;

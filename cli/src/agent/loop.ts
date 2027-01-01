@@ -1,8 +1,7 @@
 import type { Brain, ChatMessage, Native, SearchPart, TextPart, ToolCall, ToolResult, UsagePart } from '../brain/brain.js';
 import type { AgentId } from '../agents/agents.js';
 import { runTool, toolLabel, toolSpecs } from '../tools/index.js';
-import type { ToolContext, ToolOutcome, ToolProgress } from '../tools/types.js';
-import type { PermissionRequest } from '../tools/permissions.js';
+import type { Permit, ToolContext, ToolOutcome, ToolProgress } from '../tools/types.js';
 import { callInText } from './text-call.js';
 
 // Rounds of tool calls one message may take before Trimates stops and asks whether to go on.
@@ -36,6 +35,9 @@ export const specsFor = (brain: Brain, off?: (id: AgentId) => string | undefined
   const specs = toolSpecs(off);
   return brain.nativeSearch ? specs.filter((s) => s.name !== 'web_search') : specs;
 };
+
+// The permit as one tool call has it, so the screen can tell which call a question is of.
+export const permitOfCall = ({ offer, ...permit }: Permit, call: string): Permit => ({ ...permit, ask: (request) => permit.ask(request, call), ...(offer ? { offer: (request) => offer(request, call) } : {}) });
 
 // One message from the person, as many rounds as it takes: the model answers or asks for tools, every call
 // of a round runs at once, the results go back in the order they were asked for, and the model goes on.
@@ -82,7 +84,7 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
     const results = await Promise.all(
       calls.map(async (call): Promise<ToolResult> => {
         events.toolStart(call, toolLabel(call, ctx));
-        const permit = ctx.permit && { ...ctx.permit, ask: (request: PermissionRequest) => ctx.permit!.ask(request, call.id) };
+        const permit = ctx.permit && permitOfCall(ctx.permit, call.id);
         const own: ToolContext = { ...ctx, ...(permit ? { permit } : {}), ...(brain.readsOnly ? { readsOnly: true } : {}), ...(written && call.id === calls[0]!.id ? { fromText: true } : {}), ...(events.toolProgress ? { progress: (u) => events.toolProgress!(call, u) } : {}) };
         const { outcome, forModel } = await runTool(call, own);
         events.toolEnd(call, outcome);

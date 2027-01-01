@@ -17,13 +17,16 @@ import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
 import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
-import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf } from '../run/full-strength.js';
+import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf, MADE_UP } from '../run/full-strength.js';
 import { maybeUnset } from '../run/set-at-all.js';
 import { appName, type AppScope, appScope, appScopeFor, type Seen } from '../run/started-app.js';
 import { askWith, MAX_TRIES, nextTries, PROPOSAL_MINUTES, type TryRecipe } from '../run/recipe-model.js';
 import { emptySubmodules, submoduleNamed } from '../run/repo.js';
 import { type Answered, answeredBy, isServer } from '../run/answered.js';
 import { readSavedRecipes, type SavedRecipe, toSaved } from '../run/recipe-saved.js';
+import { withFirstAdmin } from '../run/accounts.js';
+import { recipeForPlans } from '../run/mail.js';
+import type { PlansInput } from '../run/plan.js';
 import { plansFor, type StartPlan, waitsForServer } from '../run/start-plans.js';
 import { type AppRecipe, guessRecipe, guessStart, readStartCommand, readStartCommands, REGISTRIES } from '../run/recipe.js';
 import type { PartResult, ProvedFinding, RunWorktree } from '../run/types.js';
@@ -201,9 +204,9 @@ export function projectHider(folder: string, located: Located[], report: string)
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
+type Copy = { added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; plans?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
 // first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
-export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s): Promise<Copy> {
+export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, plans?: PlansInput): Promise<Copy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
   try {
     mkdirSync(out, { mode: 0o700 });
@@ -215,7 +218,12 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const bundle = join(out, 'repo.bundle');
   const bundled = await bundleRunWorktree(wt, bundle, { home: ctx.home, signal: ctx.signal });
   if ('error' in bundled) return bundled;
-  const guessed = proving.recipe ?? guessRecipe(folder, proving.start);
+  const usual = proving.recipe ?? guessRecipe(folder, proving.start);
+  const forPlans = plans && recipeForPlans(usual, commitFiles(wt.path, at.head) ?? { files: [], read: () => undefined }, plans.plans, Boolean(plans.accounts?.codes));
+  if (forPlans?.why) return { error: `the app cannot be given the mail they need: ${forPlans.why}` };
+  const before = forPlans?.recipe ?? usual;
+  // Both the app and what signs in on it read these.
+  const guessed = withFirstAdmin(before, plans?.accounts?.admin);
   // Only what the question named: a fix can change the lockfile.
   const named = (recipe: AppRecipe): AppRecipe => {
     const { github: all, ...rest } = recipe;
@@ -227,7 +235,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   let checksBegan: number | undefined;
   const onStage = (s: VmStage) => {
     if (s === 'checks') checksBegan ??= Date.now();
-    proving.step?.(`${of}${s === 'probe' && name !== 'proof' ? (name.startsWith('again-') ? 'asking the copy again' : 'checking the fix') : STEP_SAID[s]}`);
+    proving.step?.(`${of}${s === 'probe' && plans ? 'trying the locks' : s === 'probe' && name !== 'proof' ? (name.startsWith('again-') ? 'asking the copy again' : 'checking the fix') : STEP_SAID[s]}`);
   };
   // A fix run's proving VM also reads what the app ships, for a fix that writes a Content-Security-Policy.
   const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, guessed.install) : undefined;
@@ -241,7 +249,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const inVm = async (recipe: AppRecipe, to: string) => {
     const began = Date.now();
     checksBegan = undefined;
-    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(plans ? { plans } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
     proving.step?.(undefined);
     if (r.vm) (proving.made ??= []).push(r.vm);
     // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,
@@ -282,22 +290,22 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   }
   if (r.fonts) proving.fonts = true;
   if (name === 'proof') proving.answered = answerOf(proving, commitFiles(wt.path, at.head), folder, rel, r);
-  proving.invented = inventedIn(proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
+  proving.invented = inventedIn(plans?.accounts?.admin ? guessed : proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
   // Node gave up for want of memory.
-  if (!r.report && r.probeExit === 134) return { error: `the app answered, but Kerckhoffs ran out of memory reading the project in the VM` };
-  if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
+  if (!r.report && r.probeExit === 134) return { error: `the app answered, but the security check (Kerckhoffs) ran out of memory reading the project in the VM` };
+  if (!r.report) return { error: `the security check (Kerckhoffs) wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
   // What the VM could not set up though the app answered, as a database or a migration: hidden as above, with
   // the values the live report holds too, and quoted as data wherever it is said.
   const short = r.start?.alone ? r.start.needs?.at(-1) : r.start?.needs?.[0];
   const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, r.report, ctx.env)(first(short))).replaceAll('"', "'").slice(0, NEED_SHOWN)}")` : undefined;
-  return { ...(r.start?.added ? { added: r.start.added } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
+  return { ...(r.start?.added ? { added: r.start.added } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
 }
 
 // The settings the copy ran with whose values Trimates made up: a proof there is a proof about a copy that had them.
 // The address of a database of the VM's own is no such value.
 function inventedIn(recipe: AppRecipe, added: string[] = [], chosen: string[] = []): string[] {
   const services = recipe.services ?? [];
-  const made = Object.entries(recipe.env).filter(([n, v]) => v === madeUpValue(n, services) && v === madeUpValue(n, []));
+  const made = Object.entries(recipe.env).filter(([n, v]) => v.startsWith(MADE_UP) || (v === madeUpValue(n, services) && v === madeUpValue(n, [])));
   return [...new Set([...made.map(([n]) => n), ...Object.keys(recipe.shapes ?? {}), ...chosen.filter((n) => Object.hasOwn(recipe.env, n)), ...added])].sort();
 }
 
@@ -477,7 +485,8 @@ function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: 
   const ours = { files: files.files.filter((f) => !others.some((d) => f.startsWith(`${d}/`))), read: files.read, load: files.load };
   return { ours, production, given, doubts: [...doubtsOf(ours, dir, given), ...(proving.recipe ? maybeUnset(ours, dir, secretsOf(proving.recipe, added)) : [])] };
 }
-function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, dir: string): Held {
+export const appFolderOf = (proving: Proving, rel: string) => proving.app?.dir ?? rel;
+export function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, dir: string): Held {
   const files = commitFiles(wt.path, copy.head);
   if (!files) return () => "git could not give the files that say whether its settings are the app's";
   const { ours, doubts, production } = doubtsAbout(proving, files, dir, copy.added);
@@ -700,6 +709,6 @@ export function vmSaid(provings: Proving[], limit: number, what = 'that commit')
     otherWays: ways.length > 0,
     more,
     commands: [`limactl start trimates-… (a fresh VM${several ? ' for each app' : ''}, deleted after)`, ...provings.map((p) => `${p.kept && p.recipe ? wholeOf(p.recipe) : p.start}${p.app?.runs !== undefined ? `, which runs ${p.app.runs}` : ''} (in ${several ? `${appName(p.app!.dir)}'s` : 'the'} VM)`), ...further.map(({ p, x }) => `${wholeOf(x.recipe)} (in another VM, if ${several ? appName(p.app!.dir) : 'it'} did not start)`)],
-    why: `To prove Kerckhoffs' findings, it copies ${what} into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages${databases.length ? `, ${names(databases)} included,` : ''} from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none. In the VM it installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only ${hosts.length ? `the npm and yarn registries and ${hosts.join(', ')}` : 'the npm and yarn registries'}, then blocks everything outbound and starts ${several ? 'each app with its own start command, each in a VM of its own, one after another, the apps with the most findings first,' : 'the app with its start command'} while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. ${several ? 'Each VM is' : 'The VM is'} deleted when the run ends.`,
+    why: `To prove what it finds in the security check (Kerckhoffs), Trimates copies ${what} into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages${databases.length ? `, ${names(databases)} included,` : ''} from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none. In the VM it installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only ${hosts.length ? `the npm and yarn registries and ${hosts.join(', ')}` : 'the npm and yarn registries'}, then blocks everything outbound, starts ${several ? 'each app with its own start command, each in a VM of its own, one after another, the apps with the most findings first,' : 'the app with its start command'} and probes it. Settings the app needs get made-up values, never yours. ${several ? 'Each VM is' : 'The VM is'} deleted when the run ends.`,
   };
 }

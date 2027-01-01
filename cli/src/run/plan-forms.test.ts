@@ -268,7 +268,7 @@ describe('a claim tried by a form', () => {
     expect(await tried({ limit: 5 }, LIMIT)).toMatchObject({ state: 'none' });
     expect(await tried({}, LOCKS)).toMatchObject({ state: 'none' });
   });
-  it('that one odd value ends the app', { timeout: 30_000 }, async () => {
+  it('that one odd value ends the app', async () => {
     expect(await tried({ crash: true }, BREAKS)).toMatchObject({ state: 'held', facts: { down: true } });
     expect(await tried({}, BREAKS)).toMatchObject({ state: 'refuted' });
   });

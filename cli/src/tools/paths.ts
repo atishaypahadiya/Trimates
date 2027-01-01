@@ -40,6 +40,11 @@ const within = (path: string, dir: string) => path === dir || path.startsWith(di
 // Whether one file or folder name is a credential's, as Trimates' tools refuse it.
 export const secretName = (name: string) => SECRET_NAMES.some((re) => re.test(name));
 
+// A name as the file system may match it: APFS folds case and compatible letters, a long s as s, and HFS+ also ignored some
+// invisible characters. Folding more than either only refuses a few names nobody needs.
+export const foldName = (name: string) => name.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC').toUpperCase().toLowerCase();
+export const secretByAnySpelling = (name: string) => [name, name.normalize('NFC'), foldName(name)].some(secretName);
+
 function named(path: string, home: string): boolean {
   if (HOME_SECRETS.some((s) => within(path, join(home, s)))) return true;
   return path.split(sep).some((part) => SECRET_NAMES.some((re) => re.test(part)));

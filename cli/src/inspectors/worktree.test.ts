@@ -126,7 +126,7 @@ describe("an inspector on a run's worktree", () => {
     for (const path of [...planted, join(r.commonDir, 'refs', 'heads', 'linked'), join(r.gitDir, 'linked')]) expect(existsSync(path), path).toBe(false);
     expect(readFileSync(join(r.commonDir, 'config'), 'utf8')).toBe(config);
     expect(readFileSync(join(r.commonDir, 'refs', 'heads', 'rotate-secret'), 'utf8')).toBe(ref);
-  }, 30_000);
+  });
 
   it("reads the .git file, the worktree's record and the repository's history, whatever their names, and still no credential", async () => {
     const r = repo();
@@ -135,7 +135,7 @@ describe("an inspector on a run's worktree", () => {
     const p = probe([...reads, ...refused].map((path): Op => ['read', path]));
     await run(KERCKHOFFS, r, p).done;
     expect(p.results()).toEqual([...reads.map((path) => `read ${path}: done`), ...refused.map((path) => `read ${path}: EPERM`)]);
-  }, 30_000);
+  });
 
   it.each<[string, RegExp, (r: Repo) => { gitDir: string; commonDir: string }]>([
     ["the record of another repository's worktree", /\.git names a record other than the run's\.$/, () => pair(repo())],
@@ -177,10 +177,10 @@ describe("an inspector on a run's worktree", () => {
     expect(inspection.pid).toBeUndefined();
     const result = await inspection.done;
     expect(result.status).toBe('error');
-    expect(result.error).toMatch(/^Kerckhoffs was not run: /);
+    expect(result.error).toMatch(/^The security check was not run: /);
     expect(result.error).toMatch(why);
     expect(p.results()).toEqual([]);
-  }, 30_000);
+  });
 });
 
 // The project as a bare repository with its checkout inside it (git clone --bare, then git worktree add), a
@@ -240,7 +240,7 @@ describe("an inspector on a run's worktree, through a folder above what it may n
     expect(existsSync(holds)).toBe(true);
     expect(readFileSync(append)).toEqual(before.appended);
     expect(readdirSync(dirname(plant))).toEqual(before.listed);
-  }, 30_000);
+  });
 
   it('cannot move the project away, make a folder of its name in its place and write in the real one', async () => {
     const r = repo();
@@ -262,7 +262,7 @@ describe("an inspector on a run's worktree, through a folder above what it may n
     expect(existsSync(`${r.root}.x`)).toBe(false);
     expect(readFileSync(join(r.commonDir, 'config'))).toEqual(config);
     expect(readdirSync(join(r.commonDir, 'hooks'))).toEqual(hooks);
-  }, 30_000);
+  });
 
   it("writes nothing in the person's own checkout of the project either, though only the run's is inspected", async () => {
     const r = repo();
@@ -275,7 +275,7 @@ describe("an inspector on a run's worktree, through a folder above what it may n
     expect(p.results()).toEqual([`create ${join(r.root, 'planted.txt')}: EPERM`, `append ${join(r.root, 'README.md')}: EPERM`]);
     expect(existsSync(join(r.root, 'planted.txt'))).toBe(false);
     expect(readFileSync(join(r.root, 'README.md'))).toEqual(readme);
-  }, 30_000);
+  });
 
   it('still makes, renames and removes files of its own beside them in the temporary folder', async () => {
     const r = repo();
@@ -288,7 +288,7 @@ describe("an inspector on a run's worktree, through a folder above what it may n
     ]);
     await run(KERCKHOFFS, r, p).done;
     expect(p.results()).toEqual([`create ${own}: done`, `append ${own}: done`, `rename ${own}: done`, `remove ${own}.old: done`]);
-  }, 30_000);
+  });
 });
 
 describe("an inspector on a run's worktree of a bare repository whose checkout is inside it", () => {
@@ -311,7 +311,7 @@ describe("an inspector on a run's worktree of a bare repository whose checkout i
     const p = probe([...reads, ...r.untracked].map((path): Op => ['read', path]));
     await run(KERCKHOFFS, r, p).done;
     expect(p.results()).toEqual([...reads.map((path) => `read ${path}: done`), ...r.untracked.map((path) => `read ${path}: EPERM`)]);
-  }, 30_000);
+  });
 });
 
 // The program in this repository, run as Trimates runs it: linked onto PATH, node beside it.
@@ -359,5 +359,5 @@ describe("the real Kerckhoffs on a run's worktree", () => {
     expect(result.error).toBeUndefined();
     expect(result.findings.some((f) => f.rule === 'secret-in-history')).toBe(true);
     expect(JSON.stringify(result)).not.toContain(password);
-  }, 60_000);
+  });
 });

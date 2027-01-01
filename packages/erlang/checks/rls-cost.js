@@ -10,7 +10,9 @@
 //     the expression itself, in USING or WITH CHECK. Written bare, the call
 //     runs for each row; inside a scalar subquery, (select auth.uid()), the
 //     planner runs it once for the statement. A call inside another subquery
-//     is not reported: that subquery is already computed once.
+//     is not reported: that subquery is already computed once. Nor is a policy
+//     for INSERT alone, which reads no rows. Where an index leads to the
+//     caller's rows first, the calls are few, and it is by hand (narrows).
 //   - HST-02: a column of the table that USING compares (=, <, >, IN,
 //     = ANY) with no index starting with it. Not reported: an expression
 //     with OR at its top level (one index does not serve it), a boolean
@@ -62,7 +64,7 @@ export function run(root, { smallTables = [] } = {}) {
   const gaps = [];
   const schema = readSchema(root, gaps);
   const small = new Set(smallTables.map((t) => t.toLowerCase()));
-  const stats = { sqlFiles: schema.sqlFiles.length, tables: schema.sql.size, policies: 0, skipped: { smallTable: 0, unknownColumns: 0, topLevelOr: 0, indexed: 0 } };
+  const stats = { sqlFiles: schema.sqlFiles.length, tables: schema.sql.size, policies: 0, skipped: { smallTable: 0, unknownColumns: 0, topLevelOr: 0, indexed: 0, insertOnly: 0 } };
   const found = [];
   const migrationNumbers = new Map();
 
@@ -89,6 +91,7 @@ export function run(root, { smallTables = [] } = {}) {
       }
     }
     if (!hits.length) return;
+    if (p.command === 'insert') { stats.skipped.insertOnly++; return; }
     const first = hits[0];
     const names = [...new Set(hits.map((h) => h.fn))];
     const rewritten = (clause, part) => {
@@ -99,11 +102,45 @@ export function run(root, { smallTables = [] } = {}) {
     const parts = [...new Set(hits.map((h) => h.part))];
     const sqlText = `alter policy ${quote(p.name)} on ${t.name}${parts.includes('using') ? ` using (${rewritten(p.using, 'using')})` : ''}${parts.includes('check') ? ` with check (${rewritten(p.check, 'check')})` : ''};\n`;
     found.push({
-      rule: 'HST-01', issue: 'per-row-call', table: t, policy: p,
+      rule: 'HST-01', issue: 'per-row-call', table: t, policy: p, doubt: fewCalls(t, p, hits),
       location: { file: first.clause.file, ...first.clause.at(first.start) },
       message: `The policy ${p.name} on ${t.name} calls ${names.join(' and ')} in its ${parts.map((x) => (x === 'using' ? 'USING' : 'WITH CHECK')).join(' and ')} expression itself, so PostgreSQL runs the call for each row the query reads. Wrapped in a scalar subquery, (select ${first.fn}), it runs once for the statement (HST-01).`,
       fix: migration(t, `${t.name}_${slug(p.name)}_initplan`, sqlText, { file: first.clause.file, ...first.clause.at(first.start) }, `Wrap each call: ${names.map((n) => `(select ${n})`).join(', ')}.`, 'The policy keeps its meaning: the calls return the same value for every row of one statement.'),
     });
+  }
+
+  // The indexed column that a policy holds to one value before it asks anything
+  // else, or null: with an OR anywhere, no index leads to the rows.
+  function narrows(t, clause) {
+    const low = clause.text.toLowerCase();
+    const top = topLevel(low, groups(low).filter((g) => g.select));
+    if (/\b(?:or|not|case)\b/.test(top)) return null;
+    for (const col of t.columns.keys()) {
+      const name = String.raw`(?<![\w.])(?:(?:public\.)?${t.name}\.)?"?${col}"?(?!\w)`;
+      if (leads(t, [col]) && new RegExp(String.raw`${name}\s*=(?!\s*any\b)|(?<![<>!])=\s*${name}(?!\s*\()`).test(top)) return col;
+    }
+    return null;
+  }
+
+  // Whether a call only stands beside an = , and is not handed to a function,
+  // which may read a table each time.
+  function plain(clause, h) {
+    const low = clause.text.toLowerCase();
+    const around = groups(low).filter((g) => g.open < h.start && h.start < g.close);
+    return !around.some((g) => /[\w"]\s*$/.test(low.slice(0, g.open)) && !/\b(?:and|using)\s*$/.test(low.slice(0, g.open)));
+  }
+
+  // Why the calls of a policy are few, or null.
+  function fewCalls(t, p, hits) {
+    const using = hits.filter((h) => h.part === 'using');
+    if (!using.length) return p.using ? 'the call is only in WITH CHECK, which is asked once for each row written and not for each row read' : null;
+    const col = narrows(t, p.using);
+    if (!col || !using.every((h) => plain(p.using, h))) return null;
+    // PostgreSQL joins the policies that let the same caller read by OR, and one
+    // that no index answers makes it read every row and ask them all.
+    const together = t.policies.filter((o) => o !== p && o.using && !o.restrictive && (p.command === 'all' || o.command === 'all' || o.command === p.command) && o.command !== 'insert' && !o.roles.every((r) => r === 'service_role') && (o.roles.includes('public') || p.roles.includes('public') || o.roles.some((r) => p.roles.includes(r))));
+    if (together.some((o) => !narrows(t, o.using))) return null;
+    return `an index on ${t.name} starts with ${col}, which leads to the caller's own rows, so the call runs for few`;
   }
 
   function unindexed(t, p) {
@@ -122,12 +159,19 @@ export function run(root, { smallTables = [] } = {}) {
       const declared = t.indexes.length ? `indexes start with ${[...new Set(t.indexes.map((i) => i.cols[0].replace(/^expr:/, '')))].join(', ')}` : 'it declares no index';
       const name = `${t.name}_${col}_idx`;
       found.push({
-        rule: 'HST-02', issue: `no-index:${col}`, table: t, policy: p, index: [col],
+        rule: 'HST-02', issue: `no-index:${col}`, table: t, policy: p, index: [col], doubt: byKey(t, p, col),
         location: { file: p.using.file, ...p.using.at(where) },
         message: `The policy ${p.name} on ${t.name} filters every read of the table on ${col}, and no index on ${t.name} starts with ${col} (${declared}): each query reads every row to apply the policy (HST-02). Static analysis sees no table sizes: a table that stays small can be named under smallTables in erlang.config.json.`,
         fix: migration(t, name, `create index if not exists ${name} on ${t.name} (${col});\n`, { file: t.file, line: t.line }, `Add a migration: create index ${name} on ${t.name} (${col});`, 'On a large table in production, use CREATE INDEX CONCURRENTLY, outside a transaction, so writes are not blocked while the index builds.'),
       });
     }
+  }
+
+  // What removes or changes one row names it by its key, and PostgreSQL finds it
+  // there before it asks the policy.
+  function byKey(t, p, col) {
+    const key = ['update', 'delete'].includes(p.command) && t.indexes.find((ix) => ix.unique && ix.cols.length > 1 && ix.cols.includes(col));
+    return key ? `the policy is for ${p.command.toUpperCase()} alone, and one that names a row by its key (${key.cols.join(', ')}) finds it by that index` : null;
   }
 
   function correlated(t, p) {
@@ -178,11 +222,12 @@ export function run(root, { smallTables = [] } = {}) {
   }
 
   const counts = new Map();
+  const doubts = new Map();
   const findings = found.map((f) => {
     const base = fingerprint(CHECK, f.table.name, f.policy.name, f.issue);
     const n = (counts.get(base) ?? 0) + 1;
     counts.set(base, n);
-    return finding({
+    const made = finding({
       specialist: 'erlang',
       check: CHECK,
       severity: 'warning',
@@ -193,6 +238,8 @@ export function run(root, { smallTables = [] } = {}) {
       where: { locations: [{ ...f.location, symbol: f.policy.name }] },
       extension: { strength: STRENGTH[f.rule], table: f.table.name, policy: f.policy.name, ...(f.index ? { index: f.index } : {}), fix: f.fix },
     });
+    if (f.doubt) doubts.set(made.fingerprint, f.doubt);
+    return made;
   });
-  return { findings, run: stats, incomplete: gaps };
+  return { findings, doubts, run: stats, incomplete: gaps };
 }

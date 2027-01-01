@@ -233,10 +233,10 @@ exports[`every component > A run's result at 60 columns 1`] = `
               not tested: proving it needs a running copy
               of the app, which comes in a later version
 
-  ✗ Itten couldn’t test: the dev server at localhost:3000
+  ✗ Itten · couldn’t test: the dev server at localhost:3000
     never answered
 
-  ● Erlang proved 1 problem · 1 to review
+  ● Erlang · 1 problem proved · 1 to review
 
     Proved
       medium  Slow orders
@@ -265,9 +265,9 @@ exports[`every component > A run's result at 80 columns 1`] = `
               not tested: proving it needs a running copy of the app, which
               comes in a later version
 
-  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+  ✗ Itten · couldn’t test: the dev server at localhost:3000 never answered
 
-  ● Erlang proved 1 problem · 1 to review
+  ● Erlang · 1 problem proved · 1 to review
 
     Proved
       medium  Slow orders      GET /orders
@@ -291,9 +291,9 @@ exports[`every component > A run's result at 120 columns 1`] = `
       medium  Session in url   src/session.ts:8
               not tested: proving it needs a running copy of the app, which comes in a later version
 
-  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+  ✗ Itten · couldn’t test: the dev server at localhost:3000 never answered
 
-  ● Erlang proved 1 problem · 1 to review
+  ● Erlang · 1 problem proved · 1 to review
 
     Proved
       medium  Slow orders      GET /orders
@@ -324,17 +324,18 @@ exports[`every component > A run's result, opened with Ctrl+O at 60 columns 1`] 
               not tested: proving it needs a running copy
               of the app, which comes in a later version
 
-  ✗ Itten couldn’t test: the dev server at localhost:3000
+  ✗ Itten · couldn’t test: the dev server at localhost:3000
     never answered
 
-  ● Erlang proved 1 problem · 1 to review
+  ● Erlang · 1 problem proved · 1 to review
 
     Proved
       medium  Slow orders
               GET /orders
               slow-orders
               p95 410 ms at 400 users
-              Erlang saw it on the running copy of the app.
+              Trimates saw it on the running copy of the
+              app.
 
     To review
       low     Pool exhausted
@@ -367,15 +368,15 @@ exports[`every component > A run's result, opened with Ctrl+O at 80 columns 1`] 
               not tested: proving it needs a running copy of the app, which
               comes in a later version
 
-  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+  ✗ Itten · couldn’t test: the dev server at localhost:3000 never answered
 
-  ● Erlang proved 1 problem · 1 to review
+  ● Erlang · 1 problem proved · 1 to review
 
     Proved
       medium  Slow orders      GET /orders
               slow-orders
               p95 410 ms at 400 users
-              Erlang saw it on the running copy of the app.
+              Trimates saw it on the running copy of the app.
 
     To review
       low     Pool exhausted   src/db.ts:3
@@ -404,15 +405,15 @@ exports[`every component > A run's result, opened with Ctrl+O at 120 columns 1`]
               The session id rides in the URL
               not tested: proving it needs a running copy of the app, which comes in a later version
 
-  ✗ Itten couldn’t test: the dev server at localhost:3000 never answered
+  ✗ Itten · couldn’t test: the dev server at localhost:3000 never answered
 
-  ● Erlang proved 1 problem · 1 to review
+  ● Erlang · 1 problem proved · 1 to review
 
     Proved
       medium  Slow orders      GET /orders
               slow-orders
               p95 410 ms at 400 users
-              Erlang saw it on the running copy of the app.
+              Trimates saw it on the running copy of the app.
 
     To review
       low     Pool exhausted   src/db.ts:3

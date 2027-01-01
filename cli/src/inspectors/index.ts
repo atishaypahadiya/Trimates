@@ -4,6 +4,7 @@ import { ITTEN } from './itten.js';
 import { KERCKHOFFS } from './kerckhoffs.js';
 import { BUNDLED_INSPECTORS, locate, overrideVar, startOf } from './locate.js';
 import type { InspectorAdapter } from './types.js';
+import { theCheck } from '../ui/theme.js';
 
 // Every inspector Trimates can run.
 export const INSPECTORS: readonly InspectorAdapter[] = [KERCKHOFFS, ITTEN, ERLANG];
@@ -30,6 +31,6 @@ export function detectInspectors(env: NodeJS.ProcessEnv, timeoutMs?: number, bun
 
 // Why an inspector that is not found cannot run, in a sentence with no period.
 export function notReady(adapter: InspectorAdapter, found: InspectorFound | undefined): string {
-  if (found?.status === 'hung') return `${adapter.name} (${found.source === 'override' ? `${overrideVar(adapter)}, ${found.path}` : 'the copy bundled with Trimates'}) did not answer --version`;
-  return `${adapter.name} cannot be run: ${found?.why ?? 'it was not found'}`;
+  if (found?.status === 'hung') return `${theCheck(adapter)} (${found.source === 'override' ? `${overrideVar(adapter)}, ${found.path}` : 'the copy bundled with Trimates'}) did not answer --version`;
+  return `${theCheck(adapter)} cannot be run: ${found?.why ?? 'it was not found'}`;
 }

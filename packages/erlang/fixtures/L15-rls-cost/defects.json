@@ -31,7 +31,7 @@
         "file": "supabase/migrations/20261101090000_init.sql",
         "line": 47,
         "column": 94,
-        "symbol": "Team inserts documents"
+        "symbol": "Team updates documents"
       },
       "fix": "auto",
       "fixedInClean": "(select auth.jwt()) ->> 'team_id'"

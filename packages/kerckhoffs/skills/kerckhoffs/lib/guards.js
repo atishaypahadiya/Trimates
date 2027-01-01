@@ -544,7 +544,7 @@ export const wantsJson = (ctx, from, to) => before(ctx, from, to).ifs.some(({ co
 
 // ---- What is written, and where ----
 
-const SIGNS_IN = /['"](?:next-auth(?:\/[^'"]*)?|@clerk\/[^'"]+|@auth\/[^'"]+|better-auth(?:\/[^'"]*)?|passport|express-session|cookie-session|iron-session|lucia|express-jwt|jsonwebtoken|@supabase\/(?:ssr|auth-helpers[^'"]*)|@workos-inc\/[^'"]+|@kinde-oss\/[^'"]+|@auth0\/[^'"]+|supertokens[^'"]*)['"]|\bjwtVerify\s*\(|\bSignJWT\b/;
+const SIGNS_IN = /['"](?:@nestjs\/(?:jwt|passport)|next-auth(?:\/[^'"]*)?|@clerk\/[^'"]+|@auth\/[^'"]+|better-auth(?:\/[^'"]*)?|passport|express-session|cookie-session|iron-session|lucia|express-jwt|jsonwebtoken|@supabase\/(?:ssr|auth-helpers[^'"]*)|@workos-inc\/[^'"]+|@kinde-oss\/[^'"]+|@auth0\/[^'"]+|supertokens[^'"]*)['"]|\bjwtVerify\s*\(|\bSignJWT\b|\b(?:req|request)\.session!?\.\w*user\w*\s*=(?!=)/i;
 // Whether anything in a project signs people in, from the code and not from
 // package.json: one with no accounts at all may be open on purpose.
 export const signsPeopleIn = (follow, project) => textsOf(follow, project).some(({ file, text }) => SIGNS_IN.test(text) && !TEST.test(file));
@@ -661,7 +661,7 @@ export function layersOn(follow, ctx, r) {
 }
 // The layers that app.use put before a route in its own file.
 export function layersBefore(follow, ctx, r, uses) {
-  return uses.filter((u) => u.call < r.call && (u.path === null || r.path === u.path || r.path.startsWith(u.path.endsWith('/') ? u.path : `${u.path}/`)) && isName(ctx.tokens[r.call], ctx.tokens[u.call].value)).flatMap((u) => { const args = parts(ctx.tokens, u.call + 3, closing(ctx.tokens, u.call + 3)); return (u.path === null ? args : args.slice(1)).map((range) => follow.layer(ctx, range)); });
+  return uses.filter((u) => u.call < r.call && (u.path === null || (r.within ?? r.path) === u.path || (r.within ?? r.path).startsWith(u.path.endsWith('/') ? u.path : `${u.path}/`)) && isName(ctx.tokens[r.call], ctx.tokens[u.call].value)).flatMap((u) => { const args = parts(ctx.tokens, u.call + 3, closing(ctx.tokens, u.call + 3)); return (u.path === null ? args : args.slice(1)).map((range) => follow.layer(ctx, range)); });
 }
 
 // app.use('/api/auth', authRouter): the routes that sign people in, and no

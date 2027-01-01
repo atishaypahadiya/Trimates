@@ -13,7 +13,7 @@ import { copyOf, peopleOf, runPlans } from '../../vmrun/guest/plan.mjs';
 // answer is certain, it stands in place of true. Each says what is so of the app, whatever a plan makes of it today.
 type Trap = {
   safe?: true | 'refuted' | 'shown' | 'seen';
-  hole?: true | 'held' | 'shown';
+  hole?: true | 'held' | 'seen' | 'shown';
   closed?: true | 'refuted';
   // Words the sentence has to hold, where a shorter one was once untrue.
   says?: string;
@@ -39,7 +39,7 @@ const listens = (port: number) => new Promise<boolean>((done) => { const c = con
 // A Mac has no /proc, where plan.mjs looks for the app's processes.
 const workersOf = (pid: number) => execFileSync('ps', ['-axo', 'ppid=,pid='], { encoding: 'utf8' }).split('\n').map((l) => l.trim().split(/\s+/)).filter(([parent]) => parent === String(pid)).map(([, child]) => child);
 
-async function said(file: string, name: string, trap: Trap, closed: boolean, env: Record<string, string> = {}, waits = { watchMs: 600, downMs: 500 }) {
+async function said(file: string, name: string, trap: Trap, closed: boolean, env: Record<string, string> = {}, waits: { watchMs?: number; downMs?: number; besideMs?: number; unrest?: () => () => number } = {}) {
   const routes = Object.keys(routesOf(trap).routes);
   const { good, refused } = await checkedPlans([{ id: 't', claim: name, people: trap.people ?? PEOPLE, parts: trap.parts }], routes);
   if (refused.length) return { refused: refused[0]!.why };
@@ -54,7 +54,7 @@ async function said(file: string, name: string, trap: Trap, closed: boolean, env
     const url = `http://127.0.0.1:${port}`;
     const people = await peopleOf(url, good[0]!.people);
     const inApp = (f: string) => f.startsWith(dirname(START)) && existsSync(f);
-    const plans = await runPlans(good, copyOf({ url, people, production: true, ...waits, restart, laterMs: 100, sockets: { openMs: 1500, ackMs: 500, settleMs: 40, hearMs: 250 }, routes, has: inApp, second: trap.second, ...(trap.second ? { apart: () => true } : {}), procs: () => [String(child.pid), ...workersOf(child.pid!)] }));
+    const plans = await runPlans(good, copyOf({ url, people, production: true, watchMs: 600, downMs: 500, unrest: () => () => 0, ...waits, restart, laterMs: 100, sockets: { openMs: 1500, ackMs: 500, settleMs: 40, hearMs: 250 }, routes, has: inApp, second: trap.second, ...(trap.second ? { apart: () => true } : {}), procs: () => [String(child.pid), ...workersOf(child.pid!)] }));
     const [result] = await readPlans(JSON.stringify({ format: 'trimates-plans/1', plans }), { plans: good, routes, held: () => undefined, files: { files: ['server.mjs'], read: () => String(trap.app) }, say: (s) => s });
     return result!;
   } finally {
@@ -72,7 +72,7 @@ for (const kind of ['access', 'signin', 'answers', 'sockets', 'shown']) {
   ]);
   describe.concurrent(kind, () => {
     for (const { name, key, trap, closed, never, sure } of apps) {
-      (trap.wrong && !closed ? it.fails : it)(name, { timeout: 30_000 }, async () => {
+      (trap.wrong && !closed ? it.fails : it)(name, async () => {
         const got = await said(file, key, trap, closed);
         if ('refused' in got) return expect(trap.refused, got.refused).toBe(true);
         const why = got.parts.map((p) => `${p.state}: ${p.said}`).join('\n');
@@ -94,7 +94,7 @@ for (const kind of ['access', 'signin', 'answers', 'sockets', 'shown']) {
 describe.concurrent('on a slow machine, what the ordinary request set going', () => {
   const file = fileURLToPath(new URL('./traps/answers.mjs', import.meta.url));
   const times = Array.from({ length: 50 }, (_, i) => 160 + 14 * i);
-  it.each(times.map((ms, i) => [ms, [0, 40, 120][i % 3]!]))('ends the app after %i ms, with answers up to %i ms late, and is not laid at the odd one’s door', { timeout: 60_000 }, async (ms, slow) => {
+  it.each(times.map((ms, i) => [ms, [0, 40, 120][i % 3]!]))('ends the app after %i ms, with answers up to %i ms late, and is not laid at the odd one’s door', async (ms, slow) => {
     const { traps } = (await import(file)) as { traps: Record<string, Trap> };
     const key = ms % 4 ? 'the odd one is refused, and the mail of the ordinary one ends the app meanwhile' : 'the third try to send a receipt ends the app, whatever was ordered';
     const got = await said(file, key, traps[key]!, false, { LATE: String(ms), SLOW: String(slow) }, { watchMs: 150, downMs: 400 });
@@ -103,12 +103,48 @@ describe.concurrent('on a slow machine, what the ordinary request set going', ()
   });
 });
 
+// GitHub's slower machine once took an ordinary answer for so long that a second's wait beside it was called none.
+describe.concurrent('an app that answers nobody else for three seconds', () => {
+  const file = fileURLToPath(new URL('./traps/answers.mjs', import.meta.url));
+  const key = 'everybody waits for more than a second while one long comment is looked at';
+  it.each([[0, 'seen'], [110, 'seen'], [400, 'none']])('is not said to have gone on answering when each answer takes %i ms anyway', async (steady, state) => {
+    const { traps } = (await import(file)) as { traps: Record<string, Trap> };
+    const got = await said(file, key, traps[key]!, false, { STEADY: String(steady) });
+    if ('refused' in got) throw new Error(got.refused);
+    expect(got.state, got.parts.map((p) => p.said).join()).toBe(state);
+  });
+});
+
+describe.concurrent('what a slow machine can hide is never said to be refuted', () => {
+  const answers = fileURLToPath(new URL('./traps/answers.mjs', import.meta.url));
+  const on = async (file: string, key: string, closed: boolean, env: Record<string, string>, waits: Parameters<typeof said>[5]) => {
+    const { traps } = (await import(file)) as { traps: Record<string, Trap> };
+    const got = await said(file, key, traps[key]!, closed, env, waits);
+    if ('refused' in got) throw new Error(got.refused);
+    return got;
+  };
+  const LONG = 'everybody waits for more than a second while one long comment is looked at';
+  it('says nothing where the others asked too late to have to wait for long', async () => {
+    expect((await on(answers, LONG, false, {}, { besideMs: 2700 })).state).toBe('none');
+    expect((await on(answers, LONG, false, {}, { besideMs: 5000 })).state).toBe('none');
+    expect((await on(answers, LONG, true, {}, {})).state).toBe('refuted');
+  });
+  it('watches for longer where the app takes long to answer, and still sees it end', async () => {
+    const got = await on(answers, 'a message is held back for a moment, and only then ends the app', false, { STEADY: '280' }, { watchMs: 100 });
+    expect(['seen', 'held'], got.parts.map((p) => p.said).join()).toContain(got.state);
+  });
+  it('says nothing where the machine itself stood still meanwhile', async () => {
+    const got = await on(answers, LONG, true, {}, { unrest: () => () => 1200 });
+    expect([got.state, got.parts[0]!.said]).toEqual(['none', expect.stringContaining('the machine stood still')]);
+  });
+});
+
 // GitHub's slower machine once drowned an 18 ms hash in its own answers, and the two were called the same.
 describe.concurrent('a hash made only for an account that exists, on a slow machine', () => {
   const file = fileURLToPath(new URL('./traps/signin.mjs', import.meta.url));
   const key = 'a quick hash is made only for an account that exists';
   const slow = [0, 6, 12, 20, 35, 80, 150].flatMap((steady) => [0, 10, 25, 60, 120].map((late) => [steady, late] as const));
-  it.each(slow)('is not said to be no difference when an answer takes %i ms and up to %i more', { timeout: 60_000 }, async (steady, late) => {
+  it.each(slow)('is not said to be no difference when an answer takes %i ms and up to %i more', async (steady, late) => {
     const { traps } = (await import(file)) as { traps: Record<string, Trap> };
     const got = await said(file, key, traps[key]!, false, { STEADY: String(steady), SLOW: String(late) });
     if ('refused' in got) throw new Error(got.refused);

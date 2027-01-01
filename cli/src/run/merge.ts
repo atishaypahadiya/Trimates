@@ -3,7 +3,10 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { withoutInheritedGit } from '../tools/git-location.js';
-import { type Beside, BRANCH_PROOFS, type BranchProof, checkSaid, isBeside, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, readSaid, USE_LINE } from './control.js';
+import { type Beside, BRANCH_PROOFS, type BranchProof, checkSaid, isBeside, leftToCheck, LOOSE, stillToCheck, type OwnChecks, ownChecksAll, ownChecksSaid, type PolicyCheck, READ_AGAIN_SAID, USE_LINE } from './control.js';
+import { isLockPath } from './lock.js';
+import { MAX_SAID } from './offers.js';
+import { asData } from '../tools/paths.js';
 import { type Inspector, INSPECTORS } from '../ui/theme.js';
 import { GIT_SAFETY, KILL_GRACE_MS, killGroup } from '../tools/shell.js';
 
@@ -87,7 +90,8 @@ export function githubRepo(url: string): string | undefined {
 // was made at, and the repository it is in; whether a VM checked the branch as a whole, and what was
 // checked of each fix.
 type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[] };
-export type RecordedFix = { rule: string; where: string; checked: Checked };
+// offer: what it changes for the users, in the words the person took it by.
+export type RecordedFix = { rule: string; where: string; checked: Checked; offer?: string };
 const LEFT = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable', 'unreached'] as const;
 type Left = (typeof LEFT)[number];
 // What the run compared after the fixes, the same for each: how many routes, those left out by why, whether a
@@ -143,6 +147,7 @@ function fixOf(v: unknown): RecordedFix | undefined {
   if (answers.length !== c.answers.length) return undefined;
   // Who read it is what keeps it from being told as proved, so a fix that names no inspector is not read at all.
   if (c.read !== undefined && !(typeof c.read === 'string' && Object.hasOwn(INSPECTORS, c.read))) return undefined;
+  if (f.offer !== undefined && !(typeof f.offer === 'string' && f.offer.length <= MAX_SAID && SHOWN.test(f.offer))) return undefined;
   if (c.besides !== undefined && !(Array.isArray(c.besides) && c.besides.every(isBeside))) return undefined;
   const k = (c.check ?? undefined) as Partial<PolicyCheck> | undefined;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && SHOWN.test(x)).slice(0, 40) : []);
@@ -155,7 +160,7 @@ function fixOf(v: unknown): RecordedFix | undefined {
   const o = (c.own ?? undefined) as Partial<OwnChecks> | undefined;
   const unchecked = list(o?.unchecked).slice(0, 20);
   const own = o === undefined ? undefined : Array.isArray(o.unchecked) && unchecked.length === Math.min(20, o.unchecked.length) && Number.isInteger(o.passed) && o.passed! >= 0 && o.passed! <= 20 && (o.passed! > 0 || unchecked.length > 0 || o.none === true) ? { passed: o.passed!, unchecked, ...(o.none === true && !o.passed && !unchecked.length ? { none: true as const } : {}) } : { passed: 0, unchecked: unchecked.length ? unchecked : ["what the project's own checks said could not be read back"] };
-  return { rule: f.rule, where: SHOWN.test(f.where) ? f.where : 'a place whose name Trimates could not show', checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read } : {}), ...(c.besides?.length ? { besides: c.besides.map(({ route, part }) => ({ route, part })) } : {}) } };
+  return { ...(f.offer !== undefined ? { offer: f.offer } : {}), rule: f.rule, where: SHOWN.test(f.where) ? f.where : 'a place whose name Trimates could not show', checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read } : {}), ...(c.besides?.length ? { besides: c.besides.map(({ route, part }) => ({ route, part })) } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
 function compareOf(v: unknown): RecordedCompare | undefined {
@@ -204,11 +209,14 @@ export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'comp
     if (proved.length) lines.push('Each fix was checked in a fresh copy of the app after the change:');
     for (const f of proved) {
       const answers = f.checked.answers.map((a) => `${a.route} still answers ${a.status} to ${a.signIn ? 'a sign-in with a wrong password' : 'an ordinary request'}, as before`);
-      lines.push(`- ${f.rule} at ${f.where}: Kerckhoffs ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${stillToCheck(f.checked)}`);
+      lines.push(`- ${f.rule} at ${f.where}: Trimates ran the same check on ${f.checked.routes.join(', ')} and no longer saw it${answers.length ? `; ${answers.join('; ')}` : ''}.${stillToCheck(f.checked)}`);
     }
     const read = state.checked.filter((f) => f.checked.read);
-    if (read.length) lines.push('These problems were found by reading the code, and nobody has seen them on a running app. What was checked after the change:');
-    for (const f of read) lines.push(`- ${f.rule} at ${f.where}: ${readSaid(f.checked.read!)}.${stillToCheck(f.checked)}`);
+    if (read.length) lines.push('Trimates found these problems by reading the code and has not seen them happen. What was checked after the change:');
+    for (const f of read) lines.push(`- ${f.rule} at ${f.where}: ${READ_AGAIN_SAID}.${stillToCheck(f.checked)}`);
+    const offers = state.checked.filter((f) => f.offer !== undefined);
+    if (offers.length) lines.push("These change what the app's users get, and each was offered and taken on its own:");
+    for (const f of offers) lines.push(`- ${f.rule} at ${f.where}: "${asData(f.offer!, MAX_SAID)}"`);
     lines.push(c ? comparedText(c) : 'Trimates has no record of which other routes still answered as before after the fixes.');
     if (c?.signIn) lines.push('The sign-in was tried only with a wrong password, so this does not show that a correct password still works.');
     if (c?.pages) lines.push("Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.");
@@ -234,6 +242,8 @@ export type BranchState = {
   current?: { name: string; commit: string };
   // What a merge into the current branch brings in.
   fixes: Commits;
+  // Whether it brings in a lock file, or more in one.
+  locks: boolean;
   // Tracked files with changes not committed; untracked files are left to git, which refuses to overwrite one.
   dirty: boolean;
   // Where a push goes, as git would push there; what of the branch it did not have at the last fetch; and how
@@ -270,6 +280,8 @@ export async function branchState(root: string, branch: string, trimatesHome: st
   const current = head.code === 0 && at.code === 0 ? { name: head.stdout.trim(), commit: at.stdout.trim() } : undefined;
   const fixes = await commits([tip, '--not', 'HEAD'], root, env, signal);
   if ('error' in fixes) return fixes;
+  const brought = await git(['diff', '--name-only', '-z', '--no-renames', `HEAD...${tip}`], root, env, signal);
+  if (brought.code !== 0) return { error: `git could not list the files it changes: ${firstLine(brought.stderr)}` };
   const status = await git(['status', '--porcelain', '--untracked-files=no', '--ignore-submodules=dirty'], root, env, signal);
   if (status.code !== 0) return { error: `git could not tell whether the folder has changes: ${firstLine(status.stderr)}` };
   const remotes = await git(['remote'], root, env, signal);
@@ -292,7 +304,7 @@ export async function branchState(root: string, branch: string, trimatesHome: st
       remote = { name, url: shownUrl(urls[0]!), ...(repo ? { repo } : {}), missing, others: missing.count - (Number(fixesMissing.stdout.trim()) || 0) };
     } else if (urls.length > 1) return { error: `${name} pushes to ${urls.length} addresses, and Trimates pushes to one it can show you` };
   }
-  return { branch, tip, ...(current ? { current } : {}), fixes, dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}), ...(made.proof ? { proof: made.proof } : {}), ...(made.fixes ? { checked: made.fixes } : {}), ...(made.compared ? { compared: made.compared } : {}) };
+  return { branch, tip, ...(current ? { current } : {}), fixes, locks: brought.stdout.split('\0').some(isLockPath), dirty: status.stdout.trim() !== '', ...(remote ? { remote } : {}), ...(made.proof ? { proof: made.proof } : {}), ...(made.fixes ? { checked: made.fixes } : {}), ...(made.compared ? { compared: made.compared } : {}) };
 }
 
 async function pushUrls(root: string, name: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string[] | { error: string }> {

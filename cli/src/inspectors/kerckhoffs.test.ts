@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { type FakeInspectorPlan, fakeInspector, report1 } from '../test/fake-inspectors.js';
 import { KERCKHOFFS, parseKerckhoffs, retellKerckhoffs } from './kerckhoffs.js';
+import { readReport } from './report.js';
 import { inspect } from './runner.js';
+import { countOf } from './types.js';
 
 const dirs: string[] = [];
 const temp = (name: string) => {
@@ -42,6 +44,26 @@ describe('what Kerckhoffs read only in part', () => {
     expect(parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { scope: { partly: 1 } } })) }).partial).toBe('1 place was read in part');
     const partial = parseKerckhoffs({ code: 3, lines: [], report: JSON.stringify(report1([], { status: 'partial', reason: 'a file was too big', kerckhoffs: { scope: { partly: 2, short: ['x\u001b[31m: a.ts:1'] } } })) });
     expect(partial.partial).toBe('a file was too big; 2 places were read in part: x [31m: a.ts:1');
+  });
+});
+
+describe('how many routes Kerckhoffs saw', () => {
+  const seen = (kerckhoffs: Record<string, unknown>) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs })) }).routesSeen;
+  it('is each method and path once, past what a fix run compares, 0 for none, and unknown where the report does not say', () => {
+    const many = Array.from({ length: 620 }, (_, i) => ({ method: 'GET', path: `/a/${i}` }));
+    expect(seen({ routes: [...many, many[0]!] })).toBe(620);
+    expect(seen({ routes: many.slice(0, 500), routesTotal: 620 })).toBe(620);
+    expect(seen({ routes: [] })).toBe(0);
+    expect(seen({})).toBeUndefined();
+  });
+  it('and those with no address to ask it at', () => {
+    const apart = (routesApart: unknown) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { routes: [], routesApart } })) }).routesApart;
+    expect([apart(3), apart(0), apart('3'), apart(undefined)]).toEqual([3, undefined, undefined, undefined]);
+  });
+  it('and how many it followed to the end, or nothing where the numbers cannot be so', () => {
+    const followed = (routesFollowed: unknown) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { routesFollowed } })) }).routesFollowed;
+    expect(followed({ of: 9, toTheEnd: 7, withDoubt: 2 })).toEqual({ of: 9, toTheEnd: 7, withDoubt: 2 });
+    for (const odd of [undefined, null, 'x', { of: 9 }, { of: 1, toTheEnd: 7, withDoubt: 2 }, { of: 9, toTheEnd: 1, withDoubt: 2 }, { of: 9, toTheEnd: -1, withDoubt: -2 }]) expect(followed(odd)).toBeUndefined();
   });
 });
 
@@ -82,14 +104,14 @@ describe("a Kerckhoffs finding about a secret, in Trimates' words", () => {
     ];
     expect(retellKerckhoffs(printed, r.findings)).toEqual([
       'error   secret-in-repo  .env:1  Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed. Rotate it, then keep it out of the repository.',
-      'error   secret-in-repo  .env:9  A secret Kerckhoffs found; its words about it are not shown.',
+      'error   secret-in-repo  .env:9  A secret was found; what was printed about it is not shown.',
       'error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off on public.payouts.',
       'complete: 4 finding(s). Report: ../report.json',
     ]);
     // A run that never got to its findings has its lines told in no words of Kerckhoffs' either, whatever check.
     expect(retellKerckhoffs([printed[0]!, `error   dockerfile  Dockerfile:3  ARG STRIPE_SECRET_KEY=${stripe}`], [])).toEqual([
-      'error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.',
-      'error   dockerfile  Dockerfile:3  Its words are not shown: no report says whether it is about a secret.',
+      'error   secret-in-repo  .env:1  A secret was found; what was printed about it is not shown.',
+      'error   dockerfile  Dockerfile:3  What was printed is not shown: no report says whether it is about a secret.',
     ]);
   });
 
@@ -193,7 +215,7 @@ describe('a Kerckhoffs scan of a project with secrets committed, through Trimate
     const all = JSON.stringify(r);
     for (const v of values) expect(all).not.toContain(v);
     expect(r.raw).toContain('debug: key in code [hidden]');
-    expect(r.raw[0]).toBe('error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.');
+    expect(r.raw[0]).toBe('error   secret-in-repo  .env:1  A secret was found; what was printed about it is not shown.');
   });
 
   it('takes a private key out of what it printed as it comes, so one longer than the lines kept is not left without its first line', async () => {
@@ -221,6 +243,20 @@ describe('a Kerckhoffs check that did not run', () => {
     const note = { what: 'routes', framework: 'Hono', project: 'apps/api', checks: ['csrf', 'deny-by-default'] };
     expect(parse({ notJudged: { ...note, routes: [route, { ...route, why: 'b' }, { ...route, path: '/y' }], unlisted: 4 } }).notRun).toEqual({ what: 'routes', framework: 'Hono', app: 'apps/api', checks: 2, left: 6 });
     expect(parse({ notJudged: note }).notRun).toEqual({ what: 'routes', framework: 'Hono', app: 'apps/api', checks: 2 });
+  });
+
+  it('takes a fault in many places apart, each in its own words, and counts it once', () => {
+    const at = (file: string, message: string, more = {}) => ({ fingerprint: file, message, locations: [{ file, line: 4, column: 3 }], ...more });
+    const one = { specialist: 'kerckhoffs', check: 'error-detail', severity: 'warning', message: 'a.js tells. The same is so at 2 more places: b.js:4, c.js:4.', where: { locations: [{ file: 'a.js', line: 2 }, { file: 'b.js', line: 4 }] }, kerckhoffs: { same: [at('b.js', 'b.js tells.'), at('c.js', 'c.js tells.', { endpoints: [{ method: 'GET', route: '/c' }] })] } };
+    const report = readReport(JSON.stringify({ schema: 'report/1', status: 'complete', findings: [one, { ...one, message: 'd.js tells.', where: { locations: [{ file: 'd.js', line: 1 }] }, kerckhoffs: {} }] }));
+    if ('error' in report) throw new Error(report.error);
+    expect(report.findings.map((f) => [f.file, f.line, f.message, f.routes, f.joined])).toEqual([
+      ['a.js', 2, 'a.js tells.', undefined, 'error-detail 0'],
+      ['b.js', 4, 'b.js tells.', undefined, 'error-detail 0'],
+      ['c.js', 4, 'c.js tells.', ['GET /c'], 'error-detail 0'],
+      ['d.js', 1, 'd.js tells.', undefined, undefined],
+    ]);
+    expect(countOf(report.findings).medium).toBe(2);
   });
 
   it("is not one Kerckhoffs is unsure of, or took on the owner's word: those are for a person to look at", () => {

@@ -63,7 +63,7 @@ export function run(root) {
     }
   });
   const findings = [...projects].map(([project, rows]) => {
-    const sounds = rows.filter((r) => r.says === 'open' && FOR_EVERYONE.test(r.name));
+    const sounds = rows.filter((r) => r.says === 'open' && FOR_EVERYONE.test(r.name) && !/\binternal\b/i.test(r.path));
     const open = rows.filter((r) => r.says === 'open' && !sounds.includes(r));
     const unsure = rows.filter((r) => r.says === 'unsure');
     const said = [

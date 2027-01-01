@@ -1,6 +1,8 @@
 // The contract every inspector meets, whatever it inspects: Kerckhoffs, Itten and Erlang. The runner, the
 // tool and the screen know only this.
 
+import type { Beside } from '../run/control.js';
+
 export type InspectorKind = 'security' | 'design' | 'reliability';
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
@@ -18,6 +20,9 @@ export type Finding = {
   file: string;
   line?: number;
   message: string;
+  // Set on the places an inspector reports as one fault, alike on each of them. Each is proved and fixed on its
+  // own, since what was seen at one place says nothing of the others; only the counts take them as one.
+  joined?: string;
   snippet?: string;
   // The routes it is on, as METHOD /route, when the report gives them beside a file: a fix run checks them
   // still answer.
@@ -33,7 +38,14 @@ export type Finding = {
   cause?: { file: string; line: number };
   // The inspector's own edits that mend it: all of them go in, or none.
   ready?: ReadyEdit[];
+  // Edits that change what the app's users see or can do, which go in only when the person takes them. They are never in
+  // ready, so that nothing which puts those in can reach them.
+  offer?: Offer;
 };
+
+// changes: what is different for a user. may: the parts of the answers it is declared to alter.
+// why is left out where the message of the finding says it: that is cut to a line only once secrets are out of the whole of it.
+export type Offer = { changes: string; why?: string; may: Beside[]; edits: ReadyEdit[] };
 
 // What works but is done in a riskier way, or is not there at all, is never called a hole.
 export const SORTS = ['hole', 'crash', 'slow', 'riskier', 'missing', 'stray'] as const;
@@ -99,6 +111,10 @@ export type InspectorResult = {
   located?: Located[];
   // The routes the code shows, as METHOD /path, when the inspector lists them: what a fix run compares.
   routes?: string[];
+  // How many it lists, 0 included: routes is cut at what a fix run can compare.
+  routesSeen?: number;
+  routesFollowed?: RoutesFollowed;
+  routesApart?: number;
 };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.
@@ -108,6 +124,10 @@ export type RunOutput = { code: number | null; lines: string[]; report?: string;
 // report says, the column it starts at, its length and the public prefix it opens with. Trimates reads it
 // there only to hide it.
 export type Located = { file: string; line: number; column?: number; length?: number; prefix?: string };
+
+// Of the routes seen, how many were followed (of), how many of those to the end, and how many of these with a
+// step that was read in part. Unknown for a framework that is read and not followed.
+export type RoutesFollowed = { of: number; toTheEnd: number; withDoubt: number };
 
 // What an adapter makes of a run.
 export type Parsed = Omit<InspectorResult, 'ms' | 'raw'> & { located?: Located[] };
@@ -157,9 +177,11 @@ export const noCounts = (): Counts => ({ critical: 0, high: 0, medium: 0, low: 0
 
 export function countOf(findings: Finding[]): Counts {
   const counts = noCounts();
-  for (const f of findings) counts[f.severity]++;
+  for (const severity of SEVERITIES) counts[severity] = faultsIn(findings.filter((f) => f.severity === severity));
   return counts;
 }
+
+export const faultsIn = (findings: Finding[]): number => new Set(findings.map((f) => f.joined ?? f)).size;
 
 // Most severe first, then by file and line, so the same report always reads the same way.
 export function bySeverity(findings: Finding[]): Finding[] {

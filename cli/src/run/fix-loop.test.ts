@@ -468,7 +468,7 @@ const own = (before = BEFORE) => provedIn(before).map(({ proof: _, inspector: __
 const edits = (rule: string, move: Move) => [{ create: rule, content: move }];
 const readyFor = (...moves: (Move | undefined)[]) => own().map((f, i) => (moves[i] ? { ...f, ready: edits(f.rule, moves[i]!) } : f));
 
-describe("the inspectors' own edits", () => {
+describe("Trimates' own edits", () => {
   it('go in first, with no model asked, and are kept when a fresh start shows they hold', async () => {
     const w = world({});
     const r = await fixLoop(readyFor('fix', 'fix'), BEFORE, TEXT, w.steps, undefined, plansFor(BEFORE), COMPARED);
@@ -557,8 +557,8 @@ describe('a finding made by reading, which nobody proved', () => {
     const r = await fixLoop([], BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [{ ...TIMEOUT, ready: edits('no-timeout', 'miss') }] });
     expect(r).toMatchObject({ outcomes: [{ state: 'fixed' }], vms: 1 });
     expect(w.log.filter((l) => l.startsWith('vm'))).toEqual(['vm no-timeout:fix:2']);
-    expect(w.prompts[0]).toContain('Fix one finding in this project, which Erlang found by reading its code. Nobody has seen it on a running copy.');
-    expect(w.prompts[0]).toContain('An earlier attempt did not hold: Erlang still reported it');
+    expect(w.prompts[0]).toContain('Fix one finding in this project, which Trimates found by reading its code. Nobody has seen it on a running copy.');
+    expect(w.prompts[0]).toContain('An earlier attempt did not hold: Trimates still found it');
     expect(w.prompts[0]).not.toMatch(/Kerckhoffs|proved/);
   });
 
@@ -567,7 +567,7 @@ describe('a finding made by reading, which nobody proved', () => {
     const w = world({ 'no-timeout': ['none', 'none', 'none'] }, { reads: (c) => (gone(c) ? [other] : [TIMEOUT]) });
     const r = await loop(w);
     expect(r.outcomes[2]).toEqual({ state: 'open', attempts: 3, reason: expect.any(String), patches: ['/runs/r1/patches/no-timeout-2.patch (fix)'] });
-    expect(w.prompts[0]).toContain('Erlang then reported retry-policy in api/pay.js, which it did not before');
+    expect(w.prompts[0]).toContain('Trimates then found retry-policy in api/pay.js, which it did not before');
     expect(r).toMatchObject({ proof: 'proved', vms: 1 });
   });
 
@@ -681,5 +681,70 @@ describe('what a change may alter besides', () => {
     const w = world({ 'cors-origin': ['none', 'none', 'none'], 'csp-missing': ['fix', 'none', 'none'] }, { altered: ['cookies'] });
     const r = await fixLoop(own(), BEFORE, TEXT, w.steps, undefined, declare('cookies'), COMPARED);
     expect(r.outcomes.map((o) => o.state)).toEqual(['open', 'open']);
+  });
+});
+
+describe('an offer the person took', () => {
+  const csp = own()[1]!;
+  const cspPlan = plansFor(BEFORE)[1]!;
+  const OFFER = { may: [], also: [], standing: [] };
+  const LIST: ReadFinding = { inspector: 'erlang', rule: 'unbounded-query', severity: 'medium', file: 'api/list.js', line: 1, message: 'The client chooses how many rows.', ready: edits('unbounded-query', 'fix') };
+  const reads = (chain: { rule: string }[]) => (chain.some((c) => c.rule === 'unbounded-query') ? [] : [LIST]);
+  const take = (w: ReturnType<typeof world>, offer: object = {}, signal?: AbortSignal) => fixLoop([], BEFORE, TEXT, w.steps, signal, [], COMPARED, undefined, { reading: [LIST], offer: { ...OFFER, ...offer } });
+
+  it('is tried once, in one VM, in a commit that says it is an offer', async () => {
+    const w = world({}, { reads });
+    const r = await take(w);
+    expect(r).toMatchObject({ outcomes: [{ state: 'fixed', checked: { read: 'erlang' } }], head: 'c1', vms: 1 });
+    expect(w.log).toEqual(['ready unbounded-query fix', 'commit Take the offer for unbounded-query in api/list.js:1', 'vm unbounded-query:fix:1']);
+  });
+
+  it('is given to no model, whatever becomes of it', async () => {
+    for (const w of [world({}, { reads: () => [LIST] }), world({}, { reads, refuses: 'it has changed' }), world({}, { reads, breaks: () => 'GET /orders' })]) {
+      const r = await take(w);
+      expect(r.outcomes[0]).toMatchObject({ state: 'open', attempts: 1 });
+      expect(r.head).toBeUndefined();
+      expect(r.vms).toBeLessThanOrEqual(1);
+      expect(w.prompts).toEqual([]);
+    }
+  });
+
+  it('may alter what it said it would, which is named, and nothing else', async () => {
+    const w = world({}, { reads, altered: ['body'] });
+    expect((await take(w)).outcomes[0]).toMatchObject({ state: 'open', reason: expect.stringContaining('GET /orders') });
+    const may = [{ route: 'GET /orders', part: 'body' as const }];
+    expect((await take(world({}, { reads, altered: ['body'] }), { may })).outcomes[0]).toMatchObject({ state: 'fixed', checked: { besides: may } });
+    // What an offer taken before it was meant to alter is no fault of this one, and not its doing.
+    const later = await take(world({}, { reads, altered: ['body'] }), { also: may });
+    expect(later.outcomes[0]!.state === 'fixed' && later.outcomes[0]!.checked.besides).toBeFalsy();
+    expect(later.outcomes[0]!.state).toBe('fixed');
+  });
+
+  it('is taken back when a fix that stood no longer holds with it, or nothing can tell', async () => {
+    const standing = [{ finding: csp, plan: cspPlan }];
+    const holds = { reads, seen: (_: number, rule: string) => (rule === 'csp-missing' ? false : undefined) };
+    expect((await take(world({}, holds), { standing })).outcomes[0]!.state).toBe('fixed');
+    const undone = await take(world({}, { reads, seen: () => true }), { standing });
+    expect(undone.outcomes[0]).toMatchObject({ state: 'open', reason: 'with it, the fix for csp-missing no longer held: the live probe still sees it on GET /' });
+    expect(undone.head).toBeUndefined();
+    const unsure = await take(world({}, { ...holds, unsureRule: () => 'csp-missing' }), { standing });
+    expect(unsure.outcomes[0]!.state).toBe('open');
+  });
+
+  it('says apart that it could not be tried, when its VM did not come up', async () => {
+    const w = world({}, { reads, reprove: () => 'no room for a VM' });
+    const r = await take(w);
+    expect(r).toMatchObject({ outcomes: [{ state: 'open' }], untried: 'no room for a VM', vms: 1 });
+    expect(r.head).toBeUndefined();
+    expect((await take(world({}, { reads }))).untried).toBeUndefined();
+  });
+
+  it('can mend what was proved, too', async () => {
+    const w = world({});
+    const r = await fixLoop([readyFor(undefined, 'fix')[1]!], BEFORE, TEXT, w.steps, undefined, [cspPlan], COMPARED, undefined, { offer: OFFER });
+    expect(r).toMatchObject({ outcomes: [FIXED], vms: 1, head: 'c1' });
+    const may = [{ route: 'GET /orders', part: 'body' as const }];
+    const altered = await fixLoop([readyFor(undefined, 'fix')[1]!], BEFORE, TEXT, world({}, { altered: ['body'] }).steps, undefined, [cspPlan], COMPARED, undefined, { offer: { ...OFFER, may } });
+    expect(altered.outcomes[0]).toMatchObject({ state: 'fixed', checked: { besides: may } });
   });
 });

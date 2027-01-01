@@ -6,6 +6,7 @@ import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
 import { type Baselines, type Beside, type Checked, isBeside, KEY, type Left, LOOSE, MAX_ENDPOINTS, readBaselines, USE_LINE } from './control.js';
 import { type CheckResult, MAX_CHECKS } from './project-checks.js';
+import { MAX_SAID } from './offers.js';
 import { noLongerInDoubt, type SeenLive } from './live-proof.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
@@ -23,7 +24,13 @@ export type RecordFinding = { inspector: Inspector; rule: string; severity: Seve
 export type Measure = { how: 'probe' | 'reading'; found: boolean; answers?: { route: string; status: number }[] };
 // One change a run made or offers: the findings it mends, and what it was declared to alter besides. held: it is in the
 // chain. after is left out when no measurement of the changed code was made.
-export type RecordChange = { kind: 'fix' | 'offer'; held: boolean; mends: { inspector: Inspector; rule: string; file: string; line?: number; app?: string }[]; commit?: string; patch?: string; before: Measure; after?: Measure; may?: Beside[] };
+// Whether its fix is locked, by what a tool reads and by requests to a copy: true, or why not.
+export type LockSaid = { read?: true | string; try?: true | string };
+// answer: what the person said; not-asked is every way nobody was. reason: why one that was taken was not kept, or why one
+// was not asked. check: the check that handed it over, at whose commit alone it can be asked again.
+export const ANSWERS = ['taken', 'left', 'not-asked'] as const;
+export type OfferSaid = { changes: string; why: string; answer: (typeof ANSWERS)[number]; reason?: string; check?: string };
+export type RecordChange = { kind: 'fix' | 'offer'; held: boolean; mends: { inspector: Inspector; rule: string; file: string; line?: number; app?: string }[]; commit?: string; patch?: string; before: Measure; after?: Measure; may?: Beside[]; lock?: LockSaid; offer?: OfferSaid };
 // proved: the VM's proof finished, so its findings' proof can be reused. control: what a fix run's reproofs
 // compare against, recorded by the proving VM. chain: the commits of the fixes that held, in order, and
 // fixHead the last of them, whether or not a branch was made.
@@ -186,8 +193,25 @@ function measureOf(v: unknown): Measure | undefined {
   return { how: m.how, found: m.found, ...(answers ? { answers } : {}) };
 }
 
+function lockOf(v: unknown): LockSaid | undefined {
+  const l = obj(v);
+  const [read, tried] = [l.read, l.try].map((x) => (x === true ? true : said(x, MAX_REASON)));
+  return read || tried ? { ...(read ? { read } : {}), ...(tried ? { try: tried } : {}) } : undefined;
+}
+
+function offerSaidOf(v: unknown): OfferSaid | undefined {
+  const o = obj(v);
+  const [changes, why, reason] = [said(o.changes, MAX_SAID), said(o.why, MAX_SAID), said(o.reason, MAX_REASON)];
+  const answer = ANSWERS.find((a) => a === o.answer);
+  return changes && why && answer ? { changes, why, answer, ...(reason ? { reason } : {}), ...(typeof o.check === 'string' && RUN_ID.test(o.check) ? { check: o.check } : {}) } : undefined;
+}
+
 function changeOf(v: unknown): RecordChange | undefined {
   const c = obj(v);
+  const offer = offerSaidOf(c.offer);
+  // One nobody took is never read as standing in the code.
+  if (c.offer !== undefined && (!offer || c.kind !== 'offer' || (c.held === true && offer.answer !== 'taken'))) return undefined;
+  const lock = lockOf(c.lock);
   const before = measureOf(c.before);
   const after = c.after === undefined ? undefined : measureOf(c.after);
   const mends = Array.isArray(c.mends) ? c.mends.slice(0, MAX_FINDINGS).flatMap((m) => {
@@ -206,6 +230,8 @@ function changeOf(v: unknown): RecordChange | undefined {
     before,
     ...(after ? { after } : {}),
     ...(c.may ? { may: (c.may as Beside[]).map(({ route, part }) => ({ route, part })) } : {}),
+    ...(lock ? { lock } : {}),
+    ...(offer ? { offer } : {}),
   };
 }
 
@@ -381,7 +407,7 @@ export function reuseProof(read: PartResult, rec: RunRecord, fixing: boolean, ch
     else fresh++;
   }
   const gone = [...pool.values()].reduce((n, l) => n + l.length, 0);
-  if (fresh || gone) return { why: `Kerckhoffs' findings at ${rec.head.slice(0, 7)} are not the ones run ${rec.id} recorded (${fresh} new, ${gone} gone), so they are proved again` };
+  if (fresh || gone) return { why: `the security findings (Kerckhoffs) at ${rec.head.slice(0, 7)} are not the ones run ${rec.id} recorded (${fresh} new, ${gone} gone), so they are proved again` };
   const live = mine.filter((f) => f.live);
   const all = [...matched, ...live];
   const missing = fixing && all.find((f) => f.proof.state === 'proved' && f.fix?.state !== 'fixed' && !f.seen);

@@ -10,6 +10,13 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `ROUTES_LISTED` | `500` | The most routes kerckhoffs.routes lists, in the route table's order, so a report stays small on an app with thousands of generated routes; the rest are not listed. A caller asks far fewer of them (Trimates asks at most 60). |
 
+## lib/alike.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEPEST` | `40` | An answer nested past this is not compared, so none can run the stack out. |
+| `DAY` | `86400000` (`86_400_000`) |  |
+
 ## lib/callers.js
 
 | Constant | Value | Comment in the source |
@@ -56,6 +63,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `DEEP` | `6` |  |
 | `MANY` | `200` |  |
 
+## lib/gathered.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `TOLD` | `8` |  |
+
 ## lib/git.js
 
 | Constant | Value | Comment in the source |
@@ -98,6 +111,36 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `ROUNDS` | `5` | The shared timing rule: a relative timing is judged only over at least five alternating repeats; all clearing is a finding, all failing is the other verdict, and a mix is "timing unreliable". For auth-rate-limit a repeat is one round: a first attempt, then a burst of 20, one request at a time, all with a name used in no other round, then one request to a control route. A time is slowed when it exceeds 1.5 times the time it is compared with plus 50 ms. |
 | `BURST` | `20` | The shared timing rule: a relative timing is judged only over at least five alternating repeats; all clearing is a finding, all failing is the other verdict, and a mix is "timing unreliable". For auth-rate-limit a repeat is one round: a first attempt, then a burst of 20, one request at a time, all with a name used in no other round, then one request to a control route. A time is slowed when it exceeds 1.5 times the time it is compared with plus 50 ms. |
 
+## lib/mounts.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `8` |  |
+| `MOST` | `60` |  |
+| `MUCH` | `20000` (`20_000`) |  |
+| `WORK` | `2000` |  |
+
+## lib/nest-handlers.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `MOST` | `60000` (`60_000`) | Tokens written out for one method, past which it is said to be unread. |
+| `FAR` | `5` | The handler of a route and the methods of the project it hands something of the request to, each written as if that were read there: [{ r, ctx }]. notes.drop(req.params.id) with drop(id) { ... delete({ where: { id } }) } is judged as ... delete({ where: { id: req.params.id } }). |
+
+## lib/nest.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `8` |  |
+| `MANY` | `2000` |  |
+
+## lib/oapi.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `DEEP` | `8` |  |
+| `MANY` | `5000` |  |
+
 ## lib/pgwire.js
 
 | Constant | Value | Comment in the source |
@@ -125,6 +168,14 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `DEEP` | `40` |  |
 | `STEPS` | `20000` (`20_000`) | The expressions one answer may be followed through before it is given up. |
+
+## lib/stranger.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `RUNS` | `300` |  |
+| `STEPS` | `6000` |  |
+| `DEEP` | `10` |  |
 
 ## lib/yaml.js
 

@@ -30,7 +30,7 @@
     {
       "id": "hL-02",
       "check": "unauthenticated-write",
-      "title": "A delete with no credentials looks for the product",
+      "title": "A delete with no credentials runs, and answers as it does for a signed-in person",
       "severity": "error",
       "where": {
         "endpoint": {
