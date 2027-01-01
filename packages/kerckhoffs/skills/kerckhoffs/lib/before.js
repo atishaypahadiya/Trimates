@@ -13,6 +13,7 @@ import { refusals } from './app/judge.js';
 import { apps } from './app/index.js';
 import { nestOf } from './nest.js';
 import { currentScan } from './scope.js';
+import { forgetRead, letsThrough } from './lets-through.js';
 
 const AWAY = [401, 403, 429];
 const HARMLESS = new Set(['cors', 'helmet', 'logger', 'secureHeaders', 'prettyJSON', 'compress', 'etag', 'timing', 'requestId']);
@@ -172,7 +173,24 @@ const said = (g) => `${g.name ? `${g.guard || g.own ? g.name : g.name.replace(/^
 const ASIDE = ' This is not counted as a problem:';
 const NO_LIMIT = / This is not counted as a problem: all that the app runs before it was read and holds no limit,.*$/;
 const MAY_STAND = 'a check of who is calling may stand in front in a way this reader does not follow';
+const REFUSES = /([^\s(]+\.\w+):(\d+)\)? (?:can answer|answers) 40[13]\b/;
+const ASKS = { csrf: 'see whether that asks where the request comes from', 'client-derived-value': 'see whether that asks who may choose the value' };
+function whatItTurnsOn(root, f) {
+  if (!f.kerckhoffs?.byHand || f.detection.includes('live') || !(WHO.has(f.check) || f.check === 'csrf') || f.check === 'route-callers') return;
+  const i = f.message.indexOf(ASIDE);
+  const m = REFUSES.exec(i < 0 ? f.message : f.message.slice(0, i));
+  const it = m && letsThrough(root, m[1], Number(m[2]));
+  if (!it || !it.cond && !it.on.length) return;
+  const where = it.on.length ? `it lets a request on at ${it.on.length > 3 ? `line ${it.on[0]} and ${it.on.length - 1} other places` : it.on.map((l) => `line ${l}`).join(' and ')}` : null;
+  const text = ` At ${m[1]}:${m[2]} a request is refused ${it.cond ? `where \`${it.cond}\`${where ? `, and ${where}` : ''}` : `, and ${where}`}: ${ASKS[f.check] ?? 'see that no stranger gets past that'}.`.replace('refused ,', 'refused,');
+  f.message = i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`;
+  // A check is there: to ask for another would send its reader the wrong way.
+  const { fix } = f.kerckhoffs;
+  if (/^unauthenticated-/.test(f.check) && fix?.note && /(?:^|: )Authenticate first/.test(fix.note)) fix.note = `Look at ${m[1]}:${m[2]}${it.on.length ? ` and at ${it.on.length > 3 ? 'every line there that lets a request on' : it.on.map((l) => `line ${l}`).join(' and ')}` : ''}. Where a stranger gets past, close that way in the check itself. Where none does, change nothing.`;
+}
 export function nameGuards(root, findings) {
+  forgetRead();
+  for (const f of findings) whatItTurnsOn(root, f);
   for (const f of findings) {
     const kind = WHO.has(f.check) ? 'who' : HOW_OFTEN.has(f.check) ? 'often' : null;
     const ends = f.where.endpoints ?? [];

@@ -152,5 +152,18 @@ export default app;
 ` }, 'ssrf', '/icon');
 is('a look-up of its own that refuses nothing is still reported, with its line', dialed.length === 1 && /\(lookup, index\.js:5\)/.test(dialed[0].message), dialed[0]?.message);
 
+// Where a check refuses and where it lets a request on are the lines that settle whether it holds.
+const wharf = (guard) => ({ 'guard.ts': `import { createMiddleware } from 'hono/factory';\nimport { same } from './gone';\nexport const keeper = createMiddleware(async (c, next) => {\n${guard}\n});\n`, 'a.ts': "import { Hono } from 'hono';\nimport { keeper } from './guard';\nimport { db } from './db.js';\nconst app = new Hono();\napp.use('/quays/*', keeper);\napp.delete('/quays/:id', async (c) => { await db.query('delete from quays where id = $1', [c.req.param('id')]); return c.json({}); });\nexport default app;\n" });
+const turns = (guard) => reported({ hono: '4.6.0' }, wharf(guard), 'unauthenticated-write', '/quays/:id')[0]?.message ?? '(nothing)';
+const LOCAL = "  if (!c.env.KEY) {\n    if (new URL(c.req.url).hostname === 'localhost') return await next();\n    return c.json({}, 503);\n  }\n";
+const whole = turns(`${LOCAL}  const given = c.req.header('X-Key');\n  if (!given || !(await same(given, c.env.KEY))) {\n    return c.json({}, 401);\n  }\n  await next();`);
+is('a check is told with what it turns on and every line that lets a request on', /At guard\.ts:10 a request is refused where `!given \|\| !\(await same\(given, c\.env\.KEY\)\)`, and it lets a request on at line 5 and line 12/.test(whole), whole);
+const advised = reported({ hono: '4.6.0' }, wharf(`${LOCAL}  if (!(await same(c.req.header('X-Key'), c.env.KEY))) return c.json({}, 401);\n  await next();`), 'unauthenticated-write', '/quays/:id')[0]?.kerckhoffs.fix.note ?? '(nothing)';
+is('where a check stands, the advice is to look at it and not to add one', /^Look at guard\.ts:8 and at line 5 and line 9\./.test(advised) && !/put the auth middleware/.test(advised), advised);
+const holed = turns("  if (c.req.header('X-Preview')) return await next();\n  if (!(await same(c.req.header('X-Key'), c.env.KEY))) return c.json({}, 401);\n  await next();");
+is('a check with a way round it is reported still, and the line of that way is named', /changes data/.test(holed) && /lets a request on at line 4 and line 6/.test(holed), holed);
+const keyed = turns("  if (c.env.STRICT && !(await same(c.req.header('X-Key'), 'mooring-7741-lantern'))) return c.json({}, 401);\n  await next();");
+is('a key written in the condition is never quoted', !/7741/.test(keyed) && /lets a request on at line 5/.test(keyed), keyed);
+
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');
