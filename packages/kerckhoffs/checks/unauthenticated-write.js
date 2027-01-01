@@ -29,7 +29,7 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat, parts } from '../lib/js.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, accesses, joinsStaff, adds, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION } from '../lib/app/judge.js';
+import { judgeApps, accesses, joinsStaff, adds, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION, TOO_LONG } from '../lib/app/judge.js';
 import { chain, isStr, reaches } from '../lib/app/values.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { TEST as TESTS, apps } from '../lib/app/index.js';
@@ -413,7 +413,11 @@ export function run(root) {
     const plain = r.trace.coded ? apps(root).plainly(r) : null;
     let left = null;
     const same = !!plain && !!judge({ ...r, trace: plain }, (why) => { left ??= why; }, root)?.e;
-    const raw = way && !way.coded || same ? null : r.trace.coded ?? way?.trace.coded;
+    // Only a reading that came to its end can say that the other spelling is refused.
+    const short = !!(plain?.spent || plain?.cut);
+    const raw = way && !way.coded || same || short ? null : r.trace.coded ?? way?.trace.coded;
+    const turned = short && !same && refusals(r.trace).find((q) => q.status === 401 && q.i < hit.e.index);
+    if (short && !same) { unknown(turned ? `the check at ${turned.e.file}:${turned.e.line} answers 401, and the way past it is too long to follow to its end` : TOO_LONG); return false; }
     const asked = (r.trace.spent || r.trace.cut || plain?.spent) && refusals(r.trace).find((q) => q.status === 401 && !q.e.own && !q.e.mine);
     if (asked && (!raw || left || plain?.spent)) hit.doubt ??= `the check at ${asked.e.file}:${asked.e.line} answers 401, and the way past it is too long to follow to its end`;
     const how = hit.link ? 'nothing on the route authenticates the caller' : hit.doubt ? 'whether the check of who is calling stands in its way could not be told' : raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare ${r.framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path'} instead)`

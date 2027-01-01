@@ -614,11 +614,14 @@ export function authAt(trace, facts, before = Infinity) {
 // What shows it, for a reason to stay silent (quiet.js): the proof, and the
 // answer that turns away whoever has none.
 export const shownBy = (trace, auth) => ({ ...auth, refused: (refusals(trace).find((r) => auth.from && r.e.facts.has(opposite(auth.from.key))) ?? refusals(trace).find((r) => [401, 403].includes(r.status)))?.e });
+// A setting is named only where a refusal hangs on it.
+export const TOO_LONG = 'the way to it is too long to follow to its end';
+const governs = (trace, set) => refusals(trace).some((q) => [401, 403].includes(q.status) && q.e.facts.has(opposite(set.key)));
 function decide(trace, facts, before) {
   let decoded = null;
   const known = authsIn(facts).find((a) => !unasked(a, facts));
   if (known) return { ok: true, ...known };
-  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && ((l) => l.length > 0 && l.every(authFrom))(f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]))) { const set = f.ways.find((w) => w.fact.mode); if (!set.fact.setUp) return { maybe: set.fact.why }; if (!f.ways.some((w) => w !== set && !w.fact.mode && set.fact.is !== 'setup' && sameKey(set.fact, w.fact))) return { maybe: set.fact.why, setUp: true }; }
+  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && ((l) => l.length > 0 && l.every(authFrom))(f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]))) { const set = f.ways.find((w) => w.fact.mode); if (!set.fact.setUp) return { maybe: set.fact.why }; if (!f.ways.some((w) => w !== set && !w.fact.mode && set.fact.is !== 'setup' && sameKey(set.fact, w.fact))) return governs(trace, set.fact) ? { maybe: set.fact.why, setUp: true } : { maybe: trace.spent || trace.cut ? TOO_LONG : 'whether a check of who is calling always runs before it could not be told' }; }
   for (const f of facts) if (f.is === 'came' && proof(f.by) === 'yes') return { maybe: `whether the service asked at ${f.by.file}:${f.by.line} knows the caller could not be told` };
   for (const f of facts) if (f.v && f.t && bodyOf(f.v) && proof(f.v) === 'yes') return { maybe: `whether ${f.v.file}:${f.v.line} gets an empty answer for a caller nobody knows could not be told: its status is not looked at` };
   for (const f of facts) if (f.v && f.t && proof(f.v) === 'decoded') decoded = f;

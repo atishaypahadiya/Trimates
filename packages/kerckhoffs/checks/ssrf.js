@@ -37,6 +37,8 @@ import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { Quiet } from '../lib/quiet.js';
 import { callsIn, follower } from '../lib/follow.js';
+import { untracedAddress } from '../lib/fetched-address.js';
+import { ownRoutes } from '../lib/rows.js';
 import { stagesOf } from '../lib/nest-handlers.js';
 
 export const CHECK = 'ssrf';
@@ -459,6 +461,7 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   const untold = [];
+  const stored = [];
   const report = (r, name, at, missing, locations) => {
   findings.push(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
@@ -515,6 +518,7 @@ export function run(root) {
       report({ method: r.method, path: r.path, file }, c.name, { file: at, line: tokens[c.at].line }, missing.length ? missing : ['a check of the host that was not followed to a refusal'], locations);
       quiet.tell(findings.at(-1));
     }
+    for (const r of ownRoutes(root, file, read.text, read.tokens).routes) if (r.handler && !stored.some((s) => s.r.method === r.method && s.r.path === r.path && s.file === file) && untracedAddress(follower(root).reach(home, [r.handler.from, r.handler.to]), outbound)) stored.push({ r, file });
   });
   const meta = { rule: 'INJ-06', strength: 'MUST', cwe: ['CWE-918'], asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'], top10: ['A01:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether they fetch a URL the request names', (r, unknown, on) => {
@@ -542,6 +546,8 @@ export function run(root) {
   }, null, REASONS));
   const found = new Set(findings.flatMap((f) => (f.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`)));
   findings.push(...untoldFindings(root, CHECK, meta, untold.filter(({ r }) => !found.has(`${r.method} ${r.path}`)), 'send a request to an address that comes from the caller, through something whose code was not followed: whether that holds the address to hosts of your own is not known', 'it sends a request to an address that comes from the caller, through something whose code was not followed'));
+  const told = new Set(untold.map(({ r }) => `${r.method} ${r.path}`));
+  findings.push(...untoldFindings(root, CHECK, meta, stored.filter(({ r }) => !found.has(`${r.method} ${r.path}`) && !told.has(`${r.method} ${r.path}`)), 'read stored records and send a request to an address that is not written in the code, and where that address comes from was not followed: if it is one that somebody saved, whoever saved it chose where the server goes', 'it reads stored records and sends a request to an address whose origin was not followed', 'stored-address'));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes fetch a URL the request names'));
   return { findings, run: { judged, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }
