@@ -183,6 +183,9 @@ injection.js	subject	/Literal$/.test(value.type) && !value.expressions?.length
 injection.js	elsewhere	v.level === 'hand' && !(name && URL_NAME.test(name))
 injection.js	subject	!name
 injection.js	subject	!args.length
+injection.js	elsewhere	/\.html?$/.test(f.file) && /\{[{%]$/.test(text.slice(0, m.index + m[0].length + 1))
+injection.js	subject	!followed(elementAt(text, m.index + 1))
+injection.js	subject	!open.length
 injection.js	subject	args.length !== 1
 injection.js	subject	!WHOLE_REQUEST.test(whole)
 injection.js	elsewhere	name === 'match'

@@ -378,6 +378,38 @@ is('redirect: an address whose host is the base', { 'src/a.js': BODY("res.redire
 is('redirect: the same with a base of the code', { 'src/a.js': BODY("res.redirect(new URL('/x', 'https://example.com').toString());") }, []);
 is('redirect: a first part that may be empty', { 'src/a.js': BODY("const at = process.env.BASE || '';\nres.redirect(`${at}${req.query.to}`);") }, 'unsafe-url-scheme problem src/a.js:5');
 
+// What a text says: first what stands in the code, then what was not followed, then what would make it a problem.
+// Each place that is left alone stands beside one that is still named.
+const texts = (files) => { const root = join(base, String(++count)); for (const [f, text] of Object.entries({ 'package.json': '{"name":"t"}', ...files })) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); } return run(root).findings.map((f) => f.message); };
+const ESC = "const esc = (s) => String(s ?? '').replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\n";
+const LOAD = "async function load(u) { const r = await fetch(u); return r.json(); }\n";
+const PAGE = (body, top = '') => ({ 'public/a.js': `${ESC}${LOAD}${top}async function show(box) { const d = await load('/reeds');\n${body}\n}\nshow(document.querySelector('#a'));` });
+const LINK = (body, top = '') => ({ 'src/a.js': `import express from 'express';\nconst app = express();\n${top}\napp.get('/go', (req, res) => { ${body} });` });
+const HONO = (body) => ({ 'src/a.js': `import { Hono } from 'hono';\nconst ready = (env) => (env.ID && env.KEY ? { id: env.ID } : null);\nconst app = new Hono();\napp.get('/go', (c) => { ${body} });\nexport default app;` });
+for (const [name, files, want] of [
+  ['the part that is not escaped is named, and no other', PAGE('box.innerHTML = `<b>${esc(d.name)}</b><i>${d.size}</i>`;'), /^Check by hand: public\/a\.js:\d+ puts HTML into the page \(innerHTML\) with `d\.size` in it\. .*fetch\(\) answers.* It is one if somebody else can write that/],
+  ['every part is escaped', PAGE('box.innerHTML = `<b>${esc(d.name)}</b><i>${esc(d.note)}</i>`;'), null],
+  ['a table whose cells an escaper writes, many calls deep', PAGE('box.innerHTML = table(d.list.map((x) => [x.id, x.at]));', "const cell = (v) => '<td>' + esc(v) + '</td>';\nfunction table(rows) { if (!rows.length) return '<p>none</p>'; return '<table>' + rows.map((r) => '<tr>' + r.map((v) => cell(v)).join('') + '</tr>').join('') + '</table>'; }\n"), null],
+  ['the same with a cell that is not escaped', PAGE('box.innerHTML = table(d.list.map((x) => [x.id, x.at]));', "const cell = (v) => '<td>' + v + '</td>';\nfunction table(rows) { if (!rows.length) return '<p>none</p>'; return '<table>' + rows.map((r) => '<tr>' + r.map((v) => cell(v)).join('') + '</tr>').join('') + '</table>'; }\n"), /puts HTML into the page/],
+  ['JSON in a script tag with every < written out', { 'src/A.tsx': "export const A = ({ post }) => <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: JSON.stringify(post).replace(/</g, '\\\\u003c') }} />;" }, null],
+  ['the same as it comes: the advice keeps the script', { 'src/A.tsx': "export async function A() { const post = await (await fetch('https://cms.example/p')).json();\n return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{ __html: JSON.stringify(post) }} />; }" }, /into a <script> tag .*write < as \\u003c/],
+  ['a stylesheet that the page loads', { 'public/a.js': "function add(href) { const link = document.createElement('link'); link.rel = 'stylesheet'; link.href = href; document.head.append(link); }\naddEventListener('message', (e) => add(e.data.a));" }, null],
+  ['a link that somebody follows', { 'public/a.js': "function add(href) { const link = document.createElement('a'); link.href = href; document.body.append(link); }\naddEventListener('message', (e) => add(e.data.a));" }, /a link's href is href/],
+  ['a stylesheet in a script that is kept as text', { 'src/a.js': "export const start = `(function () { var l = document.createElement(\"link\");` +\n  `l.rel = r; l.href = f; document.head.appendChild(l); })()`;" }, null],
+  ['a link in a script that is kept as text', { 'src/a.js': "export const start = `(function () { var l = document.createElement(\"a\");` +\n  `l.rel = r; l.href = f; document.body.appendChild(l); })()`;" }, /holds a page or a script as text/],
+  ['a column called href in a query', { 'src/a.js': "export const Q = `SELECT a.id FROM a JOIN b ON a.href = b.href WHERE a.id = $1`;" }, null],
+  ['a record that has an href', { 'src/a.js': "export function item(to) { const out = {}; out.href = to; return out; }\naddEventListener('message', (e) => item(e.data.a));" }, null],
+  ['a template whose link is filled in', { 'views/a.html': '<p><a href="{{ page.link }}">x</a></p>' }, /is a template, and the address of a link in it is filled in when it is rendered: `\{\{ page\.link \}\}` \(line 1\)/],
+  ['a template whose link is written there', { 'views/a.html': "<p><a href=\"{{ '/reeds' | relative_url }}\">x</a></p>" }, null],
+  ['the address of the server from its own settings, which a function looked at', HONO("if (!ready(c.env)) return c.notFound(); const url = new URL('/reeds', c.env.BASE_URL); url.searchParams.set('why', c.req.query('why')); return c.redirect(url.toString());"), null],
+  ['an address of the request beside the same settings', HONO("if (!ready(c.env)) return c.notFound(); const url = new URL('/reeds', c.req.query('to')); return c.redirect(url.toString());"), /redirects to/],
+  ['a path held to a name of its own', LINK("const to = /^\\/reeds(\\/.*)?$/.test(req.query.to) ? req.query.to : '/'; res.redirect(to);"), null],
+  ['a path held to a list of names, after a first look at the slashes', LINK("res.redirect(own(req.query.to) ?? '/');", "const OWN = /^\\/(reeds|ponds)(\\/|$|\\?)/;\nfunction own(raw) { if (!raw.startsWith('/')) return null; if (raw.startsWith('//') || raw.startsWith('/\\\\')) return null; if (!OWN.test(raw)) return null; return raw.split('#')[0]; }"), null],
+  ['a pattern whose other half lets anything by', LINK("const to = /^\\/reeds|ponds/.test(req.query.to) ? req.query.to : '/'; res.redirect(to);"), /and the filter in front lets/],
+  ['a pattern that refuses two slashes', LINK("const to = /^\\/[^/]/.test(req.query.to) ? req.query.to : '/'; res.redirect(to);"), /lets \/\\other\.example through/],
+  ['SQL: the values are named', { 'src/a.js': "import pg from 'pg'; const db = new pg.Pool();\nexport class Store { drop(table, col) { return db.query(`ALTER TABLE ${table} DROP COLUMN ${col}`); } }" }, /^Check by hand: src\/a\.js:2 gives db\.query\(\) an SQL text with `table` and `col` put into it\..* It is one if that can hold a value that a caller sends/],
+]) { const got = texts(files); say(want ? got.length === 1 && want.test(got[0]) : !got.length, `texts: ${name}`, got.join(' | ') || 'nothing'); }
+
 rmSync(base, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

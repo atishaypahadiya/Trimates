@@ -38,7 +38,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { parseText } from '../lib/parse.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
-import { byHand } from '../lib/by-hand.js';
+import { leftOpen, openParts, quoted } from '../lib/open-part.js';
 import { proved } from '../lib/quiet.js';
 import { Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
@@ -124,6 +124,8 @@ function plain(re) {
   return !/(?<!\\)\.|\[\^|\\[sSWD]|["'`;<>&|]|\s/.test(rest) && !/(?<!\\)\|/.test(rest.replace(/\((?:[^()]*)\)/g, ''));
 }
 const strippedPlain = (re, by) => re?.type === 'RegExpLiteral' && /g/.test(re.flags) && /^\[\^[\w\s\\-]*\]\+?$/.test(re.pattern) && !/\\[SWD]/.test(re.pattern) && by?.type === 'StringLiteral' && !/["'`<>;]/.test(by.value);
+// The same with any text that has no < of its own: \u003c in a script, a space.
+const losesOpen = (re, by) => by?.type === 'StringLiteral' && !by.value.includes('<') && (re?.type === 'RegExpLiteral' && /g/.test(re.flags) && /^(?:<|\[(?!\^)[^\]]*<[^\]]*\])$/.test(re.pattern));
 const swaps = (re, by, ch, to, f, flow) => (re?.type === 'StringLiteral' ? re.value === ch : re?.type === 'RegExpLiteral' && /g/.test(re.flags) && re.pattern.includes(ch)) && (by?.type === 'StringLiteral' ? by.value === to : to === '&lt;' && !!by && /&lt;|&#0*60;|&#x0*3c;/i.test(mapped(by, f, flow)));
 // The text of a swap that works out what to put, with the table it looks in.
 function mapped(by, f, flow) {
@@ -178,7 +180,7 @@ function letsOut(t, f, re = null) {
   if (BOTH_OUT.test(f.text.slice(whole.start, whole.end)) || !!re && /\\\\/.test(re.pattern)) return null;
   // The same words elsewhere in the function: whether they refuse anything was not followed.
   if (BOTH_OUT.test(near)) return NEARBY;
-  return /['"`]\/\/['"`]|\(\?!\\\/|\[1\]|charAt\(1\)|\(\?!\[/.test(near) ? '/\\' : '//';
+  return /['"`]\/\/['"`]|\(\?!\\\/|\[1\]|charAt\(1\)|\(\?!\[|\[\^\\?\//.test(near) ? '/\\' : '//';
 }
 // Whether nothing in the value comes from a caller.
 function ours(node, f, flow) {
@@ -197,6 +199,8 @@ function mayBeEmpty(node, f, flow, left = 4) {
   const d = flow.def(n, f);
   return !!d?.node && d.node !== n && mayBeEmpty(d.node, d.f, flow, left - 1);
 }
+// /^\/(?:app|admin)(?:\/|$)/: a name stands right after the first /, so the host is this one.
+const NAMED_PATH = /^\^\\\/(?:[\w-]|\((?:\?:)?[\w-]+(?:\|[\w-]+)*\))(?:[^|()]|\((?:\?:)?[^()]*\))*$/;
 const SAFE_LEAD = /^(?:https?:|mailto:|tel:|sms:|blob:|data:image\/|[/#?.]|[\w-]+\/)/i;
 
 function sinks(flow) {
@@ -225,10 +229,10 @@ function sinks(flow) {
       return { ...host, readsHelpers: true,
         clean: (n, name, d) => !d?.node && host.clean(n, name, d),
         begins: (arg, t, f) => (arg?.value === '/' ? enough(t, f) : host.begins(arg)),
-        pattern: (re, t, f) => (host.pattern(re) && (!t || !/^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) || enough(t, f, re))),
+        pattern: (re, t, f) => (host.pattern(re) && (!t || NAMED_PATH.test(re.pattern) || !/^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) || enough(t, f, re))),
         parts: (list, f) => leading(list, f, flow) };
     },
-    html: { clean: (n, name, d, f, _, ctx) => cleansHtml(n, name, d, f, flow, ctx) || few(n, name), strips: (re, by, f, w) => swaps(re, by, '<', '&lt;', f, w) || strippedPlain(re, by), pattern: plain,
+    html: { clean: (n, name, d, f, _, ctx) => cleansHtml(n, name, d, f, flow, ctx) || few(n, name), strips: (re, by, f, w) => swaps(re, by, '<', '&lt;', f, w) || losesOpen(re, by) || strippedPlain(re, by), pattern: plain,
       // Taking tags out by a pattern says the markup is not the app's own, and a pattern misses other ways to write them.
       weak: (re, by) => (re?.type === 'RegExpLiteral' && by?.value === '' && /^<\\?\/?(?:\(\?:)?(?:script|iframe|foreignObject)|\bon\[?\\?[\w-]*\]?.*=/i.test(re.pattern) ? 'markup the app takes tags out of with a pattern of its own' : null) },
     sql: {
@@ -247,7 +251,8 @@ const CHECK_OF = { html: 'html-sink', link: 'unsafe-url-scheme', away: 'unsafe-u
 
 // { level: 'problem' | 'hand', from, why }, or null when nothing in the
 // value can do harm where it goes.
-function weighed(flow, starts, kind, file, shown = '', about = null) {
+const VAGUE = /^(?:what holds it is passed on|it goes through more code)/;
+function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the value') {
   const says = (s) => (s.line ? `${s.file}:${s.line}` : s.file);
   const numbered = (s) => kind === 'html' && s.k === 'person' && /^(?:id|_id)$/.test(s.field ?? '');
   const theirs = starts.find((s) => s.k === 'request' || s.k === 'person' && !numbered(s));
@@ -258,7 +263,7 @@ function weighed(flow, starts, kind, file, shown = '', about = null) {
   if (filled) return { level: 'problem', from: `${filled.field}, which a person fills in (${says(filled)})` };
   const kept = kind === 'code' && open.find((s) => s.k === 'stored');
   if (kept) return { level: 'problem', from: `${kept.what} (${says(kept)})` };
-  if (!starts.length) return { level: 'hand', why: 'where the value starts could not be followed' };
+  if (!starts.length) return { level: 'hand', why: 'where it comes from was not followed' };
   // A server can start a command with something that a caller sent.
   const typed = !open.length && starts.find((s) => s.what === TYPED);
   const reached = typed && reachedFrom(flow, file);
@@ -267,8 +272,8 @@ function weighed(flow, starts, kind, file, shown = '', about = null) {
   const named = starts.find((s) => s.what);
   if (!open.length) { if (about) proved(about, `every part of the value is written in the code or made there${starts.some((s) => s.k === 'own') ? ', or comes from the machine it runs on' : ''}${named?.what ? ` (${named.what})` : ''}`, named?.line ? named : starts[0].line ? starts[0] : { file, line: about?.line }); return null; }
   if (flow.isTool(file)) return { level: 'hand', why: 'its place in the project says that it is run by hand or by a build, and nothing was seen to keep a server from it' };
-  const s = open.find((x) => x.checked) ?? open.find((x) => x.k !== 'unknown') ?? open[0];
-  return { level: 'hand', checked: s.checked, why: s.k === 'unknown' ? `where the value starts could not be followed: at ${says(s)}, ${s.what}` : `the value is ${s.what} at ${says(s)}, and the code does not say who may write it` };
+  const s = open.find((x) => x.checked) ?? open.find((x) => x.k !== 'unknown') ?? open.find((x) => !VAGUE.test(x.what)) ?? open[0];
+  return { level: 'hand', checked: s.checked, why: s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${s.what}` : `${part} is, or is made from, ${s.what} at ${says(s)}, and the code does not say who may write that` };
 }
 
 const SERVES = /\.(?:get|post|put|patch|delete|use|all|route|listen)\s*\(\s*['"`/]|\blisten\s*\(|export\s+(?:async\s+)?(?:function|const)\s+(?:GET|POST|PUT|PATCH|DELETE)\b|\bcreateServer\b/;
@@ -332,11 +337,11 @@ export function run(root) {
     const f = finding({
       specialist: 'kerckhoffs', check, severity: 'error',
       fingerprint: fingerprint(check, file, String(counts[key])),
-      message: verdict?.from ? `${message} The value starts with ${verdict.from}.` : message, floor: 'security', detection: ['static'], rules: [m.rule],
+      message: typeof message !== 'string' ? verdict?.level === 'hand' ? message.seen : `${message.fault}${verdict?.from ? ` The value starts with ${verdict.from}.` : ''}` : message, floor: 'security', detection: ['static'], rules: [m.rule],
       where: { ...(endpoints ? { endpoints } : {}), locations },
       extension: checked({ strength: 'MUST', cwe: m.cwe, asvs: m.asvs, top10: m.top10, fix: { kind: 'guided', locations, note } }, file),
     });
-    findings.push(verdict?.level === 'hand' ? byHand(f, verdict.why) : f);
+    findings.push(verdict?.level === 'hand' ? leftOpen(f, verdict.why, message.harm) : f);
   };
   for (const file of own) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
@@ -350,7 +355,7 @@ export function run(root) {
   if (carried.length) notes.push(`${carried.length} ${carried.length === 1 ? 'file' : 'files'} of packed or carried code not judged for injection: ${carried.slice(0, 5).join(', ')}${carried.length > 5 ? ' and others' : ''}`);
   // Not followed, so each kind of place in them is one report for them all.
   const many = [
-    [[...new Set(carried)], 'A packed or carried file', 'packed or carried files', 'Keep the library up to date from its own release, and give it no value that a person wrote.', 'it looks like the code of a library, by its path or its long lines, and what it is given was not followed'],
+    [[...new Set(carried)], 'A packed or carried file', 'packed or carried files', 'Where it is a library, keep it up to date from its own release; where it is built from your own code, look at the source it was made from.', 'by its path or its long lines it is a library or a build of something, and what it is given was not followed'],
     [unread, 'A file that could not be read as JavaScript', 'files that could not be read as JavaScript', 'Look at where the value comes from, or make the file parse and run this again.', 'the file does not parse, so nothing in it was followed'],
   ];
   for (const [list, a, some, note, why] of many) for (const [check, re, what] of ROUGH) {
@@ -380,7 +385,25 @@ function judge(f, flow, kinds, push) {
   const supabase = /['"]@supabase\//.test(text);
   const mail = /['"]@react-email\/|['"]react-email['"]|['"]mjml/.test(text);
   const about = (check, n) => ({ check, file, line: n.loc?.start.line });
-  const ask = (node, g, kind, line) => weighed(flow, flow.starts(node, g, kinds[kind]), kind === 'away' ? 'link' : kind, file, text.slice(node.start, node.end), { check: CHECK_OF[kind], file, line: line ?? node.loc?.start.line });
+  const ask = (node, g, kind, line) => {
+    const as = kind === 'away' ? 'link' : kind;
+    const about = { check: CHECK_OF[kind], file, line: line ?? node.loc?.start.line };
+    const starts = flow.starts(node, g, kinds[kind]);
+    const v = weighed(flow, starts, as, file, text.slice(node.start, node.end), about);
+    if (v?.level !== 'hand') return v;
+    const parts = openParts(flow, node, g, kinds[kind]);
+    // Each part that goes into it was followed to its end, and only the whole was too long to be.
+    if (!parts.length && v.why.includes('more code than this reader') && starts.every((s) => !/^(?:stored|reply|unknown|request|person)$/.test(s.k) || /^it goes through more code/.test(s.what)) && proved(about, 'every part that goes into it is written in the code or made there', { file, line: about.line })) return null;
+    if (!parts.length) return { ...v, parts };
+    const best = parts.find((p) => p.starts.some((s) => s.checked)) ?? parts.find((p) => p.starts.some((s) => s.k === 'stored' || s.k === 'reply')) ?? parts.find((p) => p.starts.some((s) => s.k === 'unknown' && !VAGUE.test(s.what))) ?? parts[0];
+    const said = quoted(best.node, best.f);
+    const w = weighed(flow, best.starts, as, file, '', null, said.length > 32 ? 'it' : said);
+    return { ...(w?.level === 'hand' ? w : v), parts: [best, ...parts.filter((p) => p !== best)] };
+  };
+  const into = (v, node) => {
+    const all = [...new Set((v.parts?.length ? v.parts : [{ node, f }]).map((p) => quoted(p.node, p.f)))];
+    return all.length > 3 ? `${all.slice(0, 2).join(', ')} and ${all.length - 2} more` : all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0];
+  };
   const isLocal = (name, n) => !!flow.lookup(flow.scopeOf(f, n), name);
   const lineOf = (n) => n.loc.start.line;
 
@@ -391,31 +414,71 @@ function judge(f, flow, kinds, push) {
     const made = from(o);
     return isCall(made) && called(made) === 'createElement' && bare(made.arguments[0])?.value === 'template';
   };
-  const html = (node, line, what, on) => {
+  const SHOW = { script: ["write < as \\u003c, as in JSON.stringify(data).replace(/</g, '\\\\u003c'), so that no value can end the script", "Write JSON.stringify(data).replace(/</g, '\\\\u003c') in the script tag: data in a script is no place for a sanitiser of HTML."],
+    style: ['keep < out of every value in it, so that none can end the style tag', 'Hold each value to what it must be (a colour, a length) before it goes into the style tag.'] };
+  const html = (node, line, what, on, tag = null) => {
     const value = bare(node);
     if (value.type === 'StringLiteral' || value.type === 'TemplateLiteral' && !value.expressions.length) { proved({ check: 'html-sink', file, line }, 'the markup is written in the code', { file, line }); return; }
     let v = ask(node, f, 'html', line);
     if (!v) return;
     if (on && v.level === 'problem' && runsNothing(on)) v = { level: 'hand', why: 'it is read in a document that runs nothing, and whether it is cleaned before it is shown was not followed' };
     const shown = text.slice(node.start, node.end);
-    push('html-sink', file, line, `${file}:${line}: ${what} ${shown.length > 60 || /\n/.test(shown) ? 'a value built in code' : shown}, unsanitised. If any of it comes from a user (a review, a name, a comment) or a third party, a <script> or an onerror attribute in it runs in every visitor's session. Render it as text (textContent, or the framework's {value}); where HTML must be rendered, pass it through a maintained sanitiser such as DOMPurify.sanitize first.`,
-      'Use textContent (or the framework\'s escaped interpolation) for text; where markup is required, wrap the value in DOMPurify.sanitize(...) at the sink.', v);
+    const [advice, note] = SHOW[tag] ?? ["render it as text (textContent, or the framework's {value}), or pass it through a maintained sanitiser such as DOMPurify.sanitize first", 'Use textContent (or the framework\'s escaped interpolation) for text; where markup is required, wrap the value in DOMPurify.sanitize(...) at the sink.'];
+    push('html-sink', file, line, {
+      fault: `${file}:${line}: ${what} ${shown.length > 60 || /\n/.test(shown) ? 'a value built in code' : shown}, unsanitised. If any of it comes from a user (a review, a name, a comment) or a third party, ${tag === 'script' ? 'a </script> in it ends the script, and what follows runs' : 'a <script> or an onerror attribute in it runs'} in every visitor's session. Where it can, ${advice}.`,
+      seen: `${file}:${line} puts ${tag ? `a text into a <${tag}> tag` : 'HTML into the page'} (${what.replace(/ (?:is set to|is called with|is given|renders)$/, '')}) with ${into(v, node)} in it.`,
+      harm: `It is one if somebody else can write that and nothing escapes it on the way: ${tag === 'script' ? 'a </script> in it ends the script, and what follows runs' : 'markup in it runs script'} in the page of whoever opens it. Then ${advice}.`,
+    }, note, v);
   };
   const named = [];
-  const link = (node, line, what, jsx = false) => {
+  const does = (what, tag) => (what === 'location' ? 'sends the browser to' : what === 'window.open' ? 'opens a window at' : tag && /^[A-Z]|[.-]/.test(tag) ? `gives <${tag}>, as an address to follow,` : tag === 'form' ? 'sends a form to' : 'sets the address of a link to');
+  const link = (node, line, what, jsx = false, tag = null) => {
     const value = bare(node);
     if (/Literal$/.test(value.type) && !value.expressions?.length) return;
     if (jsx && proved(about('unsafe-url-scheme', node), 'React 19 and later put an error in place of a javascript: address', reactRefuses(flow, file))) return;
     let v = ask(node, f, 'link', line);
     if (v?.level !== 'problem' && what === 'location') filtered(node, node, line);
     if (!v) return;
+    const inner = v.level === 'hand' && jsx && /^[A-Z]\w*$/.test(tag ?? '') && linksItself(tag);
+    if (inner && proved(about('unsafe-url-scheme', node), `<${tag}> is the app's own, and the link in it is looked at where it stands`, inner)) return;
     const name = isMember(value) ? keyOf(value) : value.type === 'Identifier' ? value.name : null;
     // An address nobody could follow is said by itself where its name says it is one, and together with the others where not.
-    if (v.level === 'hand' && !(name && URL_NAME.test(name))) { named.push({ line, why: v.why }); return; }
+    if (v.level === 'hand' && !(name && URL_NAME.test(name))) { named.push({ line, why: v.why, shown: into(v, node), does: does(what, tag) }); return; }
     if (mail && v.level === 'problem') v = { level: 'hand', why: 'the file writes a message, and a mail program runs no script of a link; whether a page shows it too was not followed' };
     const shown = text.slice(node.start, node.end).replace(/\s+/g, ' ').slice(0, 60);
-    push('unsafe-url-scheme', file, line, `${file}:${line}: ${what} is ${shown}, with no check of its scheme. A javascript: URL there runs script in the visitor's session when it is followed, and a data: URL can show a forged page. Allow https: (and http: or mailto: where needed) and nothing else.`,
+    push('unsafe-url-scheme', file, line, {
+      fault: `${file}:${line}: ${what} is ${shown}, with no check of its scheme. A javascript: URL there runs script in the visitor's session when it is followed, and a data: URL can show a forged page. Allow https: (and http: or mailto: where needed) and nothing else.`,
+      seen: `${file}:${line} ${does(what, tag)} ${into(v, node)}.`,
+      harm: 'It is one if somebody else can write that address and nothing holds it to http: or https: on the way: a javascript: address runs script in the session of whoever follows it.',
+    },
       `Parse the value with new URL() and use it only when its protocol is 'https:' or 'http:' (otherwise render no link), in one helper such as safeUrl(${name ?? 'value'}) used at every link.`, v);
+  };
+
+  // Where a component of the app puts an address of its own in a link, and hands on none that is not seen there.
+  const linksItself = (tag) => {
+    const d = flow.def({ type: 'Identifier', name: tag, top: true }, f);
+    if (!/Function/.test(d?.node?.type ?? '')) return null;
+    const own = d.f.text.slice(d.node.start, d.node.end);
+    const at = /\s(?:href|action)=\{/.exec(own);
+    const el = at && elementAt(d.f.text, d.node.start + at.index + 1);
+    if (!el || !FOLLOWED.has(el) || /<[\w.]+[^<>]*\{\s*\.\.\./.test(own)) return null;
+    return { file: d.f.file, line: d.f.text.slice(0, d.node.start + at.index + 1).split('\n').length };
+  };
+  // link.href = x, where link is a record that the code made, or the object of a class that is none of the page's.
+  const noElement = (left) => {
+    const o = bare(left.object);
+    if (o.type === 'ThisExpression') { const c = flow.classAt(left, f); return c && !c.node.superClass ? c.node : null; }
+    if (o.type !== 'Identifier') return null;
+    const b = flow.lookup(flow.scopeOf(f, o), o.name);
+    const made = b?.kind === 'var' && !b.writes.length && !b.path.length ? bare(b.init) : null;
+    return made?.type === 'ObjectExpression' ? made : null;
+  };
+
+  const loadsOnly = (left) => {
+    const o = bare(left.object);
+    const b = o.type === 'Identifier' ? flow.lookup(flow.scopeOf(f, o), o.name) : null;
+    const made = b?.kind === 'var' && !b.writes.length && !b.path.length ? bare(b.init) : null;
+    return isCall(made) && called(made) === 'createElement' && bare(made.arguments[0])?.value === 'link' ? made : null;
   };
 
   // A text built with a value in it: here, or one name back.
@@ -446,7 +509,12 @@ function judge(f, flow, kinds, push) {
       const b = built(args[0]);
       if (b && SQL_TEXT.test(words(b.text ?? b.node))) {
         const v = ask(b.node, f, 'sql', line);
-        if (v) push('sql-concat', file, line, `${file}:${line} builds the SQL for ${ownerName ? `${ownerName}.` : ''}${name}() from values in the text itself (${(b.text ?? b.node).type === 'TemplateLiteral' ? 'a template with ${...}' : 'strings joined with +'}). A value with a quote in it rewrites the query: it can read every table the connection can, or change rows. Pass values as parameters ($1, ?) in the driver's second argument, and take identifiers (a column, a sort order) from a fixed allow-list.`,
+        const call = `${ownerName ? `${ownerName}.` : ''}${name}()`;
+        if (v) push('sql-concat', file, line, {
+          fault: `${file}:${line} builds the SQL for ${call} from values in the text itself (${(b.text ?? b.node).type === 'TemplateLiteral' ? 'a template with ${...}' : 'strings joined with +'}). A value with a quote in it rewrites the query: it can read every table the connection can, or change rows. Pass values as parameters ($1, ?) in the driver's second argument, and take identifiers (a column, a sort order) from a fixed allow-list.`,
+          seen: `${file}:${line} gives ${call} an SQL text with ${into(v, b.node)} put into it.`,
+          harm: 'It is one if that can hold a value that a caller sends, since a quote in it rewrites the query. A placeholder, or a name that the code itself chooses, does no harm.',
+        },
           "Replace each interpolated value with a placeholder ($1, $2 for node-postgres; ? for MySQL) and pass the values as the call's second argument; for a LIKE search, put the wildcards in the parameter ('%' || $1 || '%', or `%${q}%` as the value). Identifiers come from an allow-list object.", v);
         return undefined;
       }
@@ -491,7 +559,11 @@ function judge(f, flow, kinds, push) {
     const starts = (runs ? args.slice(0, 1) : args.slice(0, 2).filter((a) => bare(a).type !== 'ObjectExpression')).flatMap((a) => flow.starts(a, f, kinds.shell));
     const v = weighed(flow, starts, 'shell', file, '', { check: 'shell-exec', file, line });
     if (!v) return;
-    push('shell-exec', file, line, `${file}:${line} runs a shell command (${name}${runs ? '' : ' with shell: true'}) built from values in the code. A value with ;, $(), a backtick or a space in it runs commands of its own on the server, with the server's rights. Call the program directly with an argument array and no shell: execFile('zip', ['-j', out, input]).`,
+    const open = v.level === 'hand' ? [...new Set((runs ? args.slice(0, 1) : args.slice(0, 2).filter((a) => bare(a).type !== 'ObjectExpression')).flatMap((a) => openParts(flow, a, f, kinds.shell)).map((p) => quoted(p.node, p.f)))] : [];
+    push('shell-exec', file, line, v.level === 'hand' ? {
+      seen: `${file}:${line} runs a shell command (${name}${runs ? '' : ' with shell: true'})${open.length ? ` with ${open.slice(0, 3).join(', ')} in it` : ' put together from values'}.`,
+      harm: 'It is one if somebody else can have a say in that: a ;, a $() or a backtick in it runs commands of its own. execFile with an argument array and no shell takes each value as one argument.',
+    } : `${file}:${line} runs a shell command (${name}${runs ? '' : ' with shell: true'}) built from values in the code. A value with ;, $(), a backtick or a space in it runs commands of its own on the server, with the server's rights. Call the program directly with an argument array and no shell: execFile('zip', ['-j', out, input]).`,
       "Use execFile (or spawn) with the program and an argument array, without shell: true; check each value against what it must be (a numeric id, a file name from an allow-list) and pass it as one argument, after '--' where the program supports it.", v);
   };
 
@@ -531,7 +603,7 @@ function judge(f, flow, kinds, push) {
     if (PERSON_URL.test(v.from.split(',')[0])) v = { level: 'hand', why: 'by its name it is the address of somebody\'s own site, which is meant to lead away' };
     const lets = passed.includes('//') ? '//' : '/\\';
     // Without its first /, and still clean: what holds the host was followed.
-    if (passed.every((x) => x === NEARBY) && !weighed(flow, flow.starts(to, f, kinds.path(null)), 'link', file) && proved({ check: 'redirect-filter', file, line }, 'the host of the address is held to one that the caller does not choose', { file, line })) return;
+    if (!weighed(flow, flow.starts(to, f, kinds.path(null)), 'link', file) && proved({ check: 'redirect-filter', file, line }, 'the host of the address is held to one that the caller does not choose', { file, line })) return;
     if (passed.every((x) => x === NEARBY)) v = { level: 'hand', why: 'the code beside it looks at a backslash or at the host, and that a wrong address is refused there was not followed' };
     if (lets !== '//' && isCall(n) && escapesBackslash(n) && proved({ check: 'redirect-filter', file, line }, 'this version of Express writes a backslash as %5C in the address it sends', { file, line })) return;
     const r = routeAt(n);
@@ -539,15 +611,21 @@ function judge(f, flow, kinds, push) {
       OWN_SITE, v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
   };
   const away = (n, line) => {
-    const to = n.arguments.map(bare).find((a) => a.type !== 'NumericLiteral' && a.type !== 'ObjectExpression');
+    // redirect(308, to), redirect(StatusCodes.FOUND, to): the first says how, and not where to.
+    const status = (a) => a.type === 'NumericLiteral' || isMember(a) && /status|http/i.test(text.slice(bare(a.object).start, bare(a.object).end)) && /^[A-Z_]+$|^\$?\d+/.test(keyOf(a) ?? '');
+    const given = n.arguments.map(bare).filter((a) => a.type !== 'ObjectExpression');
+    const to = given.find((a) => !status(a));
     if (!to) return;
     let v = ask(to, f, 'away', line);
     if (v?.level !== 'problem') filtered(n, to, line);
     if (!v) return;
     if (v.level === 'problem' && PERSON_URL.test(v.from.split(',')[0])) v = { level: 'hand', why: `it leads to ${v.from}, and a visitor may mean to go there` };
     const r = routeAt(n);
-    push('unsafe-url-scheme', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL taken from the request (${file}:${line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page, or run a javascript: URL. Redirect only to a path on this site, or to an allow-list of hosts.`,
-      OWN_SITE, v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
+    push('unsafe-url-scheme', file, line, {
+      fault: `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL ${/^(?:the request|the path of the request|the page's address)/.test(v.from ?? '') ? 'taken from the request' : 'that the app does not choose'} (${file}:${line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page. Redirect only to a path on this site, or to an allow-list of hosts.`,
+      seen: `${r ? `${r.method} ${r.path} (${file}:${line})` : `${file}:${line}`} redirects to ${into(v, to)}.`,
+      harm: 'It is one if whoever made the link can choose where it leads: a link to your site can then send people on to a look-alike sign-in page.',
+    }, v.level === 'hand' ? `Where a caller can choose the address: ${OWN_SITE}` : OWN_SITE, v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
   };
 
   const visit = (n) => {
@@ -559,11 +637,13 @@ function judge(f, flow, kinds, push) {
       const left = bare(n.left);
       const key = isMember(left) ? keyOf(left) : left.type === 'Identifier' && left.name === 'location' && !isLocal('location', n) ? 'location' : null;
       if (key === 'innerHTML' || key === 'outerHTML') html(n.right, lineOf(isMember(left) ? left.property : left), `${key} is set to`, isMember(left) ? left.object : null);
+      else if (n.operator === '=' && key === 'href' && isMember(left) && noElement(left) && proved({ check: 'unsafe-url-scheme', file, line: lineOf(left) }, 'it is a field of a record that the code makes, and no link of a page', { file, line: lineOf(noElement(left)) })) {}
+      else if (n.operator === '=' && key === 'href' && isMember(left) && loadsOnly(left) && proved({ check: 'unsafe-url-scheme', file, line: lineOf(left) }, 'it is a <link> element, which the page loads from and nobody follows', { file, line: lineOf(loadsOnly(left)) })) {}
       else if (n.operator === '=' && key === 'href') link(n.right, lineOf(left), isMember(left) && /(?:^|\.)location$/.test(text.slice(left.object.start, left.object.end)) ? 'location' : "a link's href");
       else if (n.operator === '=' && key === 'location' && (left.type === 'Identifier' || /^(?:window|document)$/.test(bare(left.object).name ?? ''))) link(n.right, lineOf(left), 'location');
     } else if (n.type === 'JSXAttribute' && n.value?.type === 'JSXExpressionContainer') {
       const name = n.name.type === 'JSXNamespacedName' ? `${n.name.namespace.name}:${n.name.name.name}` : n.name.name;
-      if (name === 'dangerouslySetInnerHTML') { const o = bare(n.value); const p = o.type === 'ObjectExpression' && o.properties.find((x) => (x.key?.name ?? x.key?.value) === '__html'); if (p) html(p.value, lineOf(n), 'dangerouslySetInnerHTML is given'); } else if (/^(?:href|xlink:href|xlinkHref|formAction|action)$/.test(name) && followed(elementAt(text, n.start))) link(n.value, lineOf(n), "a link's href", true);
+      if (name === 'dangerouslySetInnerHTML') { const o = bare(n.value); const p = o.type === 'ObjectExpression' && o.properties.find((x) => (x.key?.name ?? x.key?.value) === '__html'); if (p) html(p.value, lineOf(n), 'dangerouslySetInnerHTML is given', null, /^(?:script|style)$/.exec(elementAt(text, n.start) ?? '')?.[0] ?? null); } else if (/^(?:href|xlink:href|xlinkHref|formAction|action)$/.test(name) && followed(elementAt(text, n.start))) link(n.value, lineOf(n), "a link's href", true, elementAt(text, n.start));
     }
     for (const c of children(n)) visit(c);
   };
@@ -572,30 +652,41 @@ function judge(f, flow, kinds, push) {
   if (f.markup) template(f, flow, html, link, push);
   if (named.length) {
     const lines = [...new Set(named.map((x) => x.line))].sort((a, b) => a - b);
-    push('unsafe-url-scheme', file, lines[0], `${file}: ${lines.length === 1 ? 'a link' : `${lines.length} links`} with an address that was not followed to where it starts (line${lines.length === 1 ? '' : 's'} ${lines.slice(0, 12).join(', ')}${lines.length > 12 ? ' and others' : ''}). Where a person can write one, a javascript: address runs script in the visitor's session when it is followed. Allow https: (and http: or mailto: where needed) and nothing else.`,
-      "Parse the value with new URL() and use it only when its protocol is 'https:' or 'http:' (otherwise render no link), in one helper used at every link.", { level: 'hand', why: named[0].why }, null, lines.map((line) => ({ file, line })));
+    const sorted = [...named].sort((a, b) => a.line - b.line);
+    push('unsafe-url-scheme', file, lines[0], {
+      seen: named.length === 1 ? `${file}:${lines[0]} ${named[0].does} ${named[0].shown}.` : `${file} has ${named.length} links whose address was not followed to its start: ${sorted.slice(0, 6).map((x) => `${x.shown} (line ${x.line})`).join(', ')}${named.length > 6 ? ' and others' : ''}.`,
+      harm: 'It is one if somebody else can write such an address and nothing holds it to http: or https: on the way: a javascript: address runs script in the session of whoever follows it.',
+    },
+      "Parse the value with new URL() and use it only when its protocol is 'https:' or 'http:' (otherwise render no link), in one helper used at every link.", { level: 'hand', why: sorted[0].why }, null, lines.map((line) => ({ file, line })));
   }
 }
 
 // A page or a script that the file holds as text and hands to a browser: what
 // is in it is no code of this file, so its values were not followed.
 const IN_TEXT = [
-  ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=)|insertAdjacentHTML\(|document\.write\(|\bv-html=/g, 'writes markup into a page'],
+  ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=|\s*(?:''|""|'[^'\n]*'|"[^"\n]*")\s*(?:[;}\n]|\\?["']|$))|insertAdjacentHTML\(|document\.write\((?!\s*(?:'[^'\n]*'|"[^"\n]*")\s*\))|\bv-html=/g, 'writes HTML into a page with a value in it'],
   ['dynamic-eval', /(?<![\w$.])(?:eval|Function)\(/g, 'runs code built at run time'],
-  ['unsafe-url-scheme', /window\.open\(\s*(?!['"`)])|\.href\s*=(?!=)\s*(?!['"`])|\bhref=\{(?!['"`])|(?<=\s):href="/g, "opens or links to an address that it is given"],
+  ['unsafe-url-scheme', /window\.open\((?!\s*(?:['"`)]|(?:window\.)?URL\.createObjectURL))|\.href\s*=(?!=|\s*(?:['"`](?!\s*javascript:)|(?:window\.)?URL\.createObjectURL|location\b|window\.location\b))|\bhref=\{(?!\s*['"`])|(?<=\s):href="/g, 'opens or links to an address that it works out'],
 ];
+// l = document.createElement('link'); l.href = file: a page loads from it, and nobody follows it.
+const loadedIn = (text, m, all) => { const name = m[0].startsWith('.href') && /([\w$]+)$/.exec(text.slice(0, m.index))?.[1]; return !!name && new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*=\\s*document\\.createElement\\(\\\\?["']link\\\\?["']\\)`).test(all); };
+// ON a.href = b.href: a column of that name, in a query.
+const IN_SQL = /\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|WITH|JOIN|WHERE|MERGE)\b(?![^]*(?:<\/?script|\bfunction\b|=>|document\.|window\.))/;
 function asText(f, push, seen) {
   const at = new Map();
+  const whole = (n) => { const up = f.parent.get(n); return up?.type === 'TemplateLiteral' ? f.text.slice(up.start, up.end) : f.text.slice(n.start, n.end); };
+  const added = (n) => { let top = n; for (let up = f.parent.get(top); up && (up.type === 'TemplateLiteral' || up.type === 'BinaryExpression' && up.operator === '+'); up = f.parent.get(top)) top = up; return f.text.slice(top.start, top.end); };
   for (const n of seen) {
     if (n.type !== 'TemplateElement' && n.type !== 'StringLiteral') continue;
     const text = f.text.slice(n.start, n.end);
     if (text.length < 40) continue;
-    for (const [check, re] of IN_TEXT) for (const m of text.matchAll(re)) at.set(check, [...(at.get(check) ?? []), n.loc.start.line + text.slice(0, m.index).split('\n').length - 1]);
+    if (/\bhref\s*=/.test(text) && IN_SQL.test(whole(n)) && proved({ check: 'unsafe-url-scheme', file: f.file, line: n.loc.start.line }, 'href is the name of a column here, in a query', { file: f.file, line: n.loc.start.line })) continue;
+    for (const [check, re] of IN_TEXT) for (const m of text.matchAll(re)) if (!loadedIn(text, m, added(n))) at.set(check, [...(at.get(check) ?? []), n.loc.start.line + text.slice(0, m.index).split('\n').length - 1]);
   }
   for (const [check, , what] of IN_TEXT) {
     const lines = [...new Set(at.get(check) ?? [])].sort((a, b) => a - b);
-    if (lines.length) push(check, f.file, lines[0], `${f.file} holds a page or a script as text, and it ${what} (line${lines.length === 1 ? '' : 's'} ${lines.slice(0, 12).join(', ')}${lines.length > 12 ? ' and others' : ''}).`,
-      'Look at where the text is sent. Where a browser runs it, set text with textContent, and follow an address only when it starts with https: or http:.', { level: 'hand', why: 'it stands in a text, and where that text goes and what it is given were not followed' }, null, lines.map((line) => ({ file: f.file, line })));
+    if (lines.length) push(check, f.file, lines[0], `${f.file} holds a page or a script as text, and what it holds ${what} (line${lines.length === 1 ? '' : 's'} ${lines.slice(0, 12).join(', ')}${lines.length > 12 ? ' and others' : ''}).`,
+      'Look at where the text is sent. Where a browser runs it, set text with textContent, and follow an address only when it starts with https: or http:.', { level: 'hand', why: 'code that stands in a text is not followed here, so whether the value is escaped or checked first was not seen' }, null, lines.map((line) => ({ file: f.file, line })));
   }
 }
 
@@ -612,6 +703,7 @@ function template(f, flow, html, link, push) {
     move(node, null);
     return node;
   };
+  if (/\.html?$/.test(f.file)) filledIn(f, push, lineAt);
   f.each ??= new Map();
   for (const m of text.matchAll(/\{#each\s+([^}]+?)\s+as\s+([A-Za-z_$][\w$]*)|v-for\s*=\s*"\s*\(?\s*([A-Za-z_$][\w$]*)[^"]*?\s(?:in|of)\s+([^"]+)"/g)) {
     const node = expression(m[1] ?? m[4], m.index);
@@ -628,6 +720,7 @@ function template(f, flow, html, link, push) {
   ];
   for (const [check, re, use, here] of uses) for (const m of text.matchAll(re)) {
     if (/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index)) || !here(m.index + 1)) continue;
+    if (/\.html?$/.test(f.file) && /\{[{%]$/.test(text.slice(0, m.index + m[0].length + 1))) continue;
     const open = m[1] === undefined ? text.indexOf('{', m.index) : -1;
     const code = m[1] ?? braced(open)?.replace(/^@html\s/, '      ');
     const line = lineAt(m.index);
@@ -636,4 +729,22 @@ function template(f, flow, html, link, push) {
     if (node) use(node, line);
     else push(check, f.file, line, `${f.file}:${line} ${check === 'html-sink' ? 'renders a value as markup' : 'takes the address of a link from a value'}.`, check === 'html-sink' ? 'Clean the value with DOMPurify.sanitize(...) where it is rendered.' : 'Follow the address only when it starts with https: or http:.', { level: 'hand', why: 'what stands there was not read as code' });
   }
+}
+
+// <a href="{{ url }}"> in a page that a template engine fills in (Liquid, Jinja, Handlebars and their like).
+function filledIn(f, push, lineAt) {
+  const { text, file } = f;
+  const open = [];
+  for (const m of text.matchAll(/(?<=\s)(?:href|action)\s*=\s*"\{\{[{-]?\s*([^}]*?)\s*-?\}?\}\}/g)) {
+    if (/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index)) || !followed(elementAt(text, m.index + 1))) continue;
+    const line = lineAt(m.index);
+    if (/^(['"])(?!\s*javascript:)[^'"]*\1\s*(?:\|\s*\w+(?:\s*:\s*[^|]*)?\s*)*$/i.test(m[1]) && proved({ check: 'unsafe-url-scheme', file, line }, 'the address is written in the template', { file, line })) continue;
+    open.push({ line, shown: `\`{{ ${m[1].slice(0, 50)} }}\`` });
+  }
+  if (!open.length) return;
+  const lines = [...new Set(open.map((x) => x.line))];
+  push('unsafe-url-scheme', file, lines[0], {
+    seen: `${file} is a template, and the address of ${open.length === 1 ? 'a link' : `${open.length} links`} in it is filled in when it is rendered: ${open.slice(0, 6).map((x) => `${x.shown} (line ${x.line})`).join(', ')}${open.length > 6 ? ' and others' : ''}.`,
+    harm: 'It is one if somebody else can write that address: in a page that a browser shows, a javascript: address runs script in the session of whoever follows it.',
+  }, "Let only an address that starts with https: or http: into the template.", { level: 'hand', why: 'what renders the template, and what it gives it, were not followed' }, null, lines.map((line) => ({ file, line })));
 }
