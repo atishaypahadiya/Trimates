@@ -354,7 +354,7 @@ for (const [name, line] of [
     return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Fastify');
   })();
   const crowd = (() => { said(`import Redis from 'odd-queue'\nconst q = new Redis()\n${['a', 'b', 'c', 'd', 'e'].map((k) => `app.post('/${k}/:id', async (c) => { await q.push(c.req.param('id')); return c.json({ ok: true }) })`).join('\n')}`, UW); return again().filter((f) => f.kerckhoffs?.notJudged?.framework === 'Hono'); })();
-  ok('notes: routes held up by one thing are one line, whatever line each is on', crowd.length === 1 && /5 routes: what odd-queue does with what it is sent is not known here, look first at POST \/a\/:id [^;]*POST \/c\/:id /.test(crowd[0].message) && !crowd[0].message.includes('POST /d/:id') && crowd[0].kerckhoffs.notJudged.routes.length >= 5, JSON.stringify(crowd.map((f) => f.message)));
+  ok('notes: routes held up by one thing are one line, whatever line each is on', crowd.length === 1 && /^5 Hono routes [^:]*: what odd-queue does with what it is sent is not known here\. Look first at POST \/a\/:id .*POST \/c\/:id /.test(crowd[0].message) && !crowd[0].message.includes('POST /d/:id') && crowd[0].kerckhoffs.notJudged.routes.length >= 5, JSON.stringify(crowd.map((f) => f.message)));
   ok('notes: an app with no error handler is said once, with its routes, and each route is kept as not judged', bare.length === 1 && bare[0].message.split('has no error handler').length === 2 && ['/reeds', '/ponds', '/boats'].every((q) => bare[0].message.includes(`GET ${q} `) && bare[0].kerckhoffs.notJudged.routes.some((r) => r.path === q && r.checks.includes('error-detail'))), JSON.stringify(bare.map((f) => f.message)));
   const pair = (() => {
     n++;
@@ -559,7 +559,7 @@ for (const [name, line] of [
   const route = (m, p, q) => `app.${m}('${p}', async (c) => { if (!await knows(c.req.header('authorization'))) return c.json({ error: 'No' }, 401); ${q}; return c.json({ ok: true }) })`;
   const asked = app('asked', [route('get', '/a', "await db.query('SELECT name FROM kilns LIMIT 5')"), route('get', '/b/:id', "await db.query('SELECT name FROM kilns WHERE id = $1', [c.req.param('id')])"), route('post', '/c', "await db.query('INSERT INTO kilns (name) VALUES ($1)', ['x'])"), route('get', '/d', "await db.query('SELECT name FROM glazes LIMIT 5')"), route('delete', '/e/:id', "await db.query('DELETE FROM kilns WHERE id = $1', [c.req.param('id')])")].join('\n')).find((f) => f.check === 'routes-not-judged');
   const most = asked?.kerckhoffs.notJudged.causes?.[0];
-  ok('notes: a reason has its count, and first the routes that change or read what the request names', most?.routes === 5 && same(most.first.map((r) => r.path), ['/e/:id', '/c', '/b/:id']) && /look first at DELETE \/e\/:id/.test(asked.message), JSON.stringify([most, asked?.message]));
+  ok('notes: a reason has its count, and first the routes that change or read what the request names', most?.routes === 5 && same(most.first.map((r) => r.path), ['/e/:id', '/c', '/b/:id']) && /, for 2 reasons\. Look first at DELETE \/e\/:id [^;]*: whether a row of kilns/.test(asked.message), JSON.stringify([most, asked?.message]));
 }
 
 {
@@ -685,7 +685,7 @@ export default app\n`;
   const bareFolder = at('folders', folders).filter((f) => f.check === 'routes-not-judged' && /\bstart\b/.test(f.message));
   ok('true: a folder with no code is said to have no route that was found', bareFolder.length === 1 && /^No Hono route was found in start/.test(bareFolder[0].message), JSON.stringify(bareFolder.map((f) => f.message)));
   const two = at('two', { 'index.js': `${P}const app = new Hono()\napp.get('/', (c) => c.text('x'))\nexport default app\n`, 'broken.js': "import { Hono } from 'hono'\nconst app = new Hono(\n" }).filter((f) => f.check === 'routes-not-judged');
-  ok('true: a file that could not be read is no route', two.length === 1 && /^One place that may add Hono routes/.test(two[0].message) && !/a route \(/.test(two[0].message), JSON.stringify(two.map((f) => f.message)));
+  ok('true: a file that could not be read is no route', two.length === 1 && /^One place outside any known Hono route/.test(two[0].message) && !/a route \(/.test(two[0].message), JSON.stringify(two.map((f) => f.message)));
 }
 
 {
