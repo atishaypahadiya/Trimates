@@ -3996,6 +3996,15 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     tells(R, 'one given to a job that deploys, beside one that runs tests', flow(`${job('ship', './deploy.sh')}  check:\n    steps:\n      - run: npm test\n`), /^error /);
     tells(R, 'one given to a job that runs tests and deploys', flow(job('ship', 'npm test && ./deploy.sh')), /^error /);
 
+    const local = job('ship', 'npm test').replace('    env:\n', '    env:\n      DATABASE_URL: postgres://a:b@localhost:5432/a\n');
+    tells(R, 'one given to a job that tests against its own database and puts a report in place', flow(`${local}      - uses: a/pages-deploy-action@v4\n`), /^info .*with a database on its own machine \(line 7\)/);
+    tells(R, 'the same job against a database elsewhere', flow(`${local.replace('@localhost', '@db.shop.example.com')}      - uses: a/pages-deploy-action@v4\n`), /^error .*SIGNING_KEY|^error .*private key/);
+    const env = (line) => ({ '.env': `${line}\n` });
+    ok(`${R} tells: nothing of a JDBC address with no password`, !told(R, env('DATABASE_URL=jdbc:postgresql://db.shop.example.com:5432/shop')).length);
+    tells(R, 'one with a password', env('DATABASE_URL=jdbc:postgresql://db.shop.example.com:5432/shop?user=a&password=kR7xQ2mVb9Lp'), /sets DATABASE_URL|connection string/);
+    tells(R, 'words that ask to be changed', env('JWT_SECRET=dev-jwt-secret-change-me-in-production'), /^info .*reads like one left there to be filled in/, /own machine/);
+    tells(R, 'random letters beside such words', env('JWT_SECRET=change-me-kR7xQ2mVb9Lp4'), /sets JWT_SECRET/, /left there to be filled in/);
+
     const set = (value) => `SIGNING_KEY="${value}"\n`;
     tells(R, 'a private key in an example file', { '.env.example': set(pem.join('\\n')) }, /^warning .*an example to copy.*Leave the value empty there/, /add the file to|git rm/);
     tells(R, 'a private key in an environment file', { '.env.production': set(pem.join('\\n')) }, /^error /);
@@ -4141,6 +4150,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(U, 'the same behind a protocol', pass('PROTOCOL'), /^error /);
   const down = (line) => ({ 'src/Page.jsx': `export function Page() {\n  const [params] = useSearchParams();\n  ${line}\n  return fetch(\`/files?token=\${token}\`);\n}\n` });
   tells(U, "a token that the page's own address brought", down("const token = params.get('token');"), /^info .*line 3 reads it from an address/);
+  tells('pii-in-url', "an email that the page's own address brought", { 'src/Page.jsx': down("const email = params.get('email');")['src/Page.jsx'].replace('token=${token}', 'email=${email}') }, /^info .*line 3 reads it from an address/);
+  tells('pii-in-url', 'an email from a form', { 'src/Page.jsx': down("const email = form.get('email');")['src/Page.jsx'].replace('token=${token}', 'email=${email}') }, /^warning /);
   tells(U, 'a token from elsewhere', down("const token = params.get('token') ?? session.token;"), /^error /);
   tells(U, 'a token that a store holds', down("const token = store.get('token');"), /^error /);
   const seen = (name) => at(`export const show = (video, token) => { const ${name} = new URL(video.path, base);\n${name}.searchParams.set('token', token);\nreturn { ${name}: ${name}.toString() }; };`);

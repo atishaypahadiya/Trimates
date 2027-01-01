@@ -75,11 +75,12 @@ const FOR_DEV = /(?:^|[/._-])(?:local|dev|development|demo|examples?|samples?|te
 const SAYS_DEV = /\b(?:local(?:ly)?|dev(?:elopment)?|demo|tests?|testing)\b/i;
 const headOf = (text) => { const lines = text.split('\n'); const end = lines.findIndex((l) => l.trim() && !l.trim().startsWith('#')); return lines.slice(0, end < 0 ? lines.length : end).join('\n'); };
 const TEST_ENV = /(?:^|\/)\.env\.(?:tests?|testing|ci|e2e)(?:\.|$)/i;
+const TO_FILL = /(?:^|[^a-z])(?:change[-_ ]?(?:me|this|it)|replace[-_ ]?(?:me|this|with)|your[-_ ][a-z])/i;
 const passwordOf = (value) => databaseUrl(value)?.password ?? value;
 
 const lower = (text) => text[0].toLowerCase() + text.slice(1);
 const UNSEEN = 'whether this file is ever used on a server was not seen';
-const WORDS = 'the value is made of plain words, as a default for a developer\'s own machine is';
+const WORDS = 'the value is made of plain words';
 
 // Whether enough speaks against the value of a compose variable to leave it to a person: only for one made of words.
 function weakInCompose(file, text, v, token) {
@@ -134,8 +135,11 @@ function inTestJob(file, lines, line) {
   while (b < lines.length && !/^ {0,2}[^\s#]/.test(lines[b])) b++;
   const job = lines.slice(Math.max(a, 0), b);
   const runs = job.findIndex((l) => /^\s*(?:-\s+)?run:.*\btests?\b/.test(l));
-  if (a < 0 || runs < 0 || job.some((l) => /deploy|publish|release|ssh|scp|rsync/i.test(l))) return null;
-  return { why: `it is given to the job ${lines[a].trim().slice(0, -1)} of a CI workflow, which runs tests (${file}:${a + runs + 1}), and whether anything outside that job trusts it was not seen` };
+  // A job may put a report in place after its tests: one whose database is its
+  // own machine's is given nothing that is used elsewhere.
+  const here = job.findIndex((l) => /@(?:localhost|127\.0\.0\.1)[:/]/.test(l));
+  if (a < 0 || runs < 0 || here < 0 && job.some((l) => /deploy|publish|release|ssh|scp|rsync/i.test(l))) return null;
+  return { why: `it is given to the job ${lines[a].trim().slice(0, -1)} of a CI workflow, which runs tests (${file}:${a + runs + 1})${here < 0 ? '' : ` with a database on its own machine (line ${a + here + 1})`}, and whether anything outside that job trusts it was not seen` };
 }
 
 const MADE_UP_PLACE = /(?:^|\/)(?:tests?|__tests__|spec|examples?|samples?|docs?|fixtures?|mocks?|seeds?|e2e|scripts?)\/|\.(?:test|spec)\.[a-z]+$|\.mdx?$/i;
@@ -302,7 +306,7 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: local ? localFix : compose ? `If the value is a real secret, rotate it; then ${keepOut(v.name)}.` : 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
         }, file),
       }, { forbidden: hiding(v.value, file, v.name) });
-      findings.push(PLACEHOLDER.test(v.value) && !/^(?:password|secret|test|example)$/i.test(v.value) ? aside(said, FILLER) : saysFake(v.value) ? aside(said, MADE_UP) : why && weak ? byHand(said, why) : keepReason(said, why));
+      findings.push(readable(v.value) && TO_FILL.test(v.value) || PLACEHOLDER.test(v.value) && !/^(?:password|secret|test|example)$/i.test(v.value) ? aside(said, FILLER) : saysFake(v.value) ? aside(said, MADE_UP) : why && weak ? byHand(said, why) : keepReason(said, why));
     }
   });
   // A token of a Hono or Fastify app held against a text in the code: whoever
