@@ -9,7 +9,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
+import { load, readOnly, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
 import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours, joins } from './ready.js';
@@ -143,10 +143,11 @@ async function shade(page, facts) {
   }
 }
 
-async function readPage(browser, url, width) {
+async function readPage(browser, url, width, held) {
   const phone = width < PHONE_WIDTH;
   const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width, height: phone ? 844 : 900 }, colorScheme: 'light', ...(phone ? { isMobile: true, hasTouch: true } : {}) });
   try {
+    if (held) await readOnly(ctx, held);
     const page = await ctx.newPage();
     let answer = null;
     page.on('response', (r) => { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) answer = r; });
@@ -514,7 +515,7 @@ export async function app(urls, o = {}) {
       for (const width of [PHONE, DESK]) {
         const shown = new URL(url).pathname;
         try {
-          const p = await readPage(browser, url, width);
+          const p = await readPage(browser, url, width, o.held);
           if (!p.raw && p.status >= 400) { missed.push(`${shown} answered ${p.status}`); break; }
           if (pages.some((q) => q.path === p.path && q.width === width)) { missed.push(`${shown} opened ${p.path}, which was read already`); break; }
           pages.push(p);

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { choose, mayAct, pages } from '../inspector/pages.js';
+import { inspect } from '../inspector/inspect.js';
 import { openSource } from '../inspector/source.js';
 import { readArgs } from '../inspector/usage.js';
 
@@ -24,19 +25,20 @@ const NAV = '<nav><a href="/">Home</a> <a href="/orders">Orders</a> <a href="/or
 const DOOR = '<form><label for="e">Email</label><input id="e" class="field"><label for="p">Password</label><input id="p" type="password" class="field"></form>';
 
 function shop(extra = {}) {
-  const asked = [];
+  const asked = [], wrote = [];
   const on = {
     '/': html(`${NAV}<label for="q">Find</label><input id="q" class="field">`), '/orders': html('<label for="o">Order</label><input id="o" class="field">'), '/orders/1': html('<p>One</p>'), '/orders/2': html('<p>Two</p>'),
     '/team': html('<p>Team</p>'), '/login': html(DOOR), '/quiet': html(DOOR), '/about': html('<p>About</p>'), ...extra,
   };
   const server = createServer((req, res) => {
     asked.push(req.url);
+    if (req.method !== 'GET') wrote.push(`${req.method} ${req.url}`);
     const to = { '/inside': '/login', '/home': '/' }[req.url];
     if (to) return res.writeHead(302, { location: to }).end();
     if (req.url === '/site.css') return res.writeHead(200, { 'content-type': 'text/css' }).end(CSS);
     res.writeHead(on[req.url] ? 200 : 404, { 'content-type': 'text/html' }).end(on[req.url] ?? html('<p>No such page</p>'));
   });
-  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ asked, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ asked, wrote, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
 }
 
 // A project with a file and a folder that may not be read, and files git ignores.
@@ -94,6 +96,19 @@ export async function run({ quiet = true } = {}) {
     is('how many files could not be read', r.unread, 2);
     writeFileSync(join(dir, 'report.json'), JSON.stringify(r));
     is('what git ignores, anywhere under --out', under(dir).filter((f) => /^keys|^local/.test(f.split('/').at(-1)) || readFileSync(f, 'utf8').includes(PLANTED)), []);
+
+    // A page that sends something as it opens: by script, by a beacon, by a form of its own, and as it is left.
+    const sends = html(`<p>Board</p><iframe name="f"></iframe><form id="g" method="post" action="/form" target="f"></form><script>
+      fetch('/visits', { method: 'POST', body: 'x' }).catch(() => {}); fetch('/rows/1', { method: 'DELETE' }).catch(() => {}); fetch('/about').then(() => {});
+      navigator.sendBeacon('/seen', 'x'); document.getElementById('g').submit(); addEventListener('pagehide', () => navigator.sendBeacon('/left', 'x'));</script>`);
+    const busy = await shop({ '/': html('<a href="/board">Board</a> <a href="/team">Team</a>'), '/board': sends });
+    const b = await pages(busy.url, { quiet });
+    is('the pages that sent something are told, and no other', b.pages.held, ['/board']);
+    is('nothing but reading reaches the app', busy.wrote, []);
+    is('a page reads what it needs', busy.asked.includes('/about'), true);
+    const close = await inspect(`${busy.url}board`, { out: join(dir, 'close'), engines: [], motion: false, getOnly: true, quiet }).finally(busy.close);
+    is('nor in the closer look', busy.wrote, []);
+    is('what was refused is no fault of the page', close.findings.filter((f) => f.check === 'page-load').map((f) => f.message), []);
 
     const big = await shop(Object.fromEntries([['/', html(Array.from({ length: 14 }, (_, i) => `<a href="/${'abcdefghijklmn'[i]}-page">${i}</a>`).join(' '))], ...Array.from({ length: 14 }, (_, i) => [`/${'abcdefghijklmn'[i]}-page`, html(`<p>${i}</p>`)])]));
     const few = await pages(big.url, { quiet, seconds: 12 });

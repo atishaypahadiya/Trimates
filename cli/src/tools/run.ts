@@ -6,7 +6,7 @@ import { fileShown, ownFix } from '../agents/own-fixer.js';
 import type { Brain } from '../brain/brain.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
-import { ITTEN_PAGES, PAGES_MOST, pagesScript } from '../inspectors/itten.js';
+import { ITTEN_CLOSE, ITTEN_PAGES, PAGES_MOST, pagesScript } from '../inspectors/itten.js';
 import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
 import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
@@ -178,7 +178,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         ? `The run makes a temporary git worktree of the last commit, ${short(head!)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. Trimates reads it with ${reading}, and changes nothing.`
         : '',
       page?.pages
-        ? `For ${checksNamed(['itten'])}, Trimates opens up to ${PAGES_MOST} pages of your running app in a headless browser, starting at ${pageUrl}. The others are links on that page and pages your code names. It clicks nothing and types nothing: the one key it presses is Tab, to see where the focus goes. It signs in nowhere, and leaves out any address that looks like it may change something. The browser can reach port ${page.page!.port} on this computer and nothing else.${checkout ? ' To say where a fix goes, Trimates also reads that checkout.' : codeHere ? ' To say where a fix goes, Trimates also reads the files of this folder that git has committed, as they are now.' : ''}`
+        ? `For ${checksNamed(['itten'])}, Trimates opens up to ${PAGES_MOST} pages of your running app in a headless browser, starting at ${pageUrl}. The others are links on that page and pages your code names. It clicks nothing and types nothing: the one key it presses is Tab, to see where the focus goes. It signs in nowhere, and holds back whatever a page tries to send. It leaves out any address that looks like it may change something, but can't know of one that doesn't look like it. The browser can reach port ${page.page!.port} on this computer and nothing else.${checkout ? ' To say where a fix goes, Trimates also reads that checkout.' : codeHere ? ' To say where a fix goes, Trimates also reads the files of this folder that git has committed, as they are now.' : ''}`
         : page
           ? `For ${checksNamed(['itten'])}, Trimates opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.`
           : '',
@@ -284,9 +284,9 @@ const notRun = (p: Part): PartResult => ({ inspector: p.inspector, findings: [],
 function pagesForModel(r: InspectorResult): string {
   const { pages } = r;
   if (!pages) return '';
-  const { door, failed, left } = pages;
+  const { door, failed, held, left } = pages;
   const not = [door.length && `${door.length} ask for a sign-in`, failed.length && `${failed.length} did not open`, left.acts && `${left.acts} may do more than show a page`, left.more && `${left.more} are past the most it opens or one more of a kind`, left.time && `${left.time} had no time left`].filter(Boolean);
-  return `Pages read: ${pages.read.join(', ')}.${not.length ? ` Not read: ${not.join('; ')}.` : ''}${r.findings.some((f) => f.ready || f.offer) ? ` The user sees the edits for some findings. ${NOT_PUT_IN} Do not put them in yourself unless the user asks.` : ''}`;
+  return `Pages read: ${pages.read.join(', ')}.${not.length ? ` Not read: ${not.join('; ')}.` : ''}${held ? ` These tried to send something, which was held back, so they may look half empty: ${held.join(', ')}.` : ''}${r.findings.some((f) => f.ready || f.offer) ? ` The user sees the edits for some findings. ${NOT_PUT_IN} Do not put them in yourself unless the user asks.` : ''}`;
 }
 
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
@@ -1174,7 +1174,7 @@ export const startRun: Tool = {
           tell('read');
           const inWt = wt && !missing && !astray && elsewhere === undefined ? inCheckout : undefined;
           const code = wt && !inWt ? undefined : committed;
-          const r = p.pages ? await lookAtApp({ close: { adapter: p.adapter, path: p.path! }, script: p.pages, page: p.page!, target, ...(inWt ? { checkout: inWt } : {}), ...(code ? { committed: code } : {}) }, (on) => inspectIn(p, on.folder, wt, on.url, ctx, undefined, on), ctx) : await inspectIn(p, folder, wt, where, ctx);
+          const r = p.pages ? await lookAtApp({ close: { adapter: ITTEN_CLOSE, path: p.path! }, script: p.pages, page: p.page!, target, ...(inWt ? { checkout: inWt } : {}), ...(code ? { committed: code } : {}) }, (on) => inspectIn(p, on.folder, wt, on.url, ctx, undefined, on), ctx) : await inspectIn(p, folder, wt, where, ctx);
           results.set(p.inspector, partResult(p.inspector, r));
           if (p.inspector === 'kerckhoffs') {
             located = r.located ?? [];

@@ -47,7 +47,7 @@ describe("a run's report", () => {
         d({ rule: 'button-border', design: { head: 'Outlined buttons are 2 px higher.', change: 'Give all buttons a border.', pages: ['/', '/team'], unready: 'the buttons have padding of their own' } }),
         k({ inspector: 'itten', rule: 'contrast', severity: 'high', file: 'body > p', closer: true, dark: true }),
       ],
-      pages: { read: ['/', '/team'], door: ['/account'], failed: ['/gone answered 404'], left: { acts: 2, more: 1, time: 3 }, unread: 2, dropped: 1, smaller: 4 },
+      pages: { read: ['/', '/team'], door: ['/account'], failed: ['/gone answered 404'], held: ['/team'], left: { acts: 2, more: 1, time: 3 }, unread: 2, dropped: 1, smaller: 4 },
     };
     const plan: RunPlan = { ...PLAN, fix: false, parts: [{ inspector: 'itten', reads: 'up to 10 pages of the running app, from http://localhost:5173/' }] };
 
@@ -72,6 +72,7 @@ describe("a run's report", () => {
           "  Not checked",
           "    1 page behind a sign-in                    /account; Trimates signs in nowhere",
           "    1 page that could not be read              /gone answered 404",
+          "    1 page that tried to send something        /team; Trimates held it back, so it may look half empty",
           "    2 addresses                                not opened, since they may change something",
           "    1 more page                                Trimates opens up to 10, and one of each kind",
           "    3 pages                                    no time was left",

@@ -75,6 +75,10 @@ export const ITTEN_PAGES: InspectorAdapter = {
   parse: parsePages,
 };
 
+// The closer look at the first page, in a run: what the page sends is held back there too. Only beside pages.js, since an
+// older copy of Itten refuses a flag it does not know.
+export const ITTEN_CLOSE: InspectorAdapter = { ...ITTEN, args: (o) => [...ITTEN.args(o), '--get-only'] };
+
 // An older copy of Itten, named by TRIMATES_ITTEN, has no such script, and a run then reads the one page.
 export function pagesScript(path: string): string | undefined {
   try {
@@ -133,7 +137,7 @@ function pagesIn(json: string | undefined): PagesRead | undefined {
     return undefined;
   }
   const left = obj(p.left);
-  return Array.isArray(p.read) ? { read: lines(p.read, PAGES_MOST), door: lines(p.door, PAGES_MOST), failed: lines(p.failed, 2 * PAGES_MOST), left: { acts: count(left.acts), more: count(left.more), time: count(left.time) }, ...(unread ? { unread } : {}) } : undefined;
+  return Array.isArray(p.read) ? { read: lines(p.read, PAGES_MOST), door: lines(p.door, PAGES_MOST), failed: lines(p.failed, 2 * PAGES_MOST), ...(lines(p.held, PAGES_MOST).length ? { held: lines(p.held, PAGES_MOST) } : {}), left: { acts: count(left.acts), more: count(left.more), time: count(left.time) }, ...(unread ? { unread } : {}) } : undefined;
 }
 
 export function parsePages(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {

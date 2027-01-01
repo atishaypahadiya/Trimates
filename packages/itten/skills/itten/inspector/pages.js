@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // A person's own running app, read from one address on: which of its pages
 // may be opened, and then the whole-app list (app.js) over those. Pages are
-// only opened. Nothing is clicked or typed, and nobody signs in.
+// only opened. Nothing is clicked or typed, nobody signs in, and of what a
+// page sends only what reads goes through: `held` names the pages that tried
+// to send more, which may then look half empty.
 //
 // Usage: node inspector/pages.js <url> --out <dir> [--src <project folder> [--files <list>]] [--also <path>]... [--seconds <n>]
 // Writes report.json (report/1), with `pages`: what was read and what was left out.
@@ -9,7 +11,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { app, filesIn, short, unreadSaid } from './app.js';
-import { NO_WORKER } from './inspect.js';
+import { NO_WORKER, readOnly } from './inspect.js';
 import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, bad, EXIT } from './usage.js';
 
 export const MOST = 10;
@@ -60,11 +62,12 @@ export function choose(start, links, also = []) {
 }
 
 // ----------------------------------------------------- one look at a page
-async function visit(browser, url) {
+async function visit(browser, url, held) {
   const began = Date.now(), { origin } = new URL(url), asked = new URL(url).pathname;
   const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: 1280, height: 900 }, colorScheme: 'light', acceptDownloads: false });
   let last = url, status = null;
   try {
+    await readOnly(ctx, held);
     const page = await ctx.newPage();
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     page.on('request', (r) => { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) last = r.url(); });
@@ -101,9 +104,11 @@ export async function pages(url, { src = null, only = null, also = [], seconds =
   const read = [], door = [], failed = [];
   const left = { acts: 0, more: 0, time: 0 };
   let first, spent = 0;
-  const landed = new Set();
+  const landed = new Set(), sent = new Set();
+  // By the page it was sent from, as the page was called then. What a page sends as it is left comes without a frame.
+  const held = (r) => { try { const u = new URL(r.frame().page().url()); if (u.origin === origin) sent.add(same(u.pathname)); } catch { /* the page is gone */ } };
   try {
-    first = await visit(browser, url);
+    first = await visit(browser, url, held);
     read.push(url);
     if (first.path) landed.add(same(first.path));
     if (first.door) door.push(pathname);
@@ -115,18 +120,18 @@ export async function pages(url, { src = null, only = null, also = [], seconds =
     for (const [i, path] of list.entries()) {
       // What is still to be read counts too, so the list ends short and says so instead of being stopped.
       if (Date.now() - began + spent > seconds * 1000) { left.time = list.length - i; break; }
-      const v = await visit(browser, origin + path);
+      const v = await visit(browser, origin + path, held);
       if (v.door || v.away) door.push(path);
       else if (v.failed || v.status >= 400) failed.push(`${short(path)} ${v.failed ? `did not open (${v.failed})` : `answered ${v.status}`}`);
       else if (!landed.has(same(v.path))) { landed.add(same(v.path)); read.push(origin + path); spent += v.ms * READS + READ_MS; }
     }
   } finally { await browser.close().catch(() => {}); }
-  const report = await app(read, { src, only, quiet });
+  const report = await app(read, { src, only, quiet, held });
   const why = [...(report.missed ?? []), ...failed];
   return {
     ...report,
     ...(report.status !== 'refused' && why.length ? { status: 'partial', reason: [...why, ...(report.unread ? [unreadSaid(report.unread)] : [])].join('; ') } : {}),
-    pages: { read: (report.read ?? []).map(short), door: [...new Set(door.map(short))], failed: why, left },
+    pages: { read: (report.read ?? []).map(short), door: [...new Set(door.map(short))], failed: why, held: (report.read ?? []).filter((p) => sent.has(same(p.split('?')[0]))).map(short), left },
   };
 }
 

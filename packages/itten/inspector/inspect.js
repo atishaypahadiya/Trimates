@@ -446,6 +446,21 @@ async function focusIssues(page) {
 // service worker takes that for a request, answers it wrong, and the job was
 // dropped as one whose server had failed. A first visit has no worker either.
 export const NO_WORKER = { serviceWorkers: 'block' };
+const READS = /^(GET|HEAD)$/;
+// A page can send something as it opens, or as it is left. On a person's own running app only reading goes through.
+// held: told of each request that did not.
+export async function readOnly(ctx, held = () => {}) {
+  // A page that is closing outlives the route, so what it sends then is stopped inside the page, before its own scripts run.
+  await ctx.addInitScript(() => {
+    let left = false;
+    addEventListener('pagehide', () => { left = true; }, true);
+    const { fetch, XMLHttpRequest: X } = window, { sendBeacon } = Navigator.prototype, { send } = X.prototype;
+    window.fetch = function (...a) { return left ? Promise.reject(new TypeError('Failed to fetch')) : fetch.apply(this, a); };
+    Navigator.prototype.sendBeacon = function (...a) { return left ? true : sendBeacon.apply(this, a); };
+    X.prototype.send = function (...a) { if (!left) send.apply(this, a); };
+  });
+  await ctx.route('**/*', (r) => { if (READS.test(r.request().method())) return r.fallback(); held(r.request()); return r.abort('blockedbyclient'); });
+}
 
 // Returns whether the network went quiet within 10 s of the load event,
 // with o.waitFor whether that selector appeared within 30 s, and whether the
@@ -1001,6 +1016,8 @@ async function inspectRun(url, o = {}) {
   const newContext = async (b, { dpr = 1, width, failed = null, init = [], stop = 0, health = null, okUrls = null, fixed = false, phone = false } = {}) => {
     const touch = phone ? { hasTouch: true, ...(b.browserType().name() === 'firefox' ? {} : { isMobile: true }) } : {};
     const c = await b.newContext({ ...NO_WORKER, viewport: { width, height: VIEW_H }, deviceScaleFactor: dpr, colorScheme: 'light', ...touch });
+    if (o.getOnly) await readOnly(c);
+    const refused = (r) => o.getOnly && !READS.test(r.method());
     for (const s of init) await c.addInitScript(s);
     // A frame-clock context (fixedFramesInit) is stepped by hand and watches nothing.
     if (fixed) { await c.addInitScript(fixedFramesInit, 1); return c; }
@@ -1010,12 +1027,12 @@ async function inspectRun(url, o = {}) {
       // answered: the server sent the page itself (the top frame's document).
       c.on('response', (r) => { if (health && r.status() < 400 && r.request().isNavigationRequest()) { try { if (!r.frame().parentFrame()) health.answered = true; } catch { /* no frame: a worker's request */ } } });
       c.on('response', (r) => { if (r.status() >= 400) { if (health && !health.has(r.url())) health.set(r.url(), { url: r.url(), method: r.request().method(), type: r.request().resourceType(), why: `HTTP ${r.status()}`, status: r.status() }); } else okUrls?.add(r.url()); });
-      c.on('requestfailed', (r) => { const why = r.failure()?.errorText || 'failed'; if (health && !/ERR_ABORTED/.test(why) && !health.has(r.url())) health.set(r.url(), { url: r.url(), method: r.method(), type: r.resourceType(), why, status: null }); });
+      c.on('requestfailed', (r) => { const why = r.failure()?.errorText || 'failed'; if (health && !refused(r) && !/ERR_ABORTED/.test(why) && !health.has(r.url())) health.set(r.url(), { url: r.url(), method: r.method(), type: r.resourceType(), why, status: null }); });
     }
     if (failed) {
       const fail = (u, method, type, why) => { if (!failed.has(u)) failed.set(u, { url: u, method, type, why }); };
       c.on('response', (r) => { if (r.status() >= 400) fail(r.url(), r.request().method(), r.request().resourceType(), `HTTP ${r.status()}`); });
-      c.on('requestfailed', (r) => { const why = r.failure()?.errorText || 'failed'; if (!/ERR_ABORTED/.test(why)) fail(r.url(), r.method(), r.resourceType(), why); });
+      c.on('requestfailed', (r) => { const why = r.failure()?.errorText || 'failed'; if (!refused(r) && !/ERR_ABORTED/.test(why)) fail(r.url(), r.method(), r.resourceType(), why); });
     }
     return c;
   };
@@ -1690,7 +1707,7 @@ async function inspectRun(url, o = {}) {
       flashClock = await within(TO.check, 'the script flash count', () => scriptFlashes(browser, url, w, async (page, raw) => {
         countedFlash.add(raw.check + '|' + raw.key);
         await motionMerge(page, raw, { w, mode: 'motion', label: `${w} px, motion`, dpr: 1 });
-      }, TO.frame));
+      }, TO.frame, o.getOnly));
       log(`  ${w} px, script flashes: ${flashClock.seconds} s of page time on the controlled clock, ${plural(flashClock.findings, 'finding')}`);
     } catch (e) {
       flashClock = { counted: false, why: String(e.message || e).split('\n')[0] };
@@ -2461,9 +2478,10 @@ function flashClockInit() {
   window.cancelAnimationFrame = (id) => { held = held.filter(([i]) => i !== id); };
   Object.defineProperty(window, '__ittenFlashClock', { value: { raf, step: () => { const h = held; held = []; const t = performance.now(); for (const [, cb] of h) { try { cb(t); } catch (e) { setTimeout(() => { throw e; }); } } } } });
 }
-async function scriptFlashes(browser, url, w, each, limit = TIMEOUTS.frame * 1000) {
+async function scriptFlashes(browser, url, w, each, limit = TIMEOUTS.frame * 1000, getOnly = false) {
   const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: 'no-preference' });
   try {
+    if (getOnly) await readOnly(ctx);
     await ctx.addInitScript(flashClockInit);
     await ctx.addInitScript(motionInit);
     const page = await ctx.newPage();
@@ -2503,6 +2521,7 @@ async function motionPasses(browser, url, o, system, w, merge, log, T, until) {
   const runs = {};
   for (const mode of ['motion', 'reduced']) {
     const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: mode === 'reduced' ? 'reduce' : 'no-preference' });
+    if (o.getOnly) await readOnly(ctx);
     await ctx.addInitScript(motionInit);
     await ctx.addInitScript(lateInit, T.window);
     // Clicks must not leave the page: what was recorded lives in it. Popups
@@ -2514,7 +2533,7 @@ async function motionPasses(browser, url, o, system, w, merge, log, T, until) {
     const cdp = await ctx.newCDPSession(page);
     try {
       await load(page, url, o, T, until);
-      await page.route('**/*', (r) => (r.request().isNavigationRequest() && r.request().frame() === page.mainFrame() ? r.abort() : r.continue()));
+      await page.route('**/*', (r) => (r.request().isNavigationRequest() && r.request().frame() === page.mainFrame() ? r.abort() : r.fallback()));
       const phase = (p) => page.evaluate((x) => window.__ittenMotion?.setPhase(x), p);
       // Until no animation that ends is still running: 50 ms to 1.2 s.
       const settleMotion = async () => {
@@ -3168,7 +3187,7 @@ const CLI = {
   positional: [0, 1],
   flags: {
     version: 'flag', validate: 'value', system: 'value', out: 'value', fast: 'flag', full: 'flag', widths: 'value', 'key-widths': 'value',
-    'no-breakpoint-widths': 'flag', 'no-engines': 'flag', 'no-motion': 'flag', engines: 'value', workers: 'value', shard: 'value', merge: 'value',
+    'no-breakpoint-widths': 'flag', 'no-engines': 'flag', 'no-motion': 'flag', 'get-only': 'flag', engines: 'value', workers: 'value', shard: 'value', merge: 'value',
     'wait-for': 'value', settle: 'value', 'reference-index': 'value', 'slow-to': 'value', watchdog: 'value',
     baseline: 'value', page: 'value', 'write-baseline': 'optional', 'fail-on': 'value',
   },
@@ -3240,6 +3259,7 @@ if (startedAsCommand()) {
     widths: args.widths ? parseWidths(args.widths) : undefined,
     keyWidths: args['key-widths'] ? parseWidths(args['key-widths']) : undefined,
     motion: args['no-motion'] ? false : undefined,
+    getOnly: !!args['get-only'],
     engines: args['no-engines'] ? [] : typeof args.engines === 'string' ? args.engines.split(',').filter(Boolean) : undefined,
     waitFor: typeof args['wait-for'] === 'string' ? args['wait-for'] : undefined,
     settle: args.settle ? Number(args.settle) : undefined,

@@ -271,7 +271,7 @@ describe('start_run', () => {
     const CSS = '.a { color: red; }\n.field { font-size: 14px; }\n';
     const found = (check: string, itten: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ schema: 'finding/1', specialist: 'itten', check, severity: 'warning', fingerprint: `${check}|app`, message: `The fields are 14 px. Set in site.css:2.`, measured: [], floor: null, detection: ['rendered'], where: { locations: [{ file: 'site.css', line: 2 }], elements: [{ sel: '#q' }] }, itten: { head: 'The fields are 14 px.', pages: ['/', '/orders'], change: 'Set the text of fields to 16 px.', cause: { kind: 'rule', file: 'site.css', line: 2 }, ...itten }, ...extra });
     const EDIT = { file: 'site.css', line: 2, column: 21, length: 4, replace: '16px' };
-    const app = (findings: unknown[], left = { acts: 2, more: 0, time: 0 }): FakeInspectorPlan => ({ report: { ...ittenReport([]), status: 'partial', reason: '/gone answered 404', findings, pages: { read: ['/', '/orders'], door: ['/inside'], failed: ['/gone answered 404'], left } }, exit: 1 });
+    const app = (findings: unknown[], left = { acts: 2, more: 0, time: 0 }): FakeInspectorPlan => ({ report: { ...ittenReport([]), status: 'partial', reason: '/gone answered 404', findings, pages: { read: ['/', '/orders'], door: ['/inside'], failed: ['/gone answered 404'], held: ['/orders'], left } }, exit: 1 });
     const files = { 'site.css': CSS, 'package.json': JSON.stringify({ dependencies: { next: '15' } }), 'app/prices/page.tsx': 'x\n', '.gitignore': 'keys.css\n', 'keys.css': '.k {}\n' };
     const url = 'http://localhost:5173/';
     const BOTH = [found('field-text-phone', { fix: { kind: 'auto', edits: [EDIT] }, offer: { edits: [{ ...EDIT, line: 1, column: 13, length: 3, replace: 'tan' }], note: 'it sets 2 places' }, rest: 'Search, as a library writes it' })];
@@ -281,7 +281,7 @@ describe('start_run', () => {
       const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
       expect(asked).toHaveLength(1);
       expect(Object.fromEntries(asked[0]!.facts!).Reads).toBe(`the last commit, ${head.slice(0, 7)}, in a checkout of its own, and up to 10 pages of your running app, from http://localhost:5173/`);
-      expect(asked[0]!.reason).toMatch(/and changes nothing\. For the design check \(Itten\), Trimates opens up to 10 pages of your running app in a headless browser, starting at http:\/\/localhost:5173\/\. The others are links on that page and pages your code names\. It clicks nothing and types nothing: the one key it presses is Tab, to see where the focus goes\. It signs in nowhere, and leaves out any address that looks like it may change something\. The browser can reach port 5173 on this computer and nothing else\. To say where a fix goes, Trimates also reads that checkout\.$/);
+      expect(asked[0]!.reason).toMatch(/and changes nothing\. For the design check \(Itten\), Trimates opens up to 10 pages of your running app in a headless browser, starting at http:\/\/localhost:5173\/\. The others are links on that page and pages your code names\. It clicks nothing and types nothing: the one key it presses is Tab, to see where the focus goes\. It signs in nowhere, and holds back whatever a page tries to send\. It leaves out any address that looks like it may change something, but can't know of one that doesn't look like it\. The browser can reach port 5173 on this computer and nothing else\. To say where a fix goes, Trimates also reads that checkout\.$/);
       expect(outcome.run!.plan.parts[0]!.reads).toBe('up to 10 pages of the running app, from http://localhost:5173/');
     });
 
@@ -302,7 +302,7 @@ describe('start_run', () => {
       const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
       const part = outcome.run!.parts[0]!;
       expect(part.findings.map((f) => [f.rule, f.design?.edits?.length, f.design?.offered?.length, f.closer, f.fix, f.ready, f.offer])).toEqual([['field-text-phone', 1, 1, undefined, undefined, undefined, undefined], ['overflow', undefined, undefined, true, undefined, undefined, undefined]]);
-      expect(part.pages).toEqual({ read: ['/', '/orders'], door: ['/inside'], failed: ['/gone answered 404'], left: { acts: 2, more: 0, time: 0 }, smaller: 1 });
+      expect(part.pages).toEqual({ read: ['/', '/orders'], door: ['/inside'], failed: ['/gone answered 404'], held: ['/orders'], left: { acts: 2, more: 0, time: 0 }, smaller: 1 });
       expect(readFileSync(join(project, 'site.css'), 'utf8')).toBe(CSS);
       expect(git(project, 'status', '--porcelain')).toBe('');
       expect(git(project, 'rev-parse', 'HEAD')).toBe(head);

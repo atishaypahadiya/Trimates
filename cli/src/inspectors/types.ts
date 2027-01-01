@@ -60,7 +60,7 @@ export type ToldEdit = { file: string; line: number; from: string; to: string };
 // do more than show a page; more are past the most it opens or one more of a kind; time, there was none left for.
 // unread: files that could not be read for where a fix goes; noCode: there was no code to read for it. dropped: findings
 // with an edit that does not fit the code in the person's folder. smaller: notes of the closer look that are only counted.
-export type PagesRead = { read: string[]; door: string[]; failed: string[]; left: { acts: number; more: number; time: number }; unread?: number; noCode?: true; dropped?: number; smaller?: number };
+export type PagesRead = { read: string[]; door: string[]; failed: string[]; held?: string[]; left: { acts: number; more: number; time: number }; unread?: number; noCode?: true; dropped?: number; smaller?: number };
 
 // changes: what is different for a user. may: the parts of the answers it is declared to alter.
 // why is left out where the message of the finding says it: that is cut to a line only once secrets are out of the whole of it.

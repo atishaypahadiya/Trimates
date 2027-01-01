@@ -28,6 +28,7 @@ Node 20 or later. Playwright is the only dependency.
 | `--widths <a,b,c>` or `<from:to:step>` | | The widths to measure, replacing the mode's. With fewer than three, a value's fluidity is unknown (`sweep.fluidity`): a value is fluid when it takes three or more values across the sweep, so no fixed value off the spacing or type scale and no spacing in px is reported, and `notJudged` says so. |
 | `--engines <list>`, `--no-engines` | `webkit,firefox` | Second-opinion engines for the layout checks. Chromium always runs. |
 | `--no-motion` | off | No motion or frame-time checks, and nothing on the page is clicked: those checks alone press its buttons, which on a running app may delete or send something. `notJudged` says it was left out. |
+| `--get-only` | off | For a running app: of what the page sends, only GET and HEAD requests go through. A page that loads its content another way may look half empty. |
 | `--fail-on error\|warning\|never` | `warning` | The lowest severity that fails the run (exit 1). Info never does. Before 0.5 the default was `never`. |
 | `--workers <n>` | CPU cores less two, at most one per GB of memory beyond 2 GB, at least 1 | Jobs run at once. |
 | `--wait-for <selector>` | none | Waits up to 30 s for the selector on each load before measuring. |
