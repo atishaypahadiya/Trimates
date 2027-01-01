@@ -1041,6 +1041,61 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a control route answering 503 with Retry-After is not read as refused', one('/api/login/none', 'error', /nothing limits guessing/) && on('/api/login/none')[0].kerckhoffs.live.timing.control === '/api/health' && !p.notes.some((n) => /was refused/.test(n)), msg('/api/login/none'));
   }
   {
+    const ROUTES = ['/api/login/gone', '/api/login/moved', '/api/login/later', '/api/login/real'];
+    const { p, seen, on, one, msg } = await probeLimits('live-limits-unanswered', ROUTES, [], (url, who, n, total) => ({ status: url === '/api/login/gone' ? 404 : url === '/api/login/moved' ? 302 : url === '/api/login/later' && total > 30 ? 404 : 401 }), ['auth-rate-limit', 'limiter-spoofable-key']);
+    const at = (route, check = 'auth-rate-limit') => p.probed.find((x) => x.check === check && x.route === route);
+    ok('live: a sign-in route that answers 404 or sends the caller elsewhere shows nothing of its limit, and is not asked again', ['gone', 'moved'].every((x) => !on(`/api/login/${x}`).length && at(`/api/login/${x}`)?.outcome === 'unclear' && seen.get(`/api/login/${x} kerckhoffs-probe-1`) === 1) && /answered 404/.test(at('/api/login/gone').reason) && /answered 302/.test(at('/api/login/moved').reason), JSON.stringify(p.probed));
+    ok('live: nor does one that answers 404 after some attempts, which may be how it turns them away', !on('/api/login/later').length && at('/api/login/later')?.outcome === 'unclear' && /after 30 attempts/.test(at('/api/login/later').reason) && at('/api/login/later', 'limiter-spoofable-key')?.outcome === 'unclear', JSON.stringify(at('/api/login/later')));
+    ok('live: one that refuses every attempt with 401 is still found to have no limit', one('/api/login/real', 'error', /nothing limits guessing/), msg('/api/login/real'));
+  }
+  {
+    const dir = join(UNIT, 'live-elsewhere');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
+    writeFileSync(join(dir, 'server.js'), "const requireUser = (req, res, next) => (req.session.userId ? next() : res.status(401).json({}));\napp.delete('/orders/:id', requireUser, async (req, res) => { await db.query('delete from orders where id = $1 and user_id = $2', [req.params.id, req.session.userId]); res.json({ ok: true }); });\n");
+    const LIVE = { signIn: { method: 'POST', path: '/login', body: { u: '{username}', p: '{password}' } }, accounts: { a: { username: 'KERCKHOFFS_LIVE_A_U', password: 'KERCKHOFFS_LIVE_A_P' }, b: { username: 'KERCKHOFFS_LIVE_B_U', password: 'KERCKHOFFS_LIVE_B_P' } } };
+
+    const env = { KERCKHOFFS_LIVE_A_U: 'a', KERCKHOFFS_LIVE_A_P: 'x', KERCKHOFFS_LIVE_B_U: 'b', KERCKHOFFS_LIVE_B_P: 'x' };
+    const visit = async (cookies) => {
+      const came = [];
+      const server = createServer((req, res) => {
+        if (req.headers['sec-fetch-site']) came.push(req.headers.cookie ?? '');
+        const json = (status, body, more = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...more }); res.end(JSON.stringify(body)); };
+        if (req.url === '/login') return json(200, { ok: true }, { 'set-cookie': cookies });
+        if (req.url.includes('no-such-path')) return json(404, {});
+        return json(...(/sid=/.test(req.headers.cookie ?? '') ? [200, { ok: true }] : [401, {}]));
+      });
+      await new Promise((r) => server.listen(0, '127.0.0.1', r));
+      const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only: ['csrf'], env, live: LIVE });
+      await new Promise((done) => server.close(done));
+      return { came, found: p.findings.length, at: p.probed.find((x) => x.check === 'csrf') };
+    };
+    const [none, bare, lax, mixed] = [await visit(['sid=1; SameSite=None; Secure']), await visit(['sid=1']), await visit(['sid=1; SameSite=Lax', 'seen=1; SameSite=strict']), await visit(['sid=1; SameSite=Lax', 'theme=dark'])];
+    ok('live: a route another site can reach with the cookie is found, with SameSite=None and with none', none.found === 1 && bare.found === 1, JSON.stringify([none, bare]));
+    ok('live: a cookie a browser keeps back is not sent for it, and the route is said to be skipped and why', lax.found === 0 && !lax.came.length && lax.at?.outcome === 'skipped' && /SameSite=Lax or Strict/.test(lax.at.reason), JSON.stringify(lax));
+    ok('live: of several cookies only those a browser would add are sent', mixed.found === 0 && mixed.came.length > 0 && mixed.came.every((c) => c === 'theme=dark') && mixed.at?.outcome === 'not-seen', JSON.stringify(mixed));
+  }
+  {
+    const dir = join(UNIT, 'live-moved-page');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
+    writeFileSync(join(dir, 'server.js'), "app.get('/', (req, res) => res.redirect('/en'));\napp.get('/about', (req, res) => res.send('<p>about</p>'));\n");
+    const came = [];
+    const moved = (page) => createServer((req, res) => { came.push(req.url); res.writeHead(req.url === '/' ? 301 : page, { 'content-type': 'text/html', 'x-powered-by': 'Express', ...(req.url === '/' ? { location: '/en' } : {}) }); res.end('<!doctype html><html><p>Moved</p></html>'); });
+    const look = async (page) => {
+      const server = moved(page);
+      await new Promise((r) => server.listen(0, '127.0.0.1', r));
+      const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only: ['csp-missing', 'nosniff', 'referrer-policy', 'stack-headers'] });
+      await new Promise((done) => server.close(done));
+      return { on: (check) => p.findings.filter((f) => f.check === check).flatMap((f) => f.where.endpoints.map((e) => e.route)), at: (check) => p.probed.find((x) => x.check === check && x.route === '/') };
+    };
+    const { on, at } = await look(200);
+    const PAGE = ['csp-missing', 'nosniff', 'referrer-policy'];
+    ok('live: a redirect is no page: what it lacks is not held against the app, and the page beside it is still read', PAGE.every((c) => on(c).join() === '/about'), PAGE.map((c) => `${c}: ${on(c)}`).join('; '));
+    ok('live: of a redirect the run says that no page was read', PAGE.every((c) => at(c)?.outcome === 'unclear' && /answered 301/.test(at(c).reason)) && !came.includes('/en'), JSON.stringify(PAGE.map(at)));
+    ok('live: a header that names the server is seen on a redirect too', on('stack-headers').includes('/'));
+  }
+  {
     // The same capped delay with no control: the old comparison, a mix.
     const { p, one, msg } = await probeLimits('live-limits-nocontrol', ['/api/session/capped'], [], (url, who, n, total) => ({ wait: ramp(total, 10, 100) }));
     ok('live: a capped delay per address with no control reads as a mix, and the note says no control was used', one('/api/session/capped', 'info', /^Timing unreliable: .*No control was used: the app has no route to use as a control/) && p.notes.some((n) => /no route to use as a control/.test(n)), msg('/api/session/capped'));

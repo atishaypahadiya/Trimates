@@ -48,7 +48,7 @@ app.post('/api/login', { schema: credentials }, async (request, reply) => {
   if (!user) return reply.code(401).send({ error: 'wrong email or password' });
   const token = randomBytes(16).toString('hex');
   db.prepare('insert into sessions values (?, ?)').run(token, user.id);
-  reply.setCookie('session', token, { httpOnly: true, sameSite: 'lax', path: '/' });
+  reply.setCookie('session', token, { httpOnly: true, secure: true, sameSite: 'none', path: '/' });
   return { ok: true };
 });
 

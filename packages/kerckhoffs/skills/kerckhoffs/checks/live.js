@@ -123,6 +123,9 @@ const META = {
   'error-detail': { ...ERROR_META['error-detail'], strength: 'SHOULD', severity: 'warning' },
 };
 
+const moved = (status) => status >= 300 && status < 400;
+const noAnswer = (status) => moved(status) || [404, 405, 410].includes(status);
+
 // Every check a live run can report: what bin/kerckhoffs.js lists.
 export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers', 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail'];
 
@@ -379,7 +382,10 @@ export async function probe(root, { target, live = null, env = process.env, only
     if (!hits.length || !wants(check)) return;
     add(check, { key: check === 'stack-headers' ? hits.map((h) => h.name).filter((v, i, a) => a.indexOf(v) === i).join('+') : 'pages', endpoints: hits.map((h) => ({ method: 'GET', route: h.r.path })), requests: hits.map((h) => h.r), message: message(hits), note });
   };
-  const html = pageResponses.filter((r) => r.status < 400 && isHtml(r));
+  const served = pageResponses.filter((r) => r.status < 300);
+  const html = served.filter(isHtml);
+  // What a redirect lacks says nothing of the page it leads to, and no redirect is followed.
+  for (const r of pageResponses) if (moved(r.status)) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', `it answered ${r.status}, which sends the caller elsewhere, so no page was read`);
   const policyOf = (r) => [r.headers['content-security-policy']].flat().filter(Boolean).join(', ');
   for (const r of html) {
     ran('csp-missing', 'GET', r.path);
@@ -390,7 +396,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     ran('referrer-policy', 'GET', r.path);
   }
   for (const r of pageResponses) {
-    if (r.status < 400) ran('nosniff', 'GET', r.path);
+    if (served.includes(r)) ran('nosniff', 'GET', r.path);
     ran('stack-headers', 'GET', r.path);
     ran('cookie-flags', 'GET', r.path);
   }
@@ -400,7 +406,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'sends' : 'send'} a Content-Security-Policy that lets inline script run ('unsafe-inline' with no nonce or hash), which undoes what the policy is for.`, 'Replace \'unsafe-inline\' in script-src with per-response nonces (and \'strict-dynamic\').');
   headerFinding('frame-ancestors', html.filter((r) => policyOf(r) && !/frame-ancestors/i.test(policyOf(r))).map((r) => ({ r })),
     (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'sends' : 'send'} a Content-Security-Policy with no frame-ancestors, so any site can frame the page (clickjacking).`, 'Add frame-ancestors \'none\' (or \'self\') to the Content-Security-Policy header.');
-  headerFinding('nosniff', pageResponses.filter((r) => r.status < 400 && String(r.headers['x-content-type-options'] ?? '').toLowerCase() !== 'nosniff').map((r) => ({ r })),
+  headerFinding('nosniff', served.filter((r) => String(r.headers['x-content-type-options'] ?? '').toLowerCase() !== 'nosniff').map((r) => ({ r })),
     (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'answers' : 'answer'} without X-Content-Type-Options: nosniff.`, 'Send X-Content-Type-Options: nosniff on every response.');
   headerFinding('referrer-policy', html.filter((r) => { const v = String(r.headers['referrer-policy'] ?? '').toLowerCase(); return !v || /unsafe-url|no-referrer-when-downgrade/.test(v); }).map((r) => ({ r })),
     (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'serves' : 'serve'} HTML with no Referrer-Policy, or one that sends full URLs to other sites.`, 'Send Referrer-Policy: strict-origin-when-cross-origin.');
@@ -605,7 +611,11 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
-  if (wants('csrf') && signed('a') && !byToken) await tryRun('csrf', async () => {
+  const kept = signed('a') ? http.heldBack('a') : null;
+  if (wants('csrf') && signed('a') && !byToken && kept) {
+    for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) ran('csrf', r.method, r.path, 'skipped', kept);
+    notes.push(`live csrf: no route is sent a request from another site: ${kept}`);
+  } else if (wants('csrf') && signed('a') && !byToken) await tryRun('csrf', async () => {
     for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) await each(`csrf ${r.method} ${r.path}`, async () => {
       if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); ran('csrf', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
       if (!may('csrf', r, 'id', 'a')) return;
@@ -617,7 +627,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const { headers: h } = await send({ method: 'OPTIONS', path: askedAt(r), headers: { ...crossed, 'access-control-request-method': r.method, 'access-control-request-headers': 'content-type' } });
         if (h['access-control-allow-origin'] !== PROBE_ORIGIN || h['access-control-allow-credentials'] !== 'true' || !String(h['access-control-allow-methods'] ?? '').split(',').some((m) => m.trim().toUpperCase() === r.method)) { ran('csrf', r.method, r.path); return; }
       }
-      const opts = { body: r.method === 'DELETE' ? undefined : simple ? '{}' : {}, raw: simple, as: 'a', headers: { ...crossed, ...(simple ? { 'content-type': 'text/plain' } : {}) } };
+      const opts = { body: r.method === 'DELETE' ? undefined : simple ? '{}' : {}, raw: simple, as: 'a', elsewhere: true, headers: { ...crossed, ...(simple ? { 'content-type': 'text/plain' } : {}) } };
       const res = await ask(r, opts);
       if (![401, 403, 405].includes(res.status) && await unreached('csrf', r, res, opts)) return;
       if ([401, 403, 405].includes(res.status)) { ran('csrf', r.method, r.path); return; }
@@ -687,6 +697,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       let attempts = 0;
       let ignored = null;
       let counters = null;
+      let none = null;
       const raw = [];
       const controls = [];
       let controlRefused = null;
@@ -697,11 +708,11 @@ export async function probe(root, { target, live = null, env = process.env, only
         const ch = limitHeaders(c.headers);
         if (refusal(c.status, ch)) controlRefused ??= c.status;
       }
-      for (let i = 1; i <= ROUNDS && !limited && !fell; i++) {
+      for (let i = 1; i <= ROUNDS && !limited && !fell && !none; i++) {
         body = { email: `kerckhoffs-probe-${i}@example.invalid`, username: `kerckhoffs-probe-${i}`, password: 'kerckhoffs-probe-wrong-password' };
         const times = [];
         counters = null;
-        for (let k = 0; k <= BURST && !limited && !fell; k++) {
+        for (let k = 0; k <= BURST && !limited && !fell && !none; k++) {
           const res = await send({ method: 'POST', path: r.path, body });
           attempts++;
           answer = res;
@@ -709,10 +720,11 @@ export async function probe(root, { target, live = null, env = process.env, only
           const h = limitHeaders(res.headers);
           if (refusal(res.status, h)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${shown(h.retryAfter)}` : undefined };
           else if ((fell = fallen(counters, h.counters))) fell.res = res;
+          else if (noAnswer(res.status)) none = res.status;
           else if (h.retryAfter !== null) ignored ??= res.status;
           counters = h.counters;
         }
-        if (limited || fell) break;
+        if (limited || fell || none) break;
         raw.push({ first: times[0], burst: times.slice(1) });
         if (control) {
           const c = await send({ path: control.path });
@@ -722,6 +734,13 @@ export async function probe(root, { target, live = null, env = process.env, only
         }
       }
       if (ignored !== null) notes.push(`live auth-rate-limit: POST ${r.path} sent Retry-After on a ${ignored} answer; it is read as a limit only on a 4xx answer, never a 5xx, so it was not`);
+      // The route may be switched off, or this may be how it turns away who tried too often: neither tells of a limit.
+      if (none) {
+        const why = `${attempts > 1 ? `after ${attempts - 1} attempt${attempts > 2 ? 's' : ''} ` : ''}it answered ${none}, which is no answer to a sign-in, so whether it is limited is not judged`;
+        for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) ran(check, r.method, r.path, 'unclear', why);
+        notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
+        return;
+      }
       // Asked last: an attempt more would count against a limiter that is there.
       if (!r.app && !limited && !fell && await missed(() => answer, { body })) return;
       const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
