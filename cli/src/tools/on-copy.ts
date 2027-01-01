@@ -246,15 +246,24 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const hidden = (s: string) => shownAsOnMac(folder, located, '', ctx.env)(first(s));
   const empty = name === 'proof' ? emptySubmodules(commitFiles(wt.path, at.head) ?? { files: [], read: () => undefined }) : [];
   const failures: FailedStart[] = [];
+  let lookedMs = 0;
+  const timed: typeof look = look && {
+    ...look,
+    at: async (door, signal) => {
+      const from = Date.now();
+      await look.at(door, signal).finally(() => (lookedMs = Date.now() - from));
+    },
+  };
   const inVm = async (recipe: AppRecipe, to: string) => {
     const began = Date.now();
     checksBegan = undefined;
-    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(carry?.routes.length ? { carry } : {}), ...(look ? { look } : {}), ...(plans ? { plans } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+    lookedMs = 0;
+    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(carry?.routes.length ? { carry } : {}), ...(timed ? { look: timed } : {}), ...(plans ? { plans } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
     proving.step?.(undefined);
     if (r.vm) (proving.made ??= []).push(r.vm);
     // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,
-    // whose time the question says apart.
-    if (home && name === 'proof' && !('error' in r)) recordVmTime(home, (checksBegan ?? Date.now()) - began);
+    // whose time the question says apart, and less the reading of its pages.
+    if (home && name === 'proof' && !('error' in r)) recordVmTime(home, (checksBegan ?? Date.now()) - began - lookedMs);
     if (name === 'proof' && didNotStart(r)) {
       const why = whyNot(r, hidden);
       // Its line breaks come back once it is hidden whole: a secret can run over several lines.
@@ -480,7 +489,8 @@ export const pagesFor = (proving: Proving, folder: string, rel: string) => pages
 
 // lacking: the app answered without what it needs, so how it answered is no baseline: a later VM that has it differs
 // for that alone, and a fix would get the credit. It is said, and its answers are neither kept nor compared with.
-export type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string };
+// ran: what the VM ran, for a look at the app's pages that was taken in it.
+export type Proof = { ran?: Pick<Exclude<Copy, { error: string }>, 'tree' | 'exit' | 'checks' | 'looked'>; part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string };
 // How far what this copy shows holds for the app, by where its settings came from (full-strength.ts).
 function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: string[]) {
   const production = proving.recipe?.env.NODE_ENV === 'production' || (proving.recipe?.env.NODE_ENV === undefined && runsInProduction(startOf(proving)));
@@ -552,9 +562,9 @@ async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exc
   });
 }
 
-export async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput): Promise<Proof> {
+export async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput, look?: VmRequest['look']): Promise<Proof> {
   const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
-  const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control);
+  const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control, undefined, undefined, undefined, look);
   if ('error' in copy) proving.notUp = copy.error;
   if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
@@ -573,7 +583,7 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   const full = copy.lacking ? first : await againOn(first, proved.findings, copy, held, { proving, wt, folder, rel, ctx, located, text });
   const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : full;
   const partial = [part.partial, proved.partial, copy.lacking && `the app answered in the VM, but ${copy.lacking}`].filter(Boolean).join('; ');
-  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
+  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ran: { tree: copy.tree, exit: copy.exit, ...(copy.checks ? { checks: copy.checks } : {}), ...(copy.looked ? { looked: copy.looked } : {}) }, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
 }
 
 // Where to look for how the apps start: the commit head of the repository at root, the folder

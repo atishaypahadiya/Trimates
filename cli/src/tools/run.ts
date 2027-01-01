@@ -45,7 +45,7 @@ import { type Inspector, INSPECTORS, capital, checksNamed, theCheck, tradeNamed 
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { askFixer } from './ask-fixer.js';
-import { putDesignIn } from './design-on-branch.js';
+import { type DesignToPut, type PagesSeen, putDesignIn, readingPages, WITHOUT } from './design-on-branch.js';
 import { lookAtApp, type OnPages } from './app-pages.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { appFoldersOf, blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
@@ -919,6 +919,7 @@ export const startRun: Tool = {
       const p = lookScript ? results.get('itten') : undefined;
       return p && !p.couldntTest ? p.findings.filter((f) => f.work && !f.ready && !f.offer && !f.design?.edits && !f.design?.offered && (f.rule !== 'label-loose' || mayJoin(f.work, committed!))) : [];
     };
+    const lookAt: DesignToPut['look'] = (on, signal) => inspectIn(itten!, on.folder, wt, on.url, { ...ctx, signal: AbortSignal.any([ctx.signal, signal]) }, undefined, on);
     const toDesign = () => [...designed(), ...undesigned()];
     const designFixed = (fixes: Map<ProvedFinding, NonNullable<ProvedFinding['fix']>>) => {
       const p = results.get('itten');
@@ -1219,7 +1220,9 @@ export const startRun: Tool = {
           const salt = reuse?.control?.salt ?? newSalt();
           const examples = examplesFor(inCheckout!, routes);
           const baseline = fixing && !reuse ? provingControl(read.findings, [...routes, ...pagesFor(proving, inCheckout!, repo!.rel)], examples, salt) : undefined;
-          const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input);
+          const pagesSeen: PagesSeen = {};
+          const pagesToSee = lookScript && toDesign().length ? { pages: results.get('itten')!.pages?.read ?? [], script: lookScript, look: lookAt, proving, wt, folder: inCheckout!, rel: repo!.rel } : undefined;
+          const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input, pagesToSee && readingPages(pagesToSee, WITHOUT, pagesSeen, ctx));
           // A continued run keeps the earlier baseline, which recorded no addresses Trimates can read again.
           const brief = fixing ? policyBrief(proving, inCheckout!, repo!.rel, proved.addresses, reuse ? 'a continued run does not read again what the app ships' : undefined) : undefined;
           proved.part = { ...proved.part, findings: proved.part.findings.map(guided) };
@@ -1317,7 +1320,8 @@ export const startRun: Tool = {
                   ...(toWrite.length ? { open: { findings: toWrite, fixing, project } } : {}),
                   pages: results.get('itten')!.pages?.read ?? [],
                   script: lookScript!,
-                  look: (on, signal) => inspectIn(itten!, on.folder, wt, on.url, { ...ctx, signal: AbortSignal.any([ctx.signal, signal]) }, undefined, on),
+                  look: lookAt,
+                  ...(proved.ran && proved.report && !proved.lacking ? { proof: { ...proved.ran, report: proved.report, seen: pagesSeen } } : {}),
                   proving,
                   wt: { ...wt, head: measuredFrom },
                   folder: inCheckout!,

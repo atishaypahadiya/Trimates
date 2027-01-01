@@ -12,11 +12,12 @@ import { TOKEN } from '../run/look-door.js';
 import { probeRows } from '../run/live-proof.js';
 import { judgeChecks } from '../run/project-checks.js';
 import { applyReady } from '../run/ready.js';
+import type { VmRequest } from '../run/vm.js';
 import type { FixState, ProvedFinding, RunWorktree } from '../run/types.js';
 import { changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, rebuildRunWorktree } from '../run/worktree.js';
 import type { OnPages } from './app-pages.js';
 import { askFixer, type Fixer } from './ask-fixer.js';
-import { checksOf, type Proving, shownAsOnMac, startedApp, tryCopy } from './on-copy.js';
+import { checksOf, type Proof, type Proving, shownAsOnMac, startedApp, tryCopy } from './on-copy.js';
 import type { ToolContext } from './types.js';
 
 // The pages' own words are in them, so each is made one line that a record can keep.
@@ -24,6 +25,8 @@ const MOST_BESIDE = 40;
 const besideKept = (told: string[]) => [...told.slice(0, MOST_BESIDE).map((t) => t.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '?').slice(0, 600)), ...(told.length > MOST_BESIDE ? [`${told.length - MOST_BESIDE} more`] : [])];
 
 export const PART_SAID = 'its edit stayed and mends a part: the places it is for were mended, and the rest is still open';
+
+const seenIn = (rows: ReturnType<typeof probeRows>['rows']) => new Set(rows.filter((r) => r.outcome === 'seen').map((r) => `${r.rule} on ${r.route}`));
 
 // Time for the browser to start and stop, beyond what Itten may take.
 const LOOK_MORE_S = 30;
@@ -45,8 +48,28 @@ export type DesignToPut = {
   // How the app answered before any fix, so that an edit that changes an answer is seen.
   control?: { baselines: Baselines; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>> };
   hide: (s: string) => string;
+  // The pages as the VM that proved the app showed them, which holds while the branch has nothing on top of what it ran.
+  proof?: { seen: PagesSeen; report: string } & NonNullable<Proof['ran']>;
 };
 export type DesignPutIn = { fixes: Map<ProvedFinding, FixState>; head?: string; proof?: BranchProof; compared?: ComparedSummary; rounds: number; by: { model: boolean; edits: boolean } };
+
+export type PagesSeen = { looks?: Looks; error?: string };
+// Has the app's pages read while a VM runs it. What came of it goes into seen, since a VM's result says only whether it was done.
+export function readingPages(o: Pick<DesignToPut, 'look' | 'pages' | 'script' | 'wt' | 'folder' | 'rel' | 'proving'>, what: string, seen: PagesSeen, ctx: ToolContext): NonNullable<VmRequest['look']> {
+  const top = o.rel ? `${o.rel}/` : '';
+  return {
+    seconds: LOOK_SECONDS + LOOK_MORE_S,
+    at: async (door, signal) => {
+      o.proving.step?.(what);
+      const at = await headOfRunWorktree(o.wt, { home: ctx.home, signal: ctx.signal });
+      const files = 'error' in at ? [] : (commitFiles(o.wt.path, at.head)?.files ?? []).flatMap((f) => (f.startsWith(top) ? [f.slice(top.length)] : []));
+      const r = await o.look({ adapter: ITTEN_LOOK, path: o.script, url: door.url, send: { name: TOKEN, value: door.token }, folder: o.folder, also: o.pages, files }, signal);
+      seen.looks = r.looks;
+      seen.error = r.error;
+    },
+  };
+}
+export const WITHOUT = 'measuring the pages without the design fixes';
 
 export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<DesignPutIn> {
   const { proving, wt, folder, rel } = o;
@@ -63,44 +86,56 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   const reasons = new Map<string, string>();
   let copies = 0;
   let without: Ran | undefined;
+  let fromProof = false;
 
-  const measure = async (before?: Measured): Promise<Measured | { error: string }> => {
-    let looks: Looks | undefined;
-    let why: string | undefined;
-    const copy = await tryCopy(proving, wt, folder, rel, before ? `design-${++copies}` : 'design-before', ctx, o.located, control, o.hide, undefined, undefined, {
-      seconds: LOOK_SECONDS + LOOK_MORE_S,
-      at: async (door, signal) => {
-        proving.step?.(before ? 'measuring the pages with the design fixes' : 'measuring the pages without the design fixes');
-        const at = await headOfRunWorktree(wt, opts);
-        const files = 'error' in at ? [] : (commitFiles(wt.path, at.head)?.files ?? []).flatMap((f) => (f.startsWith(top) ? [f.slice(top.length)] : []));
-        const r = await o.look({ adapter: ITTEN_LOOK, path: o.script, url: door.url, send: { name: TOKEN, value: door.token }, folder, also: o.pages, files }, signal);
-        looks = r.looks;
-        why = r.error;
-      },
-    });
+  const measure = async (before?: Measured, own = false): Promise<Measured | { error: string }> => {
+    if (!before && !own && o.proof) {
+      const at = await headOfRunWorktree(wt, opts);
+      if (!('error' in at) && at.tree === o.proof.tree) {
+        if (!o.proof.seen.looks?.[0].seen.length) return { error: o.proof.seen.error ?? o.proof.looked?.error ?? 'no page of it could be read' };
+        fromProof = true;
+        const text = shownAsOnMac(folder, o.located, o.proof.report, ctx.env);
+        const probed = probeRows(o.proof.report, (s) => text(o.hide(s)), o.proof.exit);
+        without = { broken: new Set(), unsure: Boolean(probed.gap), seen: seenIn(probed.rows), ...(o.proof.checks ? { checks: o.proof.checks } : {}) };
+        return { looks: o.proof.seen.looks!, tree: o.proof.tree };
+      }
+    }
+    const seen: PagesSeen = {};
+    const copy = await tryCopy(proving, wt, folder, rel, before ? `design-${++copies}` : 'design-before', ctx, o.located, control, o.hide, undefined, undefined, readingPages(o, before ? 'measuring the pages with the design fixes' : WITHOUT, seen, ctx));
     if ('error' in copy) return copy;
     if (copy.lacking) return { error: `the app answered in the VM, but ${copy.lacking}` };
     const which = startedApp(proving, folder, rel, copy.seen);
     if (which) return { error: which };
-    if (!looks?.[0].seen.length) return { error: why ?? copy.looked?.error ?? 'no page of it could be read' };
+    const { looks } = seen;
+    if (!looks?.[0].seen.length) return { error: seen.error ?? copy.looked?.error ?? 'no page of it could be read' };
     const text = shownAsOnMac(folder, o.located, copy.report, ctx.env);
     const probed = probeRows(copy.report, (s) => text(o.hide(s)), copy.exit);
     const routes = control ? routeChanges(compared!, readChanges(copy.control)) : undefined;
     for (const b of routes?.broken ?? []) reasons.set(b.route, b.reason);
     const list = proving.checks?.list ?? [];
-    const judged = before && list.length ? judgeChecks(list, without!.checks, copy.checks) : undefined;
+    const judge = () => (before && list.length ? judgeChecks(list, without!.checks, copy.checks) : undefined);
+    const ownOf = (judged = judge()): Pick<Ran, 'own'> => (before && proving.checks ? { own: list.length ? { passed: judged!.passed, unchecked: [...judged!.unchecked, ...proving.checks.left.map((l) => `${l}, not run`)] } : proving.checks.left.length ? { passed: 0, unchecked: proving.checks.left.map((l) => `${l}, not run`) } : { passed: 0, unchecked: [], none: true as const } } : {});
     const now: Ran = {
       broken: new Set(routes?.broken.map((b) => b.route)),
       unsure: !routes || routes.unsure.length > 0 || Boolean(probed.gap),
-      seen: new Set(probed.rows.filter((r) => r.outcome === 'seen').map((r) => `${r.rule} on ${r.route}`)),
+      seen: seenIn(probed.rows),
       ...(copy.checks ? { checks: copy.checks } : {}),
-      ...(before && proving.checks ? { own: list.length ? { passed: judged!.passed, unchecked: [...judged!.unchecked, ...proving.checks.left.map((l) => `${l}, not run`)] } : proving.checks.left.length ? { passed: 0, unchecked: proving.checks.left.map((l) => `${l}, not run`) } : { passed: 0, unchecked: [], none: true as const } } : {}),
     };
     if (!before) without = now;
-    else ran.set(copy.tree, now);
-    const route = before && [...now.broken].find((r) => !without!.broken.has(r));
-    const found = before && [...now.seen].find((s) => !without!.seen.has(s));
-    const broke = judged?.broken ?? (route ? reasons.get(route) : undefined) ?? (found ? `the security check saw ${found}, and did not without it` : undefined);
+    const wentWrong = (): string | undefined => {
+      if (!before) return undefined;
+      const route = [...now.broken].find((r) => !without!.broken.has(r));
+      const found = [...now.seen].find((s) => !without!.seen.has(s));
+      return judge()?.broken ?? (route ? reasons.get(route) : undefined) ?? (found ? `the security check saw ${found}, and did not without it` : undefined);
+    };
+    let broke = wentWrong();
+    // The VM that proved answered other requests first than one that only measures, so an edit is blamed only beside a VM like its own.
+    if (broke && fromProof) {
+      fromProof = false;
+      const back = await rebuildRunWorktree(wt, wt.head, [], opts);
+      if (!('error' in back) && !('error' in (await measure(undefined, true)))) broke = wentWrong();
+    }
+    if (before) ran.set(copy.tree, { ...now, ...ownOf() });
     return { looks, tree: copy.tree, ...(broke ? { broke } : {}) };
   };
 

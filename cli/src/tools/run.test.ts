@@ -2566,12 +2566,40 @@ describe('start_run fixing what it proves', () => {
       expect(git(made.project, 'log', '--format=%s', '-1', made.branch())).toBe('Fix field-text-phone in site.css:1');
       expect(git(made.project, 'show', `${made.branch()}:server.js`)).toContain('Content-Security-Policy');
       expect(readFileSync(join(made.project, 'site.css'), 'utf8')).toBe(SITE);
-      // One VM without the edit and one with it, both with the code fix in, and the pages of the person's own app opened by neither.
-      expect(made.looked).toHaveLength(2);
+      // The VM that proved had no code fix in, so the pages are measured again with it, without the edit and with it, and the
+      // pages of the person's own app are opened by none.
+      expect(made.looked).toHaveLength(3);
       expect(made.vms.slice(-2).map((v) => v.server.includes('Content-Security-Policy'))).toEqual([true, true]);
-      expect(made.i!.lookCalls().map((c) => c.env.ITTEN_SEND)).toEqual(Array(2).fill(`x-trimates-door: ${'f'.repeat(64)}`));
-      expect(made.i!.lookCalls().map((c) => [c.argv[0], c.argv.slice(c.argv.indexOf('--also')), c.cwd === made.project])).toEqual(Array.from({ length: 2 }, () => ['http://127.0.0.1:4173/', ['--also', '/', '--also', '/orders'], false]));
+      expect(made.i!.lookCalls().map((c) => c.env.ITTEN_SEND)).toEqual(Array(3).fill(`x-trimates-door: ${'f'.repeat(64)}`));
+      expect(made.i!.lookCalls().map((c) => [c.argv[0], c.argv.slice(c.argv.indexOf('--also')), c.cwd === made.project])).toEqual(Array.from({ length: 3 }, () => ['http://127.0.0.1:4173/', ['--also', '/', '--also', '/orders'], false]));
       expect(JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'proved', fixes: [{ rule: 'csp-missing' }, { rule: 'field-text-phone', where: 'site.css:1', checked: { measured: { widths: [390, 1280] } } }] });
+    });
+
+    it('measures the pages without the edit in the VM that proves, before anything is sent to the app, where no code fix came between', async () => {
+      const made = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET } });
+      const { outcome } = await go(made.ctx);
+      expect(designOf(outcome)).toEqual([['field-text-phone', 'fixed', { pages: ['/', '/orders'], widths: [390, 1280], beside: [] }]]);
+      expect([made.vms.length, made.looked.length]).toEqual([2, 2]);
+    });
+
+    it('blames an edit for what the security check sees only where a VM like its own, without the edit, does not show it', async () => {
+      const ran = async (shows: number[]) => {
+        const made = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET } });
+        const { run } = made.ctx.inspectors!.prover!;
+        let n = 0;
+        made.ctx.inspectors!.prover!.run = async (r) => {
+          const now = ++n;
+          const got = await run(r);
+          if (!('report' in got) || !got.report || !shows.includes(now)) return got;
+          const report = JSON.parse(got.report);
+          report.kerckhoffs.live.probed.push({ check: 'rate-limit', method: 'GET', route: '/', outcome: 'seen' });
+          return { ...got, report: JSON.stringify(report) };
+        };
+        const { outcome } = await go(made.ctx);
+        return [n, designOf(outcome)[0]![1]];
+      };
+      expect(await ran([2, 3])).toEqual([3, 'fixed']);
+      expect(await ran([2])).toEqual([3, 'open']);
     });
 
     describe('and the code that can be read for a lock', () => {
