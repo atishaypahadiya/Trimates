@@ -281,9 +281,11 @@ function pays(v) {
   if (last === 'fetch' && !(v.recv && !v.recv.glob) || last === 'proxy' && spec === 'hono/proxy' || HTTP.test(spec ?? '')) {
     const text = (w) => (isStr(w) ? w.v : w.k === 'tpl' ? w.parts.map((p) => (typeof p === 'string' ? p : '')).join('') : '');
     const texts = [];
+    // settings.pagerUrl, read from settings that were not followed: what else they hold is not asked.
+    const besides = (w) => w.k === 'x' && !w.call && !w.env && !!w.recv && typeof w.name === 'string' && !w.url;
     // url.host = 'api.openai.com'
     const set = (a) => (a.url ? a.sets ?? [] : []).map((q) => con(`${/:\/\//.test(q.v) ? '' : 'https://'}${q.v}/`));
-    for (const a of links.flatMap((l) => [...(l.args ?? []).flatMap((q) => [q, ...set(q)]), ...l.v.of?.args ?? []])) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) texts.push(t); return false; });
+    for (const a of links.flatMap((l) => [...(l.args ?? []).flatMap((q) => [q, ...set(q)]), ...l.v.of?.args ?? []])) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) texts.push(t); return false; }, besides);
     if (links.some((l) => sends(l.v)) && links.some((l) => (l.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => !!w.recv?.env && PAID_ENV.test(w.name ?? ''))))) return { name: name || 'fetch', what: 'calls a paid API' };
     if (texts.some((t) => AI_PATH.test(t)) && !texts.some((t) => AT_HOME.test(t))) return { name: name || 'fetch', what: 'calls a paid AI API' };
     // A code changed for a key at the same service.
@@ -377,7 +379,7 @@ function guesses(trace) { return trace.guesses ??= asksToGuess(trace); }
 const isGuess = (f) => !!f.eq?.some((p) => typed(bareOf(p)) && CODE.test(bareOf(p).src.path.at(-1))) && f.eq.some((q) => q.k === 'x' && !q.src && !ofListed(q) && !!find(q, (w) => !!dataOp(w) || !!w.store && w.name === 'get') && !find(q, (w) => w.src?.in === 'body', opaque));
 function asksToGuess(trace) {
   // WHERE password_hash = sha256(password), WHERE pin = ?
-  if (accesses(trace).some(({ op }) => filters(op).some((v) => !!find(v, (w) => typed(w) && /^(?:pin|otp|totp|pass(?:word|wd|phrase|code)|pwd)$/i.test(w.src.path.at(-1)), opaque) || !!find(v, (w) => /^(?:digest|createHash|sha\d+|md5|hash\w*)$/i.test(w.name ?? '') && !!find(w, (q) => typed(q) && (/pass|pwd|pin/i.test(q.src.path.at(-1)) || CODE.test(q.src.path.at(-1))))) && !op.write))) return true;
+  if (accesses(trace).some(({ op }) => filters(op).some((v) => !!find(v, (w) => typed(w) && /^(?:pin|otp|totp|pass(?:word|wd|phrase|code)|pwd)$/i.test(w.src.path.at(-1)), (w) => opaque(w) || w.k === 'obj') || !!find(v, (w) => /^(?:digest|createHash|sha\d+|md5|hash\w*)$/i.test(w.name ?? '') && !!find(w, (q) => typed(q) && (/pass|pwd|pin/i.test(q.src.path.at(-1)) || CODE.test(q.src.path.at(-1))))) && !op.write))) return true;
   const inAuth = (op) => /code|otp|login|verif|challenge|user|account|member|invit/i.test(op.table ?? '');
   // redis.getdel(`login-code:${code}`)
   if (accesses(trace).some(({ op }) => !op.sql && !op.table && op.given.some((g) => /(?:code|otp|pin|verif|magic|reset)[\w-]*[:/]/i.test(shape(g) ?? '') && !!find(g, (w) => typed(w) && CODE.test(w.src.path.at(-1)), opaque)))) return true;
@@ -725,7 +727,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
     if (!work && !answers(r.trace).length && !r.trace.events.some((e) => e.own && e.type !== 'throw')) { unknown('what its handler does was not reached'); return false; }
     const project = projectAt(r.file);
     if (!openAuth.has(project)) openAuth.set(project, []);
-    openAuth.get(project).push({ r, file: r.file });
+    openAuth.get(project).push({ r, file: r.file, tries: !named(r) && !signsIn(r) });
     spoken.set(r, null);
     return true;
   });
@@ -764,7 +766,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
   const told = new Map();
   const desk = [];
   const tell = ({ r, k, h, at, once }, doubt = null) => told.set(once, push('limiter-spoofable-key', [r.file, `${r.method} ${r.path}`, k.name], projectAt(r.file), place(at),
-    `${r.method} ${r.path} limits by ${h.name} (${k.name}, ${at.file}:${at.line}), ${h.field ? 'which the request names itself' : 'a header the client sets'}: each request can carry a new value and so a fresh allowance. Key the limit on the connection's address and on the account.`,
+    byChosen(r, `${h.field ? '' : 'the header '}${h.name}`, `${k.name}, ${at.file}:${at.line}`, h.field),
     'On Cloudflare, key on cf-connecting-ip, which Cloudflare sets itself. On Node, Bun or Deno, take the address from getConnInfo(c) when nothing stands in front, or from the entry your own proxy adds. Add the account or normalized email as a second key.', [endpointOf(r)], [], r.framework, doubt));
   each('limiter-spoofable-key', (r, unknown, on) => {
     const keys = [];
@@ -780,6 +782,13 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
     // One that answered before the count was read was not counted.
     const answered = new Set(answers(r.trace));
     for (const [i, e] of r.trace.events.entries()) if (answered.has(e)) { const l = limitedAt(r.trace, e.facts, Math.min(i, (e.v?.seq ?? i + 1) - 0.5)); if (l.ok && l.key && l.name === 'its own count') keys.push({ key: l.key, name: l.name, at: null, from: restsOn(l.at) ? l.at : e, facts: e.facts }); }
+    // A job's own tries, or how old something kept is, turns a caller away as well.
+    const others = keys.some((k) => k.name !== 'its own count');
+    const placeOf = (k) => k.at ?? k.from?.set ?? (k.from ? restsOn(k.from) : null);
+    const odd = (k) => k.name === 'its own count' && !limitsTries(root, others ? null : r.trace, placeOf(k));
+    const doubted = keys.some(odd) ? placeOf(keys.find(odd)) : null;
+    if (doubted) keys.splice(0, keys.length, ...keys.filter((k) => !odd(k)));
+    if (doubted) on.unsure(`whether what is counted or timed at ${doubted.file}:${doubted.line} is how often a caller asks could not be told`);
     const anyone = !isAuth(r);
     // An address nobody can choose is counted too, and before.
     const bill = r.trace.events.findIndex((e) => e.type === 'call' && !!costs(e.v));
@@ -840,7 +849,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
       const other = otherRouter(root, l.file);
       if (other) { left(`no ${l.framework ?? 'Hono'} route runs it, and whether one of ${other}'s does was not judged`); continue; }
       push('limiter-unmounted', [l.file, `${l.name}:${l.line}`], projectAt(l.file), place(l),
-        `${l.file}:${l.line} makes a rate limiter that no route runs: it is never added, is added after the routes it was written for, or is added on a path none of them has. ${l.framework === 'Fastify' ? '@fastify/rate-limit reaches only routes added once it has loaded, so one registered without await misses the routes written beside it.' : 'Hono runs middleware in the order it is added, so one added after a route does not guard it.'}`,
+        `${l.file}:${l.line} makes a rate limiter that none of the routes that were read runs: it is never added, is added after the routes it was written for, or is added on a path none of them has. ${l.framework === 'Fastify' ? '@fastify/rate-limit reaches only routes added once it has loaded, so one registered without await misses the routes written beside it.' : 'Hono runs middleware in the order it is added, so one added after a route does not guard it.'}`,
         l.framework === 'Fastify' ? 'Await the registration (await app.register(rateLimit, ...)) before adding routes, or add the routes in a plugin registered after it. With global: false, name config.rateLimit on each route that needs it.' : 'Add the limiter before the routes it protects (app.use(\'/api/*\', limiter) above them), on a path that takes in each one, and check the order.', null, [], l.framework ?? 'Hono');
     }
   });
@@ -1039,11 +1048,30 @@ const OURS = (v) => { const to = settled(v); return isStr(to) || !!to.env || to.
 const readsBody = (n) => !!n && typeof n === 'object' && (Array.isArray(n) ? n.some(readsBody) : n.type === 'CallExpression' && /^(?:json|text|formData|parseBody|arrayBuffer|blob)$/.test(n.callee.property?.name ?? '') && /^(?:req|request|raw)$/.test(n.callee.object?.property?.name ?? n.callee.object?.name ?? '') || Object.entries(n).some(([k, v]) => k !== 'loc' && v && typeof v === 'object' && readsBody(v)));
 const fails = (trace, e, i) => { const sent = (v) => !!v?.k && !!find(v, (w) => !!w.src && !w.peer); return readsBody(e.tried) || trace.events.slice(0, i).some((q) => q.type === 'call' && (sent(q.v) || (q.v.args ?? []).some(sent))) || [...e.facts].some((f) => (f.eq ?? [f.v]).some(sent)); };
 const toOurselves = (e) => { const m = settled(e.v.args?.[0] ?? { k: 'c' }); return !!e.caught && m.k === 'obj' && !m.spread?.length && m.props.has('to') && ['to', 'cc', 'bcc'].every((k) => !m.props.has(k) || OURS(m.props.get(k))); };
-const paidMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}) with no rate limit. A script can call it in a loop, and the provider's bill is yours. Limit it per account and per client address, and cap what one account can spend in a day.`;
-const costlyMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}) with no rate limit. A script can call it in a loop: inboxes and phones are flooded from your domain, which lands it on spam lists, and the provider's bill is yours. Limit it per account and per client address, and cap what one account can send in a day.`;
+// A count or a time that turns a caller away may be a job's tries, or how old
+// something kept is. One of tries of a caller says 429, or calls itself a limit.
+const LIMITS = /rate_?-?limit|too_?-?\s?many|throttl|quota|lock(?:ed)?[-_]?\s?out|retry-?\s?after|allowance|\b429\b|per_?(?:minute|hour|day)|max_?(?:tries|requests|per)|failed_?(?:login|attempt)|login_?attempt|\bcount\b|\bincr\b|credits?\b|balance|budget/i;
+function limitsTries(root, trace, at) {
+  // Where another limiter runs as well, the 429 may be that one's.
+  if (trace && refusals(trace).some((q) => q.status === 429) || !at?.file || LIMITS.test(at.file)) return true;
+  try { return LIMITS.test(decode(readFileSync(join(root, at.file))).split('\n').slice(Math.max(0, at.line - 31), at.line + 30).join('\n')); } catch { return true; }
+}
+const byChosen = (r, what, where, field = false) => `${r.method} ${r.path} limits by ${what} (${where}), which ${field ? 'the request names itself' : 'a client can send itself'}. Where nothing checks it${field ? '' : ' or writes over it'} first, each request can carry a new value and so has a fresh allowance. ${field ? "Count by the connection's address as well." : "Key the limit on the connection's address and on the account."}`;
+const paidMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}), and no rate limit was found before that. With none, whoever may call it can do so in a loop, and the provider's bill is yours. Limit it per account and per client address, and cap what one account can spend in a day.`;
+const costlyMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}), and no rate limit was found before that. With none, whoever may call it can have as many sent as they like, wherever a repeated call sends again: the provider's bill is yours, and your domain ends up on spam lists. Limit it per account and per client address, and cap what one account can send in a day.`;
 const ownMessage = (r, { name, unnamed }, at) => (unnamed
-  ? `${r.method} ${r.path} asks a model at ${unnamed === 'set' ? 'an address the deployment sets' : 'a private address'} (${name}, ${at}) for anyone who asks, with no sign-in and no rate limit. A script can call it in a loop: that runs up a bill where the model is paid for, and keeps the machine busy where it is the project's own. Limit it per client address, and cap how many answers are made at once.`
-  : `${r.method} ${r.path} runs a model on a server of the project's own (${name}, ${at}) for anyone who asks, with no sign-in and no rate limit. No bill comes for it, but each answer takes the machine while it is made: a script that calls it in a loop keeps the server busy, and nobody else gets an answer. Limit it per client address, and cap how many answers are made at once.`);
+  ? `${r.method} ${r.path} asks a model at ${unnamed === 'set' ? 'an address the deployment sets' : 'a private address'} (${name}, ${at}), and neither a sign-in nor a rate limit was found before that. With neither, a script can call it in a loop: that runs up a bill where the model is paid for, and keeps the machine busy where it is the project's own. Limit it per client address, and cap how many answers are made at once.`
+  : `${r.method} ${r.path} runs a model on a server of the project's own (${name}, ${at}), and neither a sign-in nor a rate limit was found before that. No bill comes for it, but each answer takes the machine while it is made: a script that calls it in a loop keeps the server busy, and nobody else gets an answer. Limit it per client address, and cap how many answers are made at once.`);
+// What a route of a sign-in can be used for, by what its path says it does.
+function authMessage(r, bare, tries = false) {
+  if (tries) return `${r.method} ${r.path} compares a password or a code it is sent with one that is kept, and no rate limit was found in front of it or in what it runs. With none, a script can try one after another as fast as the server answers. Limit attempts per account (or whatever the password opens) and per client address, and say what the limits are.`;
+  const name = (/^server action (\w+)/.exec(r.path)?.[1] ?? r.path).replace(/([a-z])([A-Z])/g, '$1-$2');
+  const risk = bare ? 'call it' : /sign-?up|regist|create-?account|\/users?\/?$/i.test(name) ? 'make accounts, or find out which addresses have one,'
+    : /forgot|recover|resend|request/i.test(name) ? 'have mails or codes sent'
+      : /reset|verif|otp|code|confirm|pin\b/i.test(name) ? 'try codes'
+        : /sign-?in|log-?in|passw|authenticate|sessions?\/?$/i.test(name) ? 'try passwords' : 'try whatever it asks for';
+  return `${r.method} ${r.path} is a part of signing in, and no rate limit was found in front of it or in what it runs. With none, a script can ${risk} as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`;
+}
 const OWN_FIX = 'Add a limiter to the route keyed on the client address, and hold how many requests reach the model server at one time to what the machine can do; or ask for a sign-in first and count per account.';
 const COSTLY_FIX = 'Add a limiter to the route keyed on the signed-in account (and one on the client address), such as express-rate-limit with keyGenerator: (req) => req.user.id, and a daily cap per account.';
 
@@ -1153,7 +1181,7 @@ export function run(root, { only = null } = {}) {
         const set = setByHost(root, file, named);
         const after = provedByProgram(follow, home, from, c.at);
         const said = push('limiter-spoofable-key', [file, `${r.method} ${r.path}`, c.name], project, { file, line: tokens[at].line, column: tokens[at].column },
-          `${r.method} ${r.path} limits by ${header} (read at ${file}:${tokens[at].line}, passed to ${c.name} at line ${tokens[c.at].line}), a header the client sets: each request can carry a new value and so a fresh allowance. Key the limit on the connection's address and on the account.`,
+          byChosen(r, `the header ${header}`, `read at ${file}:${tokens[at].line}, passed to ${c.name} at line ${tokens[c.at].line}`),
           'Pass the address the server sees (req.socket.remoteAddress, or req.ip with trust proxy set to the number of proxies) and, as a second key, the account or normalized email.', [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], tokens[c.at].line !== tokens[at].line ? [{ file, line: tokens[c.at].line, column: tokens[c.at].column }] : []);
         if (set) byHand(said, `the host this project is set up for writes ${named} itself, over what the client sent; it is wrong wherever else the same code runs`);
         else if (after) byHand(said, 'a secret or a signature is asked for before the limit, so only a program that has it picks the key');
@@ -1172,13 +1200,13 @@ export function run(root, { only = null } = {}) {
     if (!framework) openAuth.delete(d.project);
     const listed = open.map(({ r }) => `${r.method} ${r.path}`).join(', ');
     push('limiter-unmounted', [d.file, d.name], d.project, { file: d.file, line: d.line, column: d.column },
-      `${d.file}:${d.line} defines the limiter ${d.name}, and nothing uses it: it protects no route.${open.length ? ` ${open.length === 1 ? 'This authentication route runs' : 'These authentication routes run'} no limiter: ${listed}.` : ''} Apply it to the routes it was written for${open.length ? ' (as middleware, before the handler)' : ''}, or delete it.`,
+      `${d.file}:${d.line} defines the limiter ${d.name}, and no code that was read uses it.${open.length ? ` ${open.length === 1 ? 'This authentication route runs' : 'These authentication routes run'} no limiter: ${listed}.` : ''} Apply it to the routes it was written for${open.length ? ' (as middleware, before the handler)' : ''}, or delete it.`,
       `Pass ${d.name} to each route it protects, before the handler (app.post('/api/login', ${d.name}, handler)), or app.use it on their path; check the same for any WebSocket upgrade that reaches the same handlers.`,
       open.length ? open.map(({ r }) => ({ method: 'POST', route: r.path })) : null, open.map(({ r, file }) => ({ file, line: r.line })), framework);
   }
-  for (const [project, open] of openAuth) for (const { r, file, why, bare } of open) {
+  for (const [project, open] of openAuth) for (const { r, file, why, bare, tries } of open) {
     const said = push('auth-rate-limit', [file, `${r.method} ${r.path}`], project, { file, line: r.line },
-      `${r.method} ${r.path} is an authentication route with no rate limit: a script can ${bare ? 'call it' : 'try passwords, codes or sign-ups'} as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`,
+      authMessage(r, bare, tries),
       "Add a limiter before the handler, keyed on the client address (express-rate-limit's default, req.ip with trust proxy set right) and a second keyed on the normalized email or account, such as 5 attempts per 15 minutes.", [{ method: 'POST', route: r.path }], [], r.framework);
     if (why) byHand(said, why);
   }
