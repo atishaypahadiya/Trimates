@@ -338,6 +338,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   // one only, says so, and leaves every other verdict as it was.
   // Once the time for requests is over nothing more is asked, and how much was left is said once.
   const late = [];
+  let left = null;
   const each = async (label, fn) => { if (noTime(PROBING)) { late.push(label); return; } try { await fn(); } catch (e) { gaps.push(`live ${label}: no usable answer (${why(e)}), so it is not judged`); } };
 
   // Sessions for the two test accounts, when the brief names them.
@@ -806,13 +807,16 @@ export async function probe(root, { target, live = null, env = process.env, only
   if (answered.no > 0 && answered.yes === 0) gaps.push(`live: ${target.href} answered none of the ${answered.no} requests to ${[...new Set(routes.filter((r) => r.app).map((r) => r.app))].join(' and ') || 'the project\'s'} routes differently from a path the app does not have: it may be another app, or this one behind another path`);
   if (late.length) {
     const many = new Set(late.map((l) => l.replace(/^(?:[a-z -]+ )?(?=[A-Z]+ \/|\/)/, ''))).size;
-    gaps.push(`live: no time was left to ask ${many} ${many === 1 ? 'route' : 'routes'}, so what the app answers there is not known: ${late.slice(0, 3).join(', ')}${late.length > 3 ? ', ...' : ''}`);
+    const said = `live: no time was left to ask ${many} ${many === 1 ? 'route' : 'routes'}, so what the app answers there is not known: ${late.slice(0, 3).join(', ')}${late.length > 3 ? ', ...' : ''}`;
+    gaps.push(said);
+    // A label without a method is of a path asked in more than one way.
+    left = { said, routes: late.map((l) => / (?:([A-Z]+) )?(\/\S*)$/.exec(` ${l}`)).map((m) => (m ? { method: m[1] ?? 'ALL', path: m[2] } : null)) };
   }
   for (const p of probed) {
     if (p.outcome) continue;
     p.outcome = out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route)) ? 'seen' : 'not-seen';
   }
-  return { findings: out, notes, gaps, requests: http.log.length, probed, answersAt: new Map(routes.filter((r) => r.app).map((r) => [`${r.method} ${r.path}`, r.answersAt])) };
+  return { findings: out, notes, gaps, left, requests: http.log.length, probed, answersAt: new Map(routes.filter((r) => r.app).map((r) => [`${r.method} ${r.path}`, r.answersAt])) };
 }
 
 // A limiter's refusal: a 429, or Retry-After on another 4xx. A 5xx is an
