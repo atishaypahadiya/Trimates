@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseFile } from '../parse.js';
 import { describe } from '../isolate.js';
-import { noRoom, FOLLOWING } from '../room.js';
+import { noRoom, noTime, FOLLOWING } from '../room.js';
 import { projectOf } from '../refs.js';
 import { forget, setUpAs, standing, touched, afresh, seeks, untimely, holdsAny, reaches, chain, slot, slots, inOrder, ignored, ofKey, ofEach, con, UNDEF, NULL, x, nat, obj, arr, promise, settled, any, alts, NONE, fact, first, union, meet, meetAll, truth, text, isStr, idOf, within, now, born, could, nodeId, shape, SIGN_IN, waited, ALTS } from './values.js';
 import { asJson, globals, methodOf } from './builtins.js';
@@ -340,8 +340,8 @@ export class Evaluator {
   }
 
   tick(node) {
-    if (++this.total % 1024 === 0 && !this.full && noRoom(FOLLOWING, forget)) { this.full = true; this.total = ALL + 1; }
-    if (this.total > ALL && this.trace) throw new Spent(`the project is too large to follow every route, and this one was past the ${this.full ? 'memory there is' : 'limit'}`);
+    if (++this.total % 1024 === 0 && !this.full) { this.full = noTime(FOLLOWING) ? 'time the run was given' : noRoom(FOLLOWING, forget) ? 'memory there is' : null; if (this.full) this.total = ALL + 1; }
+    if (this.total > ALL && this.trace) throw new Spent(`the project is too large to follow every route, and this one was past the ${this.full || 'limit'}`);
     if (!this.trace) this.building++;
     // Many statements that each take long to run are cut shorter and shorter.
     const most = this.trace ? (this.outrun < 8 ? STEPS : STEPS / 5) : this.building < ALL / 4 ? STEPS : this.building < ALL / 2 ? STEPS / 10 : STEPS / 100;
