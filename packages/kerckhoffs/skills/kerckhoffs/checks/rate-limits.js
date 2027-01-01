@@ -43,6 +43,7 @@ import { apps, otherRouter } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, weigh } from '../lib/app/weigh.js';
+import { isAside } from '../lib/aside.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { bodyIn } from '../lib/body.js';
 import { byHand } from '../lib/by-hand.js';
@@ -1101,7 +1102,11 @@ export function run(root, { only = null } = {}) {
   // limits.mailLimiter.consume(), in a file no route gets to.
   const read = apps(root).projects;
   const asked = (d) => read.has(d.project) && files.some((f) => f.project === d.project && f.file !== d.file && new RegExp(`\\.\\s*${d.name}\\s*\\.\\s*(?:limit|consume|blockUntilReady)\\b`).test(f.text));
-  const unused = defs.filter((d) => !inApps(d) && !asked(d) && !files.some((f) => f.project === d.project && usedIn(d.name, f.text, f.tokens)));
+  // import { loginLimit } from '@lamps/core/limits', in another package of the repository.
+  const named = new Map();
+  const packageOf = (dir) => { if (!named.has(dir)) try { named.set(dir, JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')).name ?? null); } catch { named.set(dir, null); } return named.get(dir); };
+  const brings = ({ tokens }, name, from) => !!from && tokens.some((t, i) => isName(t, 'from') && (tokens[i + 1]?.value === from || `${tokens[i + 1]?.value}`.startsWith(`${from}/`)) && tokens.slice(Math.max(0, tokens.findLastIndex((q, k) => k < i && isName(q, 'import'))), i).some((q) => isName(q, name)));
+  const unused = defs.filter((d) => !inApps(d) && !asked(d) && !files.some((f) => (f.project === d.project || !isAside(f.file) && brings(f, d.name, packageOf(d.project))) && usedIn(d.name, f.text, f.tokens)));
   const push = (check, key, project, loc, message, note, endpoints = null, extra = [], framework = null, doubt = null) => {
     const m = META[check];
     const locations = [{ file: loc.file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }, ...extra];
