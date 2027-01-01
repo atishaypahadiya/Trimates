@@ -319,7 +319,7 @@ describe('start_run', () => {
       expect(readFileSync(join(project, 'site.css'), 'utf8')).toBe(CSS);
       expect(git(project, 'status', '--porcelain')).toBe('');
       expect(git(project, 'rev-parse', 'HEAD')).toBe(head);
-      expect(forModel).toContain('/run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse on the pages it opens. A fix that is your choice is never put in.');
+      expect(forModel).toContain('/run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse on the pages it opens. A fix that is your choice goes in only on your word.');
       expect(forModel).not.toMatch(/16px|tan\b/);
       const id = readdirSync(join(home, '.trimates', 'runs'))[0]!;
       const record = JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8')) as RunRecord;
@@ -2697,6 +2697,44 @@ describe('start_run fixing what it proves', () => {
       ]);
       expect(outcome.run!.parts[1]!.findings[1]!.design!.edits).toHaveLength(1);
       expect(git(made.project, 'show', `${made.branch()}:site.css`)).toBe(SITE.replace('14px', '16px').trimEnd());
+    });
+
+    describe('and a design edit that is the owner’s choice', () => {
+      const EDGE = finding('field-outline', 1, { offer: { edits: [edit(1, 21, 4, '18px')], note: 'it takes your --s-500, in 1 place' } });
+      const run = async (answers: Answers, after = looksAt([])) => {
+        const made = designSetup([EDGE], { report: looksAt(['field-outline']), then: { file: 'site.css', has: '18px', report: after } }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET } });
+        const offered = answering(made.ctx, answers);
+        const { outcome, forModel } = await go(made.ctx);
+        const record = JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8'));
+        return { ...made, offered, outcome, forModel, changes: record.changes };
+      };
+
+      it('puts one taken on the branch once the pages were measured with it, and says it was an offer', async () => {
+        const got = await run(['take']);
+        expect(got.offered[0]).toMatchObject({ at: 1, of: 1, facts: expect.arrayContaining([['Changes', 'it takes your --s-500, in 1 place'], ['Tried', expect.stringContaining('the pages are measured in a fresh copy with it')]]) });
+        expect(JSON.stringify(got.offered[0]!.diff)).toContain('18px');
+        expect(designOf(got.outcome)).toEqual([['field-outline', 'fixed', { pages: ['/', '/orders'], widths: [390, 1280], beside: [] }]]);
+        expect(git(got.project, 'log', '--format=%s', `${got.head}..${got.branch()}`)).toBe('Take the offer for field-outline in site.css:1');
+        expect(git(got.project, 'show', `${got.branch()}:site.css`)).toContain('18px');
+        expect(got.changes).toMatchObject([{ kind: 'offer', held: true, before: { how: 'pages', found: true }, after: { how: 'pages', found: false }, offer: { answer: 'taken' } }]);
+        expect(got.forModel).toContain('1 offer you took is on the branch: field-outline at site.css:1.');
+        expect([got.vms.length, got.fakes.calls().length]).toEqual([2, 0]);
+      });
+
+      it('takes one back that makes a page worse', async () => {
+        const got = await run(['take'], looksAt([], true));
+        expect(got.branch()).toBe('');
+        expect(designOf(got.outcome)[0]).toEqual(['field-outline', 'open', expect.stringContaining('is cut off')]);
+        expect(got.changes).toMatchObject([{ held: false, offer: { answer: 'taken', reason: expect.stringContaining('is cut off') } }]);
+        expect(got.forModel).toContain('The offer you took for field-outline at site.css:1 is on no branch');
+      });
+
+      it('leaves one alone that was not taken, and starts no VM for it', async () => {
+        const got = await run(['leave']);
+        expect([got.branch(), got.vms.length, got.looked.length]).toEqual(['', 1, 1]);
+        expect(got.outcome.run!.parts[1]!.findings[0]).toMatchObject({ design: { offered: [expect.anything()] } });
+        expect(got.changes).toMatchObject([{ held: false, offer: { answer: 'left' } }]);
+      });
     });
 
     it('measures them where the security check found nothing, and makes a branch of them alone', async () => {

@@ -72,7 +72,42 @@ const CASES = {
     const css = ':root {\n  --s-300: 203 213 225;\n  --s-400: 148 163 184;\n  --s-500: 100 116 139;\n}\n.a { color: rgb(var(--s-300)); }\n.b { color: rgb(var(--s-400)); }\n';
     const t = (c, name, rgb, r) => text(name, [...rgb, 1], [255, 255, 255], r, { classes: c, why: { selector: `.${c}`, value: `rgb(var(--s-${c === 'a' ? 3 : 4}00))`, prop: 'color' } });
     const got = bring({ 'a.css': css, 'a.html': '<i class="a">x</i><i class="b">y</i>' }, [page('/a', { texts: [t('a', 'Third', [203, 213, 225], 1.48), t('b', 'Fourth', [148, 163, 184], 2.56)] })])('faint-text');
-    return [[/--s-400: 1\d\d 1\d\d 1\d\d;/.test(got.after['a.css']) && !/--s-400: 148/.test(got.after['a.css']), 'the fourth step is not edited'], [/--s-300: 203 213 225;/.test(got.after['a.css']) && /"Third".*--s-400/.test(got.rest), `TWIN: the third step passes the fourth: ${got.rest}`]];
+    return [[/--s-400: 1\d\d 1\d\d 1\d\d;/.test(got.after['a.css']) && !/--s-400: 148/.test(got.after['a.css']), 'the fourth step is not edited'], [/--s-300: 203 213 225;/.test(got.after['a.css']), 'TWIN: the third step passes the fourth'],
+      [/\.a \{ color: rgb\(var\(--s-500\)\); \}/.test(got.after['a.css']) && got.offer?.length === 1 && /--s-500, the next step of that scale/.test(got.note), `the third is not offered the step that can be read: ${got.note ?? got.rest}`]];
+  },
+  'faint: a text takes the next step of its own scale, as an offer, and the scale stays'() {
+    const css = (dark) => `:root {\n  --c-slate-400: 148 163 184;\n  --c-slate-500: 100 116 139;\n  --c-slate-600: 71 85 105;\n}\n[data-mode="dark"] {\n  --c-slate-400: 148 163 184;\n  --c-slate-500: ${dark};\n}\n`;
+    const conf = "module.exports = { theme: { extend: { colors: { slate: { 400: 'rgb(var(--c-slate-400) / <alpha-value>)', 500: 'rgb(var(--c-slate-500) / <alpha-value>)' } } } } };\n";
+    const html = '<a class="foot text-slate-400">Home</a>\n<p class="text-slate-500">Said</p>\n';
+    const t = (o = {}) => text('Home', [148, 163, 184, 1], [248, 250, 252], 2.45, { classes: 'foot text-slate-400', why: cls('text-slate-400', 'rgb(var(--c-slate-400) / 1)', 'color', el('a', 'foot text-slate-400')), ...o });
+    const go = (files = {}, texts = [t()], dark = '148 163 184') => bring({ 'a.css': css(dark), 'tailwind.config.js': conf, 'a.html': html, ...files }, [page('/a', { texts })])('faint-text');
+    const got = go(), twice = go({ 'b.html': '<a class="foot text-slate-400">Away</a>\n' });
+    const unused = go({ 'a.html': '<a class="foot text-slate-400">Home</a>\n' }), worse = go({}, [t()], '71 85 105');
+    const unlike = go({ 'a.html': `${html}<b class="bar text-slate-400">Bar</b>\n` }, [t({ classes: 'text-slate-400', why: cls('text-slate-400', 'rgb(var(--c-slate-400) / 1)', 'color', el('i', 'text-slate-400')) })]);
+    return [
+      [!got.edits && /class="foot text-slate-500">Home/.test(got.after['a.html']) && !got.after['a.css'].includes('400: 100'), `the text does not get the next step: ${got.none}`],
+      [/--c-slate-500.*#64748b.*4\.\d+:1/i.test(got.note ?? ''), `the colour is not named: ${got.note}`],
+      [/text-slate-500">Away/.test(twice.after['b.html'] ?? '') && /2 places/.test(twice.note), `the same text on another page is left out: ${twice.note ?? twice.none}`],
+      [!unused.all.length, 'TWIN: a class is written that the app uses nowhere, so it may not exist'],
+      [!worse.all.length && /dark|theme/.test(worse.none), `TWIN: the next step is fainter in the dark theme: ${worse.none}`],
+      [!unlike.all.length, `TWIN: a text is edited though its place is not sure: ${JSON.stringify(unlike.all)}`],
+    ];
+  },
+  'field edges: the next step of the same scale that reaches 3:1 is on offer, and named'() {
+    const scale = ':root {\n  --s-200: 226 232 240;\n  --s-300: 203 213 225;\n  --s-400: 148 163 184;\n  --s-500: 100 116 139;\n}\n';
+    const field = (e, value, o = {}) => control('field', e, { name: 'Name', outline: [203, 213, 225, 1], edge: 1.48, out: [255, 255, 255], why: { outline: { selector: '.in', value, prop: 'border-top-color', important: false } }, ...o });
+    const go = (css, value, o) => bring({ 'a.css': css, 'a.html': '<input class="in">' }, [page('/a', { controls: [field(el('input', 'in'), value, o)] })])('field-outline');
+    const got = go(`${scale}.in { border: 1px solid rgb(var(--s-300)); }\n`, 'rgb(var(--s-300))');
+    const plain = go('.in { border: 1px solid #cbd5e1; }\n', '#cbd5e1');
+    const end = go(':root { --s-200: 226 232 240; --s-300: 203 213 225; --s-400: 148 163 184; }\n.in { border: 1px solid rgb(var(--s-300)); }\n', 'rgb(var(--s-300))');
+    const dark = go(`${scale}.in { border: 1px solid rgb(var(--s-300)); }\n`, 'rgb(var(--s-300))', { out: [100, 110, 130], edge: 1.2 });
+    return [
+      [!got.edits && /\.in \{ border: 1px solid rgb\(var\(--s-500\)\); \}/.test(got.after['a.css']), `the edge does not get the fifth step: ${got.none}`],
+      [/--s-500.*#64748b.*4\.\d+:1/i.test(got.note ?? ''), `the colour is not named: ${got.note}`],
+      [!plain.all.length && /scale/.test(plain.none), `TWIN: a colour of no scale gets one: ${plain.none}`],
+      [!end.all.length && /no step/.test(end.none), `TWIN: no step reaches 3:1, and one is offered: ${end.none}`],
+      [!dark.all.length || !/--s-500/.test(dark.note), 'TWIN: a step is offered that does not stand out from that ground'],
+    ];
   },
   'faint: a ground that is a tint of the same colour moves with it'() {
     const css = ':root {\n  --bad: 238 108 99; /* #ee6c63 */\n}\n';

@@ -208,8 +208,12 @@ export function openSource(root, { only = null } = {}) {
       const stem = /^(--.*?-)\d+$/.exec(name)?.[1];
       return stem ? [...new Set(styles.filter((d) => d.prop !== name && d.prop.startsWith(stem) && /^\d+$/.test(d.prop.slice(stem.length))).map((d) => d.prop))].map((p) => this.token(p)).filter(Boolean) : [];
     },
+    shows: (page, file) => made(page)(file) > 0,
+    // All the values a custom property has, each with the theme that gives it.
+    values: (name) => styles.filter((d) => d.prop === name).map(({ selector, value }) => ({ selector, value })),
     // How often a class list is written out just so, wherever it is.
-    copies: (l) => (holding.get(l.tokens[0]) ?? []).filter((x) => x.tokens.length === l.tokens.length && x.tokens.every((t) => l.tokens.includes(t))).length,
+    copies(l) { return this.alike(l).length; },
+    alike: (l) => (holding.get(l.tokens[0]) ?? []).filter((x) => x.tokens.length === l.tokens.length && x.tokens.every((t) => l.tokens.includes(t))),
     // Whether the first's class was chosen in the same component that gives the second its own.
     option(a, b) {
       const one = a.token && b.token ? this.classes(a.classes, a.token, a.page)?.spot : null, has = new Set(b.classes.split(' '));

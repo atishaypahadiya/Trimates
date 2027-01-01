@@ -151,7 +151,7 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `fix.edits[].length` | integer | yes | minimum 0 |  |
 | `fix.edits[].replace` | string | yes |  |  |
 | `offer` | object |  |  | On a finding about a whole app: edits that settle it but may also change places that were fine, so they are the owner's to take. note says how many. |
-| `offer.edits` | array of object | yes | minItems 1; maxItems 40 |  |
+| `offer.edits` | array of object | yes | minItems 1; maxItems 400 |  |
 | `offer.edits[].file` | string | yes |  |  |
 | `offer.edits[].line` | integer | yes | minimum 1 |  |
 | `offer.edits[].column` | integer | yes | minimum 1 |  |

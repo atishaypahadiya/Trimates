@@ -21,9 +21,10 @@ export type RecordFix = { state: 'fixed' | 'open'; attempts: number; reason?: st
 export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; fix?: RecordFix; design?: RecordDesign };
 // What a design finding asks for, as the person was told it: none of it went in.
 export type RecordDesign = Omit<DesignSaid, 'head' | 'pages'>;
-// The same measurement before a change and after it. how: Kerckhoffs' probe on a running copy, or the code read again.
+// The same measurement before a change and after it. how: Kerckhoffs' probe on a running copy, the code read again, or the
+// pages measured.
 // found: whether the problem was there; answers: how the app answered ordinary requests then.
-export type Measure = { how: 'probe' | 'reading'; found: boolean; answers?: { route: string; status: number }[] };
+export type Measure = { how: 'probe' | 'reading' | 'pages'; found: boolean; answers?: { route: string; status: number }[] };
 // One change a run made or offers: the findings it mends, and what it was declared to alter besides. held: it is in the
 // chain. after is left out when no measurement of the changed code was made.
 // Whether its fix is locked, by what a tool reads and by requests to a copy: true, or why not.
@@ -208,7 +209,7 @@ const HOST = /^[a-z0-9.-]{1,253}(?::\d{1,5})?$/i;
 
 function measureOf(v: unknown): Measure | undefined {
   const m = obj(v);
-  if ((m.how !== 'probe' && m.how !== 'reading') || typeof m.found !== 'boolean') return undefined;
+  if ((m.how !== 'probe' && m.how !== 'reading' && m.how !== 'pages') || typeof m.found !== 'boolean') return undefined;
   const answers = Array.isArray(m.answers) ? m.answers.slice(0, MAX_ENDPOINTS).flatMap((a) => { const x = obj(a); return typeof x.route === 'string' && KEY.test(x.route) && Number.isInteger(x.status) ? [{ route: x.route, status: x.status as number }] : []; }) : undefined;
   return { how: m.how, found: m.found, ...(answers ? { answers } : {}) };
 }

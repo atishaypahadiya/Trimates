@@ -34,7 +34,7 @@ const at = (c: RecordChange) => {
 };
 
 // Why nobody can be asked now. Only the mode that asks before it writes has a person's word for each step.
-const nobody = (ctx: ToolContext): string | undefined =>
+export const nobody = (ctx: ToolContext): string | undefined =>
   ctx.signal.aborted ? 'the run was stopped' : !ctx.permit?.offer ? 'nobody was here to ask' : ctx.permit.rules.mode !== 'ask' ? 'offers are asked about only in the mode that asks before it writes' : undefined;
 
 function factsOf(o: Offered, diff: DiffFile[], hide: (s: string) => string): [string, string][] {
@@ -50,14 +50,14 @@ function factsOf(o: Offered, diff: DiffFile[], hide: (s: string) => string): [st
     ...(o.offer.may.length ? [['May alter', said(besideList(o.offer.may), 300)] as [string, string]] : []),
     check ? ['Said by', `check ${check}`] : ['Edits by', `Trimates, for ${tradeNamed(o.findings[0]!.inspector)}`],
     // What was only found by reading has nothing a copy could show gone.
-    ['Tried', o.change.before.how === 'probe' ? 'not yet. A fresh copy tries it once you take it' : 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code'],
+    ['Tried', o.change.before.how === 'pages' ? 'not yet. Once you take it, the pages are measured in a fresh copy with it, and it stays only if nothing on them gets worse' : o.change.before.how === 'probe' ? 'not yet. A fresh copy tries it once you take it' : 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code'],
     ...(cut ? [['Diff', `only its first ${MAX_LINES} lines are shown`] as [string, string]] : []),
   ];
 }
 
 // Asks about each offer, one after another, and answers with those that were taken. preview: its patch on the code as it
 // now stands. hide takes secrets out of all that is shown. Each answer is in its change before the next question, and saved hears of it.
-export async function askOffers(offered: Offered[], preview: (o: Offered) => Promise<{ patch: string } | { refused: string }>, ctx: ToolContext, hide: (s: string) => string, saved: () => void): Promise<Offered[]> {
+export async function askOffers(offered: Offered[], preview: (o: Offered) => Promise<{ patch: string } | { refused: string }>, ctx: ToolContext, hide: (s: string) => string, saved: () => void, most = MAX_ASKED): Promise<Offered[]> {
   const say = (o: Offered, answer: OfferSaid['answer'], reason?: string) => {
     const { reason: _, ...said } = o.change.offer;
     o.change.offer = { ...said, answer, ...(reason ? { reason } : {}) };
@@ -70,7 +70,7 @@ export async function askOffers(offered: Offered[], preview: (o: Offered) => Pro
   const asked: { o: Offered; diff: DiffFile[] }[] = [];
   let tried = 0;
   for (const o of waiting) {
-    if (asked.length === MAX_ASKED || nobody(ctx)) break;
+    if (asked.length >= most || nobody(ctx)) break;
     tried++;
     const p = await preview(o);
     if ('refused' in p) say(o, 'not-asked', p.refused);

@@ -14,7 +14,7 @@ import { measures } from './measures.js';
 import { patience, turnedAwaySaid, TurnedAway, watch } from './patience.js';
 import { shared } from './shared.js';
 import { openSource } from './source.js';
-import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours, joins } from './ready.js';
+import { fieldText, edgeStep, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours, joins } from './ready.js';
 import { attach } from './locate.js';
 import { EVERYWHERE, everywhere } from './everywhere.js';
 import { decodePng } from './png.js';
@@ -49,7 +49,7 @@ const shortly = (paths) => and([...new Set(paths.map(short))]);
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 
 // ------------------------------------------------------- what sets a value
-const LONG = { 'font-size': ['font'], 'padding-top': ['padding', 'padding-block', 'padding-block-start'], height: ['block-size'], 'min-height': ['min-block-size'], 'align-items': ['place-items'], 'background-color': ['background'] };
+const LONG = { 'border-top-color': ['border-color', 'border-top', 'border'], 'font-size': ['font'], 'padding-top': ['padding', 'padding-block', 'padding-block-start'], height: ['block-size'], 'min-height': ['min-block-size'], 'align-items': ['place-items'], 'background-color': ['background'] };
 const INHERITED = new Set(['font-size', 'color']);
 export const setters = (prop) => [prop, ...(LONG[prop] ?? [])];
 
@@ -122,6 +122,7 @@ const placeSaid = (c) => (!c?.file ? '' : `${c.kind === 'none' ? 'Written' : 'Se
 
 // ------------------------------------------------------------- one page
 const CHROMA = 40;
+const FAINT_EDGE = 1.5;
 const chroma = (c) => Math.max(...c.slice(0, 3)) - Math.min(...c.slice(0, 3));
 const hue = ([r, g, b]) => { const x = Math.max(r, g, b), n = Math.min(r, g, b), d = x - n || 1; const h = x === r ? ((g - b) / d) % 6 : x === g ? (b - r) / d + 2 : (r - g) / d + 4; return (h * 60 + 360) % 360; };
 
@@ -149,6 +150,7 @@ async function shade(page, facts) {
     if (!out || !inn) continue;
     const edge = c.outline && c.border[3] ? ratio(blend(c.outline, c.outline[3], out), out) : 1;
     c.edge = Math.round(Math.max(edge, ratio(inn, out)) * 100) / 100;
+    c.out = out;
   }
 }
 
@@ -202,6 +204,7 @@ export async function readOpen(page, url, width, answer, { share, more = null, f
     for (const l of facts.labels) l.why = await why(l.words, 'font-size');
   });
   await within(TIMEOUTS.check * 1000, `reading the colours of ${url}`, () => shade(page, facts));
+  for (const c of facts.controls) if (c.why && c.kind !== 'button' && c.outline && c.edge < FAINT_EDGE) c.why.outline = await why(c.sel, 'border-top-color');
   for (const t of facts.texts) if (t.contrast && t.contrast < (t.large ? 3 : 4.5)) {
     t.why = await why(t.sel, 'color');
     // One after the other: each look-up asks for the document anew, which ends the node ids of the one before.
@@ -460,10 +463,10 @@ export function judge(pages, code = null) {
     change: 'Take the left padding off the first column.', fix: code && { none: 'the padding may be there for the tables that have a box or a lit row', open: 'choice' } });
 
   // --- fields nobody can see the edge of
-  const outlined = uniq(all('controls').filter((c) => c.edge && c.kind !== 'button'), (c) => c.page + c.sel), dim = outlined.filter((c) => c.edge < 1.5);
+  const outlined = uniq(all('controls').filter((c) => c.edge && c.kind !== 'button'), (c) => c.page + c.sel), dim = outlined.filter((c) => c.edge < FAINT_EDGE);
   if (dim.length) say('field-outline', 38, { severity: 'info', head: `The edge of ${called(dim[0].name, 'a field')} is hardly visible.`, count: dim.length, pages: pagesOf(dim), elements: elements(dim),
     message: `The edge of ${plural(dim.length, 'field')} has ${Math.min(...dim.map((c) => c.edge))}:1 against the page, ${where(dim)}, where 3:1 is asked for. An empty field is hard to find.`,
-    change: 'Darken the outline of fields.', fix: code && { none: 'how strong the line should be is a choice', open: 'choice' } });
+    change: 'Darken the outline of fields.', fix: code && edgeStep(tools, dim) });
 
   found.sort((a, b) => b.rank - a.rank || b.count - a.count || a.check.localeCompare(b.check));
   const table = (xs) => sizes(xs).map(({ value, count, house, stray }) => ({ value, count, ...(house ? { house } : {}), ...(stray ? { near: stray } : {}) }));

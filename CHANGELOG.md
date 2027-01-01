@@ -18,6 +18,8 @@ The report has one note with every route whose code never asks who is calling, s
 
 For a design point without a ready edit, `/run fix` asks your coding agent for one, and keeps it by the same measuring. It may use only the colours and sizes your app uses, and it gets no picture.
 
+Text that is too faint and fields with a hardly visible edge get the next step of your own colour scale that can be seen. That is your choice, so `/run fix` asks you first, and keeps it by the same measuring.
+
 After a run that fixes, the report says how many tokens the fixes used, by the provider's own count.
 
 Three kinds of design fix can now be locked: field text on a phone, labels joined to their fields, and the colour of checkboxes. `trimates check` says when one is back. Everyone who runs it on that file needs this version or newer.

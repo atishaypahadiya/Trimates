@@ -1,6 +1,6 @@
 import { ITTEN_LOOK, LOOK_SECONDS } from '../inspectors/itten.js';
 import { type Finding, type InspectorResult, type Located, type ToldEdit } from '../inspectors/types.js';
-import { changesOf, commitMessage, readyOf } from '../run/change.js';
+import { changesOf, commitMessage, offerMessage, readyOf } from '../run/change.js';
 import { commitFiles } from '../run/commit-files.js';
 import { type Baselines, type BranchProof, type Checked, compareControl, comparedSet, didOf, type Left, type ComparedSummary, leftToCheck, readChanges, routeChanges, summaryOf, writerOf, writtenSaid } from '../run/control.js';
 import { inOneLine, refusedEdit } from '../run/design-edit.js';
@@ -35,6 +35,8 @@ const ALLOWANCE_MOST_S = 90;
 export type DesignToPut = {
   // The findings with ready edits, and the pages of the running app they were found on.
   findings: ProvedFinding[];
+  // Those of them that stand there on the person's word.
+  taken?: ReadonlySet<ProvedFinding>;
   // Those without an edit that a model can write one for, the most visible first, and who is asked.
   open?: { findings: ProvedFinding[]; fixing: Fixer; project: string };
   pages: string[];
@@ -210,7 +212,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
           continue;
         }
         const put = applyReady(folder, readyOf(c.findings) ?? []);
-        const done = 'refused' in put ? { error: put.refused } : await commitRunWorktree(wt, wt.head, commitMessage(...c.findings), opts);
+        const done = 'refused' in put ? { error: put.refused } : await commitRunWorktree(wt, wt.head, (c.findings.some((f) => o.taken?.has(f as ProvedFinding)) ? offerMessage : commitMessage)(...c.findings), opts);
         if ('commit' in done) continue;
         refused.set(c, 'error' in done ? `it does not fit the code with the other fixes: ${done.error}` : 'its edit changes nothing');
         const clean = await discardInRunWorktree(wt, opts);

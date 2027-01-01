@@ -52,7 +52,7 @@ import { appFoldersOf, blockers, checksOf, COMMAND, findStarts, fontsSaid, inven
 import { lockDesign } from './design-locks.js';
 import { lockFixes } from './locks.js';
 import { LOCK_FILE } from '../run/lock.js';
-import { alteredNothing, askOffers, asTaken, keySeenSaid, type Offered, offeredIn, offersSaid, openSaid } from './offers.js';
+import { alteredNothing, askOffers, asTaken, keySeenSaid, nobody, type Offered, offeredIn, offersSaid, openSaid } from './offers.js';
 import { asData, foldName, holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
 
@@ -922,6 +922,13 @@ export const startRun: Tool = {
     };
     const lookAt: DesignToPut['look'] = (on, signal) => inspectIn(itten!, on.folder, wt, on.url, { ...ctx, signal: AbortSignal.any([ctx.signal, signal]) }, undefined, on);
     const toDesign = () => [...designed(), ...undesigned()];
+    // Those with a ready edit too have that one put in, and their offer stays told.
+    const designOffers = (): ProvedFinding[] => {
+      const p = lookScript ? results.get('itten') : undefined;
+      return p && !p.couldntTest ? p.findings.filter((f) => f.offer && !f.ready && f.design?.offered) : [];
+    };
+    // An offer nobody can be asked about is worth no VM.
+    const toMeasureDesign = () => toDesign().length > 0 || (designOffers().length > 0 && nobody(ctx) === undefined);
     const designFixed = (fixes: Map<ProvedFinding, NonNullable<ProvedFinding['fix']>>) => {
       const p = results.get('itten');
       if (p) results.set('itten', { ...p, findings: p.findings.map((f) => (fixes.has(f) ? { ...f, fix: fixes.get(f)! } : f)) });
@@ -955,6 +962,64 @@ export const startRun: Tool = {
       return put.head;
     };
 
+    const backTo = async (wt: RunWorktree, head: string) => {
+      const r = await rebuildRunWorktree(wt, head, [], { home: ctx.home, signal: ctx.signal });
+      return 'error' in r ? r.error : undefined;
+    };
+    const previewOf = (wt: RunWorktree, folder: string, head: string, clean: (s: string) => string) => async (o: Offered): Promise<{ patch: string } | { refused: string }> => {
+      const opts = { home: ctx.home, signal: ctx.signal };
+      const lost = await backTo(wt, head);
+      if (lost !== undefined) return { refused: `the run's checkout could not be put back: ${lost}` };
+      const put = applyReady(folder, o.offer.edits);
+      const made = 'refused' in put ? put : await commitRunWorktree(wt, head, 'offer', opts);
+      const patch = 'commit' in made ? await patchOfCommit(wt, made.commit, opts) : undefined;
+      await backTo(wt, head);
+      if (patch && 'patch' in patch) return patch;
+      return { refused: 'refused' in made ? `its edits do not fit the code with the fixes: ${asData(clean(made.refused))}` : 'unchanged' in made ? 'its edits change nothing' : `git could not show its edits: ${asData(clean('error' in made ? made.error : (patch as { error: string }).error))}` };
+    };
+    const handedOver = (list: Offered[]) => {
+      for (const o of list) if (handedId && handed?.findings.some((h) => h.offer && JSON.stringify(h.offer) === JSON.stringify(o.offer))) o.change.offer = { ...o.change.offer, check: handedId };
+    };
+
+    // The design edits that are the owner's choice. One taken is measured with the ready edits, so it costs no VM of its own
+    // and can be taken back like them.
+    const takeDesign = async (wt: RunWorktree, folder: string, head: string, hide: (s: string) => string) => {
+      const p = results.get('itten');
+      const open = designOffers();
+      const clean = (s: string) => redact(hide(s), ctx.env);
+      const list = open.map((f): Offered => ({
+        findings: [f],
+        offer: f.offer!,
+        change: { kind: 'offer', held: false, mends: [{ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}) }], before: { how: 'pages', found: true }, offer: { changes: f.offer!.changes, why: f.offer!.why ?? whyOf(f, clean), answer: 'not-asked' } },
+      }));
+      if (!list.length) return undefined;
+      handedOver(list);
+      const before = changes;
+      const saved = () => {
+        changes = [...before, ...list.map((o) => o.change)];
+        save({ findings: recorded(results.get('kerckhoffs')!), chain, changes });
+      };
+      const asked = changes.filter((c) => c.offer && c.offer.answer !== 'not-asked').length;
+      const took = await askOffers(list, previewOf(wt, folder, head, clean), ctx, clean, saved, Math.max(0, MAX_ASKED - asked));
+      const as = new Map(took.map((o) => {
+        const { offer, design, ...f } = o.findings[0]!;
+        const { offered, choice: _, ...said } = design!;
+        return [o.findings[0]!, { ...f, ready: offer!.edits, design: { ...said, edits: offered! } } as ProvedFinding] as const;
+      }));
+      if (took.length) results.set('itten', { ...p!, findings: p!.findings.map((f) => as.get(f) ?? f) });
+      return {
+        taken: new Set(as.values()),
+        settle: (fixes: Map<ProvedFinding, NonNullable<ProvedFinding['fix']>> | undefined) => {
+          for (const o of took) {
+            const fix = fixes?.get(as.get(o.findings[0]!)!);
+            if (fix?.state === 'fixed' || fix?.part) o.change = { ...o.change, held: true, after: { how: 'pages', found: fix.state !== 'fixed' } };
+            else o.change.offer = { ...o.change.offer, reason: fix?.state === 'open' ? fix.reason : 'the run was stopped before it was tried' };
+          }
+          saved();
+        },
+      };
+    };
+
     // The offers, once the fixes stand: asked about one after another, so nobody waits on a VM between two questions, and
     // then each one taken is tried alone on top of what holds, and kept or taken back.
     type Trial = { list: Offered[]; proving: Proving; attempt: (head: string, trying: Trying) => Promise<Fixed> };
@@ -965,7 +1030,7 @@ export const startRun: Tool = {
       if (!list.length) return { head, held };
       const opts = { home: ctx.home, signal: ctx.signal };
       const before = changes;
-      for (const o of list) if (handedId && handed?.findings.some((h) => h.offer && JSON.stringify(h.offer) === JSON.stringify(o.offer))) o.change.offer = { ...o.change.offer, check: handedId };
+      handedOver(list);
       const told = (findings: ProvedFinding[], fixOf: (f: ProvedFinding) => ProvedFinding['fix']) => {
         const fixes = new Map(findings.map((f) => [trailKey(f), fixOf(f)] as const));
         const k = results.get('kerckhoffs');
@@ -977,21 +1042,9 @@ export const startRun: Tool = {
         for (const o of list) if (!o.change.held) told(o.findings, () => ({ state: 'open', attempts: 0, reason: openSaid(o.change.offer) }));
         save({ findings: recorded(found()), chain, changes });
       };
-      const putBack = async () => {
-        const r = await rebuildRunWorktree(wt, head, [], opts);
-        return 'error' in r ? r.error : undefined;
-      };
+      const putBack = () => backTo(wt, head);
       const clean = (s: string) => redact(hide(s), ctx.env);
-      const taken = await askOffers(list, async (o) => {
-        const lost = await putBack();
-        if (lost !== undefined) return { refused: `the run's checkout could not be put back: ${lost}` };
-        const put = applyReady(folder, o.offer.edits);
-        const made = 'refused' in put ? put : await commitRunWorktree(wt, head, 'offer', opts);
-        const patch = 'commit' in made ? await patchOfCommit(wt, made.commit, opts) : undefined;
-        await putBack();
-        if (patch && 'patch' in patch) return patch;
-        return { refused: 'refused' in made ? `its edits do not fit the code with the fixes: ${asData(clean(made.refused))}` : 'unchanged' in made ? 'its edits change nothing' : `git could not show its edits: ${asData(clean('error' in made ? made.error : (patch as { error: string }).error))}` };
-      }, ctx, clean, saved);
+      const taken = await askOffers(list, previewOf(wt, folder, head, clean), ctx, clean, saved);
       for (const o of taken) {
         const trial = trials.find((t) => t.list.includes(o))!;
         const not = (reason: string) => void (o.change.offer = { ...o.change.offer, reason });
@@ -1202,7 +1255,7 @@ export const startRun: Tool = {
       first = readingOf([...results.values()].flatMap((p) => p.findings));
       prepare();
       const read = results.get('kerckhoffs');
-      if (read && !read.couldntTest && (read.findings.length || toRead.length || toDesign().length) && !ctx.signal.aborted) {
+      if (read && !read.couldntTest && (read.findings.length || toRead.length || toMeasureDesign()) && !ctx.signal.aborted) {
         // What the run it continues proved stands in for the VM, when Kerckhoffs finds the same here.
         // The project's own checks are read here, before any fix the earlier run kept goes back on the checkout.
         if (from && proving && wt && fixing) proving.checks = checksOf(proving, wt, repo!.rel);
@@ -1214,7 +1267,7 @@ export const startRun: Tool = {
         if (reuse?.control?.checks && proving?.checks) proving.checks.before = reuse.control.checks.before.map((c) => c ?? undefined);
         if (reuse) continued.push(`This run continued run ${from!.id}: the security findings (Kerckhoffs) were not proved again; their proof is the one run ${from!.id}'s VM gave.`);
         if (proving && wt && several) {
-          if (toDesign().length) shown.push(`The design fixes were not put in, since this run started ${provings.length} apps and the pages are of one of them: start the run on that app's folder to have them measured.`);
+          if (toMeasureDesign()) shown.push(`The design fixes were not put in, since this run started ${provings.length} apps and the pages are of one of them: start the run on that app's folder to have them measured.`);
           await proveApps(read, wt, inCheckout!, repo!.rel, repo!.head);
         } else if (proving && wt) {
           tell('prove');
@@ -1222,7 +1275,7 @@ export const startRun: Tool = {
           const examples = examplesFor(inCheckout!, routes);
           const baseline = fixing && !reuse ? provingControl(read.findings, [...routes, ...pagesFor(proving, inCheckout!, repo!.rel)], examples, salt) : undefined;
           const pagesSeen: PagesSeen = {};
-          const pagesToSee = lookScript && toDesign().length ? { pages: results.get('itten')!.pages?.read ?? [], script: lookScript, look: lookAt, proving, wt, folder: inCheckout!, rel: repo!.rel } : undefined;
+          const pagesToSee = lookScript && toMeasureDesign() ? { pages: results.get('itten')!.pages?.read ?? [], script: lookScript, look: lookAt, proving, wt, folder: inCheckout!, rel: repo!.rel } : undefined;
           const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input, pagesToSee && readingPages(pagesToSee, WITHOUT, pagesSeen, ctx));
           // A continued run keeps the earlier baseline, which recorded no addresses Trimates can read again.
           const brief = fixing ? policyBrief(proving, inCheckout!, repo!.rel, proved.addresses, reuse ? 'a continued run does not read again what the app ships' : undefined) : undefined;
@@ -1238,7 +1291,7 @@ export const startRun: Tool = {
           const baselines = proved.control ? readBaselines(proved.control) : undefined;
           const control = reuse ? reuse.control : baseline && baselines ? { salt, left: baseline.left, baselines, ...(proving.checks?.list.length ? { checks: { key: checksKey(proving.checks.list), before: Array.from(proving.checks.before ?? [], (c) => c ?? null) } } : {}) } : undefined;
           save({ proved: !!(reuse || proved.report), findings: recorded(proved.part), ...(proved.part.partial ? { partial: proved.part.partial } : {}), ...(control ? { control } : {}) });
-          if (fixing && (proved.report || reuse) && (toRead.length || toDesign().length || proved.part.findings.some((f) => f.proof.state === 'proved')) && !ctx.signal.aborted) {
+          if (fixing && (proved.report || reuse) && (toRead.length || toMeasureDesign() || proved.part.findings.some((f) => f.proof.state === 'proved')) && !ctx.signal.aborted) {
             tell('fix');
             // Read before the fixes a continued run carries go back on the checkout, which can move its secrets.
             const hide = projectHider(inCheckout!, located, proved.report ?? '');
@@ -1312,12 +1365,14 @@ export const startRun: Tool = {
             const codeProof: BranchProof | undefined = !fixHead ? undefined : !carried.length && !carriedRead.length && fixed ? branchProofOf([[...(stood ? [fixed.result.proof] : []), ...(offered?.held ?? []).map((h) => h.fixed.result.proof)].reduce((a, b) => worstProof(a, b))], beside) : 'not-reproved';
             // Last, so that what is measured is the branch as it ends.
             const baselinesThen = reuse?.control?.baselines ?? (proved.control ? readBaselines(proved.control) : undefined);
-            const toMeasure = fixed && fixWt && !ctx.signal.aborted ? designed() : [];
             const measuredFrom = fixHead ?? repo!.head;
+            const chosen = fixed && fixWt && !ctx.signal.aborted ? await takeDesign(wt, inCheckout!, measuredFrom, hide) : undefined;
+            const toMeasure = fixed && fixWt && !ctx.signal.aborted ? designed() : [];
             const toWrite = fixed && fixWt && !ctx.signal.aborted ? undesigned() : [];
             const design = toMeasure.length || toWrite.length
               ? await putDesignIn({
                   findings: toMeasure,
+                  ...(chosen ? { taken: chosen.taken } : {}),
                   ...(toWrite.length ? { open: { findings: toWrite, fixing, project } } : {}),
                   pages: results.get('itten')!.pages?.read ?? [],
                   script: lookScript!,
@@ -1333,6 +1388,7 @@ export const startRun: Tool = {
                 }, ctx)
               : undefined;
             if (design) designFixed(design.fixes);
+            chosen?.settle(design?.fixes);
             if (design?.head) {
               fixHead = design.head;
               compared ??= mergeCompared(design.compared ? [design.compared] : [], beside);
