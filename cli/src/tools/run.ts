@@ -1349,6 +1349,7 @@ export const startRun: Tool = {
                 ctx,
               });
               fixHead = locked.head;
+              designFixed(locked.rest);
               fixNotes.push(...locked.notes);
             }
             const tipProof: BranchProof = !design?.head ? (codeProof ?? 'not-reproved') : codeProof ? worstProof(codeProof, design.proof!) : branchProofOf([design.proof!], beside);

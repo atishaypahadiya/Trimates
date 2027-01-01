@@ -3,7 +3,7 @@
 //   holds    the file was read, and the mistake is not in it
 //   broken   the mistake is in it, with the line where one line has it
 //   unsure   anything else, with a word of WHY and, where one place is the
-//            cause, its file and line
+//            cause, its file and line; for a twin, every place that has it
 // A broken that is wrong is worse than an unsure, and a holds that nothing
 // read is the worst, so whatever the source leaves open ends as unsure.
 //
@@ -28,7 +28,8 @@ export const WHY = {
   gone: 'what mended it is no longer there',
   none: 'nothing it is about was found',
   open: 'a class, a style or an id is worked out as the app runs',
-  elsewhere: 'another file has the mistake, or a say in it',
+  twin: 'another place has the same mistake',
+  elsewhere: 'another file has a say in it',
   unloaded: 'no file names this one',
   kind: 'a part is written in a way that is not read',
   colour: 'the colour is not known as one of the app',
@@ -43,6 +44,8 @@ const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const state = (is, more = {}) => ({ state: is, ...more });
 const lineIn = (d) => positionOf(d.text, d.at).line;
 const unsure = (why, t) => state('unsure', { why, ...(t ? { at: { file: t.file, line: lineIn(t) } } : {}) });
+
+const twins = (list) => ({ ...unsure('twin', list[0].t), places: list.map(({ t }) => ({ file: t.file, line: lineIn(t) })) });
 
 // ------------------------------------------------------------ the project
 // The text without its comments, each character still at its place.
@@ -88,6 +91,43 @@ function appOf(project, file) {
   return project.apps.get(key);
 }
 
+// The parts of a shared folder that this app is offered and never uses: a list hands their file on, and nothing that is
+// used says their name. Whatever stands in a file that is asked for in another way counts as used. Answers for a place.
+const LISTED = /\bexport\s*(?:\*|(?:type\s*)?\{[^}]*\})\s*(?:as\s+\w+\s*)?from\s*["']([^"']+)["']/g;
+const IMPORTED = /\bimport\s*(?:type\s*)?[\w$\s{},*]*?\bfrom\s*["'][^"']*["']/g;
+const FROM = /\bfrom\s*["'](\.[^"']*)["']/g;
+const WHOLE = /\bimport\s*\(\s*["']([^"']+)["']|\bimport\s*["']([^"']+)["']|\brequire\(\s*["']([^"']+)["']/g;
+const PART = /^(?:export\s+)?(?:declare\s+|abstract\s+|async\s+)*(?:function\*?|const|let|var|class|enum|interface|type|namespace)\s+([\w$]+)/;
+function unusedIn(files) {
+  const said = new Map(files.filter((f) => f.script).map((f) => [f.file, quiet(f.text, true)]));
+  const stem = (f) => f.replace(/\.[mc]?[jt]sx?$/, ''), named = (find) => new Set([...said].flatMap(([file, t]) => [...t.matchAll(find)].map((m) => stem(posix.normalize(posix.join(posix.dirname(file), m[1] ?? m[2] ?? m[3]))))));
+  const listed = named(LISTED), whole = named(WHOLE), asks = new Map();
+  for (const [file, t] of said) for (const [, to] of t.matchAll(FROM)) { const g = stem(posix.normalize(posix.join(posix.dirname(file), to))); asks.set(g, [...(asks.get(g) ?? []), stem(file)]); }
+  // One that only such files ask for belongs to them.
+  for (let n = -1; n !== listed.size;) { n = listed.size; for (const [g, by] of asks) if (by.every((f) => listed.has(f) && f !== g)) listed.add(g); }
+  // A list taken whole, and not one name at a time, may hand any of its parts on.
+  if ([...said.values()].some((t) => [...t.matchAll(/\*\s*as\s+([\w$]+)\s+from\b/g)].some(([, name]) => new RegExp(`(?<![\\w$.])${escaped(name)}(?![\\w$])(?!\\s*\\.\\s*[\\w$])(?!\\s+from\\b)`).test(t)))) return () => false;
+  // A name that only comes in is no use of it, unless it gets another there.
+  const passes = (m) => (/[{,]\s*[\w$]+\s+as\s/.test(m) ? m : ' '), words = (t) => new Set(t.replace(LISTED, passes).replace(IMPORTED, passes).match(/[\w$]+/g) ?? []), waiting = [], used = [];
+  for (const f of files) {
+    const t = said.get(f.file);
+    if (!t || !listed.has(stem(f.file)) || whole.has(stem(f.file)) || /\bexport\s+default\b|\bexport\s*\{[^}]*\bdefault\b|\bexports\b/.test(t)) { used.push(words(t ?? f.text)); continue; }
+    let at = 0, part = { file: f.file, from: 0, name: null, text: '' };
+    const parts = [part];
+    for (const line of t.split('\n')) {
+      const name = PART.exec(line)?.[1];
+      // What stands at the start of a line and is no part is done as the file is read.
+      if (name || (/^[\w$([`!+-]/.test(line) && !/^(import|export|from)\b/.test(line) && part.name !== null)) parts.push(part = { file: f.file, from: at, name: name ?? null, text: '' });
+      part.text += `${line}\n`;
+      at += line.length + 1;
+    }
+    for (const [i, p] of parts.entries()) if (p.name === null) used.push(words(p.text)); else waiting.push({ ...p, to: parts[i + 1]?.from ?? Infinity });
+  }
+  const out = new Set(waiting);
+  for (let i = 0; i < used.length; i++) for (const p of out) if (used[i].has(p.name)) { out.delete(p); used.push(words(p.text)); }
+  return (d) => [...out].some((p) => p.file === d.file && d.at >= p.from && d.at < p.to);
+}
+
 const typeOf = (t) => { const type = attr(t, 'type'); return !FIELD.test(t.tag) ? null : t.tag === 'input' && type && !type.code && !type.mixed && NOT_TEXT.test(type.value) ? type.value.toLowerCase() : 'text'; };
 // What <% %> holds is a program, and no element stands there.
 const insideCode = (s, at) => { const a = s.lastIndexOf('<%', at), b = s.lastIndexOf('%>', at); return a > b && a < at; };
@@ -123,7 +163,7 @@ function readApp({ code, names, text }, near) {
   for (const n of names.filter(near)) if (/\.(styl|stylus)$/.test(n)) dark.push({ file: n, text: '', at: 0, what: 'style' });
   for (const n of code.passed.filter(near)) dark.push({ file: n, text: '', at: 0, what: /\.(s?css|sass|less|pcss|postcss)$/.test(n) ? 'style' : 'field' });
   const style = sheets.flatMap((s) => s.list), setting = files.filter((f) => /(^|\/)(tailwind|uno|windi|nuxt|vite|postcss|astro|next|svelte)\.config\.\w+$/.test(f.file));
-  const app = { files, sheets, style, tags, dark, names: names.filter(near), text, wind: windOf(files, style, setting), foreign: foreignIn(files), calls: new Map(), parts: new Map(), colours: null };
+  const app = { files, sheets, style, tags, dark, names: names.filter(near), text, wind: windOf(files, style, setting), foreign: foreignIn(files), unused: unusedIn(files), calls: new Map(), parts: new Map(), colours: null };
   app.root = rootSize(app);
   return app;
 }
@@ -383,15 +423,15 @@ function fieldText(file, app) {
   const sheet = SHEET.test(file), each = app.tags.filter((t) => isField(t) && (sheet || t.file === file)).map((t) => ({ t, got: fieldSizes(t, app) }));
   // A page that may not be zoomed does not zoom for a field either.
   const held = app.tags.find((t) => t.tag === 'meta' && /maximum-scale\s*=\s*1(\.0+)?\s*(,|$)|user-scalable\s*=\s*(no|0)/.test(attr(t, 'content')?.value ?? ''));
-  const small = each.filter((e) => only(e.got, 'small')), here = small.find((e) => e.got.every((g) => source(g)?.file === file));
-  const lost = app.dark.find((d) => d.what === 'field' && (sheet || d.file === file)) ?? styleLost(app, SIZE);
+  const used = (d) => !sheet || !app.unused(d), small = each.filter((e) => only(e.got, 'small') && used(e.t)), here = small.find((e) => e.got.every((g) => source(g)?.file === file));
+  const lost = app.dark.find((d) => d.what === 'field' && used(d) && (sheet || d.file === file)) ?? styleLost(app, SIZE);
   if (small.length && held) return unsure('elsewhere', held);
   if (here) return state('broken', { line: Math.min(...here.got.map((g) => lineIn(source(g)))) });
   const mends = each.some((e) => e.got.some((g) => g.is === 'ok' && g.by.decl?.file === file));
-  if (small.length) return lost ? unsure('kind', lost) : mends || !sheet ? unsure('elsewhere', small[0].t) : state('broken');
+  if (small.length) return lost ? unsure('kind', lost) : mends || !sheet ? twins(small) : state('broken');
   if (lost) return unsure('kind', lost);
   if (!each.length) return unsure('none');
-  const open = each.find((e) => !only(e.got, 'ok') && !(sheet && only(e.got, 'around')));
+  const open = each.find((e) => used(e.t) && !only(e.got, 'ok') && !(sheet && only(e.got, 'around')));
   if (open) return unsure('open', open.t);
   return mends || each.every((e) => only(e.got, 'ok')) ? state('holds') : unsure('gone');
 }
@@ -526,7 +566,7 @@ function accent(file, app) {
   const blue = each.filter((e) => e.plain === YES && only(e.got, 'blue')), here = blue.find((e) => e.got.every((g) => source(g)?.file === file));
   if (here) return state('broken', { line: lineIn(source(here.got[0])) });
   const mends = each.some((e) => e.got.some((g) => g.is === 'own' && source(g)?.file === file));
-  if (blue.length) return lost ? unsure('kind', lost) : sheet && (mends || set.length) ? unsure('elsewhere', blue[0].t) : state('broken', sheet ? {} : { line: lineIn(blue[0].t) });
+  if (blue.length) return lost ? unsure('kind', lost) : sheet && (mends || set.length) ? twins(blue) : state('broken', sheet ? {} : { line: lineIn(blue[0].t) });
   if (lost) return unsure('kind', lost);
   if (!each.length) return unsure('none');
   const strange = each.flatMap((e) => e.got).find((g) => g.is === 'colour'), open = each.find((e) => e.plain !== YES || !only(e.got, 'own'));

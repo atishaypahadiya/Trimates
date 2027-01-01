@@ -2625,6 +2625,7 @@ describe('start_run fixing what it proves', () => {
         ['does not see the mistake in the code without the edit', { report: says({ state: 'holds' }) }, 'the code without the fix did not show the mistake'],
         ['cannot tell of the code with it', { report: says(BACK), then: { file: 'site.css', has: '16px', report: says({ state: 'unsure', why: 'open' }) } }, 'a class, a style or an id is worked out as the app runs'],
         ['still sees it with the edit in', { report: says(BACK) }, 'the code with the fix still shows the mistake'],
+        ['says that another file has a say', { report: says(BACK), then: { file: 'site.css', has: '16px', report: says({ state: 'unsure', why: 'elsewhere', at: { file: 'ui/index.html', line: 3 } }) } }, 'another file has a say in it: ui/index.html, line 3.'],
         ['gives no report', { exit: 70 }, 'the code could not be read: '],
         ['could not open a file', { report: { ...says({ state: 'unsure', why: 'open' }), status: 'partial', reason: 'ui/Field.vue could not be read' } }, 'ui/Field.vue could not be read, and the mistake could be there too.'],
       ] as [string, FakeInspectorPlan, string][])('writes none where the reader %s, and keeps the fix', async (_what, held, why) => {
@@ -2632,6 +2633,18 @@ describe('start_run fixing what it proves', () => {
         const { outcome } = await go(made.ctx);
         expect(subjects(made)).toEqual(['Fix field-text-phone in site.css:1']);
         expect(outcome.run!.notes!.join('\n')).toContain(`No lock was written for field-text-phone in site.css: ${why}`);
+      });
+
+      it('calls a fix that left the same mistake in other places a part, names them and offers the rest', async () => {
+        const places = [681, 776].map((line) => ({ file: 'pages/Access.tsx', line })).concat({ file: 'pages/Admin.tsx', line: 563 });
+        const made = withHeld({ report: says(BACK), then: { file: 'site.css', has: '16px', report: says({ state: 'unsure', why: 'twin', at: places[0], places }) } });
+        const { outcome, forModel } = await go(made.ctx);
+        const [[, state, reason]] = designOf(outcome) as [[string, string, string]];
+        const rest = 'The same mistake is in 3 more places, which no page Trimates opened shows: pages/Access.tsx, lines 681 and 776, and pages/Admin.tsx, line 563';
+        expect([state, reason]).toEqual(['open', `its edit stayed and mends a part: the places it is for were mended, and the rest is still open. ${rest}. Trimates changed none of them: ask for it if you want them changed too`]);
+        expect(subjects(made)).toEqual(['Fix field-text-phone in site.css:1']);
+        expect(outcome.run!.notes!.join('\n')).toContain('No lock was written for field-text-phone in site.css: another place has the same mistake: pages/Access.tsx, line 681.');
+        expect(forModel).toContain('it mends a part, and the rest is still open');
       });
 
       it('writes none for a fix that mends a part, and says what stays unlocked', async () => {

@@ -24,7 +24,7 @@ function planted(files) {
 }
 const told = (check, file, files) => {
   const l = held(planted(files), [{ check, file }], Object.keys(files)).itten.held[0];
-  return `${l.state}${l.why ? ` ${l.why}` : ''}${l.line ? ` ${l.line}` : ''}`;
+  return `${l.state}${l.why ? ` ${l.why}` : ''}${l.line ? ` ${l.line}` : ''}${l.why === 'twin' ? ` at ${l.places.map((p) => `${p.file}:${p.line}`).join(' ')}` : ''}`;
 };
 
 // ------------------------------------------------- 16 px in fields on a phone
@@ -37,6 +37,12 @@ const WIND_EDIT = '\n@media (pointer: coarse) {\n  input.text-sm,\n  select.text
 const wind = (css, page, more = {}) => ({ 'src/app.css': css, 'src/main.tsx': "import './app.css';", 'src/Form.tsx': page, ...more });
 const TSX = 'export const Form = () => <input className="h-9 text-sm px-2" name="q" />;\n';
 const PART = { 'src/ui/input.tsx': 'export function Input({ className, ...props }) {\n  return <input className={cn("h-9 w-full text-sm", className)} {...props} />;\n}\n' };
+// A shared folder: its list hands on Talk, which uses Box.
+const KIT = {
+  'kit/index.ts': "export * from './chat/Box';\nexport * from './chat/Talk';\n",
+  'kit/chat/Box.tsx': 'export const Box = () => <textarea className="text-[15px]" />;\n',
+  'kit/chat/Talk.tsx': "import { Box } from './Box';\nexport const Talk = () => <Box />;\n",
+};
 const SIZE = [
   ['css: the edit taken out', BACK + ' 1', 'site.css', plain(SMALL)],
   ['css: the edit there', HOLDS, 'site.css', plain(SMALL + EDIT)],
@@ -64,7 +70,7 @@ const SIZE = [
   ['css: no field left', cannot('none'), 'site.css', plain('.hero { color: red; }', '<link href="/site.css"><p>Hi</p>')],
   ['css: a sheet that breaks off', cannot('kind'), 'site.css', plain(`${SMALL}@media (pointer: coarse) { input.field { font-size: 16px; }`)],
   ['css: rewritten as indented Sass', cannot('kind'), 'site.css', plain('.field { font-size: 16px; }', PAGE, { 'more.sass': '.field\n  font-size: 12px\n' })],
-  ['css: the rule moved to another sheet', cannot('elsewhere'), 'site.css', plain('.hero { color: red; }\n', `${PAGE}<input class="other">`, { 'forms.css': `${SMALL}${EDIT}.other { font-size: 12px; }`, 'site.css': `.field { color: red; }\ninput.zero { font-size: 16px; }`, 'b.html': '<input class="zero">' })],
+  ['css: the rule moved to another sheet', `${cannot('twin')} at index.html:2`, 'site.css', plain('.hero { color: red; }\n', `${PAGE}<input class="other">`, { 'forms.css': `${SMALL}${EDIT}.other { font-size: 12px; }`, 'site.css': `.field { color: red; }\ninput.zero { font-size: 16px; }`, 'b.html': '<input class="zero">' })],
   ['css: a library sets the field', cannot('open'), 'site.css', plain('.hero { color: red; }\n', '<link rel="stylesheet" href="https://cdn.test/bootstrap.css"><link href="/site.css"><input class="form-control">')],
   ['css: fields drawn by a script', cannot('kind'), 'site.css', plain(SMALL + EDIT, PAGE, { 'a.js': "const i = document.createElement('input');" })],
   ['css: a page that may not be zoomed', cannot('elsewhere'), 'site.css', plain(SMALL, `<meta name="viewport" content="width=device-width, maximum-scale=1">${PAGE}`)],
@@ -82,7 +88,19 @@ const SIZE = [
   ['tailwind: @apply for the phone', HOLDS, 'src/app.css', wind(`${WIND}.inp { @apply border text-base md:text-sm; }\n`, '<input className="inp" />')],
   ['tailwind: sizes of its own', HOLDS, 'src/app.css', wind(WIND + WIND_EDIT, TSX, { 'tailwind.config.js': "export default { theme: { extend: { fontSize: { sm: ['16px', '20px'] } } } };" })],
   ['tailwind: sizes that are worked out', cannot('open'), 'src/app.css', wind(WIND, TSX, { 'tailwind.config.js': 'export default { theme: { fontSize: sizes } };' })],
-  ['tailwind: another field the rule does not reach', cannot('elsewhere'), 'src/app.css', wind(WIND + WIND_EDIT, TSX, { 'src/Old.tsx': '<input className="text-xs" />' })],
+  ['tailwind: another field the rule does not reach', `${cannot('twin')} at src/Old.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, TSX, { 'src/Old.tsx': '<input className="text-xs" />' })],
+  ['tailwind: a part the app hands on and never uses', HOLDS, 'src/app.css', wind(WIND + WIND_EDIT, TSX, KIT)],
+  ['tailwind: the same part, asked for only by one the list hands on', HOLDS, 'src/app.css', wind(WIND + WIND_EDIT, TSX, { ...KIT, 'kit/index.ts': "export * from './chat/Talk';\n" })],
+  ['tailwind: the same part, asked for by a page too', `${cannot('twin')} at kit/chat/Box.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, `import { Box } from '../kit/chat/Box';\n${TSX}export const Page = () => <Box />;\n`, { ...KIT, 'kit/index.ts': "export * from './chat/Talk';\n" })],
+  ['tailwind: the same part, beside one in its file that is used', HOLDS, 'src/app.css', wind(WIND + WIND_EDIT, `${TSX}export const Top = () => <Badge />;\n`, { ...KIT, 'kit/chat/Talk.tsx': `${KIT['kit/chat/Talk.tsx']}export function Badge() {\n  return <b>1</b>;\n}\n` })],
+  ['tailwind: the same part, used by one in its file that is used', `${cannot('twin')} at kit/chat/Box.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, `${TSX}export const Top = () => <Badge />;\n`, { ...KIT, 'kit/chat/Talk.tsx': `${KIT['kit/chat/Talk.tsx']}export function Badge() {\n  return <Talk />;\n}\n` })],
+  ['tailwind: the same part, drawn as its file is read', `${cannot('twin')} at kit/chat/Box.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, TSX, { ...KIT, 'kit/chat/Talk.tsx': `${KIT['kit/chat/Talk.tsx']}draw(<Talk />);\n` })],
+  ['tailwind: the same part, used by the app', `${cannot('twin')} at kit/chat/Box.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, `import { Talk } from '../kit';\n${TSX}export const Page = () => <Talk />;\n`, KIT)],
+  ['tailwind: the same part, under another name', `${cannot('twin')} at kit/chat/Box.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, `import { Talk as Chat } from '../kit';\n${TSX}export const Page = () => <Chat />;\n`, KIT)],
+  ['tailwind: the same part, renamed by the list', `${cannot('twin')} at kit/chat/Box.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, `import { Chat } from '../kit';\n${TSX}export const Page = () => <Chat />;\n`, { ...KIT, 'kit/index.ts': "export * from './chat/Box';\nexport { Talk as Chat } from './chat/Talk';\n" })],
+  ['tailwind: the same part, looked up by a name worked out', `${cannot('twin')} at kit/chat/Box.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, `import * as kit from '../kit';\n${TSX}export const Page = ({ name }) => createElement(kit[name]);\n`, KIT)],
+  ['tailwind: the same part, loaded as the app runs', `${cannot('twin')} at kit/chat/Box.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, `${TSX}export const Late = lazy(() => import('../kit/chat/Talk').then((m) => ({ default: m.Talk })));\n`, KIT)],
+  ['tailwind: a part handed on by a page of its own', `${cannot('twin')} at kit/chat/Box.tsx:1`, 'src/app.css', wind(WIND + WIND_EDIT, TSX, { ...KIT, 'kit/chat/Talk.tsx': KIT['kit/chat/Talk.tsx'].replace('export const Talk =', 'export default') })],
   ['tailwind: a part that takes a class', HOLDS, 'src/app.css', wind(WIND + WIND_EDIT, '<Input className="mt-2" />', PART)],
   ['tailwind: a part that takes a class, the edit out', BACK, 'src/app.css', wind(WIND, '<Input className="mt-2" />', PART)],
   ['tailwind: a part that is given another size', cannot('open'), 'src/app.css', wind(WIND + WIND_EDIT, '<Input className="text-xs" />', PART)],
@@ -165,7 +183,7 @@ const BLUE = [
   ['only for the night', cannot('open'), 'site.css', box(`${ROOT}@media (prefers-color-scheme: dark) { input { accent-color: var(--brand); } }\n`)],
   ['a colour nothing else has', cannot('colour'), 'site.css', box(`${ROOT}input { accent-color: #123456; }\n`)],
   ['a custom property nobody sets', cannot('colour'), 'site.css', box(`${ROOT}input { accent-color: var(--nowhere); }\n`)],
-  ['set in another sheet now', cannot('elsewhere'), 'site.css', box(ROOT, `${BOX}<input type="radio" class="r">`, { 'b.css': '.r { accent-color: var(--brand); }' })],
+  ['set in another sheet now', `${cannot('twin')} at index.html:1`, 'site.css', box(ROOT, `${BOX}<input type="radio" class="r">`, { 'b.css': '.r { accent-color: var(--brand); }' })],
   ['boxes the app draws itself', cannot('none'), 'site.css', box(`${ROOT}input[type=checkbox] { appearance: none; }\n`)],
   ['a box that is hidden', cannot('none'), 'site.css', box(ROOT, BOX.replace('name="a"', 'hidden'))],
   ['no box left', cannot('none'), 'site.css', box(ROOT + TINT, '<link href="/site.css"><p>Hi</p>')],

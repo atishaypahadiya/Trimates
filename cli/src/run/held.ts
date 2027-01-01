@@ -1,7 +1,8 @@
 // What a tool's report says of a lock. Read from the report as the tool wrote it: what is shown of one has had values hidden
 // in it, and a name changed there would match nothing. why holds none of the report's words; at is the report's own, and is
 // to be cleaned before it is shown.
-export type Held = { state: 'holds' } | { state: 'broken'; line?: number } | { state: 'unsure'; why: string; at?: { file: string; line: number } };
+export type Held = { state: 'holds' } | { state: 'broken'; line?: number } | { state: 'unsure'; why: string; at?: Spot; twins?: Spot[] };
+export type Spot = { file: string; line: number };
 
 // Asks a report of a lock, for whoever is not to have the report itself.
 export type Judge = (lock: { check: string; file: string }) => Held;
@@ -19,20 +20,24 @@ const DESIGN_WHY: Record<string, string> = {
   gone: 'what mended it is no longer there',
   none: 'what it is about is no longer there',
   open: 'a class, a style or an id is worked out as the app runs',
-  elsewhere: 'another file has the mistake, or a say in it',
+  twin: 'another place has the same mistake',
+  elsewhere: 'another file has a say in it',
   unloaded: 'no file of the app names it, so it may be on no page',
   kind: 'a part of the code is written in a way Trimates does not read',
   colour: 'the colour is not known as one of the app',
 };
 const isLine = (v: unknown): v is number => Number.isInteger(v) && (v as number) > 0;
+const spotOf = (v: unknown): Spot[] => ((o) => (typeof o.file === 'string' && isLine(o.line) ? [{ file: o.file.slice(0, 500), line: o.line }] : []))(obj(v));
 
 function designHeld(r: Obj, lock: { check: string; file: string }): Held {
   const mine = list(obj(r.itten).held).map(obj).filter((l) => l.check === lock.check && l.file === lock.file);
-  const [l, at] = [obj(mine[0]), obj(obj(mine[0]).at)];
+  const l = obj(mine[0]);
+  const [at] = spotOf(l.at);
+  const twins = l.why === 'twin' ? list(l.places).flatMap(spotOf) : [];
   if (mine.length === 1 && l.state === 'holds') return { state: 'holds' };
   if (mine.length === 1 && l.state === 'broken') return { state: 'broken', ...(isLine(l.line) ? { line: l.line } : {}) };
   const why = mine.length === 1 && l.state === 'unsure' && typeof l.why === 'string' && Object.hasOwn(DESIGN_WHY, l.why) ? DESIGN_WHY[l.why] : undefined;
-  return { state: 'unsure', why: why ?? 'its report could not be read', ...(why && typeof at.file === 'string' && isLine(at.line) ? { at: { file: at.file.slice(0, 500), line: at.line } } : {}) };
+  return { state: 'unsure', why: why ?? 'its report could not be read', ...(why && at ? { at } : {}), ...(twins.length ? { twins } : {}) };
 }
 
 // Finding nothing is a sign only where the file was read, the check judged it, and nothing took its finding out.

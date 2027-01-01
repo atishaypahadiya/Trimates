@@ -2,13 +2,14 @@ import { besideInspect, ITTEN_HELD } from '../inspectors/itten.js';
 import type { InspectorResult } from '../inspectors/types.js';
 import { commitFiles } from '../run/commit-files.js';
 import { mendsPart } from '../run/design-looks.js';
-import type { Held, Judge } from '../run/held.js';
+import type { Held, Judge, Spot } from '../run/held.js';
 import { DESIGN_CHECKS, DESIGN_NOT_LOCKED, DESIGN_SUBJECT, isFile, keepsAll, LOCK_FILE, lockText, readLock, type ReadLock, withLines } from '../run/lock.js';
-import type { ProvedFinding, RunWorktree } from '../run/types.js';
+import type { FixState, ProvedFinding, RunWorktree } from '../run/types.js';
 import { rebuildRunWorktree, sealRunWorktree } from '../run/worktree.js';
 import { roomForLocks, saysIn } from './locks.js';
 import { names } from './on-copy.js';
-import { secretByAnySpelling } from './paths.js';
+import { asData, secretByAnySpelling } from './paths.js';
+import { PART_SAID } from './design-on-branch.js';
 import type { ToolContext } from './types.js';
 
 export type DesignReadRequest = { adapter: typeof ITTEN_HELD; path: string; folder: string; files: string[]; locks: { check: string; file: string }[] };
@@ -30,12 +31,25 @@ type Asked = {
   ctx: ToolContext;
 };
 
+const FILES_SAID = 4;
+// The same mistake where no measured page has it: nothing could show that a change there does no harm, so it is offered.
+function restSaid(all: Spot[]): string {
+  const files = new Map<string, Set<number>>();
+  for (const { file, line } of all) files.set(file, (files.get(file) ?? new Set()).add(line));
+  const n = [...files.values()].reduce((sum, lines) => sum + lines.size, 0);
+  const said = [...files].slice(0, FILES_SAID).map(([file, lines]) => `${asData(file)}, ${lines.size === 1 ? 'line' : 'lines'} ${names([...lines].sort((a, b) => a - b).map(String))}`);
+  const list = files.size > FILES_SAID ? `${said.join(', ')}, and ${files.size - FILES_SAID} more files` : said.length > 1 ? `${said.slice(0, -1).join(', ')}, and ${said.at(-1)}` : said[0];
+  return `The same mistake is in ${n} more ${n === 1 ? 'place' : 'places'}, which no page Trimates opened shows: ${list}. Trimates changed ${n === 1 ? 'nothing there' : 'none of them'}: ask for it if you want ${n === 1 ? 'it' : 'them'} changed too`;
+}
+
 // The design fixes were measured after the locks of the others were written, so theirs come in a commit on top. It adds
 // the lock file and the lines that say how to check it, and no page holds either: what was measured stays as it was.
-export async function lockDesign(o: Asked): Promise<{ head: string; notes: string[] }> {
+// rest: the fixes that turned out to mend a part, with what they became.
+export async function lockDesign(o: Asked): Promise<{ head: string; notes: string[]; rest: Map<ProvedFinding, FixState> }> {
+  const rest = new Map<ProvedFinding, FixState>();
   const opts = { home: o.ctx.home, signal: o.ctx.signal };
   const stayed = o.findings.filter((f) => f.fix?.state === 'fixed' || (f.fix?.state === 'open' && f.fix.part));
-  const same = (...notes: string[]) => ({ head: o.head, notes: [...notes, ...(stayed.length ? [DESIGN_NOT_LOCKED] : [])] });
+  const same = (...notes: string[]) => ({ head: o.head, rest, notes: [...notes, ...(stayed.length ? [DESIGN_NOT_LOCKED] : [])] });
   const asked = new Map<string, ReadLock>();
   for (const f of stayed) if (f.fix?.state === 'fixed' && !mendsPart(f) && DESIGN_CHECKS.includes(f.rule)) for (const e of f.ready ?? []) if ('file' in e && isFile(e.file)) asked.set(JSON.stringify([f.rule, e.file]), { by: 'itten', check: f.rule, file: e.file });
   const locks = [...asked.values()];
@@ -54,9 +68,14 @@ export async function lockDesign(o: Asked): Promise<{ head: string; notes: strin
     if ('error' in without) return unreadSaid(without);
     if ('error' in withIt) return unreadSaid(withIt);
     const [was, now] = [without.judge(l), withIt.judge(l)];
-    if (was.state !== 'broken') return was.state === 'unsure' ? `of the code without the fix Trimates could not tell: ${was.why}` : 'the code without the fix did not show the mistake';
-    return now.state === 'holds' ? undefined : now.state === 'unsure' ? now.why : 'the code with the fix still shows the mistake';
+    if (was.state !== 'broken') return was.state === 'unsure' ? `of the code without the fix Trimates could not tell: ${was.why}${was.at ? `: ${asData(was.at.file)}, line ${was.at.line}` : ''}` : 'the code without the fix did not show the mistake';
+    return now.state === 'holds' ? undefined : now.state === 'unsure' ? `${now.why}${now.at ? `: ${asData(now.at.file)}, line ${now.at.line}` : ''}` : 'the code with the fix still shows the mistake';
   };
+  for (const f of stayed) {
+    if (f.fix?.state !== 'fixed' || 'error' in withIt) continue;
+    const twins = locks.filter((l) => l.check === f.rule && f.ready?.some((e) => 'file' in e && e.file === l.file)).flatMap((l) => ((now) => (now.state === 'unsure' ? (now.twins ?? []) : []))(withIt.judge(l)));
+    if (twins.length) rest.set(f, { state: 'open', attempts: 0, reason: `${PART_SAID}. ${restSaid(twins)}`, part: { routes: [], answers: [], ...f.fix.checked, ...(f.fix.checked?.measured ? { measured: { ...f.fix.checked.measured, part: true } } : {}) } });
+  }
   const each = locks.map((l) => ({ l, why: why(l) }));
   const not = each.flatMap(({ l, why: w }) => (w ? [`No lock was written for ${l.check} in ${l.file}: ${w}.`] : []));
   const read = each.flatMap(({ l, why: w }) => (w ? [] : [l]));
