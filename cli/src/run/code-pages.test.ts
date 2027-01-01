@@ -14,6 +14,8 @@ describe('the pages the code names', () => {
 
   it('are not the files of a folder called pages where nothing serves it by name', () => {
     expect(codePages(project({ 'package.json': needs('react'), 'src/pages/Login.tsx': '' }), '')).toEqual([]);
+    // A server and the app whose built pages it serves.
+    expect(codePages(project({ 'api/package.json': needs('express'), 'web/package.json': needs('nuxt'), 'web/pages/prices.vue': '', 'docs/package.json': needs('nuxt'), 'docs/pages/start.vue': '' }), 'api', ['web'])).toEqual(['/prices']);
   });
 
   it('are the whole paths a router is given, not a part of one', () => {

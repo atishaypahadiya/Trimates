@@ -1,6 +1,6 @@
 import type { Judge } from '../run/held.js';
 import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 import { ADAPTERS } from '../agents/adapters.js';
 import { AGENT_IDS, type AgentId, AGENTS, isAgentId } from '../agents/agents.js';
 import type { Brain } from '../brain/brain.js';
@@ -48,7 +48,7 @@ import { askFixer } from './ask-fixer.js';
 import { putDesignIn } from './design-on-branch.js';
 import { lookAtApp, type OnPages } from './app-pages.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
-import { blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
+import { appFoldersOf, blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
 import { lockDesign } from './design-locks.js';
 import { lockFixes } from './locks.js';
 import { LOCK_FILE } from '../run/lock.js';
@@ -757,7 +757,7 @@ export const startRun: Tool = {
       const browser = files && browserFolder(files);
       for (const p of provings) {
         // Not read is not none: the question then says what a VM may run.
-        p.checked = !files || projectChecks(files, p.app?.dir ?? repo.rel).checks.length > 0;
+        p.checked = !files || projectChecks(files, appFoldersOf(p, repo!.rel)).checks.length > 0;
         if (browser !== undefined && p.checked) p.browser = browser;
       }
     }
@@ -1186,7 +1186,7 @@ export const startRun: Tool = {
           tell('read');
           const inWt = wt && !missing && !astray && elsewhere === undefined ? inCheckout : undefined;
           const code = wt && !inWt ? undefined : committed;
-          const r = p.pages ? await lookAtApp({ close: { adapter: ITTEN_CLOSE, path: p.path! }, script: p.pages, page: p.page!, target, ...(inWt ? { checkout: inWt } : {}), ...(code ? { committed: code } : {}) }, (on) => inspectIn(p, on.folder, wt, on.url, ctx, undefined, on), ctx) : await inspectIn(p, folder, wt, where, ctx);
+          const r = p.pages ? await lookAtApp({ close: { adapter: ITTEN_CLOSE, path: p.path! }, script: p.pages, page: p.page!, target, held: (dir) => (provings.find((x) => x.app?.dir === posix.join(repo?.rel ?? '', dir).replace(/^\.$/, ''))?.app?.holds ?? []).map((h) => posix.relative(repo?.rel ?? '', h.dir)), ...(inWt ? { checkout: inWt } : {}), ...(code ? { committed: code } : {}) }, (on) => inspectIn(p, on.folder, wt, on.url, ctx, undefined, on), ctx) : await inspectIn(p, folder, wt, where, ctx);
           results.set(p.inspector, partResult(p.inspector, r));
           if (p.inspector === 'kerckhoffs') {
             located = r.located ?? [];

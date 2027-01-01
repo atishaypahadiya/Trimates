@@ -33,7 +33,8 @@ const BY_FILE: Record<string, ((f: string) => string | undefined)[]> = {
 const BY_ROUTE = ['react-router', 'react-router-dom', 'vue-router', 'wouter'];
 
 // dir: the folder the server runs in, from the top of these files; not known, only an app that is the only one is read.
-export function codePages({ files, read }: ProjectFiles, dir: string | undefined): string[] {
+// held: the folders of the apps whose built pages that server serves.
+export function codePages({ files, read }: ProjectFiles, dir: string | undefined, held: readonly string[] = []): string[] {
   const apps = files
     .filter((f) => /(?:^|\/)package\.json$/.test(f) && !NOT_SERVED.test(f))
     .slice(0, 100)
@@ -48,10 +49,13 @@ export function codePages({ files, read }: ProjectFiles, dir: string | undefined
         return [];
       }
     });
-  const app = dir === undefined ? (apps.length === 1 ? apps[0] : undefined) : apps.find((a) => a.at === (dir ? `${dir}/` : ''));
-  if (!app) return [];
+  const served = dir === undefined ? (apps.length === 1 ? apps : []) : [dir, ...held].flatMap((d) => apps.find((a) => a.at === (d ? `${d}/` : '')) ?? []);
+  return [...new Set(served.flatMap((app) => pathsOf(app, files, read)))].slice(0, MAX_PATHS);
+}
+
+function pathsOf(app: { at: string; frames: string[]; routed: boolean }, files: ProjectFiles['files'], read: ProjectFiles['read']): string[] {
   const own = files.filter((f) => f.startsWith(app.at) && !NOT_SERVED.test(f.slice(app.at.length)) && !/\.(?:test|spec|stories)\.\w+$/.test(f));
   const named = own.flatMap((f) => app.frames.flatMap((d) => BY_FILE[d]!.flatMap((of) => of(f.slice(app.at.length)) ?? [])));
   const routes = app.routed ? own.filter((f) => SCRIPT.test(f) && ROUTES_IN.test(f)).slice(0, MAX_READ).flatMap((f) => [...(read(f) ?? '').matchAll(ROUTE)].map((m) => m[1] ?? m[2]!)) : [];
-  return [...new Set([...named.sort(), ...routes])].filter((p) => p.length <= 200 && PLAIN.test(p)).slice(0, MAX_PATHS);
+  return [...new Set([...named.sort(), ...routes])].filter((p) => p.length <= 200 && PLAIN.test(p));
 }

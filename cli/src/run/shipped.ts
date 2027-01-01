@@ -48,7 +48,7 @@ const BUILD_OUT = ['dist', 'build', 'out', '.output/public', '.svelte-kit/output
 
 // What the VM is asked to read: after the app's own build script, when it has one and the start does not build,
 // run by the package manager its install uses.
-export function shippedRequest(appDir: string, install: string | undefined): { build?: string; out: string[] } {
+export function shippedRequest(appDir: string, install: string | undefined, held: string[] = []): { build?: string; out: string[]; held?: string[] } {
   const pm = /\bpnpm\b/.test(install ?? '') ? 'corepack pnpm run' : /\byarn\b/.test(install ?? '') ? 'corepack yarn' : 'npm run';
   let scripts: Record<string, unknown> = {};
   try {
@@ -56,5 +56,5 @@ export function shippedRequest(appDir: string, install: string | undefined): { b
   } catch {
     // No package.json: only the source is read.
   }
-  return { ...(typeof scripts.build === 'string' ? { build: `${pm} build` } : {}), out: BUILD_OUT };
+  return { ...(typeof scripts.build === 'string' ? { build: `${pm} build` } : {}), out: BUILD_OUT, ...(held.length ? { held } : {}) };
 }

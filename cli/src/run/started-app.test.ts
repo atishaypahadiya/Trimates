@@ -285,6 +285,8 @@ describe('which app a run started, when Trimates started it in its own folder', 
   it('is that app when the VM saw it answer, and no app when the VM saw another or said nothing', () => {
     const dir = repo(TWO);
     expect(appScopeFor(dir, 'apps/api', seen([[3000, 40]], procs), '', 'npm start').started).toBe('apps/api');
+    const held = appScopeFor(dir, 'apps/api', seen([[3000, 40]], procs), '', 'npm start', undefined, ['apps/web']);
+    expect([held.started, held.ownerOf('apps/web/a.js'), held.ownerOf('a.js')]).toEqual(['apps/api', 'apps/api', '']);
     expect(appScopeFor(dir, 'apps/web', seen([[3000, 40]], procs), '', 'npm start').started).toEqual({ why: 'the VM saw apps/api answer, not apps/web' });
     expect(appScopeFor(dir, 'apps/api', undefined, '', 'npm start').started).toEqual({ why: 'the VM did not say which process answered' });
   });

@@ -1290,6 +1290,60 @@ describe('start_run on a repository with two apps', () => {
     expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${outcome.run!.plan.parts[0]!.branch!}`).split('\n')[2]).toMatch(/^Take the offer for csp-missing/);
   });
 
+  // apps/api serves what apps/web builds, so the two are one app.
+  const HELD = {
+    ...FILES,
+    'apps/api/server.js': `const express = require('express');\nconst app = express();\napp.use(express.static(require('path').join(__dirname, '../web/dist')));\napp.listen(process.env.PORT);\n`,
+    'apps/web/package.json': JSON.stringify({ name: '@shop/web', scripts: { dev: 'vite', build: 'vite build', test: 'node --test' }, devDependencies: { vite: '^7' } }),
+    'apps/web/server.js': '// nothing\n',
+    'apps/web/index.html': '<h1>shop</h1>\n',
+  };
+  const PAGE = [{ check: 'nosniff', severity: 'warning' as const, file: 'apps/web/index.html', line: 1, message: 'The project sets no X-Content-Type-Options.' }];
+  function oneApp(s: Setup = {}) {
+    const made = twoApps({ fixes: {} }, { files: HELD, kerckhoffs: { report: report1([...API, ...PAGE]), exit: 1 }, ...s });
+    const requests: Parameters<Prover['run']>[0][] = [];
+    made.ctx.inspectors!.prover!.run = async (r) => (requests.push(r), { appStarted: true, probeExit: 1, report: live([...API, ...PAGE], [...API, ...PAGE].map((f) => f.check), ['csp-missing', 'nosniff']), seen: seenIn('apps/api') });
+    return { ...made, requests };
+  }
+
+  it('starts an app with the one it serves the built files of in one VM, and proves what it finds in both', async () => {
+    const { ctx, asked, requests, project } = oneApp();
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    const said = Object.fromEntries(asked[0]!.facts!);
+    expect(said.Starts).toBeUndefined();
+    expect(said.Runs).toContain("then npm start (node server.js) in a fresh VM that can't reach this Mac; the app is apps/api, with apps/web built first, whose files it serves; if it");
+    expect(asked[0]!.command).toContain('npm ci; cd apps/web && npm run build; cd apps/api && npm start, which runs node server.js (in the VM)');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.recipe.siblings).toEqual([{ dir: 'apps/web', makes: 'dist', run: 'npm run build', held: true }]);
+    expect(outcome.run!.parts[0]!.findings.map((f) => [f.app, f.file, f.rule, f.proof.state])).toEqual([
+      [undefined, 'apps/api/server.js', 'csp-missing', 'proved'],
+      // What an error answers hangs on a setting, whatever the folder.
+      [undefined, 'apps/api/server.js', 'error-detail', 'couldnt-test'],
+      [undefined, 'apps/web/index.html', 'nosniff', 'proved'],
+    ]);
+    const text = readFileSync(join(project, 'TRIMATES.md'), 'utf8');
+    expect(text).toContain('apps/api: npm start');
+    expect(text).not.toContain('apps/web');
+  });
+
+  it("runs the checks of both, and reads what both ship and their pages, in a run that fixes", async () => {
+    const { ctx, requests } = oneApp({ files: { ...HELD, 'apps/web/public/help.html': '<p>help</p>\n' } });
+    await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+    expect(requests[0]!.checks!.list.map((c) => c.dir)).toEqual(['apps/web']);
+    expect(requests[0]!.addresses!.held).toEqual(['apps/web/dist']);
+    expect(JSON.stringify(requests[0]!.control)).toContain('{"method":"GET","path":"/help.html"}');
+  });
+
+  it('says the hidden browser in the question of such an app, and of two apps does not', async () => {
+    const ask = async (files: Record<string, string>) => {
+      const made = twoApps({}, { files, itten: { pages: { report: ittenReport([]) }, look: { report: ittenReport([]) } }, answer: 'no' });
+      await start(made.ctx, { inspectors: ['kerckhoffs', 'itten'], fix: true, url: 'http://localhost:5173/' });
+      return made.asked[0]!.reason!;
+    };
+    expect(await ask(HELD)).toContain('in a hidden browser on this Mac');
+    expect(await ask(FILES)).not.toContain('in a hidden browser on this Mac');
+  });
+
   it('judges no finding by a VM that started another app', async () => {
     const { ctx } = twoApps({});
     const run = ctx.inspectors!.prover!.run;

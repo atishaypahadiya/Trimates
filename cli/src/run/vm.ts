@@ -341,8 +341,8 @@ export type VmRequest = {
   // Claims to try on the copy, once the probe is done (vmrun/guest/plan.mjs).
   plans?: PlansInput;
   // Read what the app ships from other origins: after this build, when one does not run already, from the
-  // first of these folders it leaves.
-  addresses?: { build?: string; out: string[] };
+  // first of these folders it leaves. held: the built folders of other apps it serves, from the top.
+  addresses?: { build?: string; out: string[]; held?: string[] };
   // Where the scan on this Mac located a secret, and in which commit, so the VM can hide each in all it sends back.
   // Never the values themselves.
   secrets?: { at: string; located: { file: string; line: number; column?: number; length?: number; prefix?: string }[] };

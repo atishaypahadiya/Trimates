@@ -58,6 +58,14 @@ const CASES: Record<string, [Record<string, string>, string[]]> = {
 };
 
 describe('what an app ships from other origins, read in the VM', () => {
+  it('reads the built pages of an app it serves beside its own code, and says when they are not there', () => {
+    const root = app({ 'api/src/a.ts': 'el.src = "https://cdn.example.com/e.js"', 'web/dist/a.js': 'importScripts("https://cdn.example.com/w.js")' });
+    const both = (...held: string[]) => JSON.parse(execFileSync(process.execPath, [READER, join(root, 'api'), '-', '', ...held.map((h) => join(root, h))], { encoding: 'utf8' })) as Read;
+    expect(said(both('web/dist'))).toEqual(want('any https://cdn.example.com/e.js', 'script https://cdn.example.com/w.js'));
+    expect(both('web/dist').unchecked).toEqual([]);
+    expect(both('web/gone').unchecked).toEqual(['a folder could not be read']);
+  });
+
   for (const [name, [files, expected]] of Object.entries(CASES)) {
     it(`counts every outside address, however the code uses it: ${name}`, () => {
       const r = read(app(files));

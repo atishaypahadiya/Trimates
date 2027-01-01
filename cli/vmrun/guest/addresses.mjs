@@ -2,7 +2,7 @@
 // writes can be checked against all of it. Any address counts, whatever the code does with it: a reader that
 // lists the ways code loads things calls every way it does not list safe.
 //
-//   node addresses.mjs <appDir> <out|-> [<buildDir>]      - writes to stdout
+//   node addresses.mjs <appDir> <out|-> [<buildDir or ''> [<built folder of an app it serves>...]]      - writes to stdout
 //
 // With a build folder, its HTML, JavaScript and CSS are read, npm packages already bundled in. Without one,
 // the app's own source and the packages it depends on directly. Left out is only what can be shown never to
@@ -206,9 +206,15 @@ if (buildDir && existsSync(buildDir) && lstatSync(buildDir).isDirectory()) {
 } else {
   read.push(...filesOf(appDir, (n) => SOURCE.test(n) && !SKIP_FILE.test(n), (n, rel) => SKIP_DIRS.has(n) || (rel === '' && SKIP_TOP.has(n))));
 }
+// The built pages of other apps this one serves.
+const served = [];
+for (const h of process.argv.slice(5)) {
+  if (existsSync(h) && lstatSync(h).isDirectory()) served.push(...filesOf(h, (n) => SHIPPED.test(n) && !/\.map$/.test(n), () => false).map((f) => [f, h]));
+  else unchecked.add('a folder could not be read');
+}
 const packaged = from === 'source' ? dependencyDirs(appDir).flatMap((d) => filesOf(d, (n) => /\.(?:[cm]?js|css)$/i.test(n) && !/\.map$/.test(n), (n) => n === 'node_modules')) : [];
 const root = from === 'build' ? buildDir : appDir;
-for (const f of read) {
+for (const [f, root] of [...read.map((f) => [f, from === 'build' ? buildDir : appDir]), ...served]) {
   try {
     const text = readFileSync(f, 'utf8');
     addressesIn(text, /\.html?$/i.test(f), false);
@@ -242,7 +248,7 @@ for (const a of [...found.values()].sort((x, y) => (x.url < y.url ? -1 : 1))) {
   if (addresses.length >= MAX_ADDRESSES) { unchecked.add(`more than ${MAX_ADDRESSES} addresses`); break; }
   addresses.push(one);
 }
-const result = { format: 'trimates-addresses/1', from, files: read.length, addresses, uses: [...uses.values()], unchecked: [...unchecked].sort() };
+const result = { format: 'trimates-addresses/1', from, files: read.length + served.length, addresses, uses: [...uses.values()], unchecked: [...unchecked].sort() };
 if (out === '-') process.stdout.write(JSON.stringify(result));
 else {
   writeFileSync(`${out}.part`, JSON.stringify(result));

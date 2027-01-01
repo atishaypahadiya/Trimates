@@ -13,7 +13,7 @@ import { type Plan, type PlanResult, readPlans } from '../run/plan.js';
 import type { RecordChange } from '../run/record.js';
 import type { RunWorktree } from '../run/types.js';
 import { changedSince, rebuildRunWorktree, sealRunWorktree } from '../run/worktree.js';
-import { appFolderOf, heldOf, names, type Proving, startedApp, tryCopy } from './on-copy.js';
+import { appFolderOf, appFoldersOf, heldOf, names, type Proving, startedApp, tryCopy } from './on-copy.js';
 import { asData, foldName } from './paths.js';
 import type { ToolContext } from './types.js';
 
@@ -245,7 +245,8 @@ async function tryOn(name: 'before' | 'after', commit: string, plans: Plan[], pr
   const files = commitFiles(wt.path, commit);
   if (!files) return { error: 'git could not give the files of the commit' };
   const dir = appFolderOf(proving, rel);
-  const mine = { ...files, files: files.files.filter((f) => !dir || f.startsWith(`${dir}/`)) };
+  const dirs = appFoldersOf(proving, rel);
+  const mine = { ...files, files: files.files.filter((f) => dirs.some((d) => !d || f.startsWith(`${d}/`))) };
   const accounts = accountsFor(o.routes, mine.files, accountsIn(mine));
   const copy = await tryCopy(proving, wt, folder, rel, `locks-${name}`, ctx, o.located, undefined, o.hide, { plans, routes: o.routes, ...(accounts ? { accounts } : {}) });
   if ('error' in copy) return copy;

@@ -52,7 +52,7 @@ valid_recipe() {
     and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
     and (.mail == null or .mail == true)
     and (.store == null or (.store.port | type == "number" and . == floor and . > 1024 and . < 65536))
-    and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
+    and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder)) and ((.addresses.held // []) | type == "array" and length <= 10 and all(folder))))
     and ((.env // {}) | type == "object" and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and (test("\u0000") | not)))))
     and (.shapes | forms) and (.spareShapes | forms)
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
@@ -695,8 +695,9 @@ build_or_go_on() {
 # the probe reads, the tree the install left.
 shipped_addresses() {
   local app=$1 built="" bdir="" o p
-  local -a made=() envs=()
+  local -a made=() envs=() held=()
   while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
+  while IFS= read -r o; do held+=("$WORK/$o"); done < <(recipe '.addresses.held[]?')
   if [[ $(recipe '.build // ""') != "" ]]; then built=1
   elif [[ $(recipe '.addresses.build // ""') != "" ]]; then
     while IFS= read -r o; do
@@ -710,7 +711,7 @@ shipped_addresses() {
       if [[ -n $o && -d $app/$o && ! -L $app/$o ]]; then bdir=$app/$o; break; fi
     done < <(recipe '.addresses.out[]?')
   fi
-  as_app timeout --kill-after=10 180 /usr/local/bin/node /opt/vmrun/addresses.mjs "$app" - ${bdir:+"$bdir"} > "$OUT/.addresses" || true
+  as_app timeout --kill-after=10 180 /usr/local/bin/node /opt/vmrun/addresses.mjs "$app" - "$bdir" "${held[@]}" > "$OUT/.addresses" || true
   for p in "${made[@]}"; do as_app rm -rf -- "$app/$p" || true; done
   if jq -e '.format == "trimates-addresses/1"' "$OUT/.addresses" >/dev/null 2>&1; then mv "$OUT/.addresses" "$OUT/addresses.json"
   else echo '{"format":"trimates-addresses/1","from":"none","files":0,"addresses":[],"unchecked":["the reader did not finish"]}' > "$OUT/addresses.json"; rm -f "$OUT/.addresses"

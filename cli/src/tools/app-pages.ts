@@ -32,6 +32,8 @@ export type PagesToRead = {
   checkout?: string;
   // What git has committed of the folder; left out, no code is read and no edit is told.
   committed?: ProjectFiles;
+  // The folders, within target, of the apps whose built pages the app in a folder serves.
+  held?: (dir: string) => string[];
 };
 
 // The whole running app, then the closer look at its first page: one browser at a time, on the person's own computer.
@@ -40,7 +42,8 @@ export async function lookAtApp(p: PagesToRead, look: (on: OnPages) => Promise<I
   const here = (file: string) => fileIn(target, file);
   // Without a checkout the files are read as they are now, so one that is gone is none that could not be read.
   const files = committed && (p.checkout ? [...committed.files] : committed.files.filter((f) => lstatSync(join(target, f), { throwIfNoEntry: false })));
-  const also = committed ? codePages(committed, await serverDir(target, page.port, ctx.signal, ctx.inspectors!.lsof)) : [];
+  const dir = committed && (await serverDir(target, page.port, ctx.signal, ctx.inspectors!.lsof));
+  const also = committed ? codePages(committed, dir, dir === undefined ? [] : p.held?.(dir)) : [];
   const app = await look({ adapter: ITTEN_PAGES, path: p.script, url: page.url, folder: p.checkout ?? target, also, ...(files ? { files } : {}) });
   if (app.ended === 'stopped' || ctx.signal.aborted) return app;
   const safe = (text: string) => {

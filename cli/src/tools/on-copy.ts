@@ -11,7 +11,7 @@ import { pagesOf } from '../run/page-loads.js';
 import { readShipped, shippedRequest } from '../run/shipped.js';
 import { developed, productionOf } from '../run/production-headers.js';
 import type { ControlInput } from '../run/control.js';
-import { findApps, type FoundApp, MADE_HERE, madeUpValue, type Reach } from '../run/apps.js';
+import { findApps, type FoundApp, type HeldApp, MADE_HERE, madeUpValue, type Reach } from '../run/apps.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
@@ -66,7 +66,7 @@ export function noneStarted(skipped: { dir: string; why: string }[]): string {
 // app: in a run on several apps, the one this proving starts, with its own recipe, in a VM of its own; its key
 // keeps its copies' folders apart from another app's.
 // label: the app's name in what the run says, set only when the run starts several.
-export type ProvingApp = { dir: string; key: string; from: string; guess: boolean; page?: true; installsAs?: string; mayBe?: string; ownServer?: true; talksTo: string[]; reaches?: Reach[]; chosen?: string[]; production?: true; given?: Record<string, string>; beside?: string[]; label?: string; runs?: string };
+export type ProvingApp = { dir: string; key: string; from: string; guess: boolean; page?: true; installsAs?: string; mayBe?: string; ownServer?: true; talksTo: string[]; reaches?: Reach[]; chosen?: string[]; production?: true; given?: Record<string, string>; beside?: string[]; label?: string; runs?: string; holds?: HeldApp[] };
 // checks: the project's own checks, read from the checkout the first fix run's VM was given, those left out that
 // could have said something, and what they did there before any fix. base: the commit the scan on this Mac read, where
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
@@ -146,7 +146,7 @@ export function provingOf(a: FoundApp, prover: Prover, tool: { dir: string; scri
     hosts: a.egress.filter((h) => !REGISTRIES.includes(h)),
     ...(a.github ? { github: a.github } : {}),
     recipe: recipeOf(a),
-    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.reaches ? { reaches: a.reaches } : {}), ...(a.chosen ? { chosen: a.chosen } : {}), ...(a.production ? { production: true as const } : {}), given: Object.fromEntries([...Object.keys(a.docker?.env ?? {}).map((name) => ({ name, from: a.chosen?.includes(name) ? MADE_HERE : a.docker!.file })), ...a.env, ...a.devVars].map((e) => [e.name, e.from])), ...(a.page ? { page: true } : {}), ...(a.installsAs ? { installsAs: a.installsAs } : {}), ...(a.mayBe ? { mayBe: a.mayBe } : {}), ...(a.ownServer ? { ownServer: true } : {}), ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
+    app: { dir: a.dir, key, from: a.from, guess: a.confidence === 'guess', talksTo: a.talksTo, ...(a.reaches ? { reaches: a.reaches } : {}), ...(a.chosen ? { chosen: a.chosen } : {}), ...(a.production ? { production: true as const } : {}), given: Object.fromEntries([...Object.keys(a.docker?.env ?? {}).map((name) => ({ name, from: a.chosen?.includes(name) ? MADE_HERE : a.docker!.file })), ...a.env, ...a.devVars].map((e) => [e.name, e.from])), ...(a.holds ? { holds: a.holds } : {}), ...(a.page ? { page: true } : {}), ...(a.installsAs ? { installsAs: a.installsAs } : {}), ...(a.mayBe ? { mayBe: a.mayBe } : {}), ...(a.ownServer ? { ownServer: true } : {}), ...(a.runs !== undefined ? { runs: shownScript(a.runs) } : {}) },
   };
   return first!.how === 'rules' ? proving : startedWith(proving, first!);
 }
@@ -238,7 +238,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
     proving.step?.(`${of}${s === 'probe' && plans ? 'trying the locks' : s === 'probe' && name !== 'proof' ? (name.startsWith('again-') ? 'asking the copy again' : 'checking the fix') : STEP_SAID[s]}`);
   };
   // A fix run's proving VM also reads what the app ships, for a fix that writes a Content-Security-Policy.
-  const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, guessed.install) : undefined;
+  const addresses = control?.mode === 'baseline' ? shippedRequest(appFolder(proving, folder, rel).dir, guessed.install, proving.app?.holds?.map((h) => h.out)) : undefined;
   // A fix run's VMs also run the project's own checks, before the fix and after it, on what the VM was given.
   if (control) proving.checks ??= checksOf(proving, wt, rel);
   const checks = control && proving.checks?.list.length ? { list: proving.checks.list.map(({ dir, run }) => ({ dir, run })), budget: CHECKS_BUDGET_S, ...(proving.browser !== undefined ? { browser: proving.browser } : {}) } : undefined;
@@ -440,7 +440,7 @@ async function otherWays(first: VmResult | VmFailure, proving: Proving, inVm: (r
 }
 
 export const checksOf = (proving: Proving, wt: RunWorktree, rel: string): NonNullable<Proving['checks']> => {
-  const { checks: list, left } = projectChecks(wt.path, proving.app?.dir ?? rel);
+  const { checks: list, left } = projectChecks(wt.path, appFoldersOf(proving, rel));
   return { list, left };
 };
 
@@ -450,7 +450,7 @@ export const checksOf = (proving: Proving, wt: RunWorktree, rel: string): NonNul
 // Why a VM meant for an app gives no verdict, or undefined when it can be shown to have started that app, the only
 // one that runs or not. Its findings, live ones included, would otherwise be another app's.
 const scopeOf = (proving: Proving, folder: string, rel: string, seen: Seen | undefined) =>
-  appScopeFor(folder, posix.relative(rel, proving.app!.dir), seen, rel, proving.sure ? undefined : proving.start, proving.from === undefined ? undefined : posix.relative(rel, proving.from));
+  appScopeFor(folder, posix.relative(rel, proving.app!.dir), seen, rel, proving.sure ? undefined : proving.start, proving.from === undefined ? undefined : posix.relative(rel, proving.from), proving.app!.holds?.map((h) => posix.relative(rel, h.dir)));
 export function startedApp(proving: Proving, folder: string, rel: string, seen: Seen | undefined): string | undefined {
   if (!proving.app) return undefined;
   const scope = scopeOf(proving, folder, rel, seen);
@@ -464,14 +464,19 @@ function appFolder(proving: Proving, folder: string, rel: string): { dir: string
 }
 const startOf = (proving: Proving) => `${proving.start} ${proving.app?.runs ?? ''}`;
 
+const pagesIn = (proving: Proving, folder: string, rel: string) => {
+  const all = appFoldersOf(proving, rel).map((d) => pagesOf(join(folder, posix.relative(rel, d))));
+  return { pages: [...new Set(all.flatMap((x) => x.pages))], past: all.some((x) => x.past) };
+};
+
 // What a fix that writes a Content-Security-Policy must leave working: the app's pages, read from the checkout,
 // and what it ships from other origins, as the proving VM read it. Before that VM, none is known.
 export function policyBrief(proving: Proving, folder: string, rel: string, addresses: string | undefined, why?: string): PolicyBrief {
-  const { pages, past } = pagesOf(appFolder(proving, folder, rel).dir);
+  const { pages, past } = pagesIn(proving, folder, rel);
   const shipped = why ? { loads: [], uses: [], unread: [why] } : readShipped(addresses);
   return { pages, loads: shipped.loads, uses: shipped.uses, unread: [...shipped.unread, ...(past ? [`the app has more than ${pages.length} pages, and only those were compared`] : [])] };
 }
-export const pagesFor = (proving: Proving, folder: string, rel: string) => pagesOf(appFolder(proving, folder, rel).dir).pages;
+export const pagesFor = (proving: Proving, folder: string, rel: string) => pagesIn(proving, folder, rel).pages;
 
 // lacking: the app answered without what it needs, so how it answered is no baseline: a later VM that has it differs
 // for that alone, and a fix would get the credit. It is said, and its answers are neither kept nor compared with.
@@ -486,6 +491,8 @@ function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: 
   return { ours, production, given, doubts: [...doubtsOf(ours, dir, given), ...(proving.recipe ? maybeUnset(ours, dir, secretsOf(proving.recipe, added)) : [])] };
 }
 export const appFolderOf = (proving: Proving, rel: string) => proving.app?.dir ?? rel;
+// Its folder and those of the apps whose built files it serves.
+export const appFoldersOf = (proving: Proving, rel: string) => [appFolderOf(proving, rel), ...(proving.app?.holds ?? []).map((h) => h.dir)];
 export function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving, wt: RunWorktree, dir: string): Held {
   const files = commitFiles(wt.path, copy.head);
   if (!files) return () => "git could not give the files that say whether its settings are the app's";
@@ -592,7 +599,7 @@ export function findStarts(o: StartsAsked, ctx: ToolContext): Starts | { error: 
   const chosen = ctx.agents?.chosen();
   const talker = ctx.agents?.same?.(Boolean(chosen && ctx.agents.off?.(chosen)));
   const model = talker?.kind === 'brain' ? { name: talker.name, brain: talker.brain } : undefined;
-  const found = findApps(root, rel, { ...(savedOne ? { [rel]: savedOne } : {}), ...savedMany, ...givenStarts }, head);
+  const found = findApps(root, rel, { ...(savedOne ? { [rel]: savedOne } : {}), ...savedMany, ...givenStarts }, head, Object.keys(givenStarts));
   if (given !== undefined && found.apps.length > 1) return { error: `start is one command, and ${scope} holds ${found.apps.length} apps (${names(found.apps.map((a) => appName(a.dir)))}): give starts instead, one command for each app's folder.` };
   // A command the person gave replaces the one read, and what the read one's script ran no longer applies.
   const yours = ({ runs: _runs, ...a }: FoundApp, start: string): FoundApp => ({ ...a, start, confidence: 'saved', from: 'you' });
@@ -637,10 +644,10 @@ export function findStarts(o: StartsAsked, ctx: ToolContext): Starts | { error: 
 // Each finding goes to the app whose folder holds it. order: the apps to start, those with a server first and then
 // those with the most findings; nowhere: the findings no VM will try, with why.
 export function shareOut(findings: ProvedFinding[], provings: Proving[], rel: string, skipped: { dir: string; why: string }[] = []): { groups: Map<string, ProvedFinding[]>; nowhere: ProvedFinding[]; order: Proving[] } {
-  const dirs = provings.map((p) => p.app!.dir);
+  const dirs = provings.flatMap((p) => appFoldersOf(p, rel).map((d) => [d, p.app!.dir] as const));
   const appOf = (file: string) => {
     const at = posix.join(rel, file);
-    return dirs.filter((d) => d === '' || at === d || at.startsWith(`${d}/`)).sort((a, b) => b.length - a.length)[0];
+    return dirs.filter(([d]) => d === '' || at === d || at.startsWith(`${d}/`)).sort(([a], [b]) => b.length - a.length)[0]?.[1];
   };
   const groups = new Map<string, ProvedFinding[]>();
   const nowhere: ProvedFinding[] = [];
@@ -657,9 +664,10 @@ export function shareOut(findings: ProvedFinding[], provings: Proving[], rel: st
   return { groups, nowhere, order: ranked.slice(0, MAX_APPS) };
 }
 
-// Every command of a recipe that is more than an install, a build and a start, as the VM runs them.
+// Every command of a recipe that is more than an install, a build and a start, in the order the VM runs them
+// (install_stage in vmrun/guest/guest.sh).
 const wholeOf = (r: TryRecipe) =>
-  [r.install, r.globals?.length && `npm install --global ${r.globals.join(' ')}`, r.build, ...(r.steps ?? []).map((s) => `${s.dir ? `cd ${s.dir} && ` : ''}${s.run}`), ...(r.migrate ?? []), ...(r.seed ?? []), `${r.appDir ? `cd ${r.appDir} && ` : ''}${r.start}`].filter(Boolean).join('; ');
+  [r.install, r.globals?.length && `npm install --global ${r.globals.join(' ')}`, ...[...(r.steps ?? []), ...(r.siblings ?? [])].map((s) => `${s.dir ? `cd ${s.dir} && ` : ''}${s.run}`), r.build && `${r.appDir ? `cd ${r.appDir} && ` : ''}${r.build}`, ...(r.migrate ?? []), ...(r.seed ?? []), `${r.appDir ? `cd ${r.appDir} && ` : ''}${r.start}`].filter(Boolean).join('; ');
 
 // What the one question says of the VMs a copy of the app is tried in, whichever tool asks it. limit: the minutes each
 // VM is stopped at. besides: what else each may do; more: the most the other ways to start it can add.
@@ -677,7 +685,8 @@ export function vmSaid(provings: Proving[], limit: number, what = 'that commit')
   const origin = (a: ProvingApp) => (a.guess ? a.from : `from ${a.from}`);
   const guessed = (p: Proving) => (p.app?.guess ? `, ${p.app.from},` : p.kept ? `, as ${p.app!.from} says,` : '');
   const script = (p: Proving) => (p.app?.runs !== undefined ? ` (${p.app.runs})` : '');
-  const starts = several ? provings.map((p) => `${appName(p.app!.dir)} with ${p.start}${script(p)}, ${origin(p.app!)}`) : [];
+  const held = (p: Proving) => (p.app?.holds ? `, with ${names(p.app.holds.map((h) => appName(h.dir)))} built first, whose files it serves` : '');
+  const starts = several ? provings.map((p) => `${appName(p.app!.dir)} with ${p.start}${script(p)}, ${origin(p.app!)}${held(p)}`) : [];
   // Said beside the VM it goes into: Chromium is a program this Mac never runs, from no source but Playwright's own.
   const browser = provings.some((p) => p.browser !== undefined) ? `; ${several ? 'each' : 'that'} VM also downloads a browser, Chromium, from Playwright's own download sites, cdn.playwright.dev and playwright.download.prss.microsoft.com, and for recent versions from storage.googleapis.com, where Playwright's own site sends it, with Playwright's own installer from registry.npmjs.org, before the app starts, for the project's own checks` : '';
   const onBun = provings.filter((p) => p.recipe?.bun || p.plans?.some((x) => x.recipe.bun));
@@ -704,11 +713,11 @@ export function vmSaid(provings: Proving[], limit: number, what = 'that commit')
   const more = [most ? `up to ${minutes(most)} more${several ? ' for each app' : ''} if it does not start at first${model ? `, with ${model.name}'s own plan or credits` : ''}` : '', later ? `up to ${minutes(later)} more${several ? ' for each app' : ''} if a setting may decide what it sees` : ''].filter(Boolean).join(', and ');
   return {
     starts,
-    runs: `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with ${mostOf(provings)}` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${script(proving)}${guessed(proving)} in a fresh VM that can't reach this Mac`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`,
+    runs: `${several ? `${provings.length > MAX_APPS ? `the ${MAX_APPS} of ${provings.length} apps with ${mostOf(provings)}` : `${provings.length} apps`}, each in a fresh VM of its own that can't reach this Mac, one after another` : `${proving.start}${script(proving)}${guessed(proving)} in a fresh VM that can't reach this Mac${proving.app?.holds ? `; the app is ${appName(proving.app.dir)}${held(proving)}` : ''}`}${hosts.length ? `, and whose install may also reach ${hosts.join(', ')}` : ''}`,
     besides: `${otherwise}${again}${installs}${mirrored}${mongo}${bun}${browser}`,
     otherWays: ways.length > 0,
     more,
-    commands: [`limactl start trimates-… (a fresh VM${several ? ' for each app' : ''}, deleted after)`, ...provings.map((p) => `${p.kept && p.recipe ? wholeOf(p.recipe) : p.start}${p.app?.runs !== undefined ? `, which runs ${p.app.runs}` : ''} (in ${several ? `${appName(p.app!.dir)}'s` : 'the'} VM)`), ...further.map(({ p, x }) => `${wholeOf(x.recipe)} (in another VM, if ${several ? appName(p.app!.dir) : 'it'} did not start)`)],
+    commands: [`limactl start trimates-… (a fresh VM${several ? ' for each app' : ''}, deleted after)`, ...provings.map((p) => `${(p.kept || p.app?.holds) && p.recipe ? wholeOf(p.recipe) : p.start}${p.app?.runs !== undefined ? `, which runs ${p.app.runs}` : ''} (in ${several ? `${appName(p.app!.dir)}'s` : 'the'} VM)`), ...further.map(({ p, x }) => `${wholeOf(x.recipe)} (in another VM, if ${several ? appName(p.app!.dir) : 'it'} did not start)`)],
     why: `To prove what it finds in the security check (Kerckhoffs), Trimates copies ${what} into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages${databases.length ? `, ${names(databases)} included,` : ''} from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none. In the VM it installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only ${hosts.length ? `the npm and yarn registries and ${hosts.join(', ')}` : 'the npm and yarn registries'}, then blocks everything outbound, starts ${several ? 'each app with its own start command, each in a VM of its own, one after another, the apps with the most findings first,' : 'the app with its start command'} and probes it. Settings the app needs get made-up values, never yours. ${several ? 'Each VM is' : 'The VM is'} deleted when the run ends.`,
   };
 }

@@ -231,8 +231,8 @@ const onChanges = (text: string) => /^on:\s*(?:\[[^\]]*\b(?:push|pull_request)\b
 // The project's own checks, its test script first, then each CI step that runs on a change, in order, and each
 // step left out that could have said something, with why: those leave a fix to check. Read from the checkout as
 // data: the VM runs them as the app's user behind its wall.
-// app: the folder of the app being fixed, whose own test script is one of them.
-export function projectChecks(from: string | CommitFiles, app = ''): { checks: ProjectCheck[]; left: string[] } {
+// apps: the folder of the app being fixed and of those it holds, whose own test scripts are among them.
+export function projectChecks(from: string | CommitFiles, apps: string | readonly string[] = ''): { checks: ProjectCheck[]; left: string[] } {
   const source = typeof from === 'string' ? checkout(from) : commit(from);
   const checks: ProjectCheck[] = [];
   const left: string[] = [];
@@ -246,7 +246,7 @@ export function projectChecks(from: string | CommitFiles, app = ''): { checks: P
   };
   const manager = managerOf(source);
   let whole = false;
-  for (const dir of app && FOLDER.test(app) ? ['', app] : ['']) {
+  for (const dir of ['', ...[apps].flat().filter((a) => a && FOLDER.test(a))]) {
     if (dir && whole) break;
     const at = dir ? ` in ${dir}` : '';
     try {

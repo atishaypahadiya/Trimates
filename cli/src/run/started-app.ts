@@ -445,10 +445,11 @@ export function appScope(folder: string, start: string, seen: Seen | undefined, 
 // It is that app only when the VM saw it answer and the command reads as starting it, so a verdict is never taken
 // from another app's server.
 // from: the folder start runs in when it is not the app's own. start is undefined when the project's own file has
-// already said which app it starts, and what the VM saw answer decides.
-export function appScopeFor(folder: string, appDir: string, seen: Seen | undefined, dir: string, start: string | undefined, from = appDir): AppScope {
+// already said which app it starts, and what the VM saw answer decides. held: the apps whose built files it serves,
+// whose files are this one's.
+export function appScopeFor(folder: string, appDir: string, seen: Seen | undefined, dir: string, start: string | undefined, from = appDir, held: readonly string[] = []): AppScope {
   const ctx = context(folder);
-  const { ownerOf } = ctx;
+  const ownerOf = (file: string) => (held.includes(ctx.ownerOf(file)) ? ctx.ownerOf(appDir) : ctx.ownerOf(file));
   if (!ctx.listed) return { started: { why: UNLISTED }, ownerOf };
   const want = ownerOf(appDir);
   if (ctx.dirs.filter((d) => d !== '').length === 0) return { started: '', ownerOf };
