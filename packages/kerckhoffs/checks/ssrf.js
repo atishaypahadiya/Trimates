@@ -438,6 +438,8 @@ const REASONS = quiet(CHECK, {
 // this.http.get(dto.url): a request sent through something of the app's own or a client it is handed.
 const FETCHER = /fetch|http|axios/i;
 const NO_FETCHER = /exception|error|status|adapter/i;
+// An id it is asked for is no address.
+const ADDRESS_NAME = /ur[il]|href|link|src|source|endpoint|address|webhook|callback|host|domain|image|feed|site/i;
 function fetchesThrough({ tokens }, from, to, req, names) {
   return callsIn(tokens, from, to).some((c) => {
     const owner = c.chain.slice(0, -1).filter(Boolean).at(-1) ?? '';
@@ -446,7 +448,8 @@ function fetchesThrough({ tokens }, from, to, req, names) {
     if (!arg || fixedHost(tokens, arg)) return false;
     // The address itself is theirs, and not a word of it: dto.url, { url: dto.url }.
     const url = isPunct(tokens[arg[0]], '{') ? parts(tokens, arg[0], closing(tokens, arg[0])).find(([a, b]) => isName(tokens[a], ['url', 'uri', 'href']) && isPunct(tokens[a + 1], ':') && a + 2 <= b)?.map((k, n) => (n ? k : k + 2)) : arg;
-    return !!url && tokens[url[0]].type === 'name' && (isName(tokens[url[0]], req) || names.has?.(tokens[url[0]].value)) && tainted(tokens, url[0], url[1], req, names);
+    const last = url && tokens.slice(url[0], url[1] + 1).filter((t) => ['name', 'str'].includes(t.type)).at(-1);
+    return !!url && ADDRESS_NAME.test(last?.value ?? '') && tokens[url[0]].type === 'name' && (isName(tokens[url[0]], req) || names.has?.(tokens[url[0]].value)) && tainted(tokens, url[0], url[1], req, names);
   });
 }
 

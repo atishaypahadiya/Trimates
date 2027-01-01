@@ -257,7 +257,8 @@ function meant(follow, home, { r, ctx, uses, layers, project }, at, sent) {
   const about = aboutWrite(at.ctx, at.from, at.w);
   const words = `${r.path} ${r.kind === 'action' ? r.handler.name : ''} ${about} ${at.ctx.tokens[at.w + 2]?.type === 'name' ? at.ctx.tokens[at.w + 2].value : ''}`.replace(/([a-z])([A-Z])/g, '$1 $2');
   if (!signsPeopleIn(follow, project)) return 'no sign-in that is known here was found in the project, so it may be meant to be open, or to run where only its owner gets to it';
-  if (INTAKE.test(words) || [...sent.values()].some((f) => SAID.test(f))) return 'it looks like something a visitor with no account is meant to send';
+  if (/\/internal(?:\/|$)/i.test(r.path)) return 'its address calls it internal, and whether others are kept from reaching it is for the proxy or the compose file to say';
+  if (INTAKE.test(words) || [...sent.values()].some((f) => SAID.test(f))) return 'its name, or what it is sent, is of a kind that is often open on purpose';
   if (/supabase/i.test(about)) return CLIENT_POLICY;
   if ([follow.reach(ctx, [from, to]), ...layers].some(limits)) return 'it counts how often it is called, as a route that is open on purpose does';
   if (r.kind === 'action' && middlewareFor(follow.root, project === '.' ? '' : project)?.auth) return 'the middleware of the project asks for a sign-in on its pages, and whether a page it leaves open can reach this action could not be told';

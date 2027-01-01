@@ -155,14 +155,14 @@ function firstHolding(ctx, from, w, test) {
 }
 
 // What a NestJS route is sent that may be what lets the caller in, on any stage of its work.
-const KEY = /^(?:[\w-]*(?:token|password|secret|signature)|credential|assertion)$/i;
+const KEY = /^(?:[\w-]*(?:token|password|secret|signature)(?:_?header)?|credential|assertion)$/i;
 const toldKey = (key) => `it is sent ${key}, and whether a wrong one is refused was not followed`;
 function sentKey(follow, home, route) {
   for (const { r: { handler: { from, to, req } }, ctx: { tokens } } of stagesOf(follow, home, route)) {
     for (let i = from; req && i <= to; i++) {
       const t = tokens[i];
       if (!['name', 'str'].includes(t.type) || !KEY.test(t.value) || !dot(tokens[i - 1]) && !isPunct(tokens[i - 1], '[')) continue;
-      if (tokens.slice(Math.max(from, i - 8), i).some((x) => isName(x, req))) return t.value;
+      if (tokens.slice(Math.max(from, i - 8), i).some((x) => isName(x, req))) return /^[A-Z_]+$/.test(t.value) ? t.value.toLowerCase().replace(/_?header$/, '').replaceAll('_', ' ') : t.value;
     }
   }
   return null;
@@ -172,7 +172,8 @@ function sentKey(follow, home, route) {
 export function mayTurnAway(follow, home, route) {
   const guard = route.guard?.marks.find((m) => /Guard$/.test(m) && !/throttl|limit/i.test(m));
   if (guard) return `${guard} runs before it, and whom it lets through was not followed`;
-  const key = sentKey(follow, home, route);
+  // The first password of an account has nothing to be wrong against.
+  const key = /set-?up|sign-?_?up|regist(?:er|ration)/i.test(route.path) ? null : sentKey(follow, home, route);
   return key ? toldKey(key) : null;
 }
 
