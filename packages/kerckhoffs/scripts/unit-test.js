@@ -52,7 +52,7 @@ import { lockedPackages } from '../lib/lockfile.js';
 import { covers as advisoryCovers, readTable } from '../checks/dependency-advisory.js';
 import { createServer } from 'node:http';
 import { pace } from '../lib/pace.js';
-import { privateAddress, parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
+import { besideLoopback, privateAddress, parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
 import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
 import { csp } from '../lib/headers.js';
 import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
@@ -1367,6 +1367,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live, in a copy: a refusal that a limit for all callers gives says nothing of the header', shared.said.slice(2).every((x) => x === 'error unknown unclear') && /something other than the caller's address/.test(shared.f('/api/login/far-refused').message), `${shared.said.join()} ${shared.f('/api/login/far-refused')?.message}`);
     const inside = await ask({ both: true, isPrivate: () => true });
     ok('live, in a copy: what works from a private address is not seen, since an app may believe those alone', inside.said.join() === 'info own not-seen,error unknown unclear,info own not-seen,error unknown unclear' && /a private one/.test(inside.f('/api/login/far').message), inside.said.join());
+    const nets = (...all) => () => ({ x: all.map((address) => ({ address, family: address.includes(':') ? 'IPv6' : 'IPv4', internal: address === '127.0.0.1' })) });
+    ok('live: of this machine\'s own addresses one that is not private comes first, and loopback never', besideLoopback(nets('127.0.0.1', '192.168.5.15', '198.51.100.7')) === '198.51.100.7' && besideLoopback(nets('127.0.0.1', 'fe80::1', '192.168.5.15')) === '192.168.5.15' && besideLoopback(nets('127.0.0.1', 'fe80::1')) === null);
     ok('live: private addresses are told from the others', ['10.1.2.3', '172.16.0.1', '172.31.9.9', '192.168.64.5', '169.254.1.1', '100.64.0.1', 'fd00::1', 'fe80::1'].every(privateAddress) && !['172.32.0.1', '100.128.0.1', '11.0.0.1', '198.51.100.7', '2001:db8::1'].some(privateAddress));
     const shut = await ask({ both: false });
     ok('live, in a copy: an app that listens only on its own machine is not judged, and says why', shut.said.every((x) => x === 'error unknown unclear') && /is not known: the app listens only on its own machine\./.test(shut.f('/api/login/far').message), `${shut.said.join()} ${shut.f('/api/login/far')?.message}`);

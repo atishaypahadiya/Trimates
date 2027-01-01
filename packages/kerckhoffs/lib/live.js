@@ -65,10 +65,11 @@ export async function resolveLoopback(host, resolver = lookup) {
   return addrs.includes('127.0.0.1') ? '127.0.0.1' : addrs[0];
 }
 
-// This machine's own address that is not loopback, or null.
+// This machine's own address that is not loopback, or null. One that is not private says more: see below.
 export function besideLoopback(interfaces = networkInterfaces) {
   const own = Object.values(interfaces()).flat().filter((a) => a && !a.internal && !/^fe80:/i.test(a.address));
-  return (own.find((a) => a.family === 'IPv4') ?? own[0])?.address ?? null;
+  const best = (all) => all.find((a) => a.family === 'IPv4') ?? all[0];
+  return (best(own.filter((a) => !privateAddress(a.address))) ?? best(own))?.address ?? null;
 }
 
 // An app may believe every such address, and a caller from the internet has none.
