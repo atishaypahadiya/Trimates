@@ -876,6 +876,11 @@ function handsOff(scripts: Record<string, string>): string | undefined {
   return `its ${serving[0]} script hands off to ${target ?? 'other folders'}`;
 }
 
+// A client of Redis, or a queue, cache or session store built on one. Without the server its requests wait for it, and
+// the app answers nothing.
+const REDIS_CLIENT = /^(?:bull|bullmq|bee-queue|@nestjs\/bull(?:mq)?|(?:@[\w.-]+\/)?(?:[\w.]+-)*(?:io)?redis(?:-[\w.]+)*|@redis\/client|@keyv\/redis)$/;
+// Types, stand-ins and parts of a client; and Upstash, which is asked over the web.
+const NO_REDIS = /^@types\/|^@upstash\/|mock|memory-server|^redis-(?:parser|errors|commands|info)$|^eslint-/;
 function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string[], exampleDb: string | undefined) {
   const deps = pkg?.all ?? new Set<string>();
   const has = (...names: string[]) => names.some((n) => deps.has(n));
@@ -892,7 +897,7 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
     else if (provider === 'cockroachdb') unsupported.add('CockroachDB');
   }
   if (has('pg', 'postgres', 'pg-promise') || (has('drizzle-orm', 'knex', 'typeorm', 'sequelize') && has('pg', 'postgres'))) services.add('postgres');
-  if (has('ioredis', 'redis', 'bullmq')) services.add('redis');
+  if ([...deps].some((d) => REDIS_CLIENT.test(d) && !NO_REDIS.test(d))) services.add('redis');
   if (has('mysql2', 'mysql', 'mariadb')) services.add('mysql');
   if (has('mongodb', 'mongoose')) services.add('mongodb');
   if (exampleDb && /^postgres(?:ql)?:/i.test(exampleDb)) services.add('postgres');
@@ -903,7 +908,7 @@ function servicesOf(repo: Repo, dir: string, pkg: Pkg | undefined, owned: string
     // Read as the start commands beside it are, from the folder as it is: a section just written counts.
     for (const named of servicesIn(readOwn(join(repo.top, at(d, 'TRIMATES.md'))))) services.add(named);
     if (d !== dir && !dbClient) continue;
-    for (const f of COMPOSE_FILES) {
+    for (const f of COMPOSE_FILES.flatMap((name) => [name, `docker/${name}`, `.docker/${name}`])) {
       for (const m of (repo.read(at(d, f)) ?? '').matchAll(/^\s*image:\s*['"]?([\w./-]+)/gm)) {
         const image = m[1]!.split('/').pop()!;
         if (image.startsWith('postgres')) services.add('postgres');
