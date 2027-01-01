@@ -344,11 +344,11 @@ const pipe = (body) => ({ ...logsIn, 'index.html': BARE, 'pages.js': "export con
 CASES.push(['csp-missing', 'a server that answers JSON alone', pipe("res.setHeader('Content-Type', 'application/json'); res.end('{}');"), 'by hand']);
 CASES.push(['csp-missing', 'the same server that answers a page', pipe("res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html>');"), 'a problem']);
 const ui = (root) => ({ 'src/app.ts': "import { app } from './make';\napp.get('/x', (req, res) => { res.sendFile('/ui/index.html'); res.setHeader('X-A', '1'); });\n", 'src/root.ts': root, 'src/root.test.ts': "import express from 'express';\nexpress().listen(0);\n", 'ui/package.json': '{"name":"ui","private":true}', 'ui/src/index.html': BARE, 'ui/src/login.js': logsIn['login.js'] });
-CASES.push(['csp-missing', 'pages whose policy the server in another folder sets', ui("export const headers = { 'Content-Security-Policy': \"object-src 'none'; base-uri 'self'\" };\n"), 'by hand']);
+CASES.push(['csp-missing', 'pages whose policy the server in another folder sets', ui("export const headers = { 'Content-Security-Policy': \"object-src 'none'; base-uri 'self'\" };\n"), 'by hand', undefined, 'src/root.test.ts:2']);
 CASES.push(['csp-missing', 'the same pages where no server sets one', ui("export const headers = { 'X-A': '1' };\n"), 'a problem']);
 
 let failed = 0;
-CASES.forEach(([check, name, code, quiet, page], i) => {
+CASES.forEach(([check, name, code, quiet, page, beside], i) => {
   const dir = join(TMP, String(i));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'quiet', private: true, type: 'module', dependencies: DEPS }));
@@ -363,7 +363,7 @@ CASES.forEach(([check, name, code, quiet, page], i) => {
   const settled = (got.kerckhoffs?.proved ?? []).filter((x) => x.check === check);
   const hand = got.findings.filter((f) => f.check === check).every((f) => f.severity === 'info' && f.kerckhoffs?.byHand);
   const problem = got.findings.some((f) => f.check === check && f.severity !== 'info');
-  const good = got.status === 'complete' && (quiet === 'a problem' ? problem : quiet === 'by hand' ? said > 0 && hand : !said === !!quiet) && (quiet === 'a problem' || (quiet === true || quiet instanceof RegExp ? settled.length > 0 && settled.every((x) => (quiet === true ? x.says : quiet.test(x.says)) && x.at) : !settled.length));
+  const good = got.status === 'complete' && (quiet === 'a problem' ? problem : quiet === 'by hand' ? said > 0 && hand : !said === !!quiet) && (quiet === 'a problem' || (quiet === true || quiet instanceof RegExp ? settled.length > 0 && settled.every((x) => (quiet === true ? x.says : quiet.test(x.says)) && x.at) : settled.map((x) => x.at).join() === (beside ?? '')));
   console.log(`${good ? 'PASS' : 'FAIL'}  ${check}: ${name} is ${quiet === 'a problem' ? 'a problem' : quiet === 'by hand' ? 'said to be for a person' : quiet ? 'kept back' : 'reported'}${good ? '' : `  (${got.status}, ${said} findings${settled.length ? `, and a proof: ${settled[0].says}` : ', and no proof'})`}`);
   if (!good) failed++;
 });

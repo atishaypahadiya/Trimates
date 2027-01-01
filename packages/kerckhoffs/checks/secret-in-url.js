@@ -452,7 +452,9 @@ function settled(q, v, tokens, text, file) {
     if (q.reach === 'fragment') return { why: 'a fragment is not sent to any server, and whether the page takes it out of the address and what the token opens was not seen' };
   }
   if (SESSION.test(q.param) && SESSION.test((v.name ?? '')) && !fromSignIn(text, v.what.replace(/^the secret in /, ''))) return { why: MAY_BE_A_RECORD };
-  const named = SERVICE_KEY.test(q.param) || /^token$/i.test(q.param) && OUTSIDE.test(starts);
+  // signInUrl() hands the token to whoever opens the link, and no service asked for it there.
+  const entry = /^token$/i.test(q.param) && /sign_?in|log_?in|sso/i.test(around(tokens, i).find((b) => b.fn)?.fn ?? '');
+  const named = !entry && (SERVICE_KEY.test(q.param) || /^token$/i.test(q.param) && OUTSIDE.test(starts));
   if (/^client_?secret$/i.test(q.param) && to?.to !== 'browser') return { ...found, oauth: true };
   if (to?.to !== 'browser' && q.reach !== 'unknown' && named && !starts.startsWith('/') && !alsoInHeader(tokens, v.name)) return { ...found, service: true, why: 'many services take a key in the address alone, and whether this one takes it another way cannot be read from the code' };
   return found;
