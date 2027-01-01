@@ -8,7 +8,7 @@
 //
 // <expected> is the check that must report it, "<check>, problem" as an error or
 // a warning, or held back by nothing but the rate its whole check is wrong at
-// (UNSURE in lib/app/weigh.js, UNFOLLOWED in checks/errors-and-logs.js),
+// (UNSURE in lib/app/weigh.js, lib/plain.js, UNFOLLOWED in checks/errors-and-logs.js),
 // "<check>, error" where not even that may hold it back, "<check>, by hand" as something to look at and no more; "<check>, not
 // judged" when the most that can truly be said is that the route was not judged;
 // "<check>, said" when either will do, and only silence is wrong;
@@ -28,6 +28,7 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { scan } from '../bin/kerckhoffs.js';
 import { UNFOLLOWED } from '../checks/errors-and-logs.js';
 import { UNSURE } from '../lib/app/weigh.js';
+import { isPlain } from '../lib/plain.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FROM = join(ROOT, 'fixtures', 'attacks');
@@ -54,7 +55,7 @@ function read(file) {
 }
 
 // Held back by what is open of its whole check, and by nothing seen of this one.
-const general = ({ check, kerckhoffs }) => { const why = kerckhoffs?.byHand?.why; return !!why && (why === UNSURE[check] || check === 'error-detail' && UNFOLLOWED.includes(why)); };
+const general = ({ check, kerckhoffs }) => { const why = kerckhoffs?.byHand?.why; return !!why && (why === UNSURE[check] || isPlain(why) || check === 'error-detail' && UNFOLLOWED.includes(why)); };
 
 function run({ name, want, files }, dir) {
   for (const [path, text] of files) {
