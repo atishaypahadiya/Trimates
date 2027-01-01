@@ -1,6 +1,7 @@
 // The contract every inspector meets, whatever it inspects: Kerckhoffs, Itten and Erlang. The runner, the
 // tool and the screen know only this.
 
+import type { Looks } from '../run/design-looks.js';
 import type { Beside } from '../run/control.js';
 
 export type InspectorKind = 'security' | 'design' | 'reliability';
@@ -138,6 +139,8 @@ export type InspectorResult = {
   routesFollowed?: RoutesFollowed;
   routesApart?: number;
   pages?: PagesRead;
+  // What look.js measured, twice, for laying beside the same pages with an edit.
+  looks?: Looks;
 };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.

@@ -22,6 +22,13 @@ export type SeenPage = {
 // found: the findings about the whole app, each with what causes it.
 export type Look = { seen: SeenPage[]; found: { check: string; cause: string; file?: string; head: string; pages: string[] }[] };
 export type Looks = readonly [Look, Look];
+
+// Every string in it, as the pages and the code wrote them. The same words come many times, and hiding is slow.
+export function cleanLooks(looks: Looks, clean: (text: string) => string): Looks {
+  const known = new Map<string, string>();
+  const once = (s: string) => known.get(s) ?? (known.set(s, clean(s)), known.get(s)!);
+  return JSON.parse(JSON.stringify(looks), (_key, v: unknown) => (typeof v === 'string' ? once(v) : v)) as Looks;
+}
 export type LooksCompared = { worse: string[]; told: string[]; pages: string[]; widths: number[] };
 
 const LONG = 90;

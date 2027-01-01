@@ -15,6 +15,7 @@ import { textsOf } from './ready.js';
 import { type SecretSources, secretSources, withSecretSources } from './secret-sources.js';
 import { cleanPages, type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
 import { capital, theCheck } from '../ui/theme.js';
+import { cleanLooks } from '../run/design-looks.js';
 
 // How long one inspection may run unless the config says otherwise.
 export const INSPECT_TIMEOUT_MS = 120_000;
@@ -340,6 +341,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
       findings,
       ...(judged.partial ? { partial: clean(judged.partial) } : {}),
       ...(judged.pages ? { pages: cleanPages(judged.pages, clean) } : {}),
+      ...(judged.looks ? { looks: cleanLooks(judged.looks, clean) } : {}),
       ...(located?.length ? { located } : {}),
       ...(judged.error ? { error: clean(judged.error) } : {}),
       ms: r.ms,

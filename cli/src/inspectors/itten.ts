@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { FAULTS, type Look, type Looks, type SeenPage, type Who } from '../run/design-looks.js';
 import { editsOf, takeReady } from './ready.js';
 import { readReport, type Shape } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, MEASURED, noCounts, type PagesRead, type RunOutput } from './types.js';
@@ -75,14 +76,26 @@ export const ITTEN_PAGES: InspectorAdapter = {
   parse: parsePages,
 };
 
+// The pages of a copy in the VM, each read twice at 390 and 1280 px, for a run that puts a design edit in: inspector/look.js
+// beside pages.js. It opens the paths of --also and follows no link.
+export const LOOK_SECONDS = 600;
+export const ITTEN_LOOK: InspectorAdapter = {
+  ...ITTEN,
+  entry: 'inspector/look.js',
+  timeoutMs: LOOK_SECONDS * 1000,
+  args: ({ out, target, url, also, files }) => [url ?? '', '--out', dirname(out), ...(files ? ['--src', target, '--files', files] : []), ...(also ?? []).flatMap((p) => ['--also', p])],
+  parse: parseLook,
+};
+
 // The closer look at the first page, in a run: what the page sends is held back there too. Only beside pages.js, since an
 // older copy of Itten refuses a flag it does not know.
 export const ITTEN_CLOSE: InspectorAdapter = { ...ITTEN, args: (o) => [...ITTEN.args(o), '--get-only'] };
 
 // An older copy of Itten, named by TRIMATES_ITTEN, has no such script, and a run then reads the one page.
-export function pagesScript(path: string): string | undefined {
+export const pagesScript = (path: string) => besideInspect(path, 'pages.js');
+export function besideInspect(path: string, name: 'pages.js' | 'look.js'): string | undefined {
   try {
-    const script = join(dirname(realpathSync(path)), 'pages.js');
+    const script = join(dirname(realpathSync(path)), name);
     return existsSync(script) ? script : undefined;
   } catch {
     return undefined;
@@ -138,6 +151,36 @@ function pagesIn(json: string | undefined): PagesRead | undefined {
   }
   const left = obj(p.left);
   return Array.isArray(p.read) ? { read: lines(p.read, PAGES_MOST), door: lines(p.door, PAGES_MOST), failed: lines(p.failed, 2 * PAGES_MOST), ...(lines(p.held, PAGES_MOST).length ? { held: lines(p.held, PAGES_MOST) } : {}), left: { acts: count(left.acts), more: count(left.more), time: count(left.time) }, ...(unread ? { unread } : {}) } : undefined;
+}
+
+const text = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length <= max;
+const size = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1_000_000;
+const all = (v: unknown, ok: (x: Record<string, unknown>) => boolean) => Array.isArray(v) && v.length <= 20_000 && v.every((x) => ok(obj(x)));
+const isWho = (v: unknown): v is Who => ((w) => text(w.tag, 100) && text(w.classes, 10_000) && text(w.words))(obj(v));
+const isPage = (v: unknown): v is SeenPage => {
+  const p = obj(v);
+  return text(p.page, 2000) && text(p.landed, 2000) && size(p.width) && size(p.status)
+    && all(p.faults, (f) => FAULTS.some((c) => c === f.check) && isWho(f.who) && size(f.by))
+    && all(p.controls, (c) => isWho(c.who) && size(c.w) && size(c.h) && typeof c.focus === 'boolean')
+    && all(p.rows, (r) => isWho(r.a) && isWho(r.b) && size(r.by))
+    && all(p.lines, (l) => isWho(l.who) && size(l.chars));
+};
+const isLook = (v: unknown): v is Look => {
+  const l = obj(v);
+  return Array.isArray(l.seen) && l.seen.every(isPage)
+    && all(l.found, (f) => text(f.check, 100) && text(f.cause, 10_000) && (f.file === undefined || text(f.file)) && text(f.head) && Array.isArray(f.pages) && f.pages.every((p) => text(p, 2000)));
+};
+
+// One part that is not what it writes, and none of it is taken: half a measurement would call an edit harmless.
+export function parseLook(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
+  const r = parseItten(run);
+  if (r.status === 'error') return r;
+  let looks: unknown;
+  try {
+    looks = obj(JSON.parse(run.report ?? '')).looks;
+  } catch {}
+  if (!Array.isArray(looks) || looks.length !== 2 || !looks.every(isLook)) return { status: 'error', counts: noCounts(), findings: [], error: 'The design check did not say what it measured, so there is nothing to compare' };
+  return { ...r, looks: looks as unknown as Looks };
 }
 
 export function parsePages(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {

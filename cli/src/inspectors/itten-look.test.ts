@@ -1,0 +1,47 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { fakeItten, ittenReport } from '../test/fake-inspectors.js';
+import { besideInspect, ITTEN_LOOK } from './itten.js';
+import { inspect } from './runner.js';
+
+const WHO = { tag: 'p', classes: 'faint', words: 'A word' };
+const PAGE = { page: '/', width: 390, landed: '/', status: 200, faults: [{ check: 'faint', who: WHO, by: 1.5 }], controls: [{ who: { ...WHO, tag: 'button' }, w: 80, h: 36, focus: true }], rows: [{ a: WHO, b: WHO, by: 1 }], lines: [{ who: WHO, chars: 44 }] };
+const FOUND = { check: 'faint-text', cause: 'rule|.faint', file: 'site.css', head: 'Faint.', pages: ['/'] };
+const LOOK = { seen: [PAGE], found: [FOUND] };
+const parse = (looks: unknown, code = 0) => ITTEN_LOOK.parse({ code, lines: [], report: JSON.stringify({ ...ittenReport([]), looks }) });
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-look-')));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+describe('the two looks at a copy', () => {
+  it('opens only the paths it is given, and reads the code only from the files named', () => {
+    expect(ITTEN_LOOK.args({ target: '.', out: '/o/report.json', folder: '/p', url: 'http://127.0.0.1:5/', also: ['/', '/more'], files: '/o/files.json' })).toEqual(['http://127.0.0.1:5/', '--out', '/o', '--src', '.', '--files', '/o/files.json', '--also', '/', '--also', '/more']);
+  });
+
+  it('takes what was measured, whole', () => {
+    expect(parse([LOOK, LOOK])).toMatchObject({ status: 'pass', findings: [], looks: [LOOK, LOOK] });
+  });
+
+  it('takes none of it when any part is not what Itten writes, since half a measurement proves nothing', () => {
+    const wrong: unknown[] = [undefined, [LOOK], [LOOK, LOOK, LOOK], [LOOK, { ...LOOK, seen: [{ ...PAGE, status: 'ok' }] }], [LOOK, { ...LOOK, seen: [{ ...PAGE, faults: [{ check: 'ugly', who: WHO, by: 1 }] }] }], [LOOK, { ...LOOK, seen: [{ ...PAGE, controls: [{ who: WHO, w: 1, h: null, focus: true }] }] }], [LOOK, { ...LOOK, found: [{ ...FOUND, pages: '/' }] }], [LOOK, { ...LOOK, seen: [{ ...PAGE, lines: [{ who: { tag: 'p' }, chars: 4 }] }] }]];
+    for (const looks of wrong) expect(parse(looks)).toEqual({ status: 'error', counts: expect.anything(), findings: [], error: 'The design check did not say what it measured, so there is nothing to compare' });
+    expect(parse([LOOK, LOOK], 75).status).toBe('error');
+  });
+
+  it('runs beside inspect.js in the same fence, which opens the one port, and hides a key a page shows', async () => {
+    const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
+    const shown = { ...PAGE, lines: [{ who: { ...WHO, words: key }, chars: 50 }] };
+    const fake = fakeItten(join(root, 'itten'), { look: { report: { ...ittenReport([]), looks: [{ ...LOOK, seen: [shown] }, { ...LOOK, seen: [shown] }] } } });
+    const folder = join(root, 'app');
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'site.css'), '.faint { color: #999; }');
+    const script = besideInspect(fake.program, 'look.js')!;
+    const r = await inspect({ adapter: ITTEN_LOOK, path: script, target: folder, url: 'http://127.0.0.1:4173/', also: ['/'], files: ['site.css'], env: { PATH: fake.path }, home: root, trimatesHome: join(root, '.trimates') }).done;
+    expect(r.looks).toHaveLength(2);
+    expect(JSON.stringify(r)).not.toContain(key);
+    expect(fake.lookCalls()[0]).toMatchObject({ cwd: folder, files: ['site.css'] });
+    expect(besideInspect(fake.program, 'pages.js')).toBeUndefined();
+  });
+});

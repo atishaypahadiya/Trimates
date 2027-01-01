@@ -124,16 +124,18 @@ export function fakeInspector(dir: string, plan: FakeInspectorPlan, binary = 'ke
 
 // A fake itten in dir: a script linked onto PATH and not executable, as Itten's inspect.js is, so it runs
 // only through the node on PATH, which comes next on it.
-// pages: what the script beside it does, which reads the whole app; left out, it is a copy that has none.
-export function fakeItten(dir: string, plan: FakeInspectorPlan & { pages?: FakeInspectorPlan }): { calls: () => FakeInspectorCall[]; pagesCalls: () => FakeInspectorCall[]; path: string; program: string; script: string; vars: Record<string, string> } {
+// pages, look: what the scripts beside it do, which read the whole app and measure it; left out, it is a copy that has none.
+export function fakeItten(dir: string, plan: FakeInspectorPlan & { pages?: FakeInspectorPlan; look?: FakeInspectorPlan }): { calls: () => FakeInspectorCall[]; pagesCalls: () => FakeInspectorCall[]; lookCalls: () => FakeInspectorCall[]; path: string; program: string; script: string; vars: Record<string, string> } {
   mkdirSync(join(dir, 'checkout', 'inspector'), { recursive: true });
   mkdirSync(join(dir, 'bin'), { recursive: true });
   const log = logFile();
   const script = join(dir, 'checkout', 'inspector', 'inspect.js');
-  const { pages, ...one } = plan;
+  const { pages, look, ...one } = plan;
   const pagesLog = logFile();
+  const lookLog = logFile();
   writeFileSync(script, source({ version: 'itten 0.5.3 d5679c7d5a55c8d2f7dc464239d55e2591732082', outFolder: true, ...one }, log, '/usr/bin/env node'));
   if (pages) writeFileSync(join(dir, 'checkout', 'inspector', 'pages.js'), source({ outFolder: true, ...pages }, pagesLog, '/usr/bin/env node'));
+  if (look) writeFileSync(join(dir, 'checkout', 'inspector', 'look.js'), source({ outFolder: true, ...look }, lookLog, '/usr/bin/env node'));
   chmodSync(script, 0o644);
   writeFileSync(join(dir, 'checkout', 'package.json'), JSON.stringify({ name: 'itten', private: true }));
   const program = join(dir, 'bin', 'itten');
@@ -141,6 +143,7 @@ export function fakeItten(dir: string, plan: FakeInspectorPlan & { pages?: FakeI
   return {
     calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FakeInspectorCall) : []),
     pagesCalls: () => (existsSync(pagesLog) ? readFileSync(pagesLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FakeInspectorCall) : []),
+    lookCalls: () => (existsSync(lookLog) ? readFileSync(lookLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FakeInspectorCall) : []),
     path: `${join(dir, 'bin')}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
     program,
     script,
