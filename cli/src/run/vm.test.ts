@@ -103,6 +103,8 @@ describe('running a copy in the VM', () => {
     const checks = { list: [{ dir: '', run: 'npm test' }, { dir: 'apps/web', run: 'node scripts/hero-gate.mjs' }], budget: 600 };
     const r = await run(`echo '${RUN(',"checks":[{"index":0,"ran":true,"passed":true,"timedOut":false,"s":4},{"index":1,"ran":true,"passed":false,"timedOut":true,"log":"x"},{"index":9,"ran":true}]')}' > "$out/run.json"; echo null > "$out/probe.json"`, { checks });
     expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toMatchObject({ checks: checks.list, checksBudget: 600 });
+    await run(`echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`, { carry: { sha: 'b'.repeat(40), routes: ['GET /a'] } });
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toMatchObject({ carry: { sha: 'b'.repeat(40), routes: ['GET /a'] } });
     expect(r).toMatchObject({ checks: [{ ran: true, passed: true, timedOut: false }, { ran: true, passed: false, timedOut: true }] });
     // None asked: none read, whatever the VM wrote.
     expect(await run(`echo '${RUN(',"checks":[{"index":0,"ran":true,"passed":true}]')}' > "$out/run.json"; echo null > "$out/probe.json"`)).not.toHaveProperty('checks');

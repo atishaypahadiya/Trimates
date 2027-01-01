@@ -195,7 +195,7 @@ function checkedOf(v: unknown): Checked | undefined {
   // Without who read it, the fix would be told as one Kerckhoffs checked.
   if (c.read !== undefined && !(typeof c.read === 'string' && Object.hasOwn(INSPECTORS, c.read))) return undefined;
   const besides = Array.isArray(c.besides) ? c.besides.filter(isBeside).map(({ route, part }) => ({ route, part })) : [];
-  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}) };
+  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}) };
 }
 function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {
   const c = obj(v);

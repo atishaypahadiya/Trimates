@@ -88,6 +88,13 @@ export async function prepare(port = 27017, ms = 60_000) {
   }
 }
 
+// How many writes the replica set has logged. Its own, made on a clock and for sessions, are none of the app's.
+export async function writes(port = 27017) {
+  const said = await ask(port, { count: 'oplog.rs', query: { op: { $ne: 'n' }, ns: { $nin: ['config.system.sessions', 'config.transactions'] } }, $db: 'local' });
+  if (said.ok !== 1 || !Number.isInteger(said.n)) throw new Error('its log could not be read');
+  return said.n;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   prepare(Number(process.argv[2] ?? 27017)).catch((e) => {
     console.error(e.message);

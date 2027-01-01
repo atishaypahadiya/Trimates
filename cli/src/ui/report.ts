@@ -3,7 +3,7 @@ import { PAGES_MOST } from '../inspectors/itten.js';
 import type { PagesRead, Severity, ToldEdit } from '../inspectors/types.js';
 import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { NOT_PUT_IN } from '../run/design.js';
-import { type ComparedSummary, leftToCheck, type Left, besideSaid, refusedSaid, routesSaid, unsafeSaid } from '../run/control.js';
+import { type ComparedSummary, leftToCheck, type Left, besideSaid, ON_ONE, refusedSaid, routesSaid, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -114,7 +114,7 @@ const passSaid = (own: { passed: number } | undefined) => (own?.passed ? `; the 
 
 function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expanded: boolean): string | undefined {
   if (section === 'To review' && f.design) return expanded ? undefined : designSaid(f, false).join(' ');
-  const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? 'Trimates found it by reading the code and no longer finds it there; the app answers as before' : undefined;
+  const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `Trimates found it by reading the code and no longer finds it there; the app answers as before${f.fix.checked.onOne ? `; ${ON_ONE}` : ''}` : undefined;
   if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}`;
   if (section === 'Fixed' && f.fix?.state === 'fixed') {
     const answers = f.fix.checked?.answers ?? [];
