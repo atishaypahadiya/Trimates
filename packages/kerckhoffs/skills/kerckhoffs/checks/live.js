@@ -754,7 +754,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const s2 = limitHeaders(again.headers).counters[fell.policy]?.remaining ?? null;
         if (was != null && s1 !== null && s2 !== null && s1 > was && s2 < was) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [fell.res, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
           message: `POST ${r.path} counts attempts (${said}), but the next attempt with X-Forwarded-For set to another address gets a fresh count (${s1} remaining), and one without it goes on falling (${s2}): the limiter keys on a header any caller writes.`,
-          note: 'Key the limiter on the socket address (or the address your own proxy sets, with trust proxy configured to it) and on the account, never on a header the client sends.' });
+          note: 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.' });
         return;
       }
       if (limited) {
@@ -764,7 +764,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const again = await send({ method: 'POST', path: r.path, body });
         if (spoofed.status !== 429 && again.status === 429) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [limited, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
           message: `POST ${r.path} limits after repeated attempts (${limited.status}), but the next attempt with X-Forwarded-For set to another address answers ${spoofed.status}, and one without it is limited again: the limiter keys on a header any caller writes.`,
-          note: 'Key the limiter on the socket address (or the address your own proxy sets, with trust proxy configured to it) and on the account, never on a header the client sends.' });
+          note: 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.' });
         return;
       }
       if (!wants('auth-rate-limit')) return;

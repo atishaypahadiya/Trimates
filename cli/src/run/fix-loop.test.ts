@@ -818,6 +818,21 @@ describe('an offer the person took', () => {
     expect(unsure.outcomes[0]!.state).toBe('open');
   });
 
+  // A list that the client chose the length of, mended and counted again beside a fix that the probe proved, on an app that
+  // is too large to follow every route of.
+  it.each([
+    ['is kept with nothing else standing, whatever the probe lacked', [], undefined, 'fixed'],
+    ['is kept when the fix that stood is on none of the routes that were left', ['csp'], { only: true, routes: [{ method: 'GET', path: '/reports' }] }, 'fixed'],
+    ['is taken back when the fix that stood is on one', ['csp'], { only: true, routes: [{ method: 'GET', path: '/' }] }, 'open'],
+    ['is taken back when the probe does not say what it left', ['csp'], undefined, 'open'],
+  ])('that was counted in rows %s', async (_, stood, left, state) => {
+    const w = world({}, { reads, partly: () => '77 places were read in part', partial: () => true, left, seen: (__: number, rule: string) => (rule === 'csp-missing' ? false : undefined) });
+    const { reprove } = w.steps;
+    w.steps.byCount = () => true;
+    w.steps.reprove = async (on) => ((r) => ('error' in r ? r : { ...r, counted: () => ({ state: 'fixed' as const, on: ['GET /orders'], counted: { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } } }) }))(await reprove(on));
+    expect((await take(w, { standing: stood.map(() => ({ finding: csp, plan: cspPlan })) })).outcomes[0]!.state).toBe(state);
+  });
+
   it('says apart that it could not be tried, when its VM did not come up', async () => {
     const w = world({}, { reads, reprove: () => 'no room for a VM' });
     const r = await take(w);

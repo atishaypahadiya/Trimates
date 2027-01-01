@@ -83,6 +83,7 @@ import { onlyHere } from '../lib/headers.js';
 import { COMPOSE } from '../lib/compose.js';
 import { get, parse as parseYaml } from '../lib/yaml.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
+import { failsWith, servedBy } from '../lib/served.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
 export const META = {
@@ -137,6 +138,7 @@ export function run(root) {
   const read = found.ev?.files;
   const push = (check, file, loc, message, note, detection = 'static', doubt = null, person = null, sign = null) => {
     const m = META[check];
+    if (typeof note === 'function') note = note(servedBy(root, file));
     const key = `${check}|${file}`;
     counts[key] = (counts[key] ?? 0) + 1;
     const locations = [{ file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
@@ -824,7 +826,7 @@ function sayLeak(push, at, verb, leak, doubt = null, said = `${verb} ${leak} to 
     fault: `${at.file}:${at.line} ${said}. Error text can name the query, the table, the file and the framework, and a stack trace shows the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
     open: stack ? UNFOLLOWED[1] : from ?? UNFOLLOWED[0],
     harm: stack ? STACK_SHOWN : HARMS.find(([re]) => re.test(doubt ?? ''))[1],
-  }, "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.", 'static', doubt);
+  }, (by) => `Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); ${failsWith(by, "{ error: 'Something went wrong', ref }")} Send details only for errors you raise for the client on purpose (validation), never for caught ones.`, 'static', doubt);
 }
 
 function errorNames(tokens) {
