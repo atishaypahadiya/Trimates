@@ -127,6 +127,8 @@ const none = login('');
 is('a sign-in with no limit says that none was found', none.length === 1 && /no rate limit was found/.test(none[0].message), none[0]?.message);
 const unset = login('', 'if (tooMany(c)) return c.json({}, 429);');
 is('a count that nothing adds to keeps the report, which no longer says that there is no limit', unset.length === 1 && !/no rate limit was found|holds no limit/.test(unset[0].message) && /429/.test(unset[0].message), unset[0]?.message);
+const numbers = login('class Keeper { constructor(o) { this.o = o; this.n = 0; } locked() { return Math.max(0, (this.until ?? 0) - Date.now()); } fail() { this.until = Date.now() + this.o.windowMs; } }\nconst gate = new Keeper({ max: 5, windowMs: 60_000 });', 'const locked = gate.locked(); if (locked > 0) return c.json({}, 429); if (c.req.query("again")) gate.fail();');
+is('a limit that stands there is told with what it turns on and where its numbers are', numbers.length === 1 && /, and a limit stands before it\..* It answers 429 where `locked > 0` \(index\.js:\d+\), with what `new Keeper\(\{ max: 5, windowMs: 60_000 \}\)` \(line \d+\) sets\./.test(numbers[0].message) && !/Limit attempts per/.test(numbers[0].message) && /^See whether the limit that stands there/.test(numbers[0].kerckhoffs.fix.note), numbers[0]?.message);
 const elsewhere = login("app.use('/quays/*', async (c, next) => { if (tooMany(c)) return c.json({}, 429); await next(); });");
 is('a limit on another path is no limit here', elsewhere.length === 1 && /no rate limit was found/.test(elsewhere[0].message) && !/429:/.test(elsewhere[0].message), elsewhere[0]?.message);
 

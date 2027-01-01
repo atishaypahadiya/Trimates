@@ -97,6 +97,13 @@ function leftOut({ ctx, range }) {
 // and not a function of the project that hands on by itself.
 const ASKS_ALL = /^(?:express-jwt|express-oauth2-jwt-bearer)$/;
 const holdsAll = (ctx, range, layer) => layer.packages.some((c) => ASKS_ALL.test(c.spec ?? '')) && ![{ ctx, range }, ...layer.bodies].some((q) => q.ctx.tokens.slice(q.range[0], q.range[1] + 1).some((t, k, all) => isName(t, ['credentialsRequired', 'authRequired', 'getToken']) || isName(t, 'next') && isPunct(all[k + 1], '(')));
+// Where a layer answers 429, when that stands in one place.
+function counted({ bodies }) {
+  const at = bodies.flatMap(({ ctx, range: [a, b] }) => ctx.tokens.slice(a, b + 1).filter((t) => t.type === 'num' && Number(t.value) === 429).map((t) => ({ file: ctx.file, line: t.line })));
+  return at.length === 1 ? at[0] : null;
+}
+const HOLDS = ', and a limit stands before it.';
+const MORE_LIMIT = 'See whether the limit that stands there is few enough, and whether it counts for each account as well as for each address. Where it is, change nothing. Where it is not, tighten that one rather than adding another.';
 function layerOf(follow, ctx, range) {
   const t = ctx.tokens[range[0]];
   // The path that the others are put on, and no middleware.
@@ -112,7 +119,7 @@ function layerOf(follow, ctx, range) {
   const pack = layer.packages.find((c) => c.spec && (COUNTERS.test(c.spec) || SIGN_INS.test(c.spec)));
   if (pack) return { ...at, ...some, answers: [COUNTERS.test(pack.spec) ? 429 : 401] };
   const answers = answersOf(layer);
-  if (answers.length) return { ...at, ...some, answers };
+  if (answers.length) return { ...at, ...some, answers, ...(answers.includes(429) ? { limit: counted(layer) } : {}) };
   return GUARDISH.test(head) || authMiddleware(head) || LIMIT_NAME.test(head) && !/size|body/i.test(head) ? { ...at, ...(layer.bodies.some((q) => callsIn(q.ctx.tokens, q.range[0], q.range[1]).some((c) => c.name === 'redirect')) ? { sends: true } : {}), answers: [] } : null;
 }
 // Nest answers 403 for a guard that gives back false.
@@ -287,6 +294,11 @@ export function nameGuards(root, findings) {
     const fresh = common.toReversed().sort((a, b) => !b.helper - !a.helper && (b.helper ? 1 : -1) || !a.answers.length - !b.answers.length).filter((g) => !f.message.includes(g.name && !g.own ? g.name.split('(')[0] : `${g.file}:${g.line}`) && !(g.at && f.message.includes(`${g.at.file}:${g.at.line}`)));
     const put = (text) => { const i = f.message.indexOf(ASIDE); f.message = i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`; };
     if (fresh.length) {
+      if (kind === 'often' && fresh.some((g) => g.answers.includes(429))) {
+        const was = f.message;
+        f.message = f.message.replace(/, and no rate limit was found (?:in front of it or in what it runs|before that)\. With none,.*?(?:say what the limits are|in a day)\./s, HOLDS);
+        if (f.message !== was && f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = MORE_LIMIT;
+      }
       if (kind === 'often') f.message = f.message.replace(/ and no rate limit was found (?:in front of it or in what it runs|before that)\. With none,/, ' and whether what limits it is enough was not settled. Without a limit,').replace(NO_LIMIT, ' This is not counted as a problem: how many requests the limit lets by, and whom it counts them for, was not judged.');
       f.message = f.message.replace(/ and never compares what it reaches at (\S+) with the signed-in caller: if it belongs/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised. If it belongs`);
       // Shutting out whoever a role lets in is no mend.
@@ -301,6 +313,10 @@ export function nameGuards(root, findings) {
         continue;
       }
       put(` Before ${ends.length === 1 ? 'it' : (([least, most]) => (least === most ? `${most === ends.length ? 'all' : most} of them` : 'most of them'))([Math.min(...fresh.map((g) => g.times)), Math.max(...fresh.map((g) => g.times))])} ${fresh.length > 1 ? 'stand' : 'stands'} ${fresh.slice(0, 3).map(said).join('; ')}${more > 0 ? `; and ${more} more` : ''}: see ${kind === 'often' ? 'how many requests it lets by and whom it counts them for' : `whom ${fresh.length > 1 ? 'each of them' : 'it'} turns away`}.`);
+      const g429 = kind === 'often' ? fresh.find((g) => g.answers.includes(429)) : null;
+      const where = g429 && (g429.limit ?? g429.at ?? (g429.own ? g429 : null));
+      const turnsOn = where ? letsThrough(root, where.file, where.line) : null;
+      if (turnsOn?.cond) put(` It answers 429 where \`${turnsOn.cond}\` (${where.file}:${where.line})${turnsOn.set ? `, with what \`${turnsOn.set.said}\` (line ${turnsOn.set.line}) sets` : ''}.`);
       const marks = kind === 'who' && ends.length === 1 ? here[0].marks ?? [] : [];
       if (marks.length) put(` The route is marked ${marks.map((m) => `${m.text} (${here[0].file}:${m.line})`).join(' and ')}: see who is given that.`);
     } else if (f.check === 'unauthenticated-write' && !common.length && here.every((w) => w.bare && !w.list.length) && f.message.includes(MAY_STAND)) {

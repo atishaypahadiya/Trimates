@@ -50,7 +50,7 @@ export function letsThrough(root, file, line) {
     look(fn, []);
   }
   const ways = [...on.values()].sort((a, b) => a.line - b.line);
-  return { cond, on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null };
+  return { cond, on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, set: test ? setBy(it, test) : null };
 }
 
 const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !MAY_BE_KEY.test(said) ? said : null; };
@@ -76,6 +76,29 @@ function comesAfter(at, n, up, way) {
 function whereOf(text, n, up) {
   const k = up.findLastIndex((u) => u.type === 'IfStatement');
   return k >= 0 && (up[k + 1] ?? n) === up[k].consequent ? short(text, up[k].test) : null;
+}
+// const limiter = new Attempts({ max: 5, windowMs: 60_000 }), which the condition or the name in it was asked of: where
+// the numbers stand. Null where there is none, or more than one.
+function setBy(it, test) {
+  const inits = new Map();
+  const all = (n) => { if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) inits.set(n.id.name, inits.has(n.id.name) ? null : bare(n.init)); for (const c of children(n)) all(c); };
+  all(it.program);
+  const seen = new Set();
+  const found = new Set();
+  const look = (n) => {
+    if (n.type === 'Identifier' && !seen.has(n.name)) {
+      seen.add(n.name);
+      let made = inits.get(n.name);
+      if (made?.type === 'AwaitExpression') made = bare(made.argument);
+      if (/^(?:New|Call)Expression$/.test(made?.type ?? '') && made.arguments.length === 1 && bare(made.arguments[0]).type === 'ObjectExpression' && /\d/.test(it.text.slice(made.start, made.end))) found.add(made);
+      else if (made && made.end - made.start < 200 && seen.size < 6) look(made);
+    }
+    for (const c of children(n)) if (!(n.type === 'MemberExpression' && !n.computed && c === n.property)) look(c);
+  };
+  look(test);
+  const [one] = found;
+  const said = found.size === 1 && short(it.text, one);
+  return said ? { said, line: one.loc.start.line } : null;
 }
 // Where the name that the refusal turns on, !userId, gets its value in the same function.
 function filledAt(fn, test, at) {
