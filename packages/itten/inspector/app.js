@@ -9,8 +9,10 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { load, readOnly, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
+import { load, loaded, readOnly, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
+import { patience, turnedAwaySaid, TurnedAway, watch } from './patience.js';
+import { shared } from './shared.js';
 import { openSource } from './source.js';
 import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours, joins } from './ready.js';
 import { attach } from './locate.js';
@@ -18,7 +20,8 @@ import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
 import { badInput, inputJSON, readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, EXIT } from './usage.js';
 
-const PHONE = 390, DESK = 1280;
+const PHONE = 390;
+export const DESK = 1280;
 const MOST = 10;
 // Two sizes this near do not read as two steps: a reader sees a miss, not a choice.
 const NEAR = 2;
@@ -145,55 +148,60 @@ async function shade(page, facts) {
   }
 }
 
-async function readPage(browser, url, width, held) {
+async function readPage(browser, url, width, { held, share }) {
   const phone = width < PHONE_WIDTH;
   const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width, height: phone ? 844 : 900 }, colorScheme: 'light', ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+  watch(ctx);
   try {
     if (held) await readOnly(ctx, held);
+    share.take(ctx);
+    await share.give(ctx);
     const page = await ctx.newPage();
     let answer = null;
     page.on('response', (r) => { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) answer = r; });
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
-    const got = { asked: url, width, status: null, type: '' };
     await within(TIMEOUTS.load * 1000, `loading ${url}`, () => load(page, url));
-    got.status = answer?.status() ?? null;
-    got.type = answer?.headers()['content-type'] ?? '';
-    got.path = pathOf(page.url());
-    if (/[/+]json\b/.test(got.type)) return { ...got, raw: true };
-    const facts = await within(TIMEOUTS.check * 1000, `measuring ${url}`, () => page.evaluate(measures));
-    const src = await attach(page), cache = new Map();
-    const above = (sel) => (n) => page.evaluate(([s, k]) => {
-      let e = document.querySelector(s);
-      while (e && k-- > 0) e = e.parentElement;
-      if (!e) return null;
-      const own = (x) => ({ tag: x.localName, classes: (x.getAttribute('class') || '').replace(/\s+/g, ' ').trim() }), up = [];
-      for (let a = e.parentElement; a && a !== document.body && up.length < 5; a = a.parentElement) up.push(own(a));
-      return { ...own(e), attrs: Object.fromEntries(['id', 'name', 'type'].map((x) => [x, e.getAttribute(x) ?? ''])), up };
-    }, [sel, n]);
-    const why = (sel, prop) => whyOf(src, sel, prop, cache, above(sel));
-    await within(TIMEOUTS.check * 1000, `reading the rules of ${url}`, async () => {
-      for (const c of facts.controls) {
-        if (c.kind === 'checkbox') { if (!c.own && !c.accent) c.why = { color: await why(c.sel, 'color') }; continue; }
-        c.why = {};
-        if (c.kind !== 'button') c.why.font = await why(c.sel, 'font-size');
-        if (!c.boxed) continue;
-        for (const prop of ['height', ...(c.fixed.min ? ['min-height'] : []), 'padding-top']) {
-          const w = await why(c.sel, prop);
-          if (w && !/^(auto|fit-content|initial|inherit|unset)$/.test(w.value)) { c.why.height = w; break; }
-        }
-        if (c.cap) c.cap.why = await why(c.cap.sel, 'max-width');
-      }
-      for (const o of facts.offsets) if (o.by > NEAR) o.why = await why(o.sel, 'align-items');
-      for (const l of facts.labels) l.why = await why(l.words, 'font-size');
-    });
-    await within(TIMEOUTS.check * 1000, `reading the colours of ${url}`, () => shade(page, facts));
-    for (const t of facts.texts) if (t.contrast && t.contrast < (t.large ? 3 : 4.5)) {
-      t.why = await why(t.sel, 'color');
-      // One after the other: each look-up asks for the document anew, which ends the node ids of the one before.
-      for (const [i, g] of (t.grounds ?? []).entries()) t.grounds[i] = { ...g, why: await why(g.sel, 'background-color') };
-    }
-    return { ...got, facts };
+    return await readOpen(page, url, width, answer, share);
   } finally { await ctx.close().catch(() => {}); }
+}
+// The page as it stands open at that width; fresh: it was only just opened, and nothing waited for it yet. answer: what the app sent for it.
+export async function readOpen(page, url, width, answer, share, fresh = false) {
+  if (fresh) await within(TIMEOUTS.load * 1000, `loading ${url}`, () => loaded(page));
+  const got = { asked: url, width, status: answer?.status() ?? null, type: answer?.headers()['content-type'] ?? '', path: pathOf(page.url()) };
+  if (/[/+]json\b/.test(got.type)) return { ...got, raw: true };
+  const facts = await within(TIMEOUTS.check * 1000, `measuring ${url}`, () => page.evaluate(measures));
+  const src = await attach(page, share), cache = new Map();
+  const above = (sel) => (n) => page.evaluate(([s, k]) => {
+    let e = document.querySelector(s);
+    while (e && k-- > 0) e = e.parentElement;
+    if (!e) return null;
+    const own = (x) => ({ tag: x.localName, classes: (x.getAttribute('class') || '').replace(/\s+/g, ' ').trim() }), up = [];
+    for (let a = e.parentElement; a && a !== document.body && up.length < 5; a = a.parentElement) up.push(own(a));
+    return { ...own(e), attrs: Object.fromEntries(['id', 'name', 'type'].map((x) => [x, e.getAttribute(x) ?? ''])), up };
+  }, [sel, n]);
+  const why = (sel, prop) => whyOf(src, sel, prop, cache, above(sel));
+  await within(TIMEOUTS.check * 1000, `reading the rules of ${url}`, async () => {
+    for (const c of facts.controls) {
+      if (c.kind === 'checkbox') { if (!c.own && !c.accent) c.why = { color: await why(c.sel, 'color') }; continue; }
+      c.why = {};
+      if (c.kind !== 'button') c.why.font = await why(c.sel, 'font-size');
+      if (!c.boxed) continue;
+      for (const prop of ['height', ...(c.fixed.min ? ['min-height'] : []), 'padding-top']) {
+        const w = await why(c.sel, prop);
+        if (w && !/^(auto|fit-content|initial|inherit|unset)$/.test(w.value)) { c.why.height = w; break; }
+      }
+      if (c.cap) c.cap.why = await why(c.cap.sel, 'max-width');
+    }
+    for (const o of facts.offsets) if (o.by > NEAR) o.why = await why(o.sel, 'align-items');
+    for (const l of facts.labels) l.why = await why(l.words, 'font-size');
+  });
+  await within(TIMEOUTS.check * 1000, `reading the colours of ${url}`, () => shade(page, facts));
+  for (const t of facts.texts) if (t.contrast && t.contrast < (t.large ? 3 : 4.5)) {
+    t.why = await why(t.sel, 'color');
+    // One after the other: each look-up asks for the document anew, which ends the node ids of the one before.
+    for (const [i, g] of (t.grounds ?? []).entries()) t.grounds[i] = { ...g, why: await why(g.sel, 'background-color') };
+  }
+  return { ...got, facts };
 }
 
 // ------------------------------------------------------------ the whole app
@@ -511,32 +519,38 @@ export async function app(urls, o = {}) {
   if (out) mkdirSync(out, { recursive: true });
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ channel: 'chromium' }).catch(() => chromium.launch());
-  const pages = [], missed = [];
+  const pages = [], missed = [], turned = [...(o.turned ?? [])], care = o.patience ?? patience({ say }), share = o.share ?? shared(urls[0]);
   try {
     for (const url of [...new Set(urls)]) {
       for (const width of [PHONE, DESK]) {
         const shown = pathOf(url);
         try {
-          const p = await readPage(browser, url, width, o.held);
+          const p = (width === DESK && o.opened?.get(url)) || await care.whole(url, () => readPage(browser, url, width, { held: o.held, share }));
           if (!p.raw && p.status >= 400) { missed.push(`${shown} answered ${p.status}`); break; }
           if (pages.some((q) => q.path === p.path && q.width === width)) { missed.push(`${shown} opened ${p.path}, which was read already`); break; }
           pages.push(p);
           say(`${p.path} at ${width} px`);
-        } catch (e) { missed.push(`${shown} at ${width} px could not be read (${String(e.message).split('\n')[0].slice(0, 160)})`); }
+        } catch (e) {
+          if (e instanceof TurnedAway) { turned.push({ at: width === PHONE ? shown : `${shown} at ${width} px`, page: shown, status: e.status }); break; }
+          missed.push(`${shown} at ${width} px could not be read (${String(e.message).split('\n')[0].slice(0, 160)})`);
+        }
       }
     }
   } finally { await browser.close().catch(() => {}); }
+  missed.push(...turnedAwaySaid(turned));
+  const turnedAway = turned.length ? { turnedAway: [...new Set(turned.map((t) => t.page))] } : {};
   const subject = new URL(urls[0]).origin;
   let report;
-  if (!pages.length) report = { ...refusedReport(subject, `no page could be read: ${missed.join('; ')}`, started), blocked: true };
+  if (!pages.length) report = { ...refusedReport(subject, `no page could be read: ${missed.join('; ')}`, started), blocked: true, ...turnedAway };
   else {
     const code = o.src ? openSource(resolve(o.src), { only: o.only }) : null, { found, measures: own } = judge(pages, code), unread = code?.unread ?? 0;
     const why = [...missed, ...(unread ? [unreadSaid(unread)] : [])];
     report = {
-      schema: REPORT, specialist: 'itten', version: VERSION, status: why.length ? 'partial' : 'complete', ...(why.length ? { reason: why.join('; ') } : {}), ...(missed.length ? { missed } : {}), ...(unread ? { unread } : {}),
+      schema: REPORT, specialist: 'itten', version: VERSION, status: why.length ? 'partial' : 'complete', ...(why.length ? { reason: why.join('; ') } : {}), ...(missed.length ? { missed } : {}), ...turnedAway, ...(unread ? { unread } : {}),
       subject, started, read: [...new Set(pages.map((p) => p.path))], findings: found.map(written), measures: own,
     };
   }
+  Object.assign(report, care.allowance());
   if (out) {
     writeFileSync(join(out, 'app.json'), JSON.stringify(report, null, 2) + '\n');
     writeFileSync(join(out, 'app.md'), report.status === 'refused' ? `# The app's own measures\n\nNothing was judged: ${report.reason}.\n` : page(report));
