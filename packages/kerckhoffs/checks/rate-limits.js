@@ -1193,7 +1193,9 @@ function riskOf(name, sent) {
 }
 // Something that looks like a limit was seen: it is not said that none was found.
 // Beside a limit that was not found: who is turned away before the call at all.
-const alsoTurned = (text, turned) => (turned ? text.replace('was found before that.', `was found before that. ${turned.says.replace(/ before that$/, ' before it')}, and whom that turns away was not judged.`) : text);
+const alsoTurned = (text, turned) => (!turned ? text
+  : turned.status === 429 ? text.replace('and no rate limit was found before that.', `and ${turned.says}: whether that holds back how often one caller may have this done was not judged.`)
+    : text.replace('was found before that.', `was found before that. ${turned.says.replace(/ before that$/, ' before it')}, and whom that turns away was not judged.`));
 const halfSeen = (text, why) => (/looks? like a limit|named like a limit/.test(why ?? '') ? text.replace(/no rate limit was found (?:in front of it or in what it runs|before that)\./, 'whether a limit holds callers back first was not settled.') : text);
 const LIMIT_SO = 'Limit attempts per account (or email) and per client address, and say what the limits are.';
 function authMessage(r, sent, tries = false, by = null) {

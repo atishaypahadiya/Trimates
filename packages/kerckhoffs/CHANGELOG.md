@@ -24,7 +24,8 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 - **A `SameSite=Lax` cookie is enough for a form on Hono and Fastify**, as `Strict` was, where the code sets it on the cookie that knows the user and no other host shares the domain. A GET that changes something is still reported: a link brings such a cookie along.
 - What is to check by hand now opens with what was seen and says what was not followed, in `csrf`, the cookie, origin, limit, amount and payment checks.
 - **`auth-rate-limit` asks for evidence of a sign-in.** An address that only holds the word session, token or refresh is to check by hand, and what a script can try is read from what the route is sent. A limit that stands there is named with its line instead of being called missing.
-- **`flow-order` reports a payment state taken from an event nobody signed**, and no longer a new row whose own amount was asked to be 0.
+- **`flow-order` reports a payment state taken from an event nobody signed**. A row that is paid only where an amount is 0 is to check by hand.
+- **A refusal that stands there is named.** Where something answers 400, 401, 403, 415 or 429 before the place, and what for was not judged, the value, amount, whole-body, forged-request and limit checks say so with its line, in place of saying that no check was found.
 - `limiter-spoofable-key` is a warning on Express and Next.js where the limit guards neither a sign-in nor something that costs money, and names the `trustProxy` or the setting that lets the sender choose.
 - `client-derived-value` names the guard a handler asks and its line, and says so where an owner picks rows and is not written.
 - A list, a `Set`, a `Map` or an object that is filled at another place than under its own name, in a method, through a second name, in a function or a file that it is given to, is followed there. Where nothing is seen to fill it, that is said, and it is not taken for written in the code.
