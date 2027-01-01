@@ -611,7 +611,7 @@ function judge(f, flow, kinds, push) {
     if (v.level === 'problem' && PERSON_URL.test(v.from.split(',')[0])) v = { level: 'hand', why: `it leads to ${v.from}, and a visitor may mean to go there` };
     const r = routeAt(n);
     push('unsafe-url-scheme', file, line, {
-      fault: `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL ${/^(?:the request|the path of the request|the page's address)/.test(v.from ?? '') ? 'taken from the request' : 'that the app does not choose'} (${file}:${line}) with no check of where it goes. A link to your site can send users on to a look-alike sign-in page. Redirect only to a path on this site, or to an allow-list of hosts.`,
+      fault: `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL ${/^(?:the request|the path of the request|the page's address)/.test(v.from ?? '') ? 'taken from the request' : 'that the app does not choose'} (${file}:${line}), and no check of where it goes was seen. A link to your site can send users on to a look-alike sign-in page. Redirect only to a path on this site, or to an allow-list of hosts.`,
       seen: `${r ? `${r.method} ${r.path} (${file}:${line})` : `${file}:${line}`} redirects to ${into(v, to)}.`,
       harm: 'It is one if whoever made the link can choose where it leads: a link to your site can then send people on to a look-alike sign-in page.',
     }, v.level === 'hand' ? `Where a caller can choose the address: ${OWN_SITE}` : OWN_SITE, v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);

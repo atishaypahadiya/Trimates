@@ -1567,7 +1567,7 @@ export class Flow {
       return this.start('unknown', n, f, path, /child_process$/.test(d.ext) ? `it is what the command of ${name}() prints` : `it is what ${name}() reads from the disk`);
     }
     if (/^(?:join|resolve)$/.test(name) && on && /^(?:path|posix|win32)$/.test(nameOf(on) ?? '')) return this.many(args, f, ctx, [], depth);
-    if (FETCH.test(name) || on && /^(?:axios|ky|got|api|http|client|trpc|\$http)$/i.test(rootName(on) ?? '') && !STORE.test(name) || d?.ext && /^(?:axios|ky|got|ofetch|swr|@tanstack\/)/.test(d.ext)) return this.start('reply', n, f, path, `what ${name}() answers`);
+    if (FETCH.test(name) || on && /^(?:axios|ky|got|api|http|client|trpc|\$http)$/i.test(rootName(on) ?? '') && !STORE.test(name) || d?.ext && /^(?:axios|ky|got|ofetch|swr|@tanstack\/)/.test(d.ext)) return this.start('reply', n, f, path, `what ${name}() ${FETCH.test(name) || d?.ext ? 'answers' : 'gives'}`);
     if (STORE.test(name) && !(name === 'query' && /^(?:req|request)$/.test(nameOf(on) ?? ''))) return this.start('stored', n, f, path, `what ${name}() reads`);
     if (/^(?:json|text|formData|get|getAll|query|param|header|valid|body|queries|parseBody|arrayBuffer|blob)$/.test(name) && on) return this.at(on, f, ctx, [`${name}()`, ...(/^(?:get|getAll|query|param|header)$/.test(name) && bare(args[0])?.type === 'StringLiteral' ? [bare(args[0]).value] : []), ...path], depth);
     if (name === 'entries' && (on || args[0])) {
