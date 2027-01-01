@@ -1556,6 +1556,27 @@ const saysOf = (name, check, files, expected, wording = null) => {
   saysOf('the same with its check commented out', 'flow-order', told("// stripe.webhooks.constructEvent(req.rawBody, req.headers['stripe-signature'], process.env.STRIPE_SECRET)"), 'problem src/shop.js:5');
   saysOf('the same of an event whose signature was checked', 'flow-order', told('', "stripe.webhooks.constructEvent(req.rawBody, req.headers['stripe-signature'], process.env.STRIPE_SECRET)"), '');
   saysOf('a state the body names where nothing is a payment', 'flow-order', { ...told(''), 'src/shop.js': told('')['src/shop.js'].replace("'payment_intent'", "'lamp'") }, '');
+  const post = (path, body, more = '') => ({ 'package.json': '{"name":"shop","dependencies":{"express":"5","jsonwebtoken":"9","bcrypt":"5"}}', 'src/shop.js': `const express = require('express')\nconst jwt = require('jsonwebtoken')\nconst db = require('./db')\n${more}const router = express.Router()\nrouter.post('${path}', async (req, res) => {\n${body}\n  res.json({ ok: true })\n})\nmodule.exports = router\n`, 'src/db.js': 'module.exports = {}\n' });
+  const limitless = (name, files, expected, want, not) => {
+    saysOf(name, 'auth-rate-limit', files, `${expected} src/shop.js:5`, want);
+    if (not) ok(`auth-rate-limit: ${name}, and says no more`, !not.test(saidOf('auth-rate-limit', files, (f) => f.message)));
+  };
+  limitless('a session that is a talk, whose body is handed on whole', post('/sessions/:id/clone', '  await db.clone(req.params.id, req.body)'), 'hand', /has the word sessions in its address/, /is a part of signing in, and/);
+  limitless('a session that takes a password', post('/sessions', '  const { email, password } = req.body\n  await db.check(email, password)'), 'problem', /try passwords/);
+  limitless('a session that is opened for a person, whose body is handed on whole', post('/sessions', '  const user = await db.find(req.body)\n  req.session.userId = user.id'), 'problem');
+  limitless('a refresh that makes a token, whose body is handed on whole', post('/refresh', '  const user = await db.find(req.body)\n  res.cookie("sid", jwt.sign({ id: user.id }, process.env.KEY))'), 'problem');
+  limitless('a code of another service', post('/login/:provider', '  const { code } = req.body\n  await db.exchange(req.params.provider, code)'), 'hand', /sign-in through another service/, /try (?:codes|passwords)/);
+  limitless('a code that is sent by phone, beside the name of another service', post('/login/:provider/verify-otp', '  const { phone, code } = req.body\n  await db.exchange(phone, code)'), 'problem', /try codes/);
+  limitless('a password beside the name of another service', post('/login/:provider', '  const { email, password } = req.body\n  await db.check(req.params.provider, email, password)'), 'problem', /try passwords/);
+  limitless('a sign-in that asks for no proof', post('/login', '  const { email } = req.body\n  req.session.user = await db.find(email)'), 'hand', /nothing it is sent was seen to be a secret/, /try passwords/);
+  limitless('a sign-in that is sent a password beside the address', post('/login', '  const { email, password } = req.body\n  req.session.user = await db.find(email, password)'), 'problem', /try passwords/);
+  const keyed = (path) => post(path, "  await limiter.consume(req.headers['x-forwarded-for'])\n  await db.keep(req.body.password)", "const { RateLimiterMemory } = require('rate-limiter-flexible')\nconst limiter = new RateLimiterMemory({ points: 5, duration: 60 })\n");
+  const grades = (path) => saidOf('limiter-spoofable-key', keyed(path), (f) => f.severity);
+  ok('limiter-spoofable-key: an error where the limit guards a sign-in', grades('/login') === 'error', grades('/login'));
+  ok('limiter-spoofable-key: a warning where all it guards is how often a thing is sent', grades('/reports') === 'warning', grades('/reports'));
+  const action = (schema) => ({ 'package.json': '{"name":"shop","dependencies":{"next":"15"}}', 'app/verify/actions.ts': `'use server';\nimport { schema, signIn } from './lib';\nexport async function verifyEmailAction(form: FormData) {\n  const result = schema.safeParse(Object.fromEntries(form));\n  const { ${schema} } = result.data;\n  return signIn({ ${schema} });\n}\n`, 'app/verify/lib.ts': 'export const schema = null as any;\nexport const signIn = async (o: any) => fetch("https://api.example.com/in", { method: "POST", body: JSON.stringify(o) });\n' });
+  saysOf('an action sent a password beside a code', 'auth-rate-limit', action('email, password, code'), 'problem app/verify/actions.ts:3', /try passwords/);
+  saysOf('an action sent a code alone', 'auth-rate-limit', action('email, code'), 'problem app/verify/actions.ts:3', /try codes/);
   const signs = (path) => lamps(`app.post('${path}', async (c) => {\n  const { password } = await c.req.json()\n  const { rows } = await db.query('select * from lamps where id = $1', [c.req.param('id') ?? 1])\n  if (!(await compare(password, rows[0].password_hash))) return c.json({ error: 'no' }, 401)\n  return c.json({ ok: true })\n})\n`);
   reads('what a sign-in can be used for', 'auth-rate-limit', signs('/login'), /POST \/login is a part of signing in, and no rate limit was found .* a script can try passwords/);
   reads('of another route only that it compares a password', 'auth-rate-limit', signs('/lamps/:id'), /POST \/lamps\/:id compares a password or a code/, /signing in/);
@@ -1591,7 +1612,7 @@ const saysOf = (name, check, files, expected, wording = null) => {
   const held = signs('/lamps/:id');
   held['src/index.ts'] = held['src/index.ts'].replace("'/lamps/:id', async", "'/lamps/:id', ipLimiter(), async").replace("import pg", "import { ipLimiter } from './limits'\nimport pg");
   held['src/limits.ts'] = "export const ipLimiter = () => async (c, next) => { console.log(c.req.header('x-forwarded-for')); await next() }\n";
-  reads('which limiter runs on the way', 'auth-rate-limit', held, /ipLimiter runs on the way, and that it holds back/, /no rate limit was found/);
+  reads('which limiter runs on the way', 'auth-rate-limit', held, /ipLimiter stands before it \(src\/index\.ts:7\)\. How many tries it lets by/, /no rate limit was found/);
   const answers = lamps(`app.put('/members/:id', async (c) => {\n  const { role } = await c.req.json()\n  const [kept] = await db.update(members).set({ role }).where(eq(members.id, c.req.param('id'))).returning()\n  return c.json({ seal: seal(kept.seal) })\n})\n`, "import { drizzle } from 'drizzle-orm/node-postgres'\nimport { eq } from 'drizzle-orm'\nimport { pgTable, text } from 'drizzle-orm/pg-core'\nimport { seal } from './seal'\nconst members = pgTable('members', { id: text('id'), role: text('role'), seal: text('seal') })\n").valueOf();
   answers['src/index.ts'] = answers['src/index.ts'].replace(/const db = .*/, 'const db = drizzle(process.env.DATABASE_URL)');
   answers['src/seal.ts'] = 'export function seal(text: string) {\n  return text.slice(0, 4)\n}\n';
