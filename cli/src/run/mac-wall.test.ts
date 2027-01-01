@@ -64,12 +64,13 @@ describe.skipIf(process.platform !== 'darwin')("the fence round Lima's own proce
     expect(await asked(['/usr/bin/sandbox-exec', '-f', 'fence.sb', process.execPath, '-e', script])).toEqual({ mac: every('EPERM'), ssh: hosts.map((h) => (h.includes(':') ? 'EPERM' : 'open')), path: ['EPERM', 'open'], udp: 'EPERM' });
   });
 
-  // With some orders of its rules Seatbelt refuses the allowed port for about half of all numbers.
+  // Seatbelt has been seen to refuse the allowed port for about half of all numbers, by the order of the rules.
   it('leaves the ssh port open whatever its number is', async () => {
     const at = folder();
     const shut: number[] = [];
     for (let n = 0; n < 24; n++) {
-      const ssh = portOf(await serve({ port: 0, host: '127.0.0.1' }));
+      const ssh = Number((await wall('mac_free_port')).out);
+      await serve({ port: ssh, host: '127.0.0.1' });
       writeFileSync(join(at, 'f.sb'), (await wall(`mac_fence ${ssh} ${at}`)).out);
       const c = spawn('/usr/bin/sandbox-exec', ['-f', join(at, 'f.sb'), '/usr/bin/nc', '-z', '-w', '2', '127.0.0.1', `${ssh}`], { stdio: 'ignore' });
       if ((await once(c, 'close'))[0] !== 0) shut.push(ssh);
@@ -232,7 +233,7 @@ esac
     const yaml = readFileSync(join(at, 'l.yaml'), 'utf8');
     expect(yaml).toMatch(/portForwards:\n  - guestPortRange: \[1, 65535\]\n    guestIP: 0\.0\.0\.0\n    guestIPMustBeZero: false\n    ignore: true\n/);
     const port = yaml.match(/^ssh:\n  localPort: (\d+)$/m)?.[1];
-    expect(readFileSync(join(at, 'fence.sb'), 'utf8')).toContain(`(allow network-outbound (remote tcp "localhost:${port}"))`);
+    expect(readFileSync(join(at, 'fence.sb'), 'utf8')).toContain(`(allow network-outbound (remote tcp4 "localhost:${port}"))`);
   });
 
   it('has one way to start a VM, and tells of a kept one', () => {
