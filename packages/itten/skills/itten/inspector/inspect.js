@@ -238,6 +238,15 @@ export function brokenWordMessage(entries, nCells = 2) {
 const families = (stack) => stack.match(/"[^"]*"|'[^']*'|[^,]+/g).map((f) => f.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
 const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const loose = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a === b || a.startsWith(b) || b.startsWith(a)); };
+// What Linux draws a family with that Windows and macOS bring: made to its widths, so a line breaks where it does for a
+// visitor. A family that visitors may lack too, such as Calibri, is not among them.
+const STAND_INS = [
+  [['Arial', 'Helvetica'], ['Liberation Sans', 'Arimo', 'Nimbus Sans', 'Nimbus Sans L']],
+  [['Courier New', 'Courier'], ['Liberation Mono', 'Cousine', 'Nimbus Mono PS', 'Nimbus Mono L']],
+  [['Times New Roman', 'Times'], ['Liberation Serif', 'Tinos', 'Nimbus Roman', 'Nimbus Roman No9 L']],
+  [['Georgia'], ['Gelasio']],
+].map((pair) => pair.map((names) => new Set(names.map(norm))));
+export const drawnBy = (family, font) => loose(family, font.name) || loose(family, font.ps) || STAND_INS.some(([own, by]) => own.has(norm(family)) && by.has(norm(font.name)));
 
 // ---------------------------------------------------------------- timeouts
 // A step that does not finish in time. Nothing in a browser is allowed to
@@ -2369,9 +2378,9 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
         push('warning', 'glyphs|' + requested + '|' + names.join(','), `${glyphs} glyph${glyphs === 1 ? '' : 's'} in ${g.stray.length} element${g.stray.length === 1 ? '' : 's'} render in ${names.join(', ')} because "${requested}" ${g.rep.weight !== '400' ? `at weight ${g.rep.weight} ` : ''}lacks them. Use a character the font has, or add a font that covers it on purpose.`, els(g.stray.map((x) => x.rep.el)), g.stray.length);
       }
     } else {
-      const hit = named.find((f) => loose(f, main.name) || loose(f, main.ps));
+      const hit = named.find((f) => drawnBy(f, main));
       // Drawn elsewhere on the page, it is installed: these texts are in a script it has no glyphs for.
-      const here = [...groups.values()].some((o) => families(o.rep.family)[0] === requested && [...o.fonts.values()].some((f) => loose(requested, f.name) || loose(requested, f.ps)));
+      const here = [...groups.values()].some((o) => families(o.rep.family)[0] === requested && [...o.fonts.values()].some((f) => drawnBy(requested, f)));
       if (!here && (!hit || (hit !== requested && !PLATFORM_UI.test(requested)))) {
         push('error', 'local|' + key, `"${requested}" is neither loaded as a web font nor installed here; ${where} ${verb} in ${main.name}${hit ? `, the stack's later choice "${hit}"` : ', which the stack does not name'}.`, groupEls, n);
       }

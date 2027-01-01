@@ -8,19 +8,24 @@
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { start } from './serve.js';
-import { inspect } from '../inspector/inspect.js';
+import { drawnBy, inspect } from '../inspector/inspect.js';
 import { findingsOf } from '../inspector/finding.js';
 import { readArgs } from '../inspector/usage.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CHECKS = ['contrast', 'overlap', 'spacing-unit', 'typefaces', 'font-fallback', 'focus-visible', 'near-miss-edge', 'overflow'];
+// A family every visitor has, as Linux draws it, and its twin: a family that is missing there and maybe for them too.
+const DRAWN = [
+  ['Arial', 'Arial', true], ['Arial', 'Liberation Sans', true], ['Helvetica', 'Nimbus Sans', true], ['Courier New', 'Liberation Mono', true], ['Times New Roman', 'Liberation Serif', true],
+  ['Arial', 'DejaVu Sans', false], ['Arial', 'Liberation Serif', false], ['Arial Narrow', 'Liberation Sans', false], ['Calibri', 'Carlito', false], ['Inter', 'Liberation Sans', false],
+];
 const PLANTED = {
-  unseen: [['contrast', '#faint'], ['spacing-unit', '#grows'], ['font-fallback', '#plain'], ['overlap', '#two'], ['focus-visible', '#lost']],
+  unseen: [['contrast', '#faint'], ['spacing-unit', '#grows'], ['font-fallback', '#plain'], ['font-fallback', '#absent'], ['overlap', '#two'], ['focus-visible', '#lost']],
   'unseen-wide': [['overflow', '#long'], ['focus-visible', '#no-ring']],
 };
 
 export async function run({ quiet = true } = {}) {
-  const fails = [];
+  const fails = DRAWN.filter(([family, name, yes]) => drawnBy(family, { name, ps: name.replace(/ /g, '') }) !== yes).map(([family, name, yes]) => `${family} drawn in ${name} is ${yes ? 'told as missing' : 'taken for installed'}`);
   const port = 5175 + Math.floor(Math.random() * 500);
   const server = await start(port);
   try {

@@ -13,6 +13,7 @@ Changed:
 - Text that ends in an ellipsis no longer spills, and text in a box that scrolls is not cut off.
 - `measure` counts a Chinese or Japanese character as two letters, and leaves alone a column the screen is too narrow for.
 - Text a box cuts off, a sheet parked beyond the edge of the screen and a motion that is over in 0.01 ms are no longer reported.
+- `font-fallback` no longer calls Arial, Helvetica, Courier New, Times New Roman or Georgia missing on Linux when their stand-ins with the same widths draw the text.
 
 Added:
 
