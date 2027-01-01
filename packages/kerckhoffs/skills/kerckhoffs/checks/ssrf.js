@@ -425,9 +425,20 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
 
 const looksUp = (v, trace, at) => trace.events.find((e) => e.index < at.index && e.type === 'call' && /^(?:lookup|resolve[46]?)$/.test(e.v.name ?? '') && asksAddress(e.v) && (e.v.args ?? []).some((a) => find(a, aboutOf(v))));
 
-// { lookup: publicOnly }: Node connects to what this gives, whatever the host is called.
-const looksItself = ({ options }) => options.some((o) => !!o.props?.get('lookup'));
+// { lookup: publicOnly }: Node connects to what this gives, whatever the host is called. dns.lookup is what
+// Node asks anyway, and refuses nothing, by whatever name it goes: only a function that was found is one.
+const looksItself = ({ options }) => options.some((o) => { const v = o.props?.get('lookup'); return !!v && settled(v).k === 'fn'; });
 const OWN_LOOKUP = 'the address it connects to chosen by a function of its own (lookup), which was not followed';
+// Whether a name is bound once in a file, to a function that is written there.
+function writtenHere(tokens, name) {
+  const bound = tokens.flatMap((t, i) => (isName(t, name) && (isName(tokens[i - 1], ['function', 'const', 'let', 'var', 'as', 'import']) || isPunct(tokens[i + 1], '=') || isPunct(tokens[i - 1], ':') && isPunct(tokens[i + 1], '}') && isPunct(tokens[i + 2], '=')) ? [i] : []));
+  if (bound.length !== 1) return false;
+  const [i] = bound;
+  if (isName(tokens[i - 1], 'function')) return true;
+  if (!isName(tokens[i - 1], 'const') || !isPunct(tokens[i + 1], '=')) return false;
+  const at = isName(tokens[i + 2], 'async') ? i + 3 : i + 2;
+  return isName(tokens[at], 'function') || isPunct(tokens[at], '(') && isPunct(tokens[closing(tokens, at) + 1], '=>');
+}
 const FOLLOWED = 'redirects followed';
 
 function redirectsOff({ options, stays }) {
@@ -526,9 +537,7 @@ export function run(root) {
       const quiet = new Quiet({ check: 'ssrf', file, line: r.line, route: `${r.method} ${r.path}` });
       const own = follower(root).own(at, text, tokens);
       quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');
-      // dns.lookup is what Node asks anyway, and refuses nothing.
-      const nodes = tokens.some((t) => t.type === 'str' && /^(?:node:)?dns(?:\/promises)?$/.test(t.value));
-      const lookup = calls.every((c) => opts(c).some((t, k, o) => isName(t, 'lookup') && (isPunct(o[k + 1], ',') && !nodes || isPunct(o[k + 1], ':') && o[k + 2]?.type === 'name' && !isName(o[k + 2], ['dns', 'dnsPromises', 'undefined', 'null', ...(nodes ? ['lookup'] : [])]))));
+      const lookup = calls.every((c) => opts(c).some((t, k, o) => isName(t, 'lookup') && writtenHere(tokens, isPunct(o[k + 1], ':') ? o[k + 2]?.value : 'lookup')));
       quiet.sign(lookup, 'the addresses it may connect to are chosen by a function of its own (lookup), and what that refuses was not followed');
       const missing = [lookup ? OWN_LOOKUP : !hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? FOLLOWED : null].filter(Boolean);
       const c = calls[0];

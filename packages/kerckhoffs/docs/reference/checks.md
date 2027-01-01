@@ -1473,7 +1473,7 @@ Errors and logs (ERR-01 to ERR-03). Three checks, all warnings (SHOULD):
                          one, the whole environment, or a request's body
                          with a password in it, and not only tested
                          (x ? ... : ...). Not one that runs only in
-                         development, nor one that ::add-mask:: hides. Left to a person: one passed through a
+                         development. Left to a person: one passed through a
                          function named for masking (mask, redact, hash,
                          scrub, truncate), the id of a session the file does not take
                          from a sign-in, a script run by hand, the browser's
