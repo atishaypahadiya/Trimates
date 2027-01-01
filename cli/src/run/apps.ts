@@ -11,6 +11,7 @@ import { filesNamed } from './setting-files.js';
 import { saysProduction } from './shipped-settings.js';
 import { type AppRecipe, type Store, gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
 import { mayChoose, strongValue, switchValue, trustsAnyone, undecided, weakens } from './weakens.js';
+import { testOnly } from './test-only.js';
 
 // Every app in a repository, from what is really in it: which folders serve something, and how each is installed,
 // built, started, and what it needs while it runs. The repository is untrusted and all of this goes into a VM.
@@ -1264,7 +1265,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const devExamples = worker ? dotenv(repo.read(at(dir, DEV_VARS_EXAMPLE))).map(([n, v]) => ({ name: n, value: v, from: at(dir, DEV_VARS_EXAMPLE) })) : [];
     const exampleDb = envExamples.find((e) => e.name === 'DATABASE_URL')?.value;
     const { services, unsupported, prisma } = servicesOf(repo, dir, pkg, files, exampleDb);
-    const sources = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f)).slice(0, MAX_SOURCE_FILES);
+    const sources = files.filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f) && !testOnly(repo).has(f)).slice(0, MAX_SOURCE_FILES);
     const code = readCode(repo, sources);
     // A check of its settings says more than a read of one: whether it may be missing, and what form it must have.
     const shared = loadedBy(dir, installDir).flatMap((d) => owned.get(d) ?? []).filter((f) => SOURCE.test(f) && !NOT_SOURCE.test(f)).slice(0, MAX_SOURCE_FILES);

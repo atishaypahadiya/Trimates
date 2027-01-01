@@ -8,6 +8,7 @@ import { isFunctionValue, isPlain, onlyElsewhere, type Parts, partsOf, pathsAske
 import { strongValue } from './weakens.js';
 import { ROUTE_FREE } from './live-proof.js';
 import type { ProvedFinding } from './types.js';
+import { isTest, testOnly } from './test-only.js';
 
 // "Proved" says the app does it, and the running copy is the app only as far as its settings are the app's. A plain
 // setting that came from a sample file, a model or Trimates may turn something on or off that the real one has the
@@ -18,11 +19,6 @@ import type { ProvedFinding } from './types.js';
 export type Doubt = { name: string; from: string };
 
 const SOURCE = /\.[cm]?[jt]sx?$/i;
-const TEST_FILE = /(?:^|\/)(?:__tests__|__mocks__|e2e|cypress|playwright)\/|\.(?:test|spec|stories|d)\.[cm]?[jt]sx?$/i;
-const TESTS = /(?:^|\/)tests?\//i;
-// An app about tests serves these by where they stand, and nothing brings them in.
-const SERVED = /(?:^|\/)(?:pages|routes)\/(?:.+\/)?tests?\/|(?:^|\/)app\/(?:.+\/)?tests?\/(?:.+\/)?(?:page|route|layout|template|default|loading|error)\.[jt]sx?$/i;
-const isTest = (f: string) => TEST_FILE.test(f) || (TESTS.test(f) && !SERVED.test(f));
 const MAX_FILES = 3000;
 const MAX_MENTIONS = 500;
 export const MADE_UP = 'trimates-made-up-';
@@ -39,7 +35,8 @@ const listed = new WeakMap<Files, string[]>();
 export function sourcesOf(files: Files): string[] {
   const had = listed.get(files);
   if (had) return had;
-  const code = files.files.filter((f) => SOURCE.test(f));
+  const only = testOnly(files);
+  const code = files.files.filter((f) => SOURCE.test(f) && !only.has(f));
   const out = code.filter((f) => !isTest(f));
   let left = code.filter(isTest);
   if (left.length && out.length <= MAX_FILES) {
