@@ -878,7 +878,8 @@ run_stage() {
       local word; word=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
       install -d -o root -g "$PROBE_USER" -m 2750 /run/trimates
       (umask 027 && printf '%s' "$word" > /run/trimates/copy) && chown "root:$PROBE_USER" /run/trimates/copy && chmod 0440 /run/trimates/copy
-      args+=(--in-copy "$word")
+      # Less than the limit below, so that a large project ends with a report of what was read and not with none.
+      args+=(--in-copy "$word" --time 580)
     fi
     local from; from=$(now_ms)
     probe_exit=0
