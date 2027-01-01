@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { allTables, claim, fill, refusal, rowsWith } from './count.mjs';
+import { allTables, claim, fill, full, name as quoted, refusal, rowsOf, rowsWith } from './count.mjs';
 import { mailbox } from './mail.mjs';
 
 const ROUNDS = 6;
@@ -356,7 +356,27 @@ export const originsIn = (url, env = {}) => [...new Set([url, String(url).replac
   }
 }))].slice(0, 6);
 
-export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [], asks = [], betterAuth = [], authSignUps = [], makes = [], admin, codes, box, origins = [], rest = REST_MS, database, env, mark, psql }) {
+// A table or a column by the name the code has for it: client for clients, applicationUrl for application_url.
+const alike = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '').replace(/s$/, '');
+const SECRET = /code|invit|token|key|secret|pass|hash/i;
+// Values for the fields a sign-up looks up in tables of the copy, from a row that is there. none: where no row is.
+export function valuesIn(db, looked) {
+  const [values, none] = [{}, []];
+  const all = allTables(db);
+  for (const { field, table, column } of looked) {
+    if (values[field] !== undefined || KINDS.some(([re]) => re.test(field))) continue;
+    for (const t of all.filter((x) => alike(x.table) === alike(table))) {
+      const c = t.columns.find((x) => alike(x.name) === alike(column) && /^(?:text|character varying|citext|uuid)/.test(x.type) && !SECRET.test(x.name));
+      if (!c) continue;
+      const v = rowsOf(db, `select ${quoted(c.name)}::text as v from ${full(t)} where ${quoted(c.name)}::text <> '' limit 1`)[0]?.v;
+      if (typeof v === 'string' && /^[\x20-\x7e]{1,300}$/.test(v)) values[field] = v;
+      else none.push({ field, table: t.table });
+    }
+  }
+  return { values, none: none.filter((n) => values[n.field] === undefined) };
+}
+
+export async function accounts({ looked = [], url, dir, signUp = [], signIn = [], seeds = [], asks = [], betterAuth = [], authSignUps = [], makes = [], admin, codes, box, origins = [], rest = REST_MS, database, env, mark, psql }) {
   const out = { format: 'trimates-accounts/1', shut: 0, people: 0, given: [] };
   const shut = [];
   // Every route that had a part in who the two are, those that turned them away as well.
@@ -405,6 +425,19 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     }
     return { why };
   };
+  // Some apps make such a row only when their page is first opened.
+  let taken;
+  let wants = SIGN_UP;
+  const ready = (p) => (taken ? { ...p, said: { ...p.said, ...taken } } : p);
+  const lookUp = async () => {
+    if (!looked.length || !database || !mark) return { values: {}, none: [] };
+    await send(url, { path: '/' });
+    try {
+      return valuesIn(claim({ url: database, env, mark, psql }), looked);
+    } catch {
+      return { values: {}, none: [] };
+    }
+  };
   const two = async (people, names, path) => {
     const got = [];
     let why;
@@ -423,24 +456,38 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   let another;
   for (const path of signUp) {
     went.add(`POST ${path}`);
-    const [a, b] = [person('a'), person('b')];
-    const first = await fits(url, path, SIGN_UP, a, { origins });
+    let [a, b] = [person('a'), person('b')];
+    let first = await fits(url, path, SIGN_UP, a, { origins });
+    let lacks;
+    if (!first.fields && first.r?.status && ![404, 405].includes(first.r.status)) {
+      const { values, none } = await lookUp();
+      lacks = none[0];
+      const fields = Object.keys(values);
+      if (fields.length) {
+        const again = await fits(url, path, [...SIGN_UP, ...fields], { ...a, said: values }, { origins });
+        if (again.fields) {
+          [first, taken, wants] = [again, values, [...SIGN_UP, ...fields]];
+          out.took = fields.filter((f) => again.fields.includes(f));
+          [a, b] = [ready(a), ready(b)];
+        }
+      }
+    }
     const off = first.r?.json?.code === 'EMAIL_PASSWORD_SIGN_UP_DISABLED';
-    const no = off ? "better-auth's sign-up with a mail and a password is off in this project" : first.fields ? undefined : `signing up at ${path}: ${first.why}`;
+    const no = off ? "better-auth's sign-up with a mail and a password is off in this project" : first.fields ? undefined : `signing up at ${path}: ${first.why}${lacks ? `, and its code looks ${lacks.field} up in the table ${lacks.table}, where this copy has no row` : ''}`;
     // An app can keep the person and then fail, as when its mail cannot go out: only signing in tells.
-    if (no && (off || !first.r?.status || [404, 405].includes(first.r.status) || !(await two([a], SIGN_UP, path)).got.length)) {
+    if (no && (off || !first.r?.status || [404, 405].includes(first.r.status) || !(await two([a], wants, path)).got.length)) {
       why ??= no;
       continue;
     }
-    const fields = first.fields ?? SIGN_UP;
+    const fields = first.fields ?? wants;
     const second = await fits(url, path, fields, b, { origins });
     const t = await two(second.fields || no ? [a, b] : [a], fields, path);
     if (t.got.length > found.length) {
       [found, way] = [t.got, 'sign-up'];
-      another = async (p) => ((await fits(url, path, fields, p, { origins })).r?.status ? (await enter(url, signIn, p, fields, doors, went, origins)).session : undefined);
+      another = async (q) => { const p = ready(q); return (await fits(url, path, fields, p, { origins })).r?.status ? (await enter(url, signIn, p, fields, doors, went, origins)).session : undefined; };
     }
     if (found.length === 2) {
-      const c = person('c');
+      const c = ready(person('c'));
       if (found.some((f) => f.rank) && (await fits(url, path, fields, c, { origins })).r?.status) found = plainFirst([...found, ...(await two([c], fields, path)).got]);
       break;
     }
@@ -449,7 +496,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   if (mailed && found.length) {
     const path = mailed;
     way = 'mail';
-    another = async (p) => ((await fits(url, path, SIGN_UP, p, { origins })).r?.status ? ((await enter(url, signIn, p, SIGN_UP, doors, went, origins)).session ?? (await confirmed(p, SIGN_UP, path))?.session) : undefined);
+    another = async (q) => { const p = ready(q); return (await fits(url, path, wants, p, { origins })).r?.status ? ((await enter(url, signIn, p, wants, doors, went, origins)).session ?? (await confirmed(p, wants, path))?.session) : undefined; };
   }
   if (found.length < 2 && box && ask.length) {
     const got = [];

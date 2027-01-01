@@ -76,6 +76,59 @@ describe('two accounts made in the copy', () => {
     expect(never.sent.filter((s) => s.startsWith('POST')).length).toBeLessThanOrEqual(6);
   });
 
+  describe('with a field the app looks up in a table of its own', () => {
+    // Stands in for the copy's Postgres: one table, whose only row is there once the page was opened.
+    const at = async (makes: boolean) => {
+      const has = join(dir, `row-${String(Math.random()).slice(2)}`);
+      const psql = `${has}.cjs`;
+      writeFileSync(psql, `#!${process.execPath}
+const q = require('fs').readFileSync(0, 'utf8');
+const say = (x) => process.stdout.write(typeof x === 'string' ? x : JSON.stringify(x));
+if (/current_setting/.test(q)) say('${'c'.repeat(32)}|127.0.0.1');
+else if (/as schema, c\\.relname as table/.test(q)) say([{ schema: 'public', table: 'clients' }]);
+else if (/c\\.oid::int/.test(q)) say([{ oid: 7 }]);
+else if (/pg_attribute/.test(q)) say([{ name: 'id', type: 'integer', n: 1 }, { name: 'application_url', type: 'text', n: 2 }]);
+else if (/"application_url"::text as v/.test(q)) say(require('fs').existsSync('${has}') ? [{ v: 'https://page.test' }] : []);
+else say([]);
+`, { mode: 0o755 });
+      const users = new Map<string, Body>();
+      const opened: string[] = [];
+      const server = createServer((q, s) => {
+        let text = '';
+        q.on('data', (d) => (text += d));
+        q.on('end', () => {
+          const b = (text ? JSON.parse(text) : {}) as Body;
+          const end = (status: number, json: object = {}, cookie?: string) => s.writeHead(status, { 'content-type': 'application/json', ...(cookie ? { 'set-cookie': cookie } : {}) }).end(JSON.stringify(json));
+          if (q.url === '/') { opened.push('/'); if (makes) writeFileSync(has, ''); return end(200); }
+          if (q.url === '/register') return b.client !== 'https://page.test' ? end(400, { error: 'This client does not exist' }) : (users.set(String(b.email), b), end(200));
+          if (q.url === '/login') return users.get(String(b.email))?.password === b.password && b.password ? end(200, {}, `sid=${String(b.email)}`) : end(401);
+          return end(q.url === '/open' || /^sid=/.test(q.headers.cookie ?? '') ? 200 : 401);
+        });
+      });
+      await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+      open.push(server);
+      const looked = [{ field: 'client', table: 'client', column: 'applicationUrl' }, { field: 'email', table: 'user', column: 'email' }];
+      const database = 'postgresql://app:app@127.0.0.1:5432/app';
+      return { users, opened, got: await accounts({ url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, ...DOORS, looked, database, env: {}, mark: 'c'.repeat(32), psql }) };
+    };
+
+    it('take its value from a row there, once the page was opened, and say which field it was', async () => {
+      const { users, opened, got } = await at(true);
+      expect(got.said).toMatchObject({ people: 2, way: 'sign-up', took: ['client'] });
+      expect(opened).toEqual(['/']);
+      expect([...users.values()].map((u) => u.client)).toEqual(['https://page.test', 'https://page.test']);
+      expect(JSON.stringify(got.said)).not.toContain('page.test');
+      expect(await got.join({ email: 'trimates-c@example.com', user: 'c', password: 'x' })).toEqual({ cookie: 'sid=trimates-c@example.com' });
+    });
+
+    it('say so where no row is there, and make no value up', async () => {
+      const { users, got } = await at(false);
+      expect(got.said).toMatchObject({ people: 0, why: 'signing up at /register: it answered 400, and its code looks client up in the table clients, where this copy has no row' });
+      expect(got.said.took).toBeUndefined();
+      expect(users.size).toBe(0);
+    });
+  });
+
   it('use a token where that is the session, and say to a brief only what a brief can say', async () => {
     const lets = (q: IncomingMessage) => q.headers.authorization === `Bearer ${'t'.repeat(30)}`;
     const at = (json: unknown) => app({ up: keep, in: (b, u) => ({ ...check(b, u), cookie: undefined, json }) as Said, lets });

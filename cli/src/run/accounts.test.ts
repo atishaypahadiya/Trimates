@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { givenOf, secretsOf } from './full-strength.js';
-import { accountsFor, accountsSaid, authSignUpsIn, betterAuthAt, firstAdminIn, readAccounts, withFirstAdmin } from './accounts.js';
+import { accountsFor, lookedUpIn, accountsSaid, authSignUpsIn, betterAuthAt, firstAdminIn, readAccounts, withFirstAdmin } from './accounts.js';
 
 describe('two people in the copy', () => {
   it('are looked for only at routes that sign a person up or in, and only where there is a way to both', () => {
@@ -47,6 +47,19 @@ describe('two people in the copy', () => {
     expect(accountsFor(['POST /api/user', 'POST /api/subscription/stripe/checkout-session', 'GET /me'], [])).toMatchObject({ signUp: ['/api/user'], signIn: [] });
     expect(accountsFor(['POST /register', 'POST /session', 'GET /me'], [])).toMatchObject({ signIn: ['/session'] });
   });
+  it('are told which field of a sign-up the code looks up in a table of its own, and never an invitation or a key', () => {
+    const on = (text: string, path = 'src/auth/signup.ts') => lookedUpIn({ files: [path], load: () => undefined, read: () => text });
+    const one = [{ field: 'site', table: 'site', column: 'homeUrl' }];
+    expect(on('const { email, site: siteUrl } = req.body;\nawait prisma.site.findFirst({ where: { homeUrl: siteUrl } });')).toEqual(one);
+    expect(on('const row = await db.site.findUnique({ where: { homeUrl: req.body.site } });')).toEqual(one);
+    expect(on("const { site } = await c.req.json();\nawait db.select().from(site_).where(eq(site_.homeUrl, site));")).toEqual([{ ...one[0], table: 'site_' }]);
+    expect(on('const { inviteCode, ticket } = req.body;\nawait prisma.invite.findFirst({ where: { code: inviteCode } });\nawait prisma.ticket.findFirst({ where: { token: ticket } });')).toEqual([]);
+    // What comes from elsewhere is no field of the request.
+    expect(on('const site = settings.site;\nawait prisma.site.findFirst({ where: { homeUrl: site } });')).toEqual([]);
+    expect(on('const { site } = req.body;\nawait prisma.site.findFirst({ where: { homeUrl: site } });', 'src/orders.ts')).toEqual([]);
+    expect(accountsFor(['POST /register', 'POST /login', 'GET /me'], [], { looked: one })).toMatchObject({ looked: one });
+  });
+
   it('are looked for where the app mails a code, and not at one for a password, a phone or a second step', () => {
     const at = (posts: string[]) => accountsFor([...posts.map((p) => `POST ${p}`), 'GET /me'], [])?.codes;
     expect(at(['/api/auth/request-login-code', '/api/auth/verify-login-code'])).toEqual({ ask: ['/api/auth/request-login-code'], take: ['/api/auth/verify-login-code'] });

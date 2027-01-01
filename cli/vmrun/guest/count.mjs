@@ -66,13 +66,13 @@ function sql(db, text, { ms = 60_000, on = db.url } = {}) {
   if (r.status !== 0) throw new Error(/ERROR:\s*(.*)/.exec(r.stderr ?? '')?.[1]?.slice(0, 200) ?? 'the database gave no answer');
   return r.stdout;
 }
-const rowsOf = (db, query, o) => JSON.parse(sql(db, `select coalesce(json_agg(t), '[]') from (${query}) t`, o).trim() || '[]');
+export const rowsOf = (db, query, o) => JSON.parse(sql(db, `select coalesce(json_agg(t), '[]') from (${query}) t`, o).trim() || '[]');
 
-const name = (s) => `"${String(s).replace(/"/g, '""')}"`;
+export const name = (s) => `"${String(s).replace(/"/g, '""')}"`;
 // The app may turn standard_conforming_strings off in its own database, and a backslash in one of its rows would then
 // end a plain quote early. This form reads the same either way.
 export const text = (s) => `E'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
-const full = (t) => `${name(t.schema)}.${name(t.table)}`;
+export const full = (t) => `${name(t.schema)}.${name(t.table)}`;
 
 export function tableOf(db, schema, table) {
   const [found] = rowsOf(db, `select c.oid::int as oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = ${text(schema)} and c.relname = ${text(table)} and c.relkind = 'r'`);
