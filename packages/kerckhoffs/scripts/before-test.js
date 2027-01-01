@@ -261,17 +261,17 @@ function classed(cls, { extra = {}, sent = 'err.message' } = {}) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 const fixed = "export class BusyError extends Error { constructor(readonly wait: number) { super(wait > 9 ? 'Busy' : 'Busy for a while'); this.name = 'BusyError'; } }\n";
-const open = (name, got) => is(`${name}: the question stays`, got === null, got);
+const openStill = (name, got) => is(`${name}: the question stays`, got === null, got);
 is('a class whose texts are written out in it says only those', /that class of the project's own \(busy\.ts:1\) says only one of 2 texts that are written out in it$/.test(classed(fixed)), String(classed(fixed)));
 is('a class whose every maker writes its text out says only those', /says only what is written out at each place that makes one$/.test(classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError } from './busy.js';\nthrow new BusyError('Busy');\n" } })));
-open('a class that one maker hands a text', classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError } from './busy.js';\nexport const no = (e) => { if (e) throw new BusyError(e.message); throw new BusyError('Busy'); };\n" } }));
-open('a class that repeats what it is given', classed('export class BusyError extends Error { constructor(text: string) { super(text); } }\n'));
-open('a class with a value in its text', classed('export class BusyError extends Error { constructor(row) { super(`Busy: ${row}`); } }\n'));
-open('a class whose text is changed afterwards', classed("export class BusyError extends Error { constructor(text: string) { super('Busy'); this.message = text; } }\n"));
-open('a class with one under it', classed(`${fixed}export class Worse extends BusyError { get message() { return 'x'; } }\n`));
-open('two classes of that name', classed(fixed, { extra: { 'more.ts': 'export class BusyError extends Error { constructor(text) { super(text); } }\n' } }));
-open('a class that is made under another name', classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError as Busy, BusyError } from './busy.js';\nexport const no = (e) => { throw new Busy(e.message); };\nthrow new BusyError('Busy');\n" } }));
-open('its stack and not its text', classed(fixed, { sent: 'err.stack' }));
+openStill('a class that one maker hands a text', classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError } from './busy.js';\nexport const no = (e) => { if (e) throw new BusyError(e.message); throw new BusyError('Busy'); };\n" } }));
+openStill('a class that repeats what it is given', classed('export class BusyError extends Error { constructor(text: string) { super(text); } }\n'));
+openStill('a class with a value in its text', classed('export class BusyError extends Error { constructor(row) { super(`Busy: ${row}`); } }\n'));
+openStill('a class whose text is changed afterwards', classed("export class BusyError extends Error { constructor(text: string) { super('Busy'); this.message = text; } }\n"));
+openStill('a class with one under it', classed(`${fixed}export class Worse extends BusyError { get message() { return 'x'; } }\n`));
+openStill('two classes of that name', classed(fixed, { extra: { 'more.ts': 'export class BusyError extends Error { constructor(text) { super(text); } }\n' } }));
+openStill('a class that is made under another name', classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError as Busy, BusyError } from './busy.js';\nexport const no = (e) => { throw new Busy(e.message); };\nthrow new BusyError('Busy');\n" } }));
+openStill('its stack and not its text', classed(fixed, { sent: 'err.stack' }));
 
 const checked = ({ schema = 'z.object({ name: z.string() })', from = 'const body = await c.req.json();', on = 'await next();' } = {}) => inAnswer({ hono: '4.6.0', zod: '3.23.0' }, {
   'src/app.ts': `import { Hono } from 'hono';\nimport { z } from 'zod';\nimport { load } from './load.js';\nconst app = new Hono();\nconst slip = ${schema};\napp.use('/slips', async (c, next) => {\n  try {\n    ${from}\n    slip.parse(body);\n    ${on}\n  } catch (err) {\n    return c.json({ err }, 400);\n  }\n});\napp.post('/slips', async (c) => c.json(await load()));\nexport default app;\n`,
@@ -291,6 +291,35 @@ const besideIt = noteOf({ hono: '4.6.0' }, { 'public/_headers': '/*\n  X-Frame-O
 is('a header that another line sets is looked at before it is added', /^Look at src\/app\.ts:3 first: .*change nothing\. Where one does not: add Referrer-Policy/.test(besideIt), besideIt);
 const reach = noteOf({ express: '4.21.0' }, { 'server.js': "import express from 'express';\nconst app = express();\napp.get('/card', async (req, res) => { const r = await fetch(req.query.url); res.send(await r.text()); });\napp.listen(3000);\n" }, 'ssrf');
 is('an address of the app itself is not shut out by the fix for strangers', /^Where the address is meant to be a server of your own, take it from a setting and never from the request/.test(reach) && /refuse anything but https:/.test(reach), reach);
+
+// What stands at a call that no check follows is told as it is written.
+const unjudged = (body, more = {}) => reported({ hono: '4.6.0', mssql: '11.0.0' }, { 'src/app.ts': `import { Hono } from 'hono';\nimport { keep } from './keep.js';\nconst app = new Hono();\napp.post('/quays/:id', async (c) => { const b = await c.req.json(); await keep(c.req.param('id'), b); return c.json({}); });\nexport default app;\n`, 'src/keep.ts': body, ...more }, 'routes-not-judged')[0]?.message ?? 'nothing';
+const sent = unjudged("import sql from 'mssql';\nconst pool = new sql.ConnectionPool('x');\nexport async function keep(id, b) { await pool.request().input('id', id).input('name', b.name).query('update quays set name = @name where id = @id'); }\n");
+is('a query that is written out is shown, and not called unknown', /request\(\) of mssql \(src\/keep\.ts:3\) sends `update quays set name = @name where id = @id`, and whether that holds the row to the caller is to be read there/.test(sent) && !/is not known here/.test(sent), sent);
+const joined = unjudged("import sql from 'mssql';\nconst pool = new sql.ConnectionPool('x');\nexport async function keep(id, b) { await pool.request().input('id', id).query(`update ${b.table} set name = 1 where id = @id`); }\n");
+is('a query that is put together is not shown as whole', !/sends `/.test(joined), joined);
+const wiped = (more = '', body = 'if (!plain(name)) { return; }\n  await wipe(name);') => unjudged(`import { unlink } from 'node:fs/promises';\nexport const plain = (n) => /^[a-z]+$/.test(n);\nasync function wipe(path) { await unlink(path); }\nexport async function keep(id, b) {\n  const name = String(id);\n  ${body}\n}\n${more}`);
+const one = wiped();
+is('a file that is deleted is told, with what stands before the one place that does it', /unlink\(\) \(src\/keep\.ts:3\) deletes the file that `path` names.*wipe\(\) is called at src\/keep\.ts:7 alone, and not where `!plain\(name\)` holds \(line 6\)/.test(one), one);
+const two = wiped('export const later = (f) => f(wipe);\n');
+is('a function that is handed on is not said to run at one place alone', /unlink\(\) \(src\/keep\.ts:3\) deletes the file/.test(two) && !/alone/.test(two), two);
+
+// An amount: the end that is held, and the column it goes into.
+const amount = ({ put = "const { payload, error } = taken(b); if (error) return c.json({ error }, 400);", sql = 'create table dues (\n  id uuid primary key,\n  amount numeric(10,2) not null\n);\n', gate = 'body.amount !== undefined', later = '' } = {}) => reported({ hono: '4.6.0', postgres: '3.4.0' }, { 'db/001.sql': sql, 'db/002.sql': later, 'src/app.ts': `import { Hono } from 'hono';\nimport postgres from 'postgres';\nconst sql = postgres();\nconst app = new Hono();\nfunction taken(body) {\n  const payload = {};\n  if (${gate}) {\n    const amount = Number(body.amount);\n    if (Number.isNaN(amount) || amount < 0) return { error: 'not an amount' };\n    payload.amount = amount;\n  }\n  return { payload };\n}\napp.put('/dues/:id', async (c) => {\n  const b = await c.req.json();\n  ${put}\n  await sql\`\n    update dues set amount = \${payload.amount}\n    where id = \${c.req.param('id')}\n  \`;\n  return c.json({});\n});\nexport default app;\n` }, 'input-bounds')[0]?.message ?? 'nothing';
+const held = amount();
+is('the end that is held is said, and the size of the column the number goes into', /taken\(\), which the route calls at line 16, refuses it where `Number\.isNaN\(amount\) \|\| amount < 0` \(src\/app\.ts:9\), but no check of a highest/.test(held) && /the column amount of dues is NUMERIC\(10, 2\) \(db\/001\.sql:3\), so the database refuses 100000000 and more/.test(held), held);
+is('no whole number up to 99 is asked of money', !/99/.test(held), held);
+const beside = amount({ gate: 'body.partly' });
+is('a check that is asked only sometimes is not said to refuse', /uses amount/.test(beside) && !/refuses it where/.test(beside), beside);
+const wider = amount({ later: 'alter table dues alter column amount type numeric(20,2);\n' });
+is('the size of a column that is changed later is not told', /uses amount/.test(wider) && !/NUMERIC/.test(wider), wider);
+
+// Of a GET that writes, what it writes is named.
+const opened = (write) => reported({ fastify: '5.0.0', '@fastify/cookie': '11.0.0', '@prisma/client': '5.0.0' }, { 'src/server.ts': `import Fastify from 'fastify';\nimport cookie from '@fastify/cookie';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst app = Fastify();\napp.register(cookie);\napp.get('/renew', async (req, rep) => {\n  const was = await prisma.pass.findUnique({ where: { token: req.cookies.pass } });\n  if (!was) return rep.code(401).send({});\n  ${write}\n  rep.setCookie('pass', was.next, { path: '/' });\n  return {};\n});\napp.listen({ port: 3000 });\n` }, 'csrf');
+const renewed = opened('await prisma.pass.update({ where: { id: was.id }, data: { used: true } });')[0]?.message ?? 'nothing';
+is('a GET that writes says what it writes, and the cookie it sets', /What it writes there: prisma\.pass\.update\(\) \(line 10\)\. It sets the cookie pass as well\./.test(renewed), renewed);
+const gone = opened('await prisma.pass.update({ where: { id: was.id }, data: { used: true } });\n  await prisma.crate.deleteMany({ where: { owner: was.owner } });')[0]?.message ?? 'nothing';
+is('a second write beside the first is never left out', /prisma\.pass\.update\(\) \(line 10\) and prisma\.crate\.deleteMany\(\) \(line 11\)/.test(gone), gone);
 
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');

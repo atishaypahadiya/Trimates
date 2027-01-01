@@ -58,7 +58,7 @@ export function letsThrough(root, file, line) {
   return { cond, hidden: !!test && !cond && keyIn(it.text, test), on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, fields: test ? fieldsOf(fn, test, at) : null, set: test ? setBy(it, test) : null, ends: !at || endsThere(at, way) };
 }
 
-// A function that a route calls, in a file it imports, which turns away a number of this name by how large it is: itself,
+// A function that a route calls, in its own file or in one it imports, which turns away a number of this name by how large it is: itself,
 // or one that it hands the number to. Null where none was found.
 const SIZE = (name) => new RegExp(`(?:^|[^\\w$.])(?:[\\w$]+\\??\\.)*${name.replace(/\$/g, '\\$')}\\s*(?:<|>)|(?:<|>)=?\\s*(?:[\\w$]+\\??\\.)*${name.replace(/\$/g, '\\$')}(?![\\w$])`);
 export function sizedBy(root, file, line, name) {
@@ -76,10 +76,10 @@ export function sizedBy(root, file, line, name) {
   const look = (n) => { if (isCall(n) && bare(n.callee).type === 'Identifier' && n.loc.start.line <= line) called.push({ name: bare(n.callee).name, line: n.loc.start.line }); for (const c of children(n)) look(c); };
   look(fn.body);
   for (const c of called) {
-    const at = importedFrom(root, file, it.program, c.name);
-    const fn = at && onlyHere(read(root, at).program, c.name);
+    const at = importedFrom(root, file, it.program, c.name) ?? file;
+    const fn = onlyHere(read(root, at).program, c.name);
     if (!fn) continue;
-    const asks = (f, field) => conditionsAt(root, at, f.loc.start.line).asks.find((a) => a.does === 'refuses' && a.said && SIZE(field).test(a.said));
+    const asks = (f, field) => conditionsAt(root, at, f.loc.start.line, true).asks.find((a) => a.does === 'refuses' && a.said && SIZE(field).test(a.said));
     const own = asks(fn, name);
     if (own) return { by: c.name, calledAt: c.line, file: at, line: own.line, said: own.said };
     // linePrice(line) calls quantity(line.quantity), whose own name for it may be another.
@@ -343,7 +343,7 @@ export function piecesOf(fn, text, escapes) {
   return all ? { all, loose } : null;
 }
 // The conditions in the function that starts at a line, in the order they stand, and the functions it calls.
-export function conditionsAt(root, file, line) {
+export function conditionsAt(root, file, line, errors = false) {
   const it = read(root, file);
   let fn = null;
   const find = (n) => { if (!fn && isFn(n) && n.loc.start.line === line) fn = n; if (!fn) for (const c of children(n)) find(c); };
@@ -365,12 +365,16 @@ export function conditionsAt(root, file, line) {
   // if (ok) return; throw …: an empty return turns nobody away where no other return gives a value.
   const valued = backs.some((r) => !nothing(r.argument));
   const ends = (s) => (s?.type === 'BlockStatement' ? s.body.at(-1) : s);
+  // return { error: 'not an amount' }, where another way gives something else back.
+  const onlyError = (q) => bare(q).type === 'ObjectExpression' && bare(q).properties.length === 1 && /^errors?$/.test(bare(q).properties[0].key?.name ?? '') && backs.some((r) => r.argument && bare(r.argument).type !== 'NullLiteral' && !(bare(r.argument).type === 'ObjectExpression' && bare(r.argument).properties.length === 1 && /^errors?$/.test(bare(r.argument).properties[0].key?.name ?? '')));
+  // if (partly || body.amount !== undefined) { ... }: what is passed by then is a field that was not sent.
+  const whereSent = (test, node) => { const q = bare(test); if (q.type === 'LogicalExpression') return q.operator === '||' && (whereSent(q.left, node) || whereSent(q.right, node)); return q.type === 'BinaryExpression' && q.operator === '!==' && bare(q.right).name === 'undefined' && /MemberExpression$/.test(bare(q.left).type) && !bare(q.left).computed && SIZE(bare(q.left).property.name).test(it.text.slice(node.test.start, node.test.end)); };
   const turns = ({ node, up }) => {
     const last = ends(node.consequent);
     const thrown = last?.type === 'ThrowStatement';
-    if (!thrown && !(last?.type === 'ReturnStatement' && valued && nothing(last.argument))) return false;
+    if (!thrown && !(last?.type === 'ReturnStatement' && valued && (nothing(last.argument) || errors && onlyError(last.argument)))) return false;
     // One that stands inside another condition or a loop is not always asked, and a throw may be caught on the spot.
-    return up.slice(1).every((u, i, all) => u.type === 'BlockStatement' || u.type === 'TryStatement' && u.block === (all[i + 1] ?? node) && !(thrown && u.handler));
+    return up.slice(1).every((u, i, all) => u.type === 'BlockStatement' || errors && u.type === 'IfStatement' && u.consequent === (all[i + 1] ?? node) && whereSent(u.test, node) || u.type === 'TryStatement' && u.block === (all[i + 1] ?? node) && !(thrown && u.handler));
   };
   const only = backs.map((r) => r.argument && bare(r.argument)).filter((q) => q?.type === 'ConditionalExpression' && nothing(q.alternate) && !nothing(q.consequent));
   for (const a of out) a.does = a.node.type === 'IfStatement' && turns(a) ? 'refuses' : only.includes(a.node) ? 'gives' : 'asks';
@@ -380,7 +384,7 @@ export function conditionsAt(root, file, line) {
 }
 // What a project wrote goes to a terminal: nothing that such a one acts on, or that turns the order of letters round.
 const ACTS = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
-const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !ACTS.test(said) && !mayBeKey(said) ? said : null; };
+export const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !ACTS.test(said) && !mayBeKey(said) ? said : null; };
 const keyIn = (text, n) => mayBeKey(text.slice(n.start, n.end));
 const LEAVES = /^(?:Return|Throw)Statement$/;
 const leaves = (n) => LEAVES.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
