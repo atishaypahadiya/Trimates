@@ -107,6 +107,9 @@ const firstRow = (e, op) => /^(?:insert|create)/i.test(op.verb) && !!op.table &&
     return !!missing && !hasInput(missing) && !!find(missing, (w) => { const looked = !!w.call && dataOp(w); return !!looked && !looked.write && looked.table === op.table; });
   });
 
+// What comes only with a cookie: a request as nobody carries none.
+const byCookie = (f) => f.t && !f.eq && !!f.v && alts(settled(f.v)).every(({ v }) => v.k === 'x' && v.src?.in === 'cookie' && !v.op);
+
 // Why a request is not sent to a route, or null. what: 'id' for one with ids
 // that are not there, 'account' for a sign-in as nobody, 'json' for a body
 // that does not parse, 'read' for an ordinary GET, 'post' for a POST that
@@ -119,6 +122,7 @@ export function unsafe(trace, what, { signedIn = false, copy = false } = {}) {
   for (const { e, op, does, first } of effects) {
     if (!signedIn && authAt(trace, e.facts).ok) continue;
     if (copy && (op ? firstRow(e, op) : onlyLooks(e.v))) continue;
+    if (copy && !signedIn && [...e.facts].some(byCookie)) continue;
     const named = NAMES[what];
     if (named && op && !MAKES.test(op.verb) && pinned(op, named)) continue;
     if (named && first?.k === 'x' && !first.call && named(first)) continue;

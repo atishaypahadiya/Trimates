@@ -104,11 +104,11 @@ const PASSED_ON = 'the handler written here calls next() and changes nothing its
 // What is refused after the change holds no change back.
 const firstWrite = (trace) => { const own = new Set(ownWrites(trace).map((w) => w.e)); const i = trace.events.findIndex((e) => own.has(e)); return i < 0 ? Infinity : i; };
 const HELD_BACK = {
-  lax: 'the code sets a cookie SameSite=Lax, and a browser does not send that with a form on another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
-  strict: 'the code sets a cookie SameSite=Strict, and a browser does not send that from another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
+  lax: 'the code sets a cookie SameSite Lax, and a browser does not send that with a form on another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
+  strict: 'the code sets a cookie SameSite Strict, and a browser does not send that from another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
   unclear: 'the code sets cookies with a SameSite of their own, and which of them says who is signed in could not be told',
   near: 'whether anyone else has pages on another subdomain of this one is not in the code',
-  library: 'the session library sets its cookie SameSite=Lax unless it is told otherwise, and no other setting was found; a page on another subdomain of this one could still send it',
+  library: 'the session library sets its cookie SameSite Lax unless it is told otherwise, and no other setting was found; a page on another subdomain of this one could still send it',
 };
 // Next.js: cookies() from next/headers, request.cookies, and the session
 // libraries that keep the session in a cookie (next-auth, Auth.js, Clerk,
@@ -454,8 +454,8 @@ const REASONS = quiet(CHECK, {
   'refuses-others': { says: 'a request from another site is refused', breaks: ['no-csrf'] },
   'read-as-json': { says: 'what it uses is read only from a body sent as JSON, which another site cannot send unasked', breaks: ['as-form'] },
   'asked-for-first': { says: 'a browser asks before it sends one from another site, and is not told yes', unbroken: 'the method and what cors() answers are the whole of it' },
-  'strict-cookie': { says: 'the cookie is SameSite=Strict, and no other site shares its domain', breaks: ['loose-cookie'] },
-  'lax-cookie': { says: 'the cookie is SameSite=Lax, which a browser sends from another site only with a link, and no other site shares its domain', breaks: ['loose-cookie'] },
+  'strict-cookie': { says: 'the cookie is SameSite Strict, and no other site shares its domain', breaks: ['loose-cookie'] },
+  'lax-cookie': { says: 'the cookie is SameSite Lax, which a browser sends from another site only with a link, and no other site shares its domain', breaks: ['loose-cookie'] },
   'signs-in': { says: 'what it changes is a part of signing in', unbroken: 'the session it makes is the reason, and unauthenticated-write breaks its proof' },
   'answered-by-the-library': { says: 'the sign-in library answers it, and checks the origin itself', unbroken: 'the code that answers is the package itself' },
 });
@@ -472,7 +472,7 @@ export function run(root) {
       fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
       message: r.socket
         ? `GET ${r.path} opens a WebSocket that writes something (${at.file}:${at.line}) and knows the user by a cookie, and no comparison of the Origin header was found before that. A page on another site may open a WebSocket, and the browser adds the cookie unless its SameSite holds it back. Compare the Origin header with the app's own before anything else.`
-        : `GET ${r.path} writes something (${at.file}:${at.line}) and knows the user by a cookie. A link on another site opens it, and the browser adds the cookie to that unless the cookie is SameSite=Strict. It is a problem where the write is one a user would mind, such as something deleted, sent or approved: make it a POST (or PUT, PATCH, DELETE) that refuses other sites. A default row, a time or a count kept while reading does little harm.`,
+        : `GET ${r.path} writes something (${at.file}:${at.line}) and knows the user by a cookie. A link on another site opens it, and the browser adds the cookie to that unless the cookie is SameSite Strict. It is a problem where the write is one a user would mind, such as something deleted, sent or approved: make it a POST (or PUT, PATCH, DELETE) that refuses other sites. A default row, a time or a count kept while reading does little harm.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
       extension: extension(locations, note),
@@ -490,10 +490,10 @@ export function run(root) {
     const at = cookie ? `${cookie.file}:${cookie.line}` : null;
     const named = cookie && { lax: 'Lax', strict: 'Strict' }[cookie.site.replace('says ', '')];
     const tries = `A page on another site can try to send ${them} a request, ${forms ? 'with a form, or ' : ''}with a script where the app's CORS settings let it`;
-    const sent = ['none', 'absent'].includes(cookie?.site) ? `${cookie.mixed ? 'The code sets the cookie in more than one place, and one of them sets it' : 'The cookie is set'} ${cookie.site === 'none' ? 'with SameSite=None' : 'without SameSite'} (${at}), so ${forms ? `a form on another site can send ${them} a request` : `a script on another site can send ${them} a request, where the app's CORS settings let it,`} with the cookie along${cookie.site === 'none' ? '' : ', in the browsers that do not take a missing one for Lax'}${cookie.mixed ? ', for whoever got theirs there' : ''}.`
+    const sent = ['none', 'absent'].includes(cookie?.site) ? `${cookie.mixed ? 'The code sets the cookie in more than one place, and one of them sets it' : 'The cookie is set'} ${cookie.site === 'none' ? 'with SameSite None' : 'without SameSite'} (${at}), so ${forms ? `a form on another site can send ${them} a request` : `a script on another site can send ${them} a request, where the app's CORS settings let it,`} with the cookie along${cookie.site === 'none' ? '' : ', in the browsers that do not take a missing one for Lax'}${cookie.mixed ? ', for whoever got theirs there' : ''}.`
       : !named ? `${tries}, and whether the browser adds the cookie turns on the cookie's SameSite.${cookiePlace(file)}`
       : cookie.site.startsWith('says') ? `Every SameSite the code sets is ${named} (${at}), and a browser does not add such a cookie to a form on another site. That the cookie that knows the user is one of them was not settled.`
-      : `The cookie is SameSite=${named} (${at}), so a browser does not add it to a form on another site, and still does on another subdomain of this one.`;
+      : `The cookie is SameSite ${named} (${at}), so a browser does not add it to a form on another site, and still does on another subdomain of this one.`;
     const refusedBy = open.map((r) => [r, r.trace ? refusedBefore(r.trace, firstWrite(r.trace), [403, 415]) : r.ctx && refusedIn(follow, r.ctx, [r.handler.from, r.handler.to], [403, 415])]);
     // Of all of them, or the others have none.
     const turned = refusedBy.every(([, q]) => q) ? refusedBy[0][1].says.replace(/ before that$/, '') + (open.length > 1 ? ` on ${open[0].method} ${open[0].path}` : '') : null;
@@ -504,7 +504,7 @@ export function run(root) {
       message: `${file}: the app knows its users by a cookie, and ${seen ? `whether ${these} ${open.length === 1 ? 'refuses' : 'refuse'} what another site sends was not settled` : turned ? `something turns requests away from ${these}, and whether that is for what another site sends was not judged` : `no check that a request comes from the app's own pages was found in front of ${these}`}: ${listed}.${turned && !seen ? ` ${turned}.` : ''} ${sent} Refuse a request whose Sec-Fetch-Site is present and not same-origin (or whose Origin is not yours), or ask for a header or a token of your own, before the routes.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
-      extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
+      extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite Lax on the session cookie as a second layer."),
     }), certain ? false : doubt ?? (named ? null : PLAIN[cookie ? 'csrf/sent' : 'csrf']));
     if (cookie?.mixed && said.severity === 'error') said.severity = 'warning';
     if (!cookie) keepReason(said, PLAIN.csrf);

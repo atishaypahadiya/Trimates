@@ -40,6 +40,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { leftOpen, openParts, quoted } from '../lib/open-part.js';
 import { proved } from '../lib/quiet.js';
+import { conditionsAt, HIDDEN, keptIn, piecesOf } from '../lib/lets-through.js';
 import { CHANGED, Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { keepReason, settle } from '../lib/reasons.js';
@@ -264,7 +265,7 @@ const PASSES = /^(?:toString|trim|String|join|map|filter|stringify|concat|slice)
 function between(v, flow, see) {
   const calls = (v.parts ?? []).map((p) => ({ call: bare(p.node), f: p.f })).filter(({ call }) => isCall(call) && called(call) && !PASSES.test(called(call)));
   const through = [...new Set(calls.map(({ call }) => called(call)))];
-  const places = through.slice(0, 2).flatMap((n) => { const { call, f } = calls.find((c) => called(c.call) === n); const d = flow.def(bare(call.callee), f); const line = d?.node?.loc?.start.line; return line && d.f?.file ? [`${n}() is at ${d.f.file}:${line}`] : []; });
+  const places = through.slice(0, 2).flatMap((n) => { const { call, f } = calls.find((c) => called(c.call) === n); const d = flow.def(bare(call.callee), f); const line = d?.node?.loc?.start.line; return line && d.f?.file ? [`${n}() is at ${d.f.file}:${line}${asksOf(flow, see, { file: d.f.file, line })}`] : []; });
   const look = places.length ? ` (${places.join(', ')}: ${SEE[see] ?? 'see what it lets through'})` : '';
   if (through.length) return `it starts with ${v.from} and goes through ${through.slice(0, 2).map((n) => `${n}()`).join(' and ')}, and what ${through.length > 1 ? 'those let' : 'that lets'} through was not judged${look}${v.met}`;
   return v.met ? `it starts with ${v.from}${v.met}` : `it starts with ${v.from}, and ${/fills in/.test(v.from) ? 'who may fill that in was not followed' : 'not every step from there to here was judged'}`;
@@ -287,8 +288,46 @@ function lookNext(flow, kind, s, part) {
   const names = [...new Set([own, shown].filter(Boolean))];
   const said = names.map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).filter((q) => q.at);
   const guard = kind === 'html' && !names.some((n) => ESCAPES.test(n)) ? [...new Set((flow.text(s.file) ?? '').match(/\b[a-z]\w*(?=\()/g) ?? [])].filter((n) => ESCAPES.test(n)).map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).find((q) => q.at) : null;
-  const list = [...said.slice(0, 2), ...(guard ? [guard] : [])].map(({ n, at }) => `${n}() is at ${at.file}:${at.line}`);
-  return list.length ? ` (${list.join(', ')}: ${SEE[kind] ?? 'see what it lets through'})` : '';
+  const list = [...said.slice(0, 2), ...(guard ? [guard] : [])].map(({ n, at }) => `${n}() is at ${at.file}:${at.line}${asksOf(flow, kind, at)}`);
+  const pieces = kind === 'html' && (guard || names.some((n) => ESCAPES.test(n))) ? said.map((q) => piecesSaid(flow, q)).find(Boolean) ?? '' : '';
+  return list.length ? ` (${list.join(', ')}${pieces}: ${SEE[kind] ?? 'see what it lets through'})` : '';
+}
+// assertAllowedReturnUrl() for data.returnUrl: a function that by its name looks at this field is the place to open.
+function heldByName(flow, part) {
+  const field = /[.?]([A-Za-z_$][\w$]{5,})`?$/.exec(part)?.[1];
+  if (!field || /^(?:\w*href|address|website|location|redirect)$/i.test(field)) return '';
+  const word = new RegExp(`\\b(?:assert|check|ensure|validate|valid|verify|allow|allowed|isAllowed|isSafe|isValid|safe|sanitize|require)\\w*${field.replace(/\$/g, '\\$')}\\b`, 'i');
+  const names = [...new Set(flow.files.flatMap((f) => (flow.text(f) ?? '').match(new RegExp(word, 'gi')) ?? []))];
+  const at = names.length === 1 ? flow.files.map((f) => ((flow.text(f) ?? '').includes(names[0]) ? writtenWhere(flow, f, names[0]) : null)).find(Boolean) : null;
+  return at ? ` (by its name ${names[0]}() at ${at.file}:${at.line} looks at it${asksOf(flow, 'link', at)}: see whether everything that is stored there goes through that)` : '';
+}
+// Which pieces a function puts into markup without an escape by name. Whether the escape does its work stays the question.
+function piecesSaid(flow, { n, at }) {
+  const f = flow.open(at.file);
+  let fn = null;
+  const find = (q) => { if (!fn && /^(?:Arrow)?Function|Method$/.test(q.type) && q.body && q.loc.start.line === at.line) fn = q; if (!fn) for (const c of children(q)) find(c); };
+  if (f) find(f.program);
+  const got = fn && piecesOf(fn, f.text, ESCAPES);
+  if (!got) return '';
+  const { all, loose } = got;
+  if (!loose.length) return `; ${all === 1 ? `the one piece that ${n}() puts in goes` : `all ${all} pieces that ${n}() puts in go`} through such a function`;
+  return `; of ${all} pieces that ${n}() puts in, ${loose.length === all ? 'none goes' : `${all - loose.length} ${all - loose.length === 1 ? 'goes' : 'go'}`} through such a function, and these do not: ${loose.slice(0, 4).map((q) => `${q.said === 'a longer piece' ? q.said : `\`${q.said}\``} (line ${q.line})`).join(', ')}${loose.length > 4 ? ` and ${loose.length - 4} more` : ''}`;
+}
+// What a function asks of an address, quoted from it: whether that is enough stays the question.
+const ABOUT = { away: /origin|host|protocol|startsWith|includes|has\(/, link: /protocol|https?:|startsWith/ };
+function asksOf(flow, kind, at, deep = true) {
+  if (!ABOUT[kind]) return '';
+  const { asks, calls, past } = conditionsAt(flow.root, at.file, at.line);
+  const asked = asks.filter((c) => ABOUT[kind].test(c.about ?? c.said)).slice(0, 3);
+  const does = { refuses: 'refuses where', gives: 'gives it back only where', asks: 'asks' };
+  if (asked.length) {
+    const held = asked.filter((c) => c.does === 'gives').slice(0, 1);
+    const open = past(held.length ? held : asked.filter((c) => c.does === 'refuses')).slice(0, 3);
+    return ` and ${asked.map((c, i) => `${i && asked[i - 1].does === c.does ? '' : `${does[c.does]} `}${c.hidden ? `something at line ${c.line} (${HIDDEN})` : `\`${c.said}\` (line ${c.line})`}`).join(', ')}${open.length && asked.some((c) => c.does !== 'asks') ? `, but also comes to an end without that at line ${open.join(' and ')}` : ''}`;
+  }
+  // One step further, where the function hands the address on to another one.
+  if (deep) for (const n of calls) { const to = writtenWhere(flow, at.file, n); const more = to && asksOf(flow, kind, to, false); if (more) return `, which calls ${n}() at ${to.file}:${to.line}, and that one${more.replace(/^ and/, '')}`; }
+  return '';
 }
 const VAGUE = /^(?:what holds it is passed on|it goes through more code)/;
 function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the value', see = kind) {
@@ -315,9 +354,12 @@ function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the
   const s = open.find((x) => x.checked) ?? open.find((x) => x.k !== 'unknown') ?? open.find((x) => !VAGUE.test(x.what)) ?? open[0];
   // Every word that was seen put there is the code's own: that is more than not knowing where it comes from.
   const handed = open.length < starts.length && open.every((x) => x.what === CHANGED);
-  const why = handed ? `every value that was seen put into ${part} is written in the code or made by it, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
-    : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${s.what}${lookNext(flow, see, s, part)}`
-      : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed`;
+  const written = handed ? starts.find((x) => x.what !== CHANGED && x.line) : null;
+  const kept_ = written && keptIn(flow.root, written.file, written.line);
+  const why = kept_ ? `every value that was seen put into ${part} ${kept_.settings ? 'comes from the settings the app is started with, or is written in the code' : 'is written in the code or made by it'} (at ${says(written)}), and it is kept in ${kept_.name}, a private field of ${kept_.of} that nothing in that class writes to again`
+    : handed ? `every value that was seen put into ${part} is written in the code or made by it${written ? ` (at ${says(written)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
+    : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${see === 'html' && ESCAPES.test(/^it is what ([\w$]+)\(\) gives/.exec(s.what)?.[1] ?? '') ? s.what.replace('it is', 'one piece of it is') : s.what}${lookNext(flow, see, s, part)}`
+      : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed${see === 'html' ? lookNext(flow, see, s, part) : see === 'link' || see === 'away' ? heldByName(flow, part) : ''}`;
   return { level: 'hand', checked: s.checked, why: s.checked ? why : why + met };
 }
 

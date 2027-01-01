@@ -63,6 +63,17 @@ const GIVES = /^(?:auth|getToken|getServerSession|getSession|currentUser|getUser
 const CHECKS = /^(?:verify|verifyAsync|jwtVerify|verifyIdToken|verifySessionCookie|decrypt|jwtDecrypt|unsealData)$/;
 const STORES = /^(?:findUnique|findFirst|findOne|findById|findByPk|get|query|execute|first|one|oneOrNone|single|maybeSingle|hget|select|from|getSession|validateSession)$/;
 
+// The parts of a condition that all have to hold: a && b. None where one of several is enough.
+function allOf(tokens, [a, b]) {
+  const out = [];
+  let start = a;
+  for (let k = a; k <= b; k++) {
+    if (isOne(tokens[k], ['||', '??', '?', ','])) return [];
+    if (isPunct(tokens[k], '&&')) { out.push([start, k - 1]); start = k + 1; } else if (['(', '[', '{'].some((p) => isPunct(tokens[k], p))) { k = closing(tokens, k); if (k < 0) return []; }
+  }
+  return [...out, [start, b]];
+}
+
 // The parts of a condition that each, by itself, make the refusal happen: null
 // where one more thing has to hold as well.
 export function eitherOf(tokens, [a, b]) {
@@ -719,6 +730,22 @@ export function heldToThem(follow, ctx, from, w, test) {
   }
   return null;
 }
+// An if that may leave before token w and sets an owner beside whoever is calling, however many things it asks: told,
+// and no proof, since which record that owner is of was not followed.
+export function comparedWithCaller(follow, ctx, from, w) {
+  const { tokens } = ctx;
+  for (const { at, cond: [a, b] } of before(ctx, from, w).ifs) for (let k = a + 1; k < b; k++) {
+    if (!isOne(tokens[k], UNEQUAL)) continue;
+    const ends = (t) => isOne(t, ['&&', '||', '?', ':', ',', '!']);
+    let x = k - 1; for (let d = 0; x > a; x--) { if (isOne(tokens[x], [')', ']'])) d++; else if (isOne(tokens[x], ['(', '[']) && --d < 0) { x++; break; } if (!d && ends(tokens[x])) { x++; break; } }
+    let y = k + 1; for (let d = 0; y < b; y++) { if (isOne(tokens[y], ['(', '['])) d++; else if (isOne(tokens[y], [')', ']']) && --d < 0) { y--; break; } if (!d && ends(tokens[y])) { y--; break; } }
+    const sides = [[x, k - 1], [k + 1, y]];
+    // req.user as it is written: who sets it is another question, and both sides are quoted.
+    const theirs = ([p, q]) => SET_HERE(tokens, p) || callersId(follow, ctx, from, at, [p, q]);
+    for (const [p, q] of [sides, [...sides].reverse()]) if (theirs(q) && tellsWho(ctx, from, at, q) && PERSON.test(lastWord(tokens, ...p)) && !theirs(p)) return { owner: p, caller: q, cond: [a, b], at, line: tokens[k].line };
+  }
+  return null;
+}
 // where id = $1 and user_id = $2, with the caller given for $2: each row it
 // takes has to be theirs. An or, or a second select, may let others in.
 const OWNED_BY = /(?:^|[\s(."])((?:user|owner|author|creator|customer|seller|buyer)_?(?:id)?|created_by|createdBy)"?\s*=\s*(\$(\d+)|\?|\$\{\})/gi;
@@ -806,6 +833,17 @@ export function limitIn(follow, ctx, from, w) {
 const ANSWERS = /^(?:bcrypt(?:js)?|bcrypt-ts|@node-rs\/(?:bcrypt|argon2)|argon2|oslo|otplib|speakeasy|@simplewebauthn\/)/;
 const THROWS = /^(?:google-auth-library|jose|jsonwebtoken|firebase-admin|openid-client|apple-signin|@oslojs\/)/;
 const JUDGES = /^(?:compare(?:Sync)?|verify\w*|check|validate|jwtVerify|callback|grant|authorizationCodeGrant)$/;
+function allSent(ctx, from, at, [a, b], left = 3) {
+  const { tokens } = ctx;
+  if (isName(tokens[a], 'await')) a++;
+  if (tokens[a]?.type !== 'name' || !left) return false;
+  let e = a;
+  while (e < b && (tokens[e].type === 'name' || dot(tokens[e]))) e++;
+  const chain = tokens.slice(a, e + 1).filter((t) => t.type === 'name').map((t) => t.value);
+  if (/^(?:req|request|c|ctx|context)$/.test(chain[0]) && chain.slice(1).some((n) => ['body', 'query', 'params', 'json', 'parseBody'].includes(n)) || chain[0] === 'body' && chain.length > 1) return true;
+  const init = boundTo(ctx, from, at, tokens[a].value);
+  return !!init && allSent(ctx, from, at, init, left - 1);
+}
 // The package whose answer tokens a..b hold: a call of it, or a name bound to one.
 function judgedBy(follow, ctx, from, at, [a, b]) {
   const { tokens } = ctx;
@@ -818,6 +856,8 @@ function judgedBy(follow, ctx, from, at, [a, b]) {
   const def = follow.target(ctx, c);
   if (def?.range || !settles(follow, ctx, c, def)) return '';
   const spec = def?.ext ?? madeOf(follow, ctx, c);
+  // compare(body.password, body.hash): whoever sends both always sends two that fit.
+  if (parts(tokens, ...c.args).every((p) => allSent(ctx, from, at, p))) return '';
   return ANSWERS.test(spec) && JUDGES.test(c.name) && (!/simplewebauthn/.test(spec) || isName(tokens[b], 'verified')) ? spec : '';
 }
 // A password, a code or a token that a package judges in the handler, where a wrong one never comes to token w.
@@ -835,6 +875,12 @@ export function proofAsked(follow, ctx, from, w) {
     // With a function to call back it hands the error on, and throws nothing.
     if (THROWS.test(spec) && JUDGES.test(c.name) && settles(follow, ctx, c, { ext: spec }) && !flat(tokens, ...c.args).some((t) => isPunct(t, '=>') || isName(t, 'function'))) return says(c.at, spec);
   }
+  return null;
+}
+
+// if (user && compareSync(sent, user.hash)) { ...a session }: the comparison that has to hold for the code to come to token w.
+export function comparedAround(follow, ctx, from, w) {
+  for (const { at, cond } of holding(ctx, from, w)) for (const [a, b] of allOf(ctx.tokens, cond)) if (judgedBy(follow, ctx, from, at, [a, b])) return { a, b, line: ctx.tokens[a].line };
   return null;
 }
 

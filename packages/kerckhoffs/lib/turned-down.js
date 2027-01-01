@@ -19,7 +19,7 @@ const DOWN = {
   'client-derived-value': [9, 11, () => 'whether whoever gets this far may choose it was not followed'],
   'cookie-flags': [12, 21, cookie],
   'cors-origin': [11, 20, () => 'whether the sign-in travels in a cookie that a browser sends along from another site was not followed'],
-  csrf: [44, 50, () => 'a browser sends no cookie that is SameSite=Lax or Strict with such a request, and which of them the cookie here is was not settled'],
+  csrf: [44, 50, () => 'a browser sends no cookie that is SameSite Lax or Strict with such a request, and which of them the cookie here is was not settled'],
   'dockerfile-copies-env': [16, 28, () => 'who can pull the image, and whether a value in that file opens anything, the code does not say'],
   'dynamic-eval': [26, 29, () => 'where the text comes from was not followed'],
   'html-sink': [57, 60, () => 'where the value comes from was not followed'],

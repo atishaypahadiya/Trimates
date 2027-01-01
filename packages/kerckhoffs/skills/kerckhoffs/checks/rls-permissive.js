@@ -124,7 +124,7 @@ export function run(root) {
           check: MISSING,
           severity: 'warning',
           fingerprint: fingerprint(MISSING, dir, id),
-          message: `${id} is reachable over the Data API by ${roles.join(' and ')}, and ${briefFile ? `${briefFile} does not say who may reach it` : `there is no ${BRIEF} that says who may reach it`}, so whether its policies let in the right people was not judged.${t.rls.on ? '' : ' Its row-level security is off, so no policy holds anyone back: rls-disabled tells of that.'} Add it to ${briefFile ?? `a ${BRIEF} (beside ${dir})`} as owner, tenant, public-read, public or server.`,
+          message: `${id} is reachable over the Data API by ${roles.join(' and ')}, and ${briefFile ? `${briefFile} does not say who may reach it` : `there is no ${BRIEF} that says who may reach it`}, so whether its policies let in the right people was not judged.${t.rls.on ? policiesOf(t) : ' Its row-level security is off, so no policy holds anyone back: rls-disabled tells of that.'} Add it to ${briefFile ?? `a ${BRIEF} (beside ${dir})`} as owner, tenant, public-read, public or server.`,
           floor: 'security',
           detection: ['static'],
           rules: ['AUZ-10'],
@@ -155,6 +155,13 @@ export function run(root) {
     judged.push({ supabase: dir, brief: briefFile, tables: count, buckets: bucketCount });
   });
   return { findings, run: { judged, notes }, incomplete: gaps };
+}
+
+function policiesOf(t) {
+  const all = [...t.policies.values()];
+  if (!all.length) return ' Its row-level security is on, and it has no policy that would let these roles at its rows.';
+  const named = all.slice(0, 3).map((p) => `"${p.name}" (${p.cmd}, to ${p.roles.join(' and ')}, ${p.at.file}:${p.at.line})`).join(', ');
+  return ` Its row-level security is on, with ${all.length === 1 ? 'one policy' : `${all.length} policies`}: ${named}${all.length > 3 ? ' and more' : ''}.`;
 }
 
 // Whether role, doing cmd on a table with row-level security on, gets past

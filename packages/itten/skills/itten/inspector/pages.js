@@ -10,13 +10,15 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { app, filesIn, pathOf, short, unreadSaid } from './app.js';
-import { NO_WORKER, readOnly } from './inspect.js';
+import { app, DESK, filesIn, pathOf, readOpen, short, unreadSaid } from './app.js';
+import { NO_WORKER, readOnly, refusedReport } from './inspect.js';
+import { patience, turnedAwaySaid, TurnedAway, watch } from './patience.js';
+import { shared } from './shared.js';
 import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, bad, EXIT } from './usage.js';
 
 export const MOST = 10;
-// How long reading a page takes beside opening it once: two widths, each opened, scrolled and measured.
-const READS = 2, READ_MS = 2000;
+// How long reading a page takes beside opening it once: each width that is still to read is opened, scrolled and measured.
+const READ_MS = 1000;
 
 // ------------------------------------------- which addresses may be opened
 // Opening a page is a GET, and some apps act on one. A page left out costs a few findings; one that signs a
@@ -62,16 +64,20 @@ export function choose(start, links, also = []) {
 }
 
 // ----------------------------------------------------- one look at a page
-async function visit(browser, url, held) {
+// wanted: whether this page is to be read. It then is, as it stands open here, so that it is not opened again for this width.
+async function visit(browser, url, { held, share, wanted }) {
   const began = Date.now(), { origin } = new URL(url), asked = pathOf(url);
-  const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: 1280, height: 900 }, colorScheme: 'light', acceptDownloads: false });
-  let last = url, status = null, loads = 0, building = false;
+  const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: DESK, height: 900 }, colorScheme: 'light', acceptDownloads: false });
+  watch(ctx);
+  let last = url, status = null, answer = null, loads = 0, building = false;
   try {
     await readOnly(ctx, held);
+    share.take(ctx);
+    await share.give(ctx);
     const page = await ctx.newPage();
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     page.on('request', (r) => { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) { last = r.url(); loads += r.url().split('#')[0] === url.split('#')[0]; } });
-    page.on('response', (r) => { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) status = r.status(); else if (r.status() >= 500 && /^(script|stylesheet)$/.test(r.request().resourceType())) building = true; });
+    page.on('response', (r) => { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) { status = r.status(); answer = r; } else if (r.status() >= 500 && /^(script|stylesheet)$/.test(r.request().resourceType())) building = true; });
     const failed = await page.goto(url, { waitUntil: 'load', timeout: 30000 }).then(() => null, (e) => String(e.message).split('\n')[0].replace(/^page\.goto: /, '').slice(0, 120));
     if (!failed) {
       await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
@@ -91,45 +97,58 @@ async function visit(browser, url, held) {
     const path = pathOf(page.url()).split('?')[0], moved = same(path) !== same(asked);
     // The sign-in page itself can be read by anyone; a page that turns into it was not seen.
     const door = status === 401 || status === 403 || (moved && DOOR.test(path) && !DOOR.test(asked)) || (facts.passwords === 1 && !WANTS_PASSWORD.test(asked));
-    return { asked, path, status, door, links: facts.links, ready: !building && loads < 2, ms: Date.now() - began };
+    const v = { asked, path, status, door, links: facts.links, ready: !building && loads < 2, ms: Date.now() - began };
+    if (v.ready && wanted(v)) v.desk = await readOpen(page, url, DESK, answer, share, true).catch(() => null);
+    return v;
   } catch (e) {
     return { asked, failed: String(e.message).split('\n')[0].slice(0, 120), ms: Date.now() - began };
   } finally { await ctx.close().catch(() => {}); }
 }
 
-export async function pages(url, { src = null, only = null, also = [], seconds = 120, quiet = false } = {}) {
+export async function pages(url, { src = null, only = null, also = [], seconds = 120, quiet = false, patience: care = patience({ say: quiet ? undefined : (m) => process.stderr.write(`${m}\n`) }) } = {}) {
   const began = Date.now(), { origin, pathname } = new URL(url);
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ channel: 'chromium' }).catch(() => chromium.launch());
-  const read = [], door = [], failed = [];
+  const read = [], door = [], failed = [], turned = [];
   const left = { acts: 0, more: 0, time: 0 };
   let first, spent = 0;
+  const share = shared(url), opened = new Map();
   const landed = new Set(), sent = new Set();
   // By the page it was sent from, as the page was called then.
   const held = (at) => { const u = new URL(at); if (u.origin === origin) sent.add(same(pathOf(at).split('?')[0])); };
+  const wanted = (v) => !v.door && !(v.status >= 400) && !landed.has(same(v.path));
+  const look = (at) => care.whole(at, () => visit(browser, at, { held, share, wanted })).catch((e) => {
+    if (!(e instanceof TurnedAway)) throw e;
+    turned.push({ at: short(pathOf(at)), page: pathOf(at), status: e.status });
+    return { turned: true };
+  });
+  const cost = (at, v) => { if (v.desk) opened.set(at, v.desk); return (v.ms + READ_MS) * (v.desk ? 1 : 2); };
   // A dev server builds a page when it is first asked for, and turns away a script or loads the page again until it has.
-  const ready = async (at) => { let v; for (let i = 0; i < 3 && !v?.ready; i++) { v = await visit(browser, at, held); if (v.ready === undefined) break; } return v; };
+  const ready = async (at) => { let v; for (let i = 0; i < 3 && !v?.ready; i++) { v = await look(at); if (v.ready === undefined) break; } return v; };
   try {
     first = await ready(url);
-    read.push(url);
+    if (!first.turned) read.push(url);
     if (first.path) landed.add(same(first.path));
     if (first.door) door.push(pathname);
-    spent = first.ms * READS + READ_MS;
+    spent = cost(url, first);
     const drawn = (first.links ?? []).find((l) => /#!?\//.test(l.path))?.path.split(/(?<=#!?)\//)[0];
     const { go, acts, alike } = choose(first.path ?? pathname, first.links ?? [], drawn ? also.map((p) => drawn + p) : also);
     left.acts = acts;
     left.more = alike + Math.max(0, go.length - (MOST - 1));
-    const list = first.failed || first.away ? [] : go.slice(0, MOST - 1);
+    const list = first.failed || first.away || first.turned ? [] : go.slice(0, MOST - 1);
     for (const [i, path] of list.entries()) {
-      // What is still to be read counts too, so the list ends short and says so instead of being stopped.
-      if (Date.now() - began + spent > seconds * 1000) { left.time = list.length - i; break; }
+      // What is still to be read counts too, so the list ends short and says so instead of being stopped. What the app
+      // made us wait is counted apart, with a limit of its own (patience.js).
+      if (Date.now() - began - care.waited() + spent > seconds * 1000) { left.time = list.length - i; break; }
       const v = await ready(origin + path);
+      if (v.turned) continue;
       if (v.door || v.away) door.push(path);
       else if (v.failed || v.status >= 400) failed.push(`${short(path)} ${v.failed ? `did not open (${v.failed})` : `answered ${v.status}`}`);
-      else if (!landed.has(same(v.path))) { landed.add(same(v.path)); read.push(origin + path); spent += v.ms * READS + READ_MS; }
+      else if (!landed.has(same(v.path))) { landed.add(same(v.path)); read.push(origin + path); spent += cost(origin + path, v); }
     }
   } finally { await browser.close().catch(() => {}); }
-  const report = await app(read, { src, only, quiet, held });
+  const report = read.length ? await app(read, { src, only, quiet, held, patience: care, turned, share, opened })
+    : { ...refusedReport(origin, turnedAwaySaid(turned).join(' ').replace(/\.$/, '')), blocked: true, missed: turnedAwaySaid(turned), turnedAway: turned.map((t) => t.page), ...care.allowance() };
   const why = [...(report.missed ?? []), ...failed];
   return {
     ...report,

@@ -43,6 +43,7 @@ import { META as HEADER_META } from './security-headers.js';
 import { META as LIMIT_META } from './rate-limits.js';
 import { META as ERROR_META } from './errors-and-logs.js';
 import { forVisitors } from './unauthenticated-write.js';
+import { foreign, landsAt, leadsAway, OWN, redirectsIn } from '../lib/led-away.js';
 
 const PROBE_ORIGIN = 'http://kerckhoffs-probe.invalid';
 const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register|session|sessions|token|otp|verify|magic-?link|password|reset|forgot)(?:\/|$)/i;
@@ -119,6 +120,8 @@ const META = {
   csrf: { rule: 'HDR-13', strength: 'MUST', severity: 'error', cwe: ['CWE-352'], asvs: ['v5.0.0-3.5.1', 'v5.0.0-3.5.3'], top10: ['A01:2025'] },
   'cors-origin': { rule: 'HDR-08', strength: 'MUST', severity: 'error', cwe: ['CWE-942', 'CWE-346'], asvs: ['v5.0.0-3.4.2'], top10: ['A02:2025', 'A07:2025'] },
   'cookie-flags': { rule: 'HDR-11', strength: 'MUST', severity: 'error', cwe: ['CWE-1004'], asvs: ['v5.0.0-3.3.4'], top10: ['A02:2025'] },
+  'unsafe-url-scheme': { rule: 'INJ-04', strength: 'MUST', severity: 'error', cwe: ['CWE-601'], asvs: ['v5.0.0-1.2.2'], top10: ['A01:2025', 'A05:2025'] },
+  'redirect-filter': { rule: 'INJ-04', strength: 'MUST', severity: 'error', cwe: ['CWE-601'], asvs: ['v5.0.0-1.2.2'], top10: ['A01:2025', 'A05:2025'] },
   ...Object.fromEntries(Object.entries(HEADER_META).map(([k, v]) => [k, v])),
   ...Object.fromEntries(Object.entries(LIMIT_META).map(([k, v]) => [k, v])),
   'error-detail': { ...ERROR_META['error-detail'], strength: 'SHOULD', severity: 'warning' },
@@ -128,7 +131,7 @@ const moved = (status) => status >= 300 && status < 400;
 const noAnswer = (status) => moved(status) || [404, 405, 410].includes(status);
 
 // Every check a live run can report: what bin/kerckhoffs.js lists.
-export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers', 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail'];
+export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', 'csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers', 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail', 'unsafe-url-scheme', 'redirect-filter'];
 
 // The route table: [{ method, path, file, line, signedIn, own, project }];
 // own is how many middleware the route names itself. A route that was
@@ -448,7 +451,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (credential && target.protocol === 'https:' && !c.attrs.secure) missing.push('Secure');
       const ss = String(c.attrs.samesite ?? '').toLowerCase();
       if (!ss) missing.push('SameSite');
-      else if (ss === 'none' && !c.attrs.secure) missing.push('Secure with SameSite=None');
+      else if (ss === 'none' && !c.attrs.secure) missing.push('Secure with SameSite None');
       if (!missing.length) continue;
       const error = missing.some((m) => m === 'HttpOnly' || m === 'Secure');
       add('cookie-flags', { key: name, severity: error ? 'error' : 'warning', endpoints: [{ method: r.method, route: r.path }], requests: [r],
@@ -549,7 +552,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (res.status === 200 && res.text.includes(String(id))) {
         add('object-ownership', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [ofB, res],
           message: `GET ${r.path}: test account a, asking for a record account b owns (one GET ${list} lists for b), gets it with 200. The route loads by the id in the path without checking the record belongs to the caller.`,
-          note: 'Load the record with the caller in the query (where id = $1 and user_id = $2), or compare its owner with the caller and answer 404.' });
+          note: 'Load the record with the caller in the query (where id is $1 and user_id is $2), or compare its owner with the caller and answer 404.' });
       }
     });
     if (routes.some((x) => x.signedIn && x.method !== 'GET' && x.path.includes(':'))) notes.push('live object-ownership: write routes are not replayed across accounts (they would change account b\'s records); the static half judges them');
@@ -622,6 +625,59 @@ export async function probe(root, { target, live = null, env = process.env, only
     } finally { await c.close(); }
   });
 
+  // ---- redirects (INJ-04): only in a copy that is thrown away, as nobody, and the answer is never followed ----
+  const LED = ['unsafe-url-scheme', 'redirect-filter'];
+  if (copy && LED.some(wants)) await tryRun(LED[0], async () => {
+    for (const site of redirectsIn(root, gaps)) {
+      const place = `${site.file}:${site.line}`;
+      const on = routes.filter((r) => (r.answersAt ? site.lines.some((l) => r.answersAt.has(`${site.file}:${l}`)) : site.routes.some((q) => q.file === r.file && q.line === r.line)));
+      const said = (r, outcome, reason) => { for (const check of LED) if (wants(check) && !probed.some((p) => p.check === check && p.method === r.method && p.route === r.path && p.at === place)) probed.push({ check, method: r.method, route: r.path, at: place, outcome, ...(reason ? { reason } : {}) }); };
+      if (!on.length) notes.push(`live ${LED[0]}: the redirect at ${place} was not tried: no route was found that leads to it`);
+      for (const r of on.slice(0, 5)) await each(`${LED[0]} ${r.method} ${r.path}`, async () => {
+        if (r.method !== 'GET') return said(r, 'skipped', `it answers ${r.method}, and only a GET without an account is sent to a redirect`);
+        const not = !r.app ? null : !r.at.length ? 'its path takes none of the ids Kerckhoffs knows not to exist' : r.may('read', false);
+        if (not) return said(r, 'skipped', not);
+        const names = new Set((r.path.match(/:[\w$]+/g) ?? []).map((n) => n.slice(1)));
+        const inQuery = site.fields.filter((f) => !names.has(f));
+        const put = async (value) => {
+          const text = encodeURIComponent(value);
+          // The route's own path, with an id that is not there in every other place.
+          const to = r.path.split('/').map((p, i) => (p.startsWith(':') ? site.fields.includes(/^:([\w$]+)/.exec(p)?.[1]) ? text : askedAt(r).split('/')[i] : p)).join('/');
+          const res = await send({ path: `${to}${inQuery.length ? `?${inQuery.map((f) => `${encodeURIComponent(f)}=${text}`).join('&')}` : ''}`, headersOnly: true });
+          const moves = [301, 302, 303, 307, 308].includes(res.status) && typeof res.headers.location === 'string';
+          return { res: { ...res, path: r.path }, base: `${target.origin}${res.path}`, to: moves ? landsAt(res.headers.location, `${target.origin}${res.path}`) : null, moves };
+        };
+        const tries = [];
+        for (const way of foreign(target)) {
+          const got = await put(way.value);
+          if (got.moves && leadsAway(got.res.headers.location, got.base)) {
+            said(r, 'seen');
+            const check = wants(LED[0]) ? LED[0] : LED[1];
+            add(check, { key: `${r.method} ${r.path} ${place}`, endpoints: ep(r), locations: [{ file: site.file, line: site.line }], requests: [got.res],
+              message: `GET ${r.path}, asked without an account, answered ${got.res.status} and sent the visitor on to another site's address, given in ${site.fields.join(' or ')}. What got through is ${way.lets}. A link to your site can send people on to a look-alike sign-in page.`,
+              note: 'Work the address out the way a browser does, new URL(value, your own origin), redirect only where its origin is your own, and to a fixed page otherwise.' });
+            return;
+          }
+          tries.push(got);
+        }
+        // Not led away says something only where the field does decide where the answer leads.
+        const where = (t) => (t.to ? `${t.to.origin}${t.to.pathname}` : null);
+        let steers = false;
+        for (const own of [`/${OWN}`, `${target.origin}/${OWN}`, ...site.written]) {
+          const got = await put(own);
+          const meant = landsAt(own, got.base);
+          if (got.to && got.to.pathname === meant?.pathname && !tries.some((t) => where(t) === where(got))) { steers = true; break; }
+        }
+        if (steers) return said(r, 'not-seen', `tried on the copy: it doesn't lead away. ${tries.length} ways to write another site's address were sent in ${site.fields.join(' and ')}, and none was followed, while an address of the app's own was`);
+        const first = tries[0];
+        const how = first.res.status === 401 || first.res.status === 403 ? `it answered ${first.res.status}: it asks for a sign-in first, and this is tried without an account`
+          : first.to ? `it answered ${first.res.status} and led to ${shown(first.to.pathname)}, whatever address was sent, one of the app's own too` : `it answered ${first.res.status} and led nowhere, also with an address of the app's own`;
+        said(r, 'unclear', `${how}, so nothing shows that the redirect was reached`);
+      });
+      if (on.length > 5) notes.push(`live ${LED[0]}: the redirect at ${place} is on ${on.length} routes, and the first 5 were asked`);
+    }
+  });
+
   // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
   const kept = signed('a') ? http.heldBack('a') : null;
   if (wants('csrf') && signed('a') && !byToken && kept) {
@@ -648,7 +704,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (short) { notes.push(`live csrf: ${r.method} ${r.path}: ${short}`); return; }
       add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
         message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
-        note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite=Lax.' });
+        note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite Lax.' });
     });
   });
 
@@ -831,7 +887,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     // A label without a method is of a path asked in more than one way.
     left = { said, routes: late.map((l) => / (?:([A-Z]+) )?(\/\S*)$/.exec(` ${l}`)).map((m) => (m ? { method: m[1] ?? 'ALL', path: m[2] } : null)) };
   }
-  const SECTION = { 'auth-rate-limit': 'rate limits', 'limiter-spoofable-key': 'rate limits', 'mass-assignment': 'example requests', 'client-derived-value': 'example requests', 'input-bounds': 'example requests' };
+  const SECTION = { 'redirect-filter': LED[0], 'auth-rate-limit': 'rate limits', 'limiter-spoofable-key': 'rate limits', 'mass-assignment': 'example requests', 'client-derived-value': 'example requests', 'input-bounds': 'example requests' };
   const PAGE_CHECKS = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff', 'stack-headers', 'cookie-flags']);
   for (const p of probed) {
     if (p.outcome === 'skipped') continue;

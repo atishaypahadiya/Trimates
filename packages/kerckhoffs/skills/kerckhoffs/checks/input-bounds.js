@@ -42,6 +42,7 @@ import { schemaOf, writtenAs } from '../lib/app/schema.js';
 import { specOf } from '../lib/app/known.js';
 import { isTally, oneServer, ofBinding } from '../lib/app/left.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
+import { letsThrough, sizedBy } from '../lib/lets-through.js';
 import { UNDEF, alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, servesOtherwise, weigh } from '../lib/app/weigh.js';
@@ -623,17 +624,19 @@ export function run(root) {
   const gaps = [];
   // sides: the end that is held for every one of them, where that was read. What
   // refuses it is then known, and it is not named as something open.
-  const report = (r, names, use, locations, why = null, sides = {}, turned = null) => findings.push(((f) => (why ? byHand(f, why) : keepReason(f, PLAIN[CHECK])))(weigh(r.framework, finding({
+  // A refusal that asks only about other fields by name is not where the number is held.
+  const ofThem = (turned, names) => { const at = /(\S+):(\d+) answers/.exec(turned?.says ?? ''); const fields = at && letsThrough(root, at[1], Number(at[2]))?.fields; return !fields || fields.some((f) => names.some((n) => n.split('.').includes(f))) ? turned : null; };
+  const report = (r, names, use, locations, why = null, sides = {}, said = null, turned = ofThem(said, names), sized = said && !turned && !sides.lower && !sides.upper && names.length === 1 ? sizedBy(root, use.file, use.line, names[0].split('.').at(-1)) : null) => findings.push(((f) => (why ? byHand(f, why) : keepReason(f, PLAIN[CHECK])))(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
     fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-    message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${use.file}:${use.line}), and ${turned && !sides.lower && !sides.upper ? `${turned.says}: whether that is for a number that is too low or too high was not judged` : `no check of ${sides.lower ? 'a highest' : sides.upper ? 'a lowest' : 'both a lowest and a highest'} value was found before that`}. ${sides.lower ? 'Where none is made, a huge one such as 1000000 gets through, and can inflate what it goes into.' : sides.upper ? 'Where none is made, a negative one such as -3 gets through, and can lower a total or a balance.' : 'Where it is a number that is counted with, a negative one that gets through can lower a total or a balance, and a huge one can inflate it.'} Check type and range on the server before use (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
+    message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${use.file}:${use.line}), and ${sized ? `${sized.by}(), which the route calls at line ${sized.calledAt}, leads to a refusal where \`${sized.said}\` (${sized.file}:${sized.line}): see that ${names.join(', ')} always goes through it` : turned && !sides.lower && !sides.upper ? `${turned.says}: whether that is for a number that is too low or too high was not judged` : said && !turned && !sides.lower && !sides.upper ? 'whether something on the way holds it between a lowest and a highest value was not judged' : `no check of ${sides.lower ? 'a highest' : sides.upper ? 'a lowest' : 'both a lowest and a highest'} value was found before that`}. ${sides.lower ? 'Where none is made, a huge one such as 1000000 gets through, and can inflate what it goes into.' : sides.upper ? 'Where none is made, a negative one such as -3 gets through, and can lower a total or a balance.' : 'Where it is a number that is counted with, a negative one that gets through can lower a total or a balance, and a huge one can inflate it.'} Check type and range on the server before use (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
     floor: 'security',
     detection: ['static'],
     rules: ['INP-01'],
     where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
-    extension: extension(locations, 'Validate on the server, before any use: an integer for counts, a lower and an upper bound for every quantity and amount, and reject (400) anything outside. A schema (zod, valibot, joi) with .int().min().max() does it in one place; a database check constraint is a second line.'),
+    extension: extension(locations, `${sized ? `Where every way goes through ${sized.by}() first, change nothing. Otherwise: ` : ''}Validate on the server, before any use: an integer for counts, a lower and an upper bound for every quantity and amount, and reject (400) anything outside. A schema (zod, valibot, joi) with .int().min().max() does it in one place; a database check constraint is a second line.`),
   }), why ?? PLAIN[CHECK])));
   const schemas = new Set();
   const texts = new ErrorText(root, jsFiles(root));

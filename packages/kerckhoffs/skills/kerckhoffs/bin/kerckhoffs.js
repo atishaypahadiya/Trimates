@@ -274,11 +274,15 @@ const RANK = { info: 0, warning: 1, error: 2 };
 // A finding known by the line it is at gains the routes it was seen on.
 const name = (f, lf) => { const had = f.where.endpoints ?? []; f.where = { ...f.where, endpoints: [...had, ...lf.where.endpoints.filter((e) => !had.some((h) => h.method === e.method && h.route === e.route))] }; };
 export function mergeLive(findings, live, answersAt = new Map()) {
+  // A redirect is known by its line: a route it is on may be written without the path its router hangs under.
+  const LED = /^(?:unsafe-url-scheme|redirect-filter)$/;
+  const led = (lf) => findings.find((x) => LED.test(x.check) && x.detection.includes('static') && x.where.locations?.some((l) => lf.where.locations?.some((q) => q.file === l.file && q.line === l.line)));
   for (const lf of live) {
     const eps = (lf.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`);
     const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`)))
+      ?? (LED.test(lf.check) ? led(lf) : null)
       ?? (lf.check === 'error-detail' ? findings.find((x) => x.check === lf.check && x.detection.includes('static') && x.where.locations?.some((l) => eps.some((e) => answersAt.get(e)?.has(`${l.file}:${l.line}`)))) : null) : null;
-    if (f?.kerckhoffs?.live && lf.severity !== 'info' && eps.every((e) => answersAt.has(e))) {
+    if (f?.kerckhoffs?.live && lf.severity !== 'info' && (eps.every((e) => answersAt.has(e)) || LED.test(lf.check))) {
       f.message = `${f.message} The same on ${eps.join(', ')}.`;
       name(f, lf);
       f.kerckhoffs.live = { ...f.kerckhoffs.live, requests: [...f.kerckhoffs.live.requests, ...lf.kerckhoffs.live.requests] };
@@ -286,7 +290,7 @@ export function mergeLive(findings, live, answersAt = new Map()) {
     }
     if (!f || lf.severity === 'info') { findings.push(lf); continue; }
     f.detection = [...new Set([...f.detection, 'live'])];
-    if (!f.where.endpoints) name(f, lf);
+    if (!f.where.endpoints || LED.test(f.check)) name(f, lf);
     if (RANK[lf.severity] > RANK[f.severity]) f.severity = lf.severity;
     if (f.kerckhoffs?.byHand) assure(f);
     f.message = `${f.message} Confirmed live: ${lf.message}`;

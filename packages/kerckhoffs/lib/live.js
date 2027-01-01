@@ -199,7 +199,7 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
   const heldBack = (name) => {
     const s = sessions.get(name);
     if (!s?.saved.size || [...s.saved.keys()].some((k) => !s.held.has(k))) return null;
-    return s.unknown ? 'whether a browser adds its session cookie to what another site sends is not known' : 'every cookie the app gave is SameSite=Lax or Strict, and a browser adds none of them to what another site sends here';
+    return s.unknown ? 'whether a browser adds its session cookie to what another site sends is not known' : 'every cookie the app gave is SameSite Lax or Strict, and a browser adds none of them to what another site sends here';
   };
   return { request, signIn, hold, heldBack, log, target, sent: () => sent };
 }

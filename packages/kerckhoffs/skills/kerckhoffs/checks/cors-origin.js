@@ -308,7 +308,7 @@ function handed(tokens) {
   return out;
 }
 
-const READS = ' With credentials: true, a page of any such site can call this API from the browser of a signed-in user and read the answers, where the cookie that knows them goes along: one that is SameSite=Lax or Strict does not.';
+const READS = ' With credentials: true, a page of any such site can call this API from the browser of a signed-in user and read the answers, where the cookie that knows them goes along: one that is SameSite Lax or Strict does not.';
 
 const extension = (locations, note, rules) => checked({ strength: 'MUST', cwe: ['CWE-942', 'CWE-346'], asvs: ['v5.0.0-3.4.2'], top10: ['A02:2025', 'A07:2025'], fix: { kind: 'guided', locations, note } });
 
@@ -336,7 +336,7 @@ export function run(root) {
   const heldBack = (file) => {
     const [follow, project] = [follower(root), projectOf(root, file) ?? '.'];
     const set = cookieSite(follow, project);
-    return /^(?:lax|strict)$/.test(set?.site) && sameSiteOf(follow, project) === set.site && !sharesDomain(follow, project) ? `the code sets its cookies to SameSite=${set.site === 'lax' ? 'Lax' : 'Strict'} (${set.file}:${set.line}), and what another site fetches does not carry such a cookie` : null;
+    return /^(?:lax|strict)$/.test(set?.site) && sameSiteOf(follow, project) === set.site && !sharesDomain(follow, project) ? `the code sets its cookies to SameSite ${set.site === 'lax' ? 'Lax' : 'Strict'} (${set.file}:${set.line}), and what another site fetches does not carry such a cookie` : null;
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
