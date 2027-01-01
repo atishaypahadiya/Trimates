@@ -247,7 +247,10 @@ const addedSaid = (key: string) => {
 // A route that changed breaks the finding that owns it, and every other attempt of its round: the change is
 // not told apart from theirs, so with several they are taken out and tried again one at a time. No tree a
 // comparison saw change, or could not check, counts as proved.
-export async function fixLoop(findings: Finding[], before: string | (SeenLive | undefined)[], text: (s: string) => string, steps: FixSteps, signal?: AbortSignal, plans: Plan[] = [], compared?: Compared, brief?: PolicyBrief, { reading = [], routes = [], offer }: { reading?: ReadFinding[]; routes?: string[]; offer?: Taken } = {}): Promise<FixResult> {
+//
+// unprobed: no security report came before the fixes. What Trimates' own edits mend is then held against all but that,
+// and said so; a model's edits, which no one has read, are not tried.
+export async function fixLoop(findings: Finding[], before: string | (SeenLive | undefined)[], text: (s: string) => string, steps: FixSteps, signal?: AbortSignal, plans: Plan[] = [], compared?: Compared, brief?: PolicyBrief, { reading = [], routes = [], offer, unprobed = false }: { reading?: ReadFinding[]; routes?: string[]; offer?: Taken; unprobed?: boolean } = {}): Promise<FixResult> {
   const most = offer ? 1 : MAX_VMS;
   const everything = [...findings, ...reading];
   // What was proved and what was only read never share a change, so each is judged by its own.
@@ -404,7 +407,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     // Whatever change made it, one declared by a change on these files is one that was meant.
     const may = [...chain.flatMap(mayOf), ...(offer ? [...offer.may, ...offer.also] : [])];
     const against = { changes, may, ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) };
-    const live = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans: offer ? plans.map((p) => ({ ...p, may: [...(p.may ?? []), ...offer.may] })) : plans, ...against });
+    const live = unprobed && !findings.length ? [] : reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans: offer ? plans.map((p) => ({ ...p, may: [...(p.may ?? []), ...offer.may] })) : plans, ...against });
     const stood = offer?.standing.length ? reproveLive(offer.before ?? before, again.report, again.exit, offer.standing.map((x) => x.finding), again.text ?? text, { plans: offer.standing.map((x) => x.plan), ...against }) : [];
     if ('error' in stood) return stood;
     const lost = stood.findIndex((p) => p.state !== 'fixed');
@@ -425,7 +428,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       return { ...p, checked: { ...checked, routes: said.on, counted: said.counted } };
     };
     const altered = offer ? besidesOf(offer, changes) : [];
-    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map(countedToo).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
+    const marked = (p: Reproof): Reproof => (unprobed && p.state === 'fixed' ? { ...p, checked: { ...p.checked, unprobed: readAt?.reading.partial === undefined || 'read-in-part' } } : p);
+    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map(countedToo).map(marked).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
     const judged = 'error' in tried || lost < 0 ? tried : tried.map((): Reproof => ({ state: 'broken', reason: `with it, the fix for ${offer!.standing[lost]!.finding.rule} no longer held: ${(stood[lost] as { reason: string }).reason}` }));
     const proofs = 'error' in judged || !own && again.lost === undefined ? judged : judged.map((p): Reproof => (p.state !== 'fixed' ? p : again.lost !== undefined ? { state: 'broken', reason: again.lost } : !own ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
     const routes = compared ? routeChanges(compared, changes, may) : { broken: [], unsure: [{ route: 'GET /', reason: 'nothing recorded how the routes answered before the fix, so Trimates could not tell whether the app still works' }] };
@@ -556,7 +560,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
 
   // Said once, on the attempt it stopped; the findings it left untried stay open as not tried. An offer is the edits the
   // person saw, so no model is ever asked for others.
-  let halted = offer !== undefined;
+  let halted = offer !== undefined || unprobed;
   const canReady = (t: Target) => !!t.ready && !t.readied && !!steps.ready;
   for (let round = 1; vms < most && !signal?.aborted; round++) {
     const every = inState('open').filter((t) => t.strikes < STRIKES && (canReady(t) || (!t.declined && !halted)));

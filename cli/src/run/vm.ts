@@ -44,7 +44,7 @@ export type VmStart = { port?: number; status?: number; path?: string; address?:
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
 // unnamed: the settings it had that no installed package names (vmrun/guest/named.mjs).
 // appStarted: something answered. Whether that is the project's server is not known here (answered.ts).
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; seen?: Seen; start?: VmStart; unnamed?: string[]; writes?: Written; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
+export type VmResult = { appStarted: boolean; probeExit: number | null; probeMs?: number; report?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; seen?: Seen; start?: VmStart; unnamed?: string[]; writes?: Written; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
 
 // What the VM says of starting comes in part from the app's own log, its secrets hidden there: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -526,6 +526,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (parsed.format !== 'trimates-vmrun/1' || typeof parsed.appStarted !== 'boolean') return done({ error: 'the VM wrote a run.json Trimates does not know' });
       if (wall?.holds !== true) return done({ error: 'the VM says its wall did not hold', stage: 'wall' });
       const probeExit = Number.isInteger(parsed.probeExit) ? (parsed.probeExit as number) : null;
+      const took = (Array.isArray(parsed.phases) ? parsed.phases : []).find((p: unknown) => (p as { name?: unknown } | null)?.name === 'probe') as { ms?: unknown } | undefined;
       const report = readOut(join(r.out, 'probe.json'));
       const control = readOut(join(r.out, 'control.json'));
       const addresses = readOut(join(r.out, 'addresses.json'));
@@ -541,7 +542,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const checks = r.checks?.list.length ? readCheckResults(parsed.checks, r.checks.list.length) : undefined;
       const log = typeof parsed.appLog === 'string' ? parsed.appLog.slice(-32 * 1024).split('\n').map(printable).join('\n').trim() : '';
       const unnamed = Array.isArray(parsed.unnamed) ? parsed.unnamed.filter((n: unknown): n is string => typeof n === 'string' && /^[A-Za-z_]\w{3,63}$/.test(n)).slice(0, 200) : [];
-      done({ ...(unnamed.length ? { unnamed } : {}), ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(count && count.trim() !== 'null' ? { count } : {}), ...(accounts && accounts.trim() !== 'null' ? { accounts } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(writes ? { writes } : {}), ...(seen ? { seen } : {}) });
+      done({ ...(unnamed.length ? { unnamed } : {}), ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(Number.isInteger(took?.ms) ? { probeMs: took!.ms as number } : {}), ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(count && count.trim() !== 'null' ? { count } : {}), ...(accounts && accounts.trim() !== 'null' ? { accounts } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(writes ? { writes } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

@@ -207,7 +207,9 @@ export function projectHider(folder: string, located: Located[], report: string)
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { added?: string[]; unnamed?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
+type Copy = { added?: string[]; unnamed?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; seen?: Seen; checks?: (CheckResult | undefined)[] };
+// rest: what a VM whose security check wrote no report did give, its report empty. Only who asks for it has it: to all others the copy failed.
+type NoCopy = { error: string; ask?: string; rest?: Copy };
 // What a VM also counts on its own database, and the people it makes to ask as; without a count they are for the probe.
 export type Counting = { count?: CountInput; people?: AccountsInput };
 export const countsOn = (proving: Proving) => proving.recipe?.services?.includes('postgres') === true;
@@ -216,7 +218,7 @@ function inCopy(recipe: AppRecipe, { count, people }: Counting = {}) {
   return { ...(own ? { mark: randomBytes(16).toString('hex') } : {}), ...(own && count?.routes.length ? { count } : {}), ...(people ? { accounts: people } : {}) };
 }
 // first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
-export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, plans?: PlansInput, carry?: VmRequest['carry'], counting?: Counting): Promise<Copy> {
+export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, plans?: PlansInput, carry?: VmRequest['carry'], counting?: Counting): Promise<Copy | NoCopy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
   try {
     mkdirSync(out, { mode: 0o700 });
@@ -303,14 +305,26 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   if (r.fonts) proving.fonts = true;
   if (name === 'proof') proving.answered = answerOf(proving, commitFiles(wt.path, at.head), folder, rel, r);
   proving.invented = inventedIn(signs?.admin ? guessed : proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
-  // Node gave up for want of memory.
-  if (!r.report && r.probeExit === 134) return { error: `the app answered, but the security check (Kerckhoffs) ran out of memory reading the project in the VM` };
-  if (!r.report) return { error: `the security check (Kerckhoffs) wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
+  const report = r.report ?? '';
   // What the VM could not set up though the app answered, as a database or a migration: hidden as above, with
   // the values the live report holds too, and quoted as data wherever it is said.
   const short = r.start?.alone ? r.start.needs?.at(-1) : r.start?.needs?.[0];
-  const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, r.report, ctx.env)(first(short))).replaceAll('"', "'").slice(0, NEED_SHOWN)}")` : undefined;
-  return { ...(r.start?.added ? { added: r.start.added } : {}), ...(r.unnamed ? { unnamed: r.unnamed } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.count ? { count: r.count } : {}), ...(r.accounts ? { accounts: r.accounts } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
+  const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, report, ctx.env)(first(short))).replaceAll('"', "'").slice(0, NEED_SHOWN)}")` : undefined;
+  const copy: Copy = { ...(r.start?.added ? { added: r.start.added } : {}), ...(r.unnamed ? { unnamed: r.unnamed } : {}), report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.count ? { count: r.count } : {}), ...(r.accounts ? { accounts: r.accounts } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
+  return r.report ? copy : { error: noReportSaid(r), rest: copy };
+}
+
+// The guest's own limit for the security check (guest.sh).
+export const PROBE_MINUTES = 10;
+// How the security check ended without a report. Its time and its memory are what Trimates gave it, so to run out of them is no fault of the app.
+function noReportSaid({ probeExit, probeMs = 0 }: VmResult): string {
+  const check = 'the app answered, but the security check (Kerckhoffs)';
+  const ours = ", which is Trimates' own failure and not the app's";
+  if (probeExit === 134) return `${check} ran out of memory reading the project in the VM and did not finish${ours}`;
+  // timeout kills what does not stop at its limit, and the kernel kills what takes too much memory: one exit for both.
+  if (probeExit === 124 || (probeExit === 137 && probeMs >= PROBE_MINUTES * 60_000)) return `${check} did not finish in the VM within its ${PROBE_MINUTES} minutes${ours}`;
+  if (probeExit === 137) return `${check} was killed in the VM, most likely for want of memory, and did not finish${ours}`;
+  return probeExit === null ? `${check} did not run in the VM` : `${check} ended in the VM with exit ${probeExit} and wrote no report`;
 }
 
 // The settings the copy ran with whose values Trimates made up: a proof there is a proof about a copy that had them.
@@ -496,7 +510,8 @@ export const pagesFor = (proving: Proving, folder: string, rel: string) => pages
 
 // lacking: the app answered without what it needs, so how it answered is no baseline: a later VM that has it differs
 // for that alone, and a fix would get the credit. It is said, and its answers are neither kept nor compared with.
-export type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string; probe?: ReturnType<typeof probeRows> & { scope: AppScope; held: Held }; counted?: Counted; accounts?: AccountsMade };
+// unprobed: why the security check gave nothing on a copy that answered. What else the copy gave stands.
+export type Proof = { part: PartResult; ask?: string; report?: string; control?: string; addresses?: string; lacking?: string; probe?: ReturnType<typeof probeRows> & { scope: AppScope; held: Held }; counted?: Counted; accounts?: AccountsMade; unprobed?: string };
 // How far what this copy shows holds for the app, by where its settings came from (full-strength.ts).
 function doubtsAbout(proving: Proving, files: CommitFiles, dir: string, added?: string[]) {
   const production = proving.recipe?.env.NODE_ENV === 'production' || (proving.recipe?.env.NODE_ENV === undefined && runsInProduction(startOf(proving)));
@@ -569,7 +584,8 @@ async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exc
 // counting: the routes to ask with few rows and with many, once the probe is done.
 export async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput, counting?: Counting): Promise<Proof> {
   const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
-  const copy = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control, undefined, undefined, undefined, counting);
+  const tried = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control, undefined, undefined, undefined, counting);
+  const copy = 'error' in tried && tried.rest ? tried.rest : tried;
   if ('error' in copy) proving.notUp = copy.error;
   if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
@@ -579,18 +595,23 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   if (proving.answered) scope.answered = proving.answered;
   const app = appFolder(proving, folder, rel);
   const text = shownAsOnMac(folder, located, copy.report, ctx.env);
-  const proved = proveLive(copy.report, copy.exit, own, text, scope, productionOf(app.dir, app.shown, startOf(proving)));
-  if ('error' in proved) return { part: all(proved.error) };
+  const counted = copy.count && !copy.lacking ? readCount(copy.count, text) : undefined;
+  const accounts = copy.accounts ? readAccounts(copy.accounts, text) : undefined;
+  const lacks = copy.lacking && `the app answered in the VM, but ${copy.lacking}`;
+  const gave = { ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}), ...(counted ? { counted } : {}), ...(accounts ? { accounts } : {}) };
+  const proved = 'error' in tried ? { error: tried.error } : proveLive(copy.report, copy.exit, own, text, scope, productionOf(app.dir, app.shown, startOf(proving)));
+  if ('error' in proved) {
+    const partial = [part.partial, lacks].filter(Boolean).join('; ');
+    return { part: { ...all(proved.error), unfinished: proved.error, ...(partial ? { partial } : {}) }, unprobed: proved.error, ...gave };
+  }
   // An app that answered without what it needs, a database say, fails its routes for that reason alone: what
   // the probe did not see there is not ruled out.
   const held = heldOf(copy, proving, wt, proving.app?.dir ?? rel);
   const first = strengthOf(proved.findings, own, copy.report, held, proving.unset === true, text);
   const full = copy.lacking ? first : await againOn(first, proved.findings, copy, held, { proving, wt, folder, rel, ctx, located, text });
   const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : full;
-  const counted = copy.count && !copy.lacking ? readCount(copy.count, text) : undefined;
-  const accounts = copy.accounts ? readAccounts(copy.accounts, text) : undefined;
-  const partial = [part.partial, proved.partial, copy.lacking && `the app answered in the VM, but ${copy.lacking}`].filter(Boolean).join('; ');
-  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ...(counted ? { counted } : {}), ...(accounts ? { accounts } : {}), probe: { ...probeRows(copy.report, text, copy.exit), scope, held }, ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}) };
+  const partial = [part.partial, proved.partial, lacks].filter(Boolean).join('; ');
+  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, probe: { ...probeRows(copy.report, text, copy.exit), scope, held }, ...gave };
 }
 
 // Plans tried on a copy of their own. Only an app's first copy looks for other ways to start it, and that is this one

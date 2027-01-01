@@ -4,7 +4,7 @@ import { type DesignSaid, SEVERITIES, type Severity, type ToldEdit } from '../in
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
-import { type Baselines, type Beside, type Checked, isBeside, KEY, type Left, LOOSE, MAX_ENDPOINTS, readBaselines, USE_LINE } from './control.js';
+import { type Baselines, type Beside, type Checked, isBeside, KEY, type Left, LOOSE, MAX_ENDPOINTS, readBaselines, unprobedOf, USE_LINE } from './control.js';
 import { type CheckResult, MAX_CHECKS } from './project-checks.js';
 import { MAX_SAID } from './offers.js';
 import { noLongerInDoubt, type SeenLive } from './live-proof.js';
@@ -199,7 +199,7 @@ function checkedOf(v: unknown): Checked | undefined {
   const again = c.counted === undefined ? undefined : countedAgainOf(c.counted);
   if (c.counted !== undefined && !again) return undefined;
   const besides = Array.isArray(c.besides) ? c.besides.filter(isBeside).map(({ route, part }) => ({ route, part })) : [];
-  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(again ? { counted: again } : {}) };
+  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(again ? { counted: again } : {}), ...(c.unprobed !== undefined ? { unprobed: unprobedOf(c.unprobed)! } : {}) };
 }
 function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {
   const c = obj(v);
