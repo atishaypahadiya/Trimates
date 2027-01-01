@@ -18,7 +18,7 @@ const AWAY = [401, 403, 429];
 const HARMLESS = new Set(['cors', 'helmet', 'logger', 'secureHeaders', 'prettyJSON', 'compress', 'etag', 'timing', 'requestId']);
 const GUARDISH = /auth|guard|admin|moderator|\bmod\b|isMod|role|permission|require|ensure|protect|verify|signed|logged_?in|session|owner|access|allow/i;
 const NAMES_CALLER = /^[\w.?!]*\b(?:user|session|caller|viewer|actor|current_?user|user_?id|account)\b[\w.?!]*$/i;
-const NO_GUARD = /error|cors|helmet|json|urlencoded|static|morgan|logger|compress|cookie_?parser|body|csrf|validate|schema|upload|multer|session(?:Type|Options|Store|Config)?$|initialize/i;
+const NO_GUARD = /error|cors|helmet|json|urlencoded|static|morgan|logger|compress|cookie_?parser|body|csrf|validate|schema|upload|multer|(?:^|\.|express_?)session(?:Type|Options|Store|Config)?$|initialize/i;
 const COUNTERS = /^(?:express-rate-limit|express-slow-down|rate-limiter-flexible|hono-rate-limiter|@fastify\/rate-limit|@nestjs\/throttler|@upstash\/ratelimit)$/;
 const SIGN_INS = /^(?:express-jwt|express-oauth2-jwt-bearer|express-openid-connect|express-basic-auth|passport|@clerk\/.+|connect-ensure-login|hono\/(?:jwt|bearer-auth|basic-auth)|@fastify\/(?:jwt|auth|bearer-auth|basic-auth))$/;
 
@@ -83,7 +83,7 @@ function layerOf(follow, ctx, range) {
   if (pack) return { ...at, ...some, answers: [COUNTERS.test(pack.spec) ? 429 : 401] };
   const answers = answersOf(layer);
   if (answers.length) return { ...at, ...some, answers };
-  return GUARDISH.test(head) || authMiddleware(head) || LIMIT_NAME.test(head) && !/size|body/i.test(head) ? { ...at, answers: [] } : null;
+  return GUARDISH.test(head) || authMiddleware(head) || LIMIT_NAME.test(head) && !/size|body/i.test(head) ? { ...at, ...(layer.bodies.some((q) => callsIn(q.ctx.tokens, q.range[0], q.range[1]).some((c) => c.name === 'redirect')) ? { sends: true } : {}), answers: [] } : null;
 }
 // Nest answers 403 for a guard that gives back false.
 function answersOfGuard(follow, found) {
@@ -168,7 +168,7 @@ export function standsBefore(root, { method, route }, places) {
 
 const WHO = new Set(['object-ownership', 'unauthenticated-write', 'unauthenticated-read', 'client-derived-value', 'mass-assignment', 'flow-order', 'route-callers']);
 const HOW_OFTEN = new Set(['auth-rate-limit', 'costly-unlimited']);
-const said = (g) => `${g.name ? `${g.guard || g.own ? g.name : g.name.replace(/^(\w[\w.]*)$/, '$1()')} (${g.file}:${g.line})` : `a middleware (${g.file}:${g.line})`}${g.answers.length ? `, which ${g.some ? 'leaves some requests out and ' : ''}can answer ${g.answers.join(' and ')}` : ', which was not followed'}`;
+const said = (g) => `${g.name ? `${g.guard || g.own ? g.name : g.name.replace(/^(\w[\w.]*)$/, '$1()')} (${g.file}:${g.line})` : `a middleware (${g.file}:${g.line})`}${g.answers.length ? `, which ${g.some ? 'leaves some requests out and ' : ''}can answer ${g.answers.join(' and ')}` : g.sends ? ', which can send a caller on to another page' : ''}`;
 const ASIDE = ' This is not counted as a problem:';
 const NO_LIMIT = / This is not counted as a problem: all that the app runs before it was read and holds no limit,.*$/;
 const MAY_STAND = 'a check of who is calling may stand in front in a way this reader does not follow';
