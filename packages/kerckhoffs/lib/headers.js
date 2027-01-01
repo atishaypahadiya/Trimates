@@ -296,7 +296,7 @@ function answersBeside(tokens, i) {
   if (tokens[i].value !== 'createServer' || !isPunct(tokens[i + 2], ')')) return null;
   const at = tokens.slice(0, i).findLastIndex((t) => isPunct(t, '='));
   const own = at > i - 4 && tokens[at - 1]?.type === 'name' ? tokens[at - 1].value : null;
-  if (!own || tokens.some((t, k) => isName(t, own) && isPunct(tokens[k + 1], '.') && isName(tokens[k + 2], ['on', 'addListener']) && literal(tokens[k + 4]) === 'request')) return null;
+  if (!own || tokens.some((t, k) => isName(t, own) && isPunct(tokens[k + 1], '.') && isName(tokens[k + 2], ['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']) && literal(tokens[k + 4]) === 'request')) return null;
   const served = tokens.flatMap((t, k) => (isName(t, 'fetch') && isPunct(tokens[k + 1], ':') && tokens[k + 2]?.type === 'name' && isPunct(tokens[k + 3], '.') && isName(tokens[k + 4], 'fetch') ? [tokens[k + 2].value]
     : isName(t, 'export') && isName(tokens[k + 1], 'default') && tokens[k + 2]?.type === 'name' ? [tokens[k + 2].value]
       : isName(t, 'listen') && isPunct(tokens[k - 1], '.') && tokens[k - 2]?.type === 'name' ? [tokens[k - 2].value] : []));
