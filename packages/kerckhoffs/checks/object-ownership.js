@@ -31,7 +31,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen, isInput } from '../lib/app/judge.js';
 import { MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTally, unread } from '../lib/app/left.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
@@ -258,6 +258,9 @@ const loaded = (v) => {
   return row;
 };
 const callerIn = (v) => !!holdsCaller(v);
+// The account of whoever was just proved, made on their first visit out of
+// that proof alone: it says who they are, and gives them a part in nothing.
+const ownAccount = (op) => /^(?:users?|accounts?|profiles?)$/i.test(op.table ?? '') && !op.rows.some((v) => find(v, isInput, isCaller));
 
 // ids, and ids[0].
 const partOf = (a, b) => !!a.src && !!b.src && a.src.in === b.src.in && a.src.path.slice(0, b.src.path.length).every((p, i) => p === b.src.path[i]);
@@ -1014,7 +1017,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     // Something else of the request the caller was shown to belong to.
     // (header ?? query).tenant: looked at whole, and asked for whole.
     const either = (w) => w.k === 'any' && w.alts.every((a) => !!a.v.src && !partOf(a.v, id)) && ties(e.facts, (q) => w.alts.some((a) => sameField(q, a.v)));
-    const gave = new Set(all.filter((q) => q.i < i && q.op.write && /^(?:insert|create|upsert|save|add|put)/i.test(q.op.verb) && q.op.rows.some(callerIn)).map((q) => q.op.table));
+    const gave = new Set(all.filter((q) => q.i < i && q.op.write && /^(?:insert|create|upsert|save|add|put)/i.test(q.op.verb) && q.op.rows.some(callerIn) && !ownAccount(q.op)).map((q) => q.op.table));
     const without = (facts, tables) => (tables.size ? [...facts].filter((f) => ![f, ...(f.ways ?? []).map((w) => w.fact ?? w)].some((g) => (g.eq ?? [g.v]).some((v) => v && maySpeak(v, (w) => !!w.call && tables.has(dataOp(w)?.table)) && find(v, (w) => !!w.call && tables.has(dataOp(w)?.table))))) : facts);
     const byOthers = new Set([...owned.open, ...gave].filter((t) => t !== op.table));
     const allowances = new Map();

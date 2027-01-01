@@ -576,6 +576,23 @@ for (const [name, line] of [
   const mounted = at('mounted', { 'src/pots.js': router, 'src/plugin.js': plug("const app = new Hono()\napp.route('/kiln', pots)\nexport default app\n") }, ['unauthenticated-write']);
   ok('true: the same router where its mount is read is', mounted.length === 1 && !mounted[0].kerckhoffs.notJudged && /\/kiln\/pots/.test(mounted[0].message), JSON.stringify(mounted.map((f) => f.message)));
 
+  // Who they are, kept on their first visit, and a part in it they gave themselves.
+  const visits = (i, kept, asks) => at(`visits-${i}`, { 'package.json': JSON.stringify({ type: 'module', dependencies: { hono: '^4.6.0', 'drizzle-orm': '^0.38.0' } }), 'index.js': `import { Hono } from 'hono'
+import { verify } from 'hono/jwt'
+import { drizzle } from 'drizzle-orm/d1'
+import { and, eq } from 'drizzle-orm'
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+const users = sqliteTable('users', { id: integer('id').primaryKey(), email: text('email').unique() })
+const diaries = sqliteTable('diaries', { id: integer('id').primaryKey(), userId: integer('user_id').references(() => users.id), body: text('body') })
+const sharers = sqliteTable('sharers', { diaryId: integer('diary_id'), userId: integer('user_id').references(() => users.id) })
+const app = new Hono()
+app.use('*', async (c, next) => { const token = c.req.header('Authorization'); if (!token) return c.json({}, 401); const db = drizzle(c.env.DB); const told = await verify(token, c.env.KEY); const [user] = await db.insert(users).values(${kept}).onConflictDoUpdate({ target: users.id, set: { email: told.email } }).returning(); if (!user) throw new Error('none'); c.set('user', user); await next() })
+app.put('/diaries/:id', async (c) => { const db = drizzle(c.env.DB); const me = c.get('user'); const sent = await c.req.json(); ${asks}; if (!found) return c.json({}, 404); await db.update(diaries).set({ body: sent.body }).where(eq(diaries.id, c.req.param('id'))); return c.json({}) })
+export default app\n` }, ['object-ownership']).filter((f) => !f.kerckhoffs.notJudged).length;
+  const held = "const [found] = await db.select().from(diaries).where(and(eq(diaries.userId, me.id), eq(diaries.id, c.req.param('id'))))";
+  const shared = "await db.insert(sharers).values({ diaryId: c.req.param('id'), userId: me.id }); const [found] = await db.select().from(sharers).where(and(eq(sharers.userId, me.id), eq(sharers.diaryId, c.req.param('id'))))";
+  const kept = [['{ email: told.email }', held], ["{ id: c.req.query('as'), email: told.email }", held], ['{ email: told.email }', shared], ['{ email: told.email }', "const [found] = await db.select().from(diaries).where(eq(diaries.id, c.req.param('id')))"]].map(([k, q], i) => visits(i, k, q));
+  ok('true: a record looked up under the account made on a first visit is held to the caller, and one under an id they sent or a part they gave themselves is not', same(kept, [0, 1, 1, 1]), JSON.stringify(kept));
   // The first admin, made only where the database says there is none.
   const firstOne = (none, i) => { at(`first-${i}`, { 'index.js': `${P}const app = new Hono()
 app.post('/setup', async (c) => { const sent = await c.req.json(); const { rows } = await db.query(\`INSERT INTO users (email, password, role) SELECT $1, $2, 'admin' WHERE NOT EXISTS (SELECT 1 FROM ${none}) RETURNING id\`, [sent.email, sent.password]); if (!rows.length) return c.json({}, 403); await db.query("INSERT INTO profiles (email, role) VALUES ($1, 'admin')", [sent.email]); return c.json({}, 201) })

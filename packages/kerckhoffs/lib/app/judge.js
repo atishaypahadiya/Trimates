@@ -26,7 +26,7 @@ const secretish = (name) => SECRETISH.test(name) && !NOT_SECRET.test(name);
 const PLAIN_COOKIE = /^(?:user|account|username|email)$|^(?:\w+[-_.])?(?:user|account|workspace|org(?:ani[sz]ation)?|tenant|team|member|customer|profile)[-_]?id$|^(?:uid|visitor\w*|workspace|tenant|theme|locale|lang(?:uage)?|currency|consent|cart(?:[-_]?id)?|store|shop|region|country|timezone|tz|variant|view|layout|ref(?:errer)?|(?:\w+[-_])?bookmark|(?:selected|current|active|preferred|last|recent)[-_](?!session|token|auth)\w+|utm_\w+|sidebar\w*)$/i;
 // The id of a key, of a token, of an author: public, unlike what it names.
 const NAMES_ONE = /(?:[a-z0-9]I[dD]|[-_]id|[-_]?prefix|[-_]hint)$/;
-const isInput = (v) => v.k === 'x' && !!v.src && !v.verified;
+export const isInput = (v) => v.k === 'x' && !!v.src && !v.verified;
 // Something the caller proves who they are with.
 export function credential(v) {
   if (v.cred || v.k === 'ctx' || v.k === 'hreq' || v.session) return true;
