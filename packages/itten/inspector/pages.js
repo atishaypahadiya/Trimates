@@ -3,14 +3,12 @@
 // may be opened, and then the whole-app list (app.js) over those. Pages are
 // only opened. Nothing is clicked or typed, and nobody signs in.
 //
-// Usage: node inspector/pages.js <url> --out <dir> [--src <project folder>] [--also <path>]... [--seconds <n>]
+// Usage: node inspector/pages.js <url> --out <dir> [--src <project folder> [--files <list>]] [--also <path>]... [--seconds <n>]
 // Writes report.json (report/1), with `pages`: what was read and what was left out.
 
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { app, short } from './app.js';
-import { openSource } from './source.js';
+import { app, filesIn, short, unreadSaid } from './app.js';
 import { NO_WORKER } from './inspect.js';
 import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, bad, EXIT } from './usage.js';
 
@@ -96,27 +94,7 @@ async function visit(browser, url) {
   } finally { await ctx.close().catch(() => {}); }
 }
 
-// --------------------------------------------------------- the code beside it
-// One file that may not be read, as the fence round a run keeps those named for a secret, would end the reading of all.
-function readable(src, out) {
-  try { openSource(src); return src; } catch (e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e; }
-  const copy = mkdtempSync(join(out, 'src-'));
-  const walk = (rel) => {
-    let list;
-    try { list = readdirSync(join(src, rel), { withFileTypes: true }); } catch { return; }
-    mkdirSync(join(copy, rel), { recursive: true });
-    for (const e of list) {
-      const at = join(rel, e.name);
-      if (e.name.startsWith('.') || e.name === 'node_modules') continue;
-      if (e.isDirectory()) walk(at);
-      else if (e.isFile() && !FILE.test(e.name.replace(/\.(js|css)$/, ''))) try { if (statSync(join(src, at)).size <= 400_000) copyFileSync(join(src, at), join(copy, at)); } catch { rmSync(join(copy, at), { force: true }); }
-    }
-  };
-  walk('');
-  return copy;
-}
-
-export async function pages(url, { src = null, also = [], seconds = 120, out = tmpdir(), quiet = false } = {}) {
+export async function pages(url, { src = null, only = null, also = [], seconds = 120, quiet = false } = {}) {
   const began = Date.now(), { origin, pathname } = new URL(url);
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ channel: 'chromium' }).catch(() => chromium.launch());
@@ -143,20 +121,20 @@ export async function pages(url, { src = null, also = [], seconds = 120, out = t
       else if (!landed.has(same(v.path))) { landed.add(same(v.path)); read.push(origin + path); spent += v.ms * READS + READ_MS; }
     }
   } finally { await browser.close().catch(() => {}); }
-  const report = await app(read, { src: src && readable(resolve(src), out), quiet });
-  const why = [...(report.reason ? [report.reason] : []), ...failed];
+  const report = await app(read, { src, only, quiet });
+  const why = [...(report.missed ?? []), ...failed];
   return {
     ...report,
-    ...(report.status !== 'refused' && why.length ? { status: 'partial', reason: why.join('; ') } : {}),
+    ...(report.status !== 'refused' && why.length ? { status: 'partial', reason: [...why, ...(report.unread ? [unreadSaid(report.unread)] : [])].join('; ') } : {}),
     pages: { read: (report.read ?? []).map(short), door: [...new Set(door.map(short))], failed: why, left },
   };
 }
 
 const CLI = {
   name: 'pages.js',
-  usage: 'node itten/inspector/pages.js <url> --out <dir> [--src <project folder>] [--also <path>]... [--seconds <n>]',
+  usage: 'node itten/inspector/pages.js <url> --out <dir> [--src <project folder> [--files <list>]] [--also <path>]... [--seconds <n>]',
   positional: [1, 1],
-  flags: { out: 'value', src: 'value', also: 'list', seconds: 'value' },
+  flags: { out: 'value', src: 'value', files: 'value', also: 'list', seconds: 'value' },
 };
 if (startedAsCommand(import.meta.url)) {
   const args = readArgs(process.argv.slice(2), CLI), [url] = args._;
@@ -168,7 +146,7 @@ if (startedAsCommand(import.meta.url)) {
   outputPath(CLI, '--out', out);
   if (args.src) inputFolder(CLI, '--src', args.src);
   mkdirSync(out, { recursive: true });
-  const report = await pages(url, { src: args.src, also: args.also, out, ...(args.seconds ? { seconds: Number(args.seconds) } : {}) }).catch((e) => { console.error(failureText(CLI, e)); process.exit(EXIT.internal); });
+  const report = await pages(url, { src: args.src, only: filesIn(CLI, args.files), also: args.also, ...(args.seconds ? { seconds: Number(args.seconds) } : {}) }).catch((e) => { console.error(failureText(CLI, e)); process.exit(EXIT.internal); });
   writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   if (report.status === 'refused') { console.error(`Nothing was judged: ${report.reason}.`); process.exit(EXIT.blocked); }
   console.log(`${report.pages.read.length} pages read, ${report.findings.length} findings. Report: ${join(out, 'report.json')}`);

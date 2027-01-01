@@ -2,7 +2,7 @@
 // project, read as text: nothing of the project runs, and what a build wrote
 // is passed over, since an edit there is lost with the next build.
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, extname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { openMarkup } from './markup.js';
@@ -12,14 +12,18 @@ const MARKUP = new Set(['.html', '.htm', '.ejs', '.erb', '.hbs', '.handlebars', 
 const SKIP = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'vendor', '__tests__', 'target']);
 const MOST = 400_000;
 
-function* walk(dir) {
+const passed = (name) => name.startsWith('.') || SKIP.has(name);
+const written = (name) => (STYLE.has(extname(name)) || MARKUP.has(extname(name))) && !/\.(min|test|spec|stories|d)\.\w+$/.test(name);
+const wanted = (file) => { const parts = file.split('/'); return !parts.some((p) => p === '' || passed(p)) && written(parts.at(-1)); };
+
+function* walk(dir, shut) {
   let list;
-  try { list = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  try { list = readdirSync(dir, { withFileTypes: true }); } catch { shut(); return; }
   for (const e of list.sort((a, b) => a.name.localeCompare(b.name))) {
-    if (e.name.startsWith('.') || SKIP.has(e.name)) continue;
+    if (passed(e.name)) continue;
     const p = join(dir, e.name);
-    if (e.isDirectory()) yield* walk(p);
-    else if (e.isFile() && (STYLE.has(extname(e.name)) || MARKUP.has(extname(e.name))) && !/\.(min|test|spec|stories|d)\.\w+$/.test(e.name)) yield p;
+    if (e.isDirectory()) yield* walk(p, shut);
+    else if (e.isFile() && written(e.name)) yield p;
   }
 }
 
@@ -61,15 +65,30 @@ export function reasonAt(text, line) {
   return /^(\/\*|\/\/|<!--|\{\/\*|<%#|\*)/.test(above) && words(above) >= 4;
 }
 
-export function openSource(root) {
+// Which of the files git leaves alone. Where git cannot say, as where it may not be started, any of them may be one that
+// was never meant to be read, so none is.
+function kept(root, names) {
+  const r = spawnSync('git', ['-C', root, 'check-ignore', '--stdin'], { input: names.join('\n'), encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } });
+  if (r.status === 128 && /not a git repository/.test(r.stderr)) return names;
+  if (r.status !== 0 && r.status !== 1) return [];
+  const ignored = new Set(r.stdout.split('\n'));
+  return names.filter((n) => !ignored.has(n));
+}
+
+// only: the files that may be read, from the root, for a caller that knows them; else all but what git ignores.
+// unread: how many files and folders could not be read, so that a place written in one of them may be missed.
+export function openSource(root, { only = null } = {}) {
   const files = [];
-  const paths = [...walk(root)];
-  const ignored = new Set((spawnSync('git', ['-C', root, 'check-ignore', '--stdin'], { input: paths.map((p) => relative(root, p)).join('\n'), encoding: 'utf8' }).stdout || '').split('\n'));
-  for (const p of paths) {
-    const file = relative(root, p).split('\\').join('/');
-    if (ignored.has(file) || statSync(p).size > MOST) continue;
-    const text = readFileSync(p, 'utf8');
-    if (!built(text)) files.push({ file, text, style: STYLE.has(extname(p)) });
+  let unread = 0;
+  const names = only ? only.filter((n) => wanted(n)) : kept(root, [...walk(root, () => unread++)].map((p) => relative(root, p).split('\\').join('/')));
+  for (const file of names) {
+    let text;
+    try {
+      const p = join(root, file), st = lstatSync(p);
+      if (!st.isFile() || st.size > MOST) continue;
+      text = readFileSync(p, 'utf8');
+    } catch { unread++; continue; }
+    if (!built(text)) files.push({ file, text, style: STYLE.has(extname(file)) });
   }
 
   const styles = files.flatMap(({ file, text, style }) => {
@@ -121,6 +140,7 @@ export function openSource(root) {
   const clean = (s) => s.replace(/\[data-v-[\w-]+\]/g, '').replace(/\s+/g, ' ').trim();
   return {
     files: files.length,
+    unread,
     all: files,
     file: (name) => files.find((f) => f.file === name) ?? null,
     // With several apps in one project, the one nearest to the files asked about. Null when two are as near.

@@ -3,7 +3,8 @@
 // whole app: which sizes it uses, which it uses most, and what strays from
 // them, one finding a cause. Nothing on a page is clicked or typed.
 //
-// Usage: node inspector/app.js <url> [<url> ...] --out <dir> [--src <project folder>]
+// Usage: node inspector/app.js <url> [<url> ...] --out <dir> [--src <project folder> [--files <list>]]
+// --files: a JSON list of the files of --src that may be read; without it, all but what git ignores.
 // Writes app.json (report/1) and app.md.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { fieldText, heights, widths as widthEdits, labels as labelEdits, outline
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
-import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, EXIT } from './usage.js';
+import { badInput, inputJSON, readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, EXIT } from './usage.js';
 
 const PHONE = 390, DESK = 1280;
 const MOST = 10;
@@ -490,6 +491,15 @@ function page(report) {
   ].join('\n');
 }
 
+export const unreadSaid = (n) => `${n} ${n === 1 ? 'file or folder' : 'files or folders'} of the project could not be read, so an edit may miss a place`;
+// The list a caller gives of the files that may be read.
+export function filesIn(spec, path) {
+  if (!path) return null;
+  const list = inputJSON(spec, '--files', path);
+  if (!Array.isArray(list) || !list.every((f) => typeof f === 'string' && !f.split('/').includes('..'))) badInput(spec, `--files ${path} is not a list of files`);
+  return list;
+}
+
 export async function app(urls, o = {}) {
   const started = new Date().toISOString(), out = o.out ? resolve(o.out) : null;
   const say = o.quiet ? () => {} : (m) => process.stderr.write(`${m}\n`);
@@ -515,9 +525,10 @@ export async function app(urls, o = {}) {
   let report;
   if (!pages.length) report = { ...refusedReport(subject, `no page could be read: ${missed.join('; ')}`, started), blocked: true };
   else {
-    const { found, measures: own } = judge(pages, o.src ? openSource(resolve(o.src)) : null);
+    const code = o.src ? openSource(resolve(o.src), { only: o.only }) : null, { found, measures: own } = judge(pages, code), unread = code?.unread ?? 0;
+    const why = [...missed, ...(unread ? [unreadSaid(unread)] : [])];
     report = {
-      schema: REPORT, specialist: 'itten', version: VERSION, status: missed.length ? 'partial' : 'complete', ...(missed.length ? { reason: missed.join('; ') } : {}),
+      schema: REPORT, specialist: 'itten', version: VERSION, status: why.length ? 'partial' : 'complete', ...(why.length ? { reason: why.join('; ') } : {}), ...(missed.length ? { missed } : {}), ...(unread ? { unread } : {}),
       subject, started, read: [...new Set(pages.map((p) => p.path))], findings: found.map(written), measures: own,
     };
   }
@@ -530,9 +541,9 @@ export async function app(urls, o = {}) {
 
 const CLI = {
   name: 'app.js',
-  usage: 'node itten/inspector/app.js <url> [<url> ...] --out <dir> [--src <project folder>]',
+  usage: 'node itten/inspector/app.js <url> [<url> ...] --out <dir> [--src <project folder> [--files <list>]]',
   positional: [1, 200],
-  flags: { out: 'value', src: 'value' },
+  flags: { out: 'value', src: 'value', files: 'value' },
 };
 if (startedAsCommand(import.meta.url)) {
   const args = readArgs(process.argv.slice(2), CLI);
@@ -541,7 +552,7 @@ if (startedAsCommand(import.meta.url)) {
   const dir = args.out ?? 'itten-app';
   outputPath(CLI, '--out', dir);
   if (args.src) inputFolder(CLI, '--src', args.src);
-  const report = await app(args._, { out: dir, src: args.src }).catch((e) => { console.error(failureText(CLI, e)); process.exit(EXIT.internal); });
+  const report = await app(args._, { out: dir, src: args.src, only: filesIn(CLI, args.files) }).catch((e) => { console.error(failureText(CLI, e)); process.exit(EXIT.internal); });
   if (report.status === 'refused') { console.error(`Nothing was judged: ${report.reason}.`); process.exit(EXIT.blocked); }
   for (const f of told(report)) console.log(f.message);
   if (report.reason) console.log(`Partial run: ${short(report.reason)}.`);

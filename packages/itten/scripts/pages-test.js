@@ -5,11 +5,13 @@
 // Exports run() for scripts/check.js; it returns the failures.
 
 import { createServer } from 'node:http';
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { choose, mayAct, pages } from '../inspector/pages.js';
+import { openSource } from '../inspector/source.js';
 import { readArgs } from '../inspector/usage.js';
 
 const LEFT = [['/logout'], ['/log-out'], ['/users/signOut'], ['/account', 'Log out'], ['/x', 'Sign out of all devices'], ['/orders/4/delete'], ['/posts/remove/4'], ['/newsletter/unsubscribe'], ['/plan', 'Cancel'], ['/orders/4/cancel'],
@@ -37,20 +39,50 @@ function shop(extra = {}) {
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ asked, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
 }
 
+// A project with a file and a folder that may not be read, and files git ignores.
+const PLANTED = 'planted-7c1f';
+function project(dir) {
+  mkdirSync(join(dir, 'shut'), { recursive: true });
+  for (const [name, text] of [['site.css', CSS], ['secret.js', "export const a = 'one two'\n"], ['shut/in.css', '.a { height: 1px; }\n'], ['.gitignore', 'keys.txt\nlocal.js\n'], ['keys.txt', `${PLANTED}\n`], ['local.js', `export const k = '${PLANTED} field'\n`]]) writeFileSync(join(dir, name), text);
+  execFileSync('git', ['init', '-q', dir]);
+  chmodSync(join(dir, 'secret.js'), 0o000);
+  chmodSync(join(dir, 'shut'), 0o000);
+}
+const under = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+
+// What may not be read, or is ignored, is passed over, and the first is counted.
+function sourceTest(is) {
+  const dir = mkdtempSync(join(tmpdir(), 'itten-source-'));
+  try {
+    project(dir);
+    const names = (code) => code.all.map((f) => f.file).sort();
+    const path = process.env.PATH;
+    const code = openSource(dir);
+    is('the files read', [names(code), code.unread], [['site.css'], 2]);
+    const listed = openSource(dir, { only: ['site.css', 'secret.js', 'gone.css'] });
+    is('the files of a list', [names(listed), listed.unread], [['site.css'], 2]);
+    try {
+      process.env.PATH = '/nonexistent';
+      is('no git to say what is ignored, so nothing is read', names(openSource(dir)), []);
+      is('no git, and a list', names(openSource(dir, { only: ['site.css'] })), ['site.css']);
+    } finally { process.env.PATH = path; }
+    rmSync(join(dir, '.git'), { recursive: true });
+    is('a folder in no repository ignores nothing', names(openSource(dir)), ['local.js', 'site.css']);
+  } finally { chmodSync(join(dir, 'shut'), 0o700); rmSync(dir, { recursive: true, force: true }); }
+}
+
 export async function run({ quiet = true } = {}) {
   const fails = [], is = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) fails.push(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
   for (const [path, text] of LEFT) is(`${path} ${text ?? ''} may change something`, mayAct({ path, text }), true);
   for (const [path, text] of OPENED) is(`${path} ${text} only shows a page`, mayAct({ path, text }), false);
   is('one address linked twice, once with a word that says what it does', choose('/', [{ path: '/door', text: 'Door' }, { path: '/door', text: 'Sign out' }, { path: '/b' }]), { go: ['/b'], acts: 1, alike: 0 });
+  try { sourceTest(is); } catch (e) { fails.push(`the source could not be read: ${e.message}`); }
 
-  const dir = mkdtempSync(join(tmpdir(), 'itten-pages-'));
+  const dir = mkdtempSync(join(tmpdir(), 'itten-pages-')), src = mkdtempSync(join(tmpdir(), 'itten-src-'));
   try {
-    mkdirSync(join(dir, 'src'));
-    writeFileSync(join(dir, 'src/site.css'), CSS);
-    writeFileSync(join(dir, 'src/secret.js'), "export const a = 'x'\n");
-    chmodSync(join(dir, 'src/secret.js'), 0o000);
+    project(src);
     const small = await shop();
-    const r = await pages(small.url, { src: join(dir, 'src'), also: ['/about', '/session/destroy', '/orders'], out: dir, quiet }).finally(small.close);
+    const r = await pages(small.url, { src, also: ['/about', '/session/destroy', '/orders'], quiet }).finally(small.close);
     is('the pages read', r.pages.read, ['/', '/orders', '/orders/1', '/team', '/login', '/about']);
     is('the pages behind a sign-in', r.pages.door, ['/inside', '/quiet']);
     is('the page that is gone', r.pages.failed, ['/gone answered 404']);
@@ -59,21 +91,24 @@ export async function run({ quiet = true } = {}) {
     is('a run that could not read all', r.status, 'partial');
     const edit = r.findings.find((f) => f.check === 'field-text-phone')?.itten.fix?.edits[0];
     is('an edit, though one file beside it may not be read', [edit?.file, edit?.line], ['site.css', 3]);
+    is('how many files could not be read', r.unread, 2);
+    writeFileSync(join(dir, 'report.json'), JSON.stringify(r));
+    is('what git ignores, anywhere under --out', under(dir).filter((f) => /^keys|^local/.test(f.split('/').at(-1)) || readFileSync(f, 'utf8').includes(PLANTED)), []);
 
     const big = await shop(Object.fromEntries([['/', html(Array.from({ length: 14 }, (_, i) => `<a href="/${'abcdefghijklmn'[i]}-page">${i}</a>`).join(' '))], ...Array.from({ length: 14 }, (_, i) => [`/${'abcdefghijklmn'[i]}-page`, html(`<p>${i}</p>`)])]));
-    const few = await pages(big.url, { out: dir, quiet, seconds: 12 });
+    const few = await pages(big.url, { quiet, seconds: 12 });
     is('a list ended by its time says so', [few.pages.left.time > 0, few.pages.read.length + few.pages.left.time + few.pages.left.more], [true, 15]);
     big.asked.length = 0;
-    const ten = await pages(big.url, { out: dir, quiet }).finally(big.close);
+    const ten = await pages(big.url, { quiet }).finally(big.close);
     is('at most ten', [ten.pages.read.length, ten.pages.left], [10, { acts: 0, more: 5, time: 0 }]);
     is('no address past the ten is asked for', new Set(big.asked.filter((u) => /page|^\/$/.test(u))).size, 10);
 
     const shut = await shop({ '/': html(DOOR) });
-    const d = await pages(shut.url, { out: dir, quiet }).finally(shut.close);
+    const d = await pages(shut.url, { quiet }).finally(shut.close);
     is('an app that shows its sign-in first', [d.pages.read, d.pages.door], [['/'], ['/']]);
-    const none = await pages('http://127.0.0.1:9/', { out: dir, quiet });
+    const none = await pages('http://127.0.0.1:9/', { quiet });
     is('no server', [none.status, none.findings], ['refused', []]);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { chmodSync(join(src, 'shut'), 0o700); for (const d of [dir, src]) rmSync(d, { recursive: true, force: true }); }
   return fails;
 }
 
