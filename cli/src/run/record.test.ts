@@ -178,6 +178,13 @@ describe('a run record', () => {
     const part = temp();
     writeRecord(part, base({ findings: [{ ...f!, counted, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: again, unprobed: 'read-in-part' } } }] }), {});
     expect((readRecord(part, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.unprobed).toBe('read-in-part');
+    const read = (notRead: unknown) => {
+      const at = temp();
+      writeRecord(at, base({ findings: [{ ...f!, fix: { state: 'fixed', attempts: 0, checked: { routes: [], answers: [], read: 'erlang', notRead: notRead as string[] } } }] }), {});
+      return (readRecord(at, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.notRead;
+    };
+    expect(read(["Kerckhoffs: the old commits weren't there"])).toEqual(["Kerckhoffs: the old commits weren't there"]);
+    expect(read(7)).toEqual(['what was left out could not be read back']);
     writeRecord(half, base({ findings: [{ ...f!, counted: { ...counted, who: undefined } as never, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: { ...again, after: undefined } as never } } }] }), {});
     const no = (readRecord(half, 'abcdefgh') as RunRecord).findings[0]!;
     expect([no.counted, no.fix?.checked]).toEqual([undefined, undefined]);

@@ -47,6 +47,28 @@ describe('what Kerckhoffs read only in part', () => {
   });
 });
 
+describe('the list of what Kerckhoffs did not read', () => {
+  const read = (scope: unknown, over = {}) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { ...over, kerckhoffs: { scope } })) });
+  const SHALLOW = 'the commits before the oldest in this shallow clone were never fetched, so a key committed in them was not looked for: in CI, use actions/checkout with fetch-depth: 0; in a local clone, run git fetch --unshallow';
+  it('has each place with its reason, and says plainly that old commits were missing', () => {
+    const r = read({ partly: 3, short: [SHALLOW, 'this loop was followed for one round only: src/a.ts:4, src/b.ts'] });
+    expect(r.notRead).toEqual([{ by: 'kerckhoffs', why: "the old commits weren't there", files: [] }, { by: 'kerckhoffs', why: 'this loop was followed for one round only', files: ['src/a.ts:4', 'src/b.ts'] }]);
+    expect(r.partial).toContain("the old commits weren't there, so a key committed in them was not looked for");
+    expect(r.partial).not.toContain('clone');
+  });
+  it.each<[string, unknown, object?]>([
+    ['the places are cut short', { partly: 7, short: ['x: a.ts:1, b.ts:1, c.ts:1, d.ts:1, e.ts:1, and 2 more'] }],
+    ['fewer are named than counted', { partly: 3, short: ['x: a.ts:1'] }],
+    ['a reason names no place', { partly: 1, short: ['something was not read'] }],
+    ['the count is missing', { short: ['x: a.ts:1'] }],
+    ['the whole report is partial', { partly: 1, short: ['x: a.ts:1'] }, { status: 'partial', reason: 'a file was too big' }],
+  ])('is missing when %s', (_, scope, over) => {
+    const r = read(scope, over);
+    expect(r.partial).toBeTruthy();
+    expect(r.notRead).toBeUndefined();
+  });
+});
+
 describe('how many routes Kerckhoffs saw', () => {
   const seen = (kerckhoffs: Record<string, unknown>) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs })) }).routesSeen;
   it('is each method and path once, past what a fix run compares, 0 for none, and unknown where the report does not say', () => {
