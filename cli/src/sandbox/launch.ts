@@ -29,7 +29,8 @@ export function cleanLine(raw: string): string {
 
 // Each process under root, found through ps: pid and process group.
 function tree(root: number): { pid: number; pgid: number }[] {
-  const r = spawnSync(PS, ['-A', '-o', 'pid=,ppid=,pgid='], { encoding: 'utf8' });
+  // Asked while Trimates is being stopped too, where no signal can end a ps that never answers.
+  const r = spawnSync(PS, ['-A', '-o', 'pid=,ppid=,pgid='], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' });
   if (r.status !== 0) return [];
   const rows = r.stdout
     .split('\n')
