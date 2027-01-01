@@ -31,7 +31,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen, isInput, refusedAt } from '../lib/app/judge.js';
 import { MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTally, unread } from '../lib/app/left.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
@@ -258,6 +258,9 @@ const loaded = (v) => {
   return row;
 };
 const callerIn = (v) => !!holdsCaller(v);
+// The account of whoever was just proved, made on their first visit out of
+// that proof alone: it says who they are, and gives them a part in nothing.
+const ownAccount = (op) => /^(?:users?|accounts?|profiles?)$/i.test(op.table ?? '') && !op.rows.some((v) => find(v, isInput, isCaller));
 
 // ids, and ids[0].
 const partOf = (a, b) => !!a.src && !!b.src && a.src.in === b.src.in && a.src.path.slice(0, b.src.path.length).every((p, i) => p === b.src.path[i]);
@@ -412,7 +415,7 @@ function tiesOne(f, about, record, many, own) {
   const itself = there ? new Set(sides.flatMap((v) => (v.k === 'any' ? v.alts.map((a) => a.v) : [v])).flatMap((v) => { const out = []; for (let at = v; at && !(at.call && dataOp(at)); at = at.recv) out.push(at); return rowOf(v) ? out : []; })) : null;
   // note.ownerId === (query.owner ?? me): held against whoever they say, unless only an administrator may say it.
   const named = (w) => w.k === 'any' && w.alts.some((a) => ['body', 'query', 'param', 'header'].includes(a.v.src?.in) && !own(a.v) && ![...a.facts].some(overAll));
-  return sides.some((v) => find(v, (w) => own(w) && !readFrom(w, record), (w) => w === record || named(w) || !itself?.has(w) && !!own.past?.(w))) && sides.some((v) => find(v, about, other)) && (!by || trust(`whether ${by}() asks if the record is the caller's could not be told`));
+  return sides.some((v) => find(v, (w) => own(w) && !readFrom(w, record), (w) => w === record || named(w) || !itself?.has(w) && !!own.past?.(w))) && sides.some((v) => find(v, about, other)) && (!by || trust(`${by}() is given the record and the caller, and whether it asks if the one is the other's could not be told`));
 }
 // canOpen(me, note), whose code was not read: it was given both, and what it
 // asked of them is only its name's to say. A query that found a row, and a list
@@ -1014,7 +1017,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     // Something else of the request the caller was shown to belong to.
     // (header ?? query).tenant: looked at whole, and asked for whole.
     const either = (w) => w.k === 'any' && w.alts.every((a) => !!a.v.src && !partOf(a.v, id)) && ties(e.facts, (q) => w.alts.some((a) => sameField(q, a.v)));
-    const gave = new Set(all.filter((q) => q.i < i && q.op.write && /^(?:insert|create|upsert|save|add|put)/i.test(q.op.verb) && q.op.rows.some(callerIn)).map((q) => q.op.table));
+    const gave = new Set(all.filter((q) => q.i < i && q.op.write && /^(?:insert|create|upsert|save|add|put)/i.test(q.op.verb) && q.op.rows.some(callerIn) && !ownAccount(q.op)).map((q) => q.op.table));
     const without = (facts, tables) => (tables.size ? [...facts].filter((f) => ![f, ...(f.ways ?? []).map((w) => w.fact ?? w)].some((g) => (g.eq ?? [g.v]).some((v) => v && maySpeak(v, (w) => !!w.call && tables.has(dataOp(w)?.table)) && find(v, (w) => !!w.call && tables.has(dataOp(w)?.table))))) : facts);
     const byOthers = new Set([...owned.open, ...gave].filter((t) => t !== op.table));
     const allowances = new Map();
@@ -1099,7 +1102,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     if (lead) { on.unsure(`whether ${lead.name} is asked of the caller could not be told`); continue; }
     // Asked of something that was given both, whose code is not read.
     const put = [...e.facts].flatMap(each).filter((f) => !onlyThere(f)).flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => past(w) && !LIMITS.test(chain(w).map((l) => l.name ?? '').join(' ')) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
-    if (put) { on.unsure(`whether ${chain(put).map((l) => l.name).findLast((n) => n && !/^\d+$/.test(n)) ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
+    if (put) { const by = chain(put).findLast((l) => l.args && l.name && !l.name.startsWith('[')); on.unsure(by ? `${by.name}() is given the record and the caller, and whether it asks if the one is the other's could not be told` : 'something is asked of the record and the caller together, and whether that holds the one to the other could not be told'); continue; }
     if (!cols && !(op.table && owned.has(op.table)) && !byOwner(op, id)) { on.unsure(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
     const asks = leaveAt(e.facts, false) ?? (op.write || !out.length ? barredAt(r.trace, e.facts, i) : ((ways) => (ways.every(Boolean) ? ways[0] : null))(out.map((a) => (a.v.status?.v >= 400 ? null : barredAt(r.trace, a.facts, ((n) => (n < 0 ? Infinity : n))(r.trace.events.indexOf(a)))))));
     if (asks) { on.unsure(asks); continue; }
@@ -1158,6 +1161,13 @@ export function run(root) {
   const sql = sqlFilesOf(root, gaps);
   const seen = new Map();
   const follow = follower(root);
+  const bars = new Map();
+  const barOf = (r) => {
+    if (r.trace) return refusedAt(r.trace, Infinity, [403]);
+    const tokens = r.handler ? readJs(root, r.file, [])?.tokens : null;
+    const t = tokens?.slice(r.handler.from, r.handler.to + 1).find((q) => q.type === 'num' && q.value === '403');
+    return t ? `${r.file}:${t.line} answers 403` : null;
+  };
   const say = (r, key, message, note, locations) => {
     findings.push(finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
@@ -1238,7 +1248,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares it with the signed-in caller (${access.file}:${access.line}): any user who changes the id reaches another user's ${table ?? 'record'}. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
+      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares it with the signed-in caller (${access.file}:${access.line}): if it belongs to one user, any other who changes the id reaches it. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-01'],
@@ -1255,6 +1265,7 @@ export function run(root) {
         },
       }, r.file),
     })));
+    bars.set(findings.at(-1), barOf(r));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -1348,5 +1359,10 @@ export function run(root) {
   }, null, REASONS));
   findings.push(...untoldFindings(root, CHECK, meta, untold, 'reach a record by an id from the request, and read who is calling or ask for a role on the way: whether that holds the record to its owner was not followed to the end', 'it reaches a record by an id from the request, and whether what it reads of the caller holds the record to its owner was not followed to the end'));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes reach records by an id from the request without checking the owner'));
+  // Left to a person, it says what was looked for and not that there is none.
+  for (const f of findings) if (f.kerckhoffs.byHand && bars.has(f)) {
+    const bar = bars.get(f);
+    f.message = f.message.replace(/ and never compares it with the signed-in caller \(([^()]+)\): if it belongs/, (_, at) => `, and no comparison of it with the signed-in caller (${at}) was found.${bar ? ` ${bar} to some requests: see whether that is for a record that is not theirs.` : ''} If it belongs`);
+  }
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

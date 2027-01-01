@@ -26,7 +26,7 @@ const READS = /^(?:BinaryExpression|TemplateLiteral|IfStatement|WhileStatement|D
 const METHODS = /^(?:join|includes|indexOf|lastIndexOf|has|keys|toString|toLocaleString|toJSON|hasOwnProperty|delete|clear|charAt|charCodeAt|codePointAt|startsWith|endsWith|split|trim|trimStart|trimEnd|replace|replaceAll|toLowerCase|toUpperCase|padStart|padEnd|repeat|substring|substr|match|matchAll|test|exec|search|localeCompare|normalize|toFixed|copyWithin|union|intersection|difference|isSubsetOf|isSupersetOf|getTime|toISOString)$/;
 // They read the settings they are given: see lib/sanitizer.js.
 const SETTLED = /^(?:(?:isomorphic-)?dompurify|sanitize-html|xss|katex)$/;
-const CHANGED = 'it is handed to code that was not followed, which may change it';
+export const CHANGED = 'what holds it is passed on or kept elsewhere, and whether other code changes it there was not followed';
 // They read what they are given, and keep nothing of it that code could change.
 const READERS = /^(?:String|Number|Boolean|parseInt|parseFloat|isNaN|Symbol|fetch|structuredClone|encodeURIComponent|URLSearchParams|Headers|Error|Response|Date|RegExp|Blob|Uint8Array|URL|useEffect|useLayoutEffect|useMemo|useCallback|useImperativeHandle)$/;
 const PLATFORM = /^(?:react|preact(?:\/hooks)?|vue|@vue\/.+|solid-js|svelte|node-fetch|undici|cross-fetch|(?:node:)?(?:url|buffer|util))$/;
@@ -63,27 +63,36 @@ export function* children(n) {
 }
 
 // The language's own: what they answer holds no text of what they were given.
-const COUNTS = /^(?:toFixed|indexOf|findIndex|lastIndexOf|charCodeAt|codePointAt|localeCompare|toISOString|includes|some|every|has|test|startsWith|endsWith|getTime|getFullYear|getMonth|getDate|getTimezoneOffset)$/;
+const COUNTS = /^(?:toFixed|indexOf|findIndex|lastIndexOf|charCodeAt|codePointAt|localeCompare|toISOString|includes|some|every|has|test|startsWith|endsWith|getTime|getTimezoneOffset|get(?:UTC)?(?:FullYear|Month|Date|Day|Hours|Minutes|Seconds|Milliseconds)|toLocale(?:Date|Time)String)$/;
 const NUMBER = /^(?:parseInt|parseFloat|Number|BigInt|Boolean|isNaN|isFinite)$/;
 const NUMERIC = /^(?:parseInt|parseFloat|Number|BigInt|Boolean|isNaN|round|floor|ceil|abs|min|max|random|now|isInteger|isSafeInteger)$/;
-const MADE = /^(?:randomUUID|randomBytes|randomInt|uuid|uuidv4|uuidv7|v4|v7|nanoid|createId|cuid|ulid|useId|createObjectURL|toDataURL|createHash|digest|createHmac)$/;
-const MAKERS = /^(?:(?:node:)?crypto|uuid|nanoid|@paralleldrive\/cuid2|cuid|ulidx?|react|qrcode)$/;
+const MADE = /^(?:randomUUID|randomBytes|randomInt|uuid|uuidv4|uuidv7|v4|v7|nanoid|createId|cuid|ulid|useId|createObjectURL|toDataURL|toPng|toJpeg|createHash|digest|createHmac)$/;
+const MAKERS = /^(?:(?:node:)?crypto|uuid|nanoid|@paralleldrive\/cuid2|cuid|ulidx?|react|qrcode|html-to-image|dom-to-image(?:-more)?)$/;
 const SCHEMAS = /^(?:zod(?:\/.*)?|@hono\/zod-openapi|valibot|yup|@sinclair\/typebox)$/;
 // Only their own text or list goes on; what they are given picks a part of it.
-const PART = /^(?:toString|trim|trimStart|trimEnd|slice|substring|substr|toLowerCase|toUpperCase|toLocaleLowerCase|toLocaleUpperCase|normalize|repeat|at|charAt|split|flat|reverse|sort|toSorted|toReversed|filter|find|findLast|values|entries|pop|shift|match|matchAll|clone)$/;
+const PART = /^(?:toString|toLocaleString|trim|trimStart|trimEnd|slice|substring|substr|toLowerCase|toUpperCase|toLocaleLowerCase|toLocaleUpperCase|normalize|repeat|at|charAt|split|flat|reverse|sort|toSorted|toReversed|filter|find|findLast|values|entries|pop|shift|match|matchAll|clone)$/;
 // These hand back what they were given, or a part of it.
-const SAME = /^(?:String|toString|trim|trimStart|trimEnd|slice|substring|substr|toLowerCase|toUpperCase|toLocaleLowerCase|toLocaleUpperCase|normalize|padStart|padEnd|repeat|at|charAt|join|concat|split|flat|reverse|sort|toSorted|toReversed|filter|find|findLast|values|entries|fromEntries|from|pop|shift|assign|freeze|structuredClone|clone|resolve|all|allSettled|stringify|parse|decodeURIComponent|decodeURI|unescape|atob|btoa|match|matchAll|exec|raw|toRaw|unref|computed|ref|shallowRef|reactive|readonly|cache|memo|forwardRef|format|toValue|unwrap|Promise|Array|Object|URLSearchParams|URL|Date|Set|Map|dedent)$/;
+const SAME = /^(?:String|toString|toLocaleString|trim|trimStart|trimEnd|slice|substring|substr|toLowerCase|toUpperCase|toLocaleLowerCase|toLocaleUpperCase|normalize|padStart|padEnd|repeat|at|charAt|join|concat|split|flat|reverse|sort|toSorted|toReversed|filter|find|findLast|values|entries|fromEntries|from|pop|shift|assign|freeze|structuredClone|clone|resolve|all|allSettled|stringify|parse|decodeURIComponent|decodeURI|unescape|atob|btoa|match|matchAll|exec|raw|toRaw|unref|computed|ref|shallowRef|reactive|readonly|cache|memo|forwardRef|format|toValue|unwrap|Promise|Array|Object|URLSearchParams|URL|Date|Set|Map|dedent)$/;
 const EACH = /^(?:map|flatMap|forEach|filter|find|findLast|some|every|sort|findIndex)$/;
 const REQUEST_FIELD = /^(?:query|body|params|param|queries|parseBody|rawBody|files|file|headers|header|cookies|cookie|searchParams|search|pathname|href|url|originalUrl|json|text|formData|valid|pathParameters|queryStringParameters)(?:\(\))?$/;
 const REQUEST_NAME = /^_?(?:req|request|ctx|c|context|event|evt|args)$/;
 const ROUTE_FILE = /(?:^|\/)route\.[jt]sx?$/;
 const METHOD = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/;
 const PAGE = /(?:^|\/)(?:page|layout|default|template)\.[jt]sx?$/;
-const FETCH = /^(?:fetch|\$fetch|ofetch|axios|ky|got|request|useFetch|useSWR|useQuery|useSuspenseQuery|useLazyFetch|useMutation|useLoaderData|useRouteLoaderData|useActionData|mutateAsync|\$get|\$post|\$put|\$patch|\$delete|fetchApi|apiFetch|invoke)$/;
+const FETCH = /^(?:fetch|\$fetch|ofetch|axios|ky|got|request|useFetch|useSWR|useQuery|useSuspenseQuery|useLazyFetch|useAsyncData|useLazyAsyncData|useMutation|useLoaderData|useRouteLoaderData|useActionData|mutateAsync|\$get|\$post|\$put|\$patch|\$delete|fetchApi|apiFetch|invoke)$/;
 const STORE = /^(?:findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrThrow|findOne|findAll|findById|findByPk|queryRaw|\$queryRaw|\$queryRawUnsafe|queryRow|maybeSingle|single|toArray|getDocs|getDoc|hgetall|hget|lrange|query|execute|returning|onSnapshot)$/;
 // Their ref, cache, computed and the like hand on what they are given.
 const RENDERS = /^(?:react|preact|vue|@vue\/.*|svelte|solid-js|(?:node:)?(?:path|url|util))(?:\/.*)?$/;
 const NODE = /^(?:node:)?(?:path|os|url|fs|fs\/promises|child_process|readline|readline\/promises|util)$/;
+// What gives back the path of this app that it is asked for, and the app's own settings.
+const PATHS = [[/^\$app\/paths$/, /^(?:resolve|resolveRoute|asset|assets|base)$/], [/^(?:react-router(?:-dom)?|@remix-run\/react)$/, /^useHref$/], [/^vue-router$/, /^resolve$/]];
+const SETTINGS = [[/^config$/, /./], [/^envalid$/, /^cleanEnv$/], [/^vitepress$/, /^useData$/], [/^(?:dotenv|convict|env-var|@t3-oss\/env-.+)$/, /./]];
+const WORDS = /^(?:http-status(?:-codes)?|http-status-codes\/.+)$/;
+const named = (list, from, name) => list.some(([pkg, names]) => pkg.test(from ?? '') && names.test(name ?? ''));
+const OWN_SETTING = 'a setting of this app';
+const PAGE_OWN = 'it is read from the page, and what put it there was not followed';
+const KEPT = 'it was kept in this browser, and what put it there was not followed';
+const WINDOW = /^(?:window|self|globalThis|root|global)$/;
 export const TYPED = 'what is typed for the command as it starts or runs';
 const ASKS = /^(?:(?:node:)?readline(?:\/promises)?|prompts|inquirer|@inquirer\/.*|@clack\/prompts|enquirer|commander|yargs|minimist)$/;
 const TOOL = /(?:^|\/)(?:scripts?|bin|tools?|tooling|\.github|\.husky|ci|bench(?:marks?)?|generators?|migrations?|prisma)\//i;
@@ -247,7 +256,8 @@ export class Flow {
     if (isFn(n) || /^(?:Class(?:Declaration|Expression)|ObjectExpression|ArrayExpression)$/.test(n.type)) return { node: n, f };
     if (n.type === 'Identifier') {
       const b = this.lookup(n.top ? f.top : this.scopeOf(f, n), n.name);
-      if (!b) return null;
+      if (!b) return this.ofWindow(n.name, f, depth + 1);
+      if (b.kind === 'param' && !b.path.length && !b.writes.length) { const at = f.parent.get(b.fn); return isCall(at) && bare(at.callee) === b.fn && at.arguments[b.index] && !at.arguments.some((x) => x.type === 'SpreadElement') ? this.def(at.arguments[b.index], f, depth + 1) : null; }
       if (b.kind === 'import') {
         const m = this.module(f.file, b.from);
         if (m.ext) return { ext: m.ext, want: b.want };
@@ -260,7 +270,7 @@ export class Flow {
       return b.path.reduce((at, p) => at && this.field(at, p, depth + 1), d) ?? (b.path.length ? null : { node: b.init, f, binding: b });
     }
     if (n.type === 'ThisExpression') { for (let at = f.parent.get(n); at; at = f.parent.get(at)) if (/^Class/.test(at.type) && at.body?.type === 'ClassBody') return { node: at, f }; return null; }
-    if (isMember(n)) { const s = spine(n); const held = s.root?.type === 'Identifier' && this.lookup(this.scopeOf(f, s.root), s.root.name); if (held && held.puts.some((w) => w.path.join('.') === s.path.join('.'))) return null; const o = this.def(n.object, f, depth + 1); const key = keyName(n.property, n.computed); return o && key ? this.field(o, key, depth + 1) : null; }
+    if (isMember(n)) { const s = spine(n); const held = s.root?.type === 'Identifier' && this.lookup(this.scopeOf(f, s.root), s.root.name); if (held && held.puts.some((w) => w.path.join('.') === s.path.join('.'))) return null; const key = keyName(n.property, n.computed); const o = this.def(n.object, f, depth + 1) ?? null; if (!o && key && this.builtin(bare(n.object), f, /^(?:window|self|globalThis)$/)) return this.def({ type: 'Identifier', name: key, top: true }, f, depth + 1) ?? null; return o && key ? this.field(o, key, depth + 1) : null; }
     if (n.type === 'NewExpression') { const c = this.def(n.callee, f, depth + 1); return c?.node && /^Class/.test(c.node.type) ? c : c?.ext ? c : { node: n, f }; }
     if (isCall(n)) {
       const name = nameOf(n.callee);
@@ -268,8 +278,41 @@ export class Flow {
       if (/^(?:useCallback|memo|forwardRef|cache|useMemo|debounce|throttle|freeze)$/.test(name ?? '') && n.arguments[0]) return name === 'useMemo' ? null : this.def(n.arguments[0], f, depth + 1);
       const c = this.def(n.callee, f, depth + 1);
       if (c?.ext) return { ext: c.ext, want: c.want, node: n, f };
+      // const api = factory(); return { escape }: what one plain function hands back.
+      const back = isFn(c?.node) && !n.arguments.length && c.node.body.type === 'BlockStatement' ? c.node.body.body.at(-1) : null;
+      if (back?.type === 'ReturnStatement' && bare(back.argument)?.type === 'ObjectExpression' && (c.f.text.slice(c.node.start, back.start).match(/\breturn\b/g) ?? []).length === inner(c.node.body, back)) return { node: bare(back.argument), f: c.f };
     }
     return null;
+  }
+
+  // What a page's script finds under a name that its own file does not have: a function that another script of the
+  // page wrote at its top or put on the window. null where more than one may be meant.
+  ofWindow(name, f, depth = 0) {
+    if (depth > 12 || !/^[\w$]{3,}$/.test(name)) return null;
+    this.shared_ ??= new Map();
+    const key = `${f.markup ? f.file : ''}|${name}`;
+    if (this.shared_.has(key)) return this.shared_.get(key);
+    this.shared_.set(key, null);
+    // A module sees what stands on the window, and no name that a plain script has at its top.
+    const module = !f.markup && (f.exports.size || [...f.top.names.values()].some((b) => b.kind === 'import'));
+    const says = new RegExp(`\\bfunction\\s+${name.replace(/\$/g, '\\$')}\\b|\\b(?:window|self|globalThis|root|global|var|const|let)[.\\s]\\s*${name.replace(/\$/g, '\\$')}\\s*=`);
+    const got = [];
+    // A page or a module that puts the same name on the window may be the one that is meant.
+    const puts = new RegExp(`\\b(?:window|self|globalThis)\\.${name.replace(/\$/g, '\\$')}\\s*=(?!=)`);
+    if (this.files.some((x) => x !== f.file && !/\.[cm]?js$/.test(x) && puts.test(this.text(x) ?? ''))) return null;
+    for (const x of this.files) {
+      if (x === f.file || !/\.[cm]?js$/.test(x) || !says.test(this.text(x) ?? '') || f.markup && !f.text.includes(x.split('/').at(-1))) continue;
+      const g = this.open(x);
+      if (!g) return null;
+      const put = g.loose.filter(([w]) => w.type === 'AssignmentExpression' && isMember(bare(w.left)) && keyName(bare(w.left).property, bare(w.left).computed) === name && WINDOW.test(bare(bare(w.left).object).name ?? ''));
+      const top = g.top.names.get(name);
+      if (put.length > 1) return null;
+      if (put.length) got.push(this.def(put[0][0].right, g, depth + 1));
+      else if (!module && top && /^(?:fn|var)$/.test(top.kind) && !g.exports.size) got.push(this.def({ type: 'Identifier', name, top: true }, g, depth + 1));
+    }
+    const found = got.length === 1 && got[0]?.node ? got[0] : null;
+    this.shared_.set(key, found);
+    return found;
   }
 
   field(at, key, depth) {
@@ -303,8 +346,34 @@ export class Flow {
     this.found = new Map();
     this.frames = [frame(0)];
     this.nested = 0;
+    this.met = new Map();
     this.at(node, f, null, [], 0);
-    return [...this.found.values()];
+    return Object.assign([...this.found.values()], { met: [...this.met.values()] });
+  }
+
+  // What looks at the value on its way and was not worked out: a text names it, so that nobody is told that nothing stands there.
+  meet(node, f) {
+    if (!this.met || !node?.loc || node.start < 0) return;
+    const said = f.text.slice(node.start, node.end).replace(/\s+/g, ' ').replace(/`/g, "'");
+    this.met.set(`${f.file}|${node.start}`, { file: f.file, line: node.loc.start.line, said: said.length > 60 ? `${said.slice(0, 57)}...` : said });
+  }
+
+  // Whether a test asks more of the value than whether it is there.
+  asksOf(test, text, f) {
+    const t = bare(test);
+    if (!t || !(t.start >= 0)) return false;
+    const plain = (x) => f.text.slice(x.start, x.end).replace(/\s|\?(?=\.)|!(?=\.|$)/g, '');
+    const same = (x) => !!x && plain(bare(x)) === text;
+    if (same(t)) return false;
+    if (t.type === 'UnaryExpression') return this.asksOf(t.argument, text, f);
+    if (t.type === 'LogicalExpression') return this.asksOf(t.left, text, f) || this.asksOf(t.right, text, f);
+    if (t.type === 'BinaryExpression') {
+      if (/^[!=]==?$/.test(t.operator) && [t.left, t.right].some((x) => /Literal$/.test(bare(x).type) || bare(x).name === 'undefined')) return false;
+      return [t.left, t.right].some((x) => !same(x) && this.asksOf(x, text, f)) || [t.left, t.right].some(same);
+    }
+    if (isMember(t)) return !same(t.object) && this.asksOf(t.object, text, f);
+    if (isCall(t)) { const on = isMember(bare(t.callee)) ? bare(t.callee).object : null; return !/^(?:isArray|isString|Boolean|String|trim)$/.test(nameOf(t.callee) ?? '') && [on, ...t.arguments].some((x) => x && (same(x) || this.asksOf(x, text, f))); }
+    return false;
   }
 
   start(k, node, f, path = [], what = '', checked = false) {
@@ -965,18 +1034,50 @@ export class Flow {
     if (/^process\.(?:env|argv|cwd|platform|pid|execPath|version|stdin)|^(?:Bun|Deno)\.(?:env|argv|args)/.test(all)) return this.start('own', n, f, path, /^(?:process\.(?:argv(?!\.[01]\b)|stdin)|(?:Bun|Deno)\.arg)/.test(all) ? TYPED : /^\w+\.env/.test(all) ? 'a setting of the machine it runs on' : '');
     if (/^(?:(?:window|document|self|globalThis)\.)?location\b/.test(all)) return this.start(/\.(?:origin|host|hostname|protocol|port)\b/.test(all) || this.sink.scheme && /\blocation(?:\.(?:href|pathname))?$/.test(all) ? 'host' : /\.(?:search|hash|href)\b/.test(all) ? 'request' : 'host', n, f, path, "the page's address");
     if (/^(?:window|document)\.(?:referrer|name)\b/.test(all)) return this.start('request', n, f, path, "the page's address");
-    if (/^(?:window\.)?(?:localStorage|sessionStorage)\b/.test(all)) return this.start('unknown', n, f, path, 'it was kept in this browser, and what put it there was not followed');
-    if (/^document\b/.test(all) && /\.(?:value|innerHTML|outerHTML|textContent|innerText|cookie|dataset|href|src|getAttribute)\b/.test(all)) return this.start('unknown', n, f, path, 'it is read from the page, and what put it there was not followed');
+    if (/^(?:window\.)?(?:localStorage|sessionStorage)\b/.test(all)) return this.start('unknown', n, f, path, KEPT);
+    if (/^document\b/.test(all) && /\.(?:value|innerHTML|outerHTML|textContent|innerText|cookie|dataset|href|src|getAttribute)\b/.test(all)) return this.start('unknown', n, f, path, PAGE_OWN);
     if (/^(?:document|(?:window\.)?(?:inner|outer|scroll|screen|devicePixelRatio))/.test(all) && !/^document\.(?:URL|documentURI|baseURI)\b/.test(all)) return this.start('own', n, f, path);
     if (/^document\./.test(all)) return this.start('request', n, f, path, "the page's address");
     const each = f.each?.get(n.name);
     if (each) return this.at(each.node, each.f, null, ['*', ...path], 0);
+    if (/\.vue$/.test(f.file) && this.ofComponent(n, f, path)) return undefined;
+    if (/^(?:window|self|globalThis)$/.test(n.name)) return this.start('unknown', n, f, path, `${[n.name, ...path.filter((p) => /^\w+$/.test(p))].slice(0, 2).join('.')} is kept on the window of the page, and what put it there was not followed`);
     return this.start('unknown', n, f, path, `${n.name} is not defined in the code that was read`);
+  }
+
+  // A name in the markup of a Vue page whose script is written as export default { data, computed, props }.
+  ofComponent(n, f, path) {
+    const made = bare(f.exports.get('default')?.node);
+    const it = isCall(made) ? bare(made.arguments[0]) : made;
+    if (it?.type !== 'ObjectExpression') return false;
+    const part = (name) => { const p = it.properties.find((x) => x.key && keyName(x.key, x.computed) === name); return p ? p.type === 'ObjectMethod' ? p : bare(p.value) : null; };
+    const names = (o) => (o?.type === 'ObjectExpression' ? o.properties.filter((x) => x.key && keyName(x.key, x.computed) === n.name) : o?.type === 'ArrayExpression' ? o.elements.filter((x) => x?.value === n.name) : []);
+    const computed = names(part('computed'))[0];
+    if (computed) {
+      const fn = computed.type === 'ObjectMethod' ? computed : isFn(bare(computed.value)) ? bare(computed.value) : null;
+      if (fn) this.returns(fn, f, null, path, 0, []); else this.start('unknown', computed, f, path, 'it is worked out by the component in a way that was not followed');
+      return true;
+    }
+    if (names(part('props')).length) { this.start('unknown', n, f, path, 'it is given to this component from outside'); return true; }
+    for (const name of ['data', 'setup']) {
+      const fn = part(name);
+      const back = isFn(fn) ? fn.body.type === 'BlockStatement' ? bare(fn.body.body.findLast((s) => s.type === 'ReturnStatement')?.argument) : bare(fn.body) : null;
+      const held = names(back)[0];
+      if (!held) continue;
+      // It may be set as vm.url, by v-model, or by a whole object put over it.
+      if (name === 'data') this.start('unknown', held, f, path, 'the component keeps it, and what it is set to later was not followed');
+      this.at(held.value ?? held, f, null, path, 0);
+      return true;
+    }
+    if (it.properties.some((x) => x.type === 'SpreadElement' || /^(?:computed|mixins|extends)$/.test(keyName(x.key, x.computed) ?? ''))) { this.start('unknown', n, f, path, `the component takes ${n.name} in from elsewhere, which was not followed`); return true; }
+    return false;
   }
 
   imported(b, n, f, path, depth) {
     const m = this.module(f.file, b.from);
     if (m.own) return this.start('fixed', n, f);
+    if (m.ext && (WORDS.test(m.ext) || (this.sink.scheme || this.sink.home) && /^(?:base|assets)$/.test(b.want) && named(PATHS, m.ext, b.want))) return this.start('fixed', n, f);
+    if (m.ext && named(SETTINGS, m.ext, b.want)) return this.start('own', n, f, path, OWN_SETTING);
     if (m.ext) return this.start('unknown', n, f, path, `it comes from the package ${m.ext}`);
     if (!m.f) return this.start('unknown', n, f, path, m.file ? `${m.file} was not read` : `${b.from} was not found`);
     return this.export(m.f, b.want, n, f, path, depth, new Set());
@@ -1265,6 +1366,10 @@ export class Flow {
     }
     const name = this.fnName(fn, f);
     if (!name) return this.start('unknown', n, f, path, 'what calls this function was not followed');
+    // useMutation({ mutationFn, onSuccess }): the one is given what the other answers.
+    const set = name === 'onSuccess' && b.index === 0 && (f.parent.get(fn)?.type === 'ObjectExpression' ? f.parent.get(fn) : f.parent.get(f.parent.get(fn)));
+    const asks = set?.type === 'ObjectExpression' && set.properties.find((p) => keyName(p.key, p.computed) === 'mutationFn');
+    if (asks) { const g = asks.type === 'ObjectMethod' ? { node: asks, f } : this.def(asks.value, f); return isFn(g?.node) ? this.returns(g.node, g.f, null, path, depth, []) : this.start('reply', asks, f, path, 'what the function given as mutationFn answers'); }
     const reach = this.isExported(fn, name, f) ? [f, ...this.files.filter((x) => x !== f.file && (this.text(x) ?? '').includes(name)).slice(0, 60).map((x) => this.open(x)).filter(Boolean)] : [f];
     const alone = fn.type === 'ClassMethod' || fn.type === 'ObjectMethod' || f.parent.get(fn)?.type === 'ObjectProperty';
     const maker = fn.kind === 'constructor' ? this.classAt(fn, f)?.node : null;
@@ -1309,7 +1414,7 @@ export class Flow {
     }
     if (found && maybe) this.start('unknown', maybe[0], maybe[1], path, `${name}() is called here too, on something that was not followed`);
     // The whole of what a component is given has no field that says what it is.
-    if (!found || found > CALLERS) this.start('unknown', n, f, path.length > b.path.length ? path : [], found ? `${name} is used in more places than this reader follows` : `nothing that was read calls ${name}`);
+    if (!found || found > CALLERS) this.start('unknown', n, f, path.length > b.path.length ? path : [], found ? `${name} is used in more places than this reader follows` : alone ? `what calls ${name} was not followed` : `nothing that was read calls ${name}`);
     return undefined;
   }
 
@@ -1351,7 +1456,10 @@ export class Flow {
       return this.start('unknown', n, f, path, 'it comes with an event');
     }
     if (i > 0 && /^(?:get|post|put|patch|delete|all|use|route|register)$/.test(name) && b.index <= 1 && REQUEST_FIELD.test(path[0] ?? '')) return this.start('request', n, f, path, 'the request');
-    return this.start('unknown', n, f, path, `it is given by ${name || 'a call'}`);
+    // c.env.BASE_URL of Hono: what the one who runs the server set for it. c.env.incoming is the request, and what
+    // c.env.LINKS.get() gives was put in a store by somebody.
+    if (/^(?:get|post|put|patch|delete|all|use|onError|notFound)$/.test(name) && b.index <= 1 && path[0] === 'env' && /^[A-Z][A-Z0-9_]*$/.test(path[1] ?? '')) return path.length === 2 ? this.start('own', n, f, path, 'a setting of the server') : this.start('stored', n, f, path, `what ${path[1]} of the server gives`);
+    return this.start('unknown', n, f, path, `it is handed over by ${name ? `${name}()` : 'a call'}`);
   }
 
   returns(fn, f, ctx, path, depth, args) {
@@ -1375,24 +1483,52 @@ export class Flow {
     return from?.type === 'RegExpLiteral' || from?.type === 'NewExpression' && /^(?:RegExp|Set|Map|WeakSet|WeakMap|URLSearchParams|Headers|FormData)$/.test(nameOf(bare(from.callee)) ?? '') || isMember(on) && keyName(on.property, on.computed) === 'searchParams';
   }
 
+  // Whether a function gives back nothing open, whatever it is handed. Asked from
+  // its own start, so that one called deep inside other code is known for what it is.
+  // What is clean in a page is not so in a query, so each sink has its own answer.
+  seals(d) {
+    this.sealing ??= new WeakMap();
+    if (!this.sealing.has(this.sink)) this.sealing.set(this.sink, new Map());
+    const known = this.sealing.get(this.sink);
+    if (!known.has(d.node)) {
+      known.set(d.node, false);
+      const any = d.node.params.map((p) => ({ node: { type: 'Anything', start: p.start, end: p.end, loc: p.loc }, f: d.f, ctx: null }));
+      const got = any.length ? this.aside(() => this.returns(d.node, d.f, null, [], 0, any)) : [];
+      known.set(d.node, got.length > 0 && got.every(([, s]) => s.k === 'fixed' || s.k === 'own'));
+    }
+    return known.get(d.node);
+  }
+
   call(n, f, ctx, path, depth) {
     const callee = bare(n.callee);
     const name = nameOf(callee) ?? '';
     const args = n.arguments;
     const on = isMember(callee) ? bare(callee.object) : null;
-    const d = this.def(callee, f);
+    const d = this.def(callee, f) ?? this.handedIn(callee, f, ctx);
     // true where the library that does it is known; 'by name' where only a name says so.
     const cleans = this.sink.clean?.(n, name, d, f, this, ctx);
     if (cleans === true) return this.start('fixed', n, f);
     if (isFn(callee)) return this.returns(callee, f, ctx, path, depth, args.map((node) => ({ node, f, ctx })));
+    if (name === 'filter' && on && args[0] && !(bare(args[0]).type === 'Identifier' && this.builtin(bare(args[0]), f, /^(?:Boolean|String)$/))) {
+      const g = this.def(args[0], f);
+      const test = isFn(g?.node) && g.node.body.type !== 'BlockStatement' ? g.node.body : null;
+      const p = test && g.node.params[0]?.type === 'Identifier' ? g.node.params[0].name : null;
+      // list.filter((t) => /^[a-z]{2}$/.test(t)): what is left of the list is held to the pattern.
+      const held = p && !/^\d+$/.test(path[0] ?? '') && this.holds(test, true, [p, ...path.slice(1)].join('.'), g.f);
+      this.doubt = null;
+      if (held) return this.start('fixed', n, f);
+      this.meet(test ?? args[0], test ? g.f : f);
+    }
     if (d?.node && isFn(d.node)) {
       if (d.node.generator) return this.start('unknown', n, f, path, `${name} is a generator`);
       const given = args.map((node) => ({ node, f, ctx }));
+      if (cleans && this.seals(d)) return this.start('fixed', n, f);
       // Named for making a value safe, with a decision in it: whether it does is not a thing to guess.
       if (cleans || !this.sink.readsHelpers && /safe|valid|allow|trusted/i.test(name) && /\bif\b|\?|\btry\b/.test(d.f.text.slice(d.node.start, d.node.end))) {
         const got = this.aside(() => this.returns(d.node, d.f, d.f === f ? ctx : null, path, depth, given));
-        if (got.some(([, s]) => s.k === 'request' || s.k === 'person')) this.start('unknown', n, f, [], checkedBy(name), true);
-        this.keep(got.filter(([, s]) => s.k !== 'request' && s.k !== 'person'));
+        const open = (s) => s.k === 'request' || s.k === 'person' || cleans && /^(?:stored|reply|unknown)$/.test(s.k);
+        if (got.some(([, s]) => open(s))) this.start('unknown', n, f, [], checkedBy(name), true);
+        this.keep(got.filter(([, s]) => !open(s)));
         return undefined;
       }
       return this.returns(d.node, d.f, d.f === f ? ctx : null, path, depth, given);
@@ -1402,16 +1538,25 @@ export class Flow {
     if (!d && !on && (name === 'encodeURIComponent' || name === 'encodeURI' && !this.sink.scheme)) return this.sink.direct ? this.many(args, f, ctx, [], depth) : this.start('fixed', n, f);
     if (/^(?:parse|safeParse|parseAsync|safeParseAsync|validate|validateSync)$/.test(name) && on && !(on.type === 'Identifier' && on.name === 'JSON')) {
       const inner = name.startsWith('safe') && path[0] === 'data' ? path.slice(1) : path;
-      if (this.schemaSays(on, f, inner)) return this.start('fixed', n, f);
+      if (this.schemaSays(on, f, inner) || inner[0] === '#' && this.schemaNames(on, f)) return this.start('fixed', n, f);
+      this.meet(n, f);
       this.many([args[0]], f, ctx, inner, depth);
       // Only a schema is known to hand back what it was given.
       return args[0] && this.isSchema(on, f) ? undefined : this.start('unknown', n, f, inner, `it is what ${name}() gives, and what gives it was not followed`);
     }
     if (name === 'keys') return this.at(on && !this.builtin(on, f, /^(?:Object|Reflect|Array)$/) ? on : args[0], f, ctx, ['#'], depth);
     if (on && !d?.ext && /^(?:test|has)$/.test(name) && !this.tells(on, f)) return this.start('unknown', n, f, path, `what ${name}() gives back there was not followed`);
-    if (!d?.ext && (on ? COUNTS.test(name) || NUMERIC.test(name) && this.builtin(on, f, /^(?:Math|Number|Date|BigInt|performance)$/) : !d && NUMBER.test(name))) return this.start('fixed', n, f);
+    if (!d?.ext && (on ? COUNTS.test(name) || this.builtin(on, f, /^Math$/) || NUMERIC.test(name) && this.builtin(on, f, /^(?:Math|Number|Date|BigInt|performance)$/) : !d && NUMBER.test(name))) return this.start('fixed', n, f);
     if (name === 'valueOf' && on) return this.at(on, f, ctx, path, depth);
-    if (MADE.test(name) && (MAKERS.test(d?.ext ?? '') || on && (this.builtin(on, f, /^(?:crypto|URL)$/) || name === 'digest' && this.hashes(on, f)))) return this.start('fixed', n, f);
+    if ((this.sink.scheme || this.sink.home) && (named(PATHS, d?.ext, name) || !on && nameOf(bare(this.lookup(this.scopeOf(f, n), name)?.init)?.callee) === 'useLocalePath')) return args[0] ? this.at(args[0], f, ctx, [], depth) : this.start('fixed', n, f);
+    if (named(SETTINGS, d?.ext, d?.ext === 'vitepress' ? d.want : name) || !d && !on && name === 'useRuntimeConfig') return this.start('own', n, f, path, OWN_SETTING);
+    if (d?.ext === 'vitepress' && name === 'withBase' || !d && /^\$(?:derived|state)$/.test(name) && /\.svelte(?:\.[jt]s)?$/.test(f.file)) return args[0] ? this.at(args[0], f, ctx, path, depth) : this.start('fixed', n, f);
+    if (!d && on?.name === '$derived' && name === 'by' && isFn(bare(args[0]))) return this.returns(bare(args[0]), f, ctx, path, depth, []);
+    if (/^(?:format|formatRange|of|select)$/.test(name) && on && this.formats(on, f)) return this.start('fixed', n, f);
+    // The address of a picture that a canvas drew.
+    if (!d && on && name === 'toDataURL' && !this.declares(name)) return this.start('fixed', n, f);
+    if (name === 'getItem' && /(?:^|\.)(?:local|session)Storage$/.test(f.text.slice(Math.max(on?.start ?? 0, (on?.end ?? 0) - 16), on?.end ?? 0))) return this.start('unknown', n, f, path, KEPT);
+    if (MADE.test(name) && (MAKERS.test(d?.ext ?? '') || on && (this.builtin(on, f, /^(?:crypto|URL)$/) || isMember(on) && /^(?:crypto|URL)$/.test(nameOf(on) ?? '') && this.builtin(bare(on.object), f, /^(?:window|globalThis|self)$/) || name === 'digest' && this.hashes(on, f)))) return this.start('fixed', n, f);
     if (name === 'useLocation' && path[0] === 'state') return this.start('unknown', n, f, path, 'it is what this app gave the page as it went there');
     if (/^(?:useSearchParams|useParams|useLocation|useRoute|headers|cookies|getQuery|getRouterParams?|readBody)$/.test(name)) return this.start('request', n, f, path, "the page's address");
     if (name === 'useRouter') return this.start(/^(?:query|asPath)$/.test(path[0] ?? '') ? 'request' : 'unknown', n, f, path, "the page's address");
@@ -1459,8 +1604,8 @@ export class Flow {
       return this.start('unknown', n, f, path, /child_process$/.test(d.ext) ? `it is what the command of ${name}() prints` : `it is what ${name}() reads from the disk`);
     }
     if (/^(?:join|resolve)$/.test(name) && on && /^(?:path|posix|win32)$/.test(nameOf(on) ?? '')) return this.many(args, f, ctx, [], depth);
-    if (FETCH.test(name) || on && /^(?:axios|ky|got|api|http|client|trpc|\$http)$/i.test(rootName(on) ?? '') && !STORE.test(name) || d?.ext && /^(?:axios|ky|got|ofetch|swr|@tanstack\/)/.test(d.ext)) return this.start('reply', n, f, path, `what ${name}() answers`);
-    if (STORE.test(name)) return this.start('stored', n, f, path, `what ${name}() reads`);
+    if (FETCH.test(name) || on && /^(?:axios|ky|got|api|http|client|trpc|\$http)$/i.test(rootName(on) ?? '') && !STORE.test(name) || d?.ext && /^(?:axios|ky|got|ofetch|swr|@tanstack\/)/.test(d.ext)) return this.start('reply', n, f, path, `what ${name}() ${FETCH.test(name) || d?.ext ? 'answers' : 'gives'}`);
+    if (STORE.test(name) && !(name === 'query' && /^(?:req|request)$/.test(nameOf(on) ?? ''))) return this.start('stored', n, f, path, `what ${name}() reads`);
     if (/^(?:json|text|formData|get|getAll|query|param|header|valid|body|queries|parseBody|arrayBuffer|blob)$/.test(name) && on) return this.at(on, f, ctx, [`${name}()`, ...(/^(?:get|getAll|query|param|header)$/.test(name) && bare(args[0])?.type === 'StringLiteral' ? [bare(args[0]).value] : []), ...path], depth);
     if (name === 'entries' && (on || args[0])) {
       const of = on && !this.builtin(on, f, /^Object$/) ? on : args[0];
@@ -1488,7 +1633,27 @@ export class Flow {
       return this.many(pure && PART.test(name) ? [] : args.filter((a) => !isFn(bare(a))), f, ctx, rest, depth);
     }
     if (/^(?:getElementById|querySelector|closest|createElement)$/.test(name) && /^(?:client|offset|scroll)(?:Width|Height|Top|Left)$/.test(path[0] ?? '')) return this.start('fixed', n, f);
+    if (on && /^(?:getElementById|getElementsBy\w+|querySelector(?:All)?|closest|getAttribute)$/.test(name) && !this.declares(name)) return this.start('unknown', n, f, path, path[0] === 'value' ? 'it is what stands in a field of the page' : PAGE_OWN);
     return this.start('unknown', n, f, path, `it is what ${name || 'a call'}() gives${d?.ext ? `, from the package ${d.ext}` : ''}`);
+  }
+
+  // A function that its caller hands in: page(rows, escape).
+  handedIn(callee, f, ctx) {
+    const b = callee.type === 'Identifier' ? this.lookup(this.scopeOf(f, callee), callee.name) : null;
+    if (b?.kind !== 'param' || b.path.length || b.writes.length) return null;
+    for (let c = ctx; c; c = c.up) if (c.fn === b.fn) return c.args[b.index] ? this.def(c.args[b.index].node, c.args[b.index].f) : null;
+    return null;
+  }
+
+  // new Intl.NumberFormat() and the like, whose words are figures, dates and the names of places. Not
+  // ListFormat, which joins what it is given.
+  formats(on, f) { const m = bare(this.def(on, f)?.node ?? on); const c = (m?.type === 'NewExpression' || isCall(m)) && bare(m.callee); return isMember(c) && /^(?:Number|DateTime|RelativeTime)Format$|^(?:PluralRules|DisplayNames)$/.test(keyName(c.property, c.computed) ?? '') && this.builtin(bare(c.object), f, /^Intl$/); }
+
+  // Whether the project writes a function or a method of that name itself.
+  declares(name) {
+    this.own_ ??= new Map();
+    if (!this.own_.has(name)) { const said = new RegExp(`\\bfunction\\s+${name}\\b|(?<![\\w$.])${name}\\s*(?:\\([^()]*\\)\\s*(?::[^{};=]{1,200})?\\{|[:=]\\s*(?:async\\s*)?(?:function|\\())`); this.own_.set(name, this.files.some((x) => said.test(this.text(x) ?? ''))); }
+    return this.own_.get(name);
   }
 
   isSchema(on, f) {
@@ -1523,6 +1688,23 @@ export class Flow {
     return false;
   }
 
+  // Whether an object schema of zod leaves only the names that are written in it: it drops every other one unless it is told to keep them.
+  schemaNames(node, f, depth = 0) {
+    const n = bare(node);
+    if (!n || depth > 8) return false;
+    if (isCall(n) && isMember(bare(n.callee))) {
+      const name = nameOf(n.callee);
+      const on = bare(n.callee).object;
+      if (/^(?:object|strictObject)$/.test(name) && bare(on).type === 'Identifier') return this.def(on, f)?.ext === 'zod' && bare(n.arguments[0])?.type === 'ObjectExpression' && bare(n.arguments[0]).properties.every((p) => p.key && !p.computed);
+      if (/^(?:partial|required|pick|omit|strict|strip|superRefine|refine|optional|nullable|describe|readonly)$/.test(name)) return this.schemaNames(on, f, depth + 1);
+      if (name === 'merge') return this.schemaNames(on, f, depth + 1) && this.schemaNames(n.arguments[0], f, depth + 1);
+      if (/^(?:extend|safeExtend)$/.test(name)) return this.schemaNames(on, f, depth + 1) && bare(n.arguments[0])?.type === 'ObjectExpression' && bare(n.arguments[0]).properties.every((p) => p.key && !p.computed);
+      return false;
+    }
+    const d = n.type === 'Identifier' ? this.def(n, f) : null;
+    return !!d?.node && d.node !== n && this.schemaNames(d.node, d.f, depth + 1);
+  }
+
   // Whether the value that is asked about is also held to begin with a slash.
   rooted(f) {
     if (!this.about || this.about.f !== f) return false;
@@ -1538,13 +1720,20 @@ export class Flow {
     this.about = { n, f };
     if (n.start === undefined || n.start < 0) return false;
     const text = f.text.slice(n.start, n.end).replace(/\s|\?(?=\.)|!(?=\.|$)/g, '');
+    const unsettled = [];
+    const no = () => { for (const t of unsettled) this.meet(t, f); return false; };
     for (let at = n, up = f.parent.get(n); up; at = up, up = f.parent.get(up)) {
+      const around = /^(?:If|Conditional)/.test(up.type) && up.test !== at ? up.test : up.type === 'LogicalExpression' && up.right === at && up.operator !== '??' ? up.left : null;
+      if (around && this.asksOf(around, text, f)) unsettled.push(around);
       if (up.type === 'IfStatement' && up.test !== at && this.holds(up.test, up.consequent === at, text, f)) return true;
       if (up.type === 'ConditionalExpression' && up.test !== at && this.holds(up.test, up.consequent === at, text, f)) return true;
       if (up.type === 'LogicalExpression' && up.right === at && up.operator !== '??' && this.holds(up.left, up.operator === '&&', text, f)) return true;
       if (Array.isArray(up.body)) for (const s of up.body) {
         if (s === at || s.start >= at.start) break;
         if (s.type === 'IfStatement' && !s.alternate && leaves(s.consequent) && this.holds(s.test, false, text, f)) return true;
+        if (s.type === 'IfStatement' && leaves(s.consequent) && this.asksOf(s.test, text, f)) unsettled.push(s.test);
+        const by = this.givenTo(s, text, f);
+        if (by) unsettled.push(by);
         const e = s.type === 'ExpressionStatement' ? bare(s.expression) : null;
         if (isCall(e) && e.arguments.some((a) => f.text.slice(a.start, a.end).replace(/\s/g, '') === text)) {
           if (this.asserts(e, f)) return true;
@@ -1561,7 +1750,21 @@ export class Flow {
         if (!b || b.writes.length) break;
       }
     }
-    return false;
+    return no();
+  }
+
+  // checkAuthorize(q) before q.redirect_uri is used: a call by whose name the value, or what holds it, was looked at.
+  givenTo(s, text, f) {
+    const words = text.split('.');
+    const held = new Set(words.map((w, i) => words.slice(0, i + 1).join('.')));
+    let by = null;
+    const look = (n) => {
+      if (by || isFn(n)) return;
+      if (isCall(n) && /check|valid|verif|assert|ensure|allow|permit|guard/i.test(nameOf(n.callee) ?? '') && n.arguments.some((a) => held.has(f.text.slice(a.start, a.end).replace(/\s|[?!](?=\.|$)/g, '')))) { by = n; return; }
+      for (const c of children(n)) look(c);
+    };
+    look(s);
+    return by;
   }
 
   // An assertion that throws unless its parameter holds.
@@ -1618,7 +1821,8 @@ export class Flow {
     if (truth && on && is(on) && name === 'match') { const re = bare(t.arguments[0]); return re?.type === 'RegExpLiteral' && !!this.sink.pattern?.(re, t, f); }
     const inside = !given && t.arguments.some((a) => bare(a).type === 'ObjectExpression' && bare(a).properties.some((p) => is(p.value)));
     // A value that goes on because a helper said no was held to a list of bad ones, which lets the rest through.
-    if ((given || inside) && (truth || /invalid|unsafe|illegal|bad|not[A-Z]/.test(name)) && !/^(?:includes|has|hasOwn|hasOwnProperty|call|test|match|startsWith|endsWith|indexOf|push|get|set|add|Number|String|Boolean|parseInt)$/.test(name) && !/string|empty|null|nil|blank|defined|array|object|truthy|present/i.test(name)) this.doubt ??= checkedBy(name);
+    const settings = given && t.arguments.every((a) => !is(a) || (isMember(bare(a)) ? keyName(bare(a).property, bare(a).computed) : bare(a).name) === 'env');
+    if ((given || inside) && !settings && (truth || /invalid|unsafe|illegal|bad|not[A-Z]/.test(name)) && !/^(?:includes|has|hasOwn|hasOwnProperty|call|test|match|startsWith|endsWith|indexOf|push|get|set|add|Number|String|Boolean|parseInt)$/.test(name) && !/string|empty|null|nil|blank|defined|array|object|truthy|present/i.test(name)) this.doubt ??= checkedBy(name);
     if (given && !on) {
       const d = this.def(c, f);
       if (!isFn(d?.node) || this.asking > 3) return false;
@@ -1641,9 +1845,11 @@ export class Flow {
   isTool(file) { return TOOL.test(file) || /(?:^|\/)[\w.-]+\.config\.[cm]?[jt]s$/.test(file) || /^#!/.test(this.text(file) ?? ''); }
 }
 
+// How often what stands in a body before its last return hands something back from a function of its own.
+function inner(body, last) { let n = 0; const look = (x, within) => { if (x === last) return; if (x.type === 'ReturnStatement' && within) n++; for (const c of children(x)) look(c, within || isFn(x)); }; look(body, false); return n; }
 const frame = (level) => ({ level, open: true, said: false, head: null });
 const bodyText = (d) => { const all = d.f.text.slice(d.node.start, d.node.end); return all.slice(all.indexOf(')')); };
-const checkedBy = (name) => `${name}() checks it first, and what that lets through was not worked out`;
+const checkedBy = (name) => `it goes by ${name}(), and what that lets through was not worked out`;
 const rootName = (n) => { let at = bare(n); while (isMember(at) || isCall(at)) at = bare(isCall(at) ? at.callee : at.object); return at?.type === 'Identifier' ? at.name : null; };
 function spine(n) {
   const path = [];

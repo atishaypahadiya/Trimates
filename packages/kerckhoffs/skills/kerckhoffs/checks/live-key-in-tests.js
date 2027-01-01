@@ -29,6 +29,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { outsideRoutes } from '../lib/aside.js';
+import { keepReason } from '../lib/reasons.js';
 
 export const CHECK = 'live-key-in-tests';
 export const TEST_PLACE = outsideRoutes(/(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|examples?|samples?|docs?|e2e|cypress|mocks?|__mocks__|stories)\/|[._-](?:test|tests|spec|stories)\.[a-z]+$|(?:^|\/)README[^/]*$|\.mdx?$/i);
@@ -64,7 +65,7 @@ export function liveKeysIn(file, text, resolve = (key) => key) {
         fix: { kind: 'guided', locations, note: `Replace the value with a test-mode key (${prefix.replace('live', 'test')}...) or a placeholder; if the value was ever a real key, roll it in ${dashboard} first, since it stays in git history.` },
       }, file),
     }, { forbidden: [k.value] });
-    out.push(words ? aside(said, MADE_UP) : said);
+    out.push(words ? aside(said, MADE_UP) : keepReason(said, 'it stands where values are often made up, and whether this one was ever issued was not seen'));
   }
   return out;
 }

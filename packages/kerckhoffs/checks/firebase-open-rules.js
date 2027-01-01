@@ -22,6 +22,8 @@
 // whatever the brief declares, and such a read on a path the brief
 // declares public or public-read is info; both quote the brief's access
 // and reason.
+// A grant that only reads, under a comment that says no more than that everyone
+// may, is an error like the others, and the text quotes the comment.
 // A Realtime Database grant also overrides every narrower rule below it,
 // and the finding names them. A test-mode rule whose date has passed denies
 // every client: it is a note, not a finding. So is an allow written directly
@@ -46,10 +48,11 @@
 // the collections it covers, so the new rules can be written against what
 // the app reads and writes.
 
-import { posix } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { readProjects, openGrants, catchAllGrants, relText, anonymousSentence, anonymousState, keySegments, unconditional, READS } from '../lib/firebase.js';
 import { briefFor, halfFor, isSplit, accessFor, declaredHalves } from '../lib/brief.js';
-import { perFile } from '../lib/isolate.js';
+import { perFile, decode } from '../lib/isolate.js';
 import { references, projectOf, uniqueLines } from '../lib/refs.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -93,6 +96,17 @@ export function run(root, { started = new Date() } = {}) {
   return { findings, run: { read, notes }, incomplete: gaps };
 }
 
+// The one comment line above a grant that only reads, where all it says is that
+// everyone may read: { line, text }, or null. It proves nothing, so it is quoted.
+const EVERYONE = /^(?:anyone|anybody|everyone|everybody|the public) (?:can|may) (?:read|see|view)(?: (?:(?:the|all|these) )?\w+)?\.?$/i;
+function meant(root, rs, { st, methods, who, catchAll, testMode, explained }) {
+  if (explained || catchAll || testMode || who !== 'anyone' || !methods.every((m) => READS.includes(m))) return null;
+  const lines = decode(readFileSync(join(root, rs.file))).split('\n');
+  const said = (n) => lines[n - 1]?.match(/^\s*\/\/+\s*(.*?)\s*$/)?.[1];
+  const text = said(st.line - 1);
+  return text && EVERYONE.test(text) && said(st.line - 2) === undefined ? { line: st.line - 1, text } : null;
+}
+
 // The brief's word for a path, its reason quoted, as a sentence; no second
 // full stop after a reason that ends in one. Reads and writes declared
 // separately are each given, with their reasons in brackets.
@@ -117,6 +131,8 @@ function openFinding(root, p, rs, o) {
   const publicWrite = !explained && halfFor(entry, false)?.access === 'public' && unconditional(st);
   if ((entry?.reason || entry?.read?.reason || entry?.write?.reason) && unconditional(st)) parts.push(declaration(entry, p.briefFile));
   if (explained) parts.push(`Reported as information, not a defect: the brief says anyone may read it. Every ${rs.service === 'storage' ? 'file' : rs.service === 'database' ? 'child' : 'document'} added here later is readable by anyone too.`);
+  const comment = meant(root, rs, o);
+  if (comment) parts.push(`The comment at ${rs.file}:${comment.line} says "${comment.text}", and a comment holds nobody back.`);
   if (publicWrite) parts.push('A brief explains a grant but does not excuse a write with no condition: nothing checks who writes or what they write.');
   if (testMode) parts.push(`It is Firebase's test-mode rule, open until ${testMode}; after that it denies every client and the app stops working.`);
   if (who === 'signed-in') parts.push(`A rule over the whole database that admits any signed-in user admits everyone who can create an account. ${anonymousSentence(p.brief, p.briefFile)}`);

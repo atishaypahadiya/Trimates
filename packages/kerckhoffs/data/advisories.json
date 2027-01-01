@@ -1444,6 +1444,7 @@
       "severity": "high",
       "reachability": "always",
       "lookFor": "jwt.verify with an asymmetric key type and algorithm pair outside the safe combinations.",
+      "needs": "asymmetric-key",
       "checked": "2026-12-18",
       "source": "https://github.com/advisories/GHSA-8cf7-32gw-wr33"
     }

@@ -133,6 +133,13 @@ export function rights(op, ask) {
   return rows.length ? worst(rows.flatMap((row) => [...ofRow(row, ask, new Set(), 0, isTeam(op.table)), ...(row.k === 'obj' ? joins([...row.props, ...(settled(row.props.get('data') ?? con(null)).props ?? [])]) : [])])) : 'unknown';
 }
 
+// The column of a row's rights that the request has a say in, or null.
+export function askedRight(op, ask) {
+  const told = op.sql ? ofSql(op, ask.placed(op)) : null;
+  const all = told ?? op.rows.map(settled).filter((q) => q.k === 'obj').flatMap((q) => [...q.props, ...(settled(q.props.get('data') ?? con(null)).props ?? [])]);
+  return all.find(([k, v]) => carries(k) && ask.input(v))?.[0] ?? null;
+}
+
 // The ids of the teams an insert makes.
 export const idsMade = (op, ask) => (!isTeam(op.table) ? [] : (op.sql ? ofSql(op, ask.placed(op)) ?? [] : op.rows.map(settled).filter((q) => q.k === 'obj').flatMap((q) => [...q.props, ...(settled(q.props.get('data') ?? con(null)).props ?? [])])).filter(([k]) => /^_?id$/i.test(k)).map(([, v]) => settled(v)));
 
