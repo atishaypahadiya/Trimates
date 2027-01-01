@@ -276,7 +276,7 @@ const PROOF_WORD = { proved: 'proved', 'not-reproducible': 'not reproducible', '
 function proofFor(p: PartResult): string | undefined {
   if (p.couldntTest || !p.findings.length) return undefined;
   const check = checksNamed([p.inspector]);
-  const say = (f: PartResult['findings'][number]) => (f.proof.state === 'couldnt-test' ? `couldn't test: ${f.proof.reason}` : PROOF_WORD[f.proof.state]);
+  const say = (f: PartResult['findings'][number]) => (f.proof.state === 'couldnt-test' ? `${f.proof.saw ? 'seen on a copy, and not proved' : "couldn't test"}: ${f.proof.reason}` : PROOF_WORD[f.proof.state]);
   const all = new Set(p.findings.map(say));
   if (all.size === 1) {
     const one = [...all][0]!;

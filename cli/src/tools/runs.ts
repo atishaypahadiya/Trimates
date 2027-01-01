@@ -210,7 +210,7 @@ function explained(rec: RunRecord, f: RecordFinding, moved: boolean, whole = fal
         : 'proved. Trimates probed the running copy in the VM and saw it.'
       : f.proof.state === 'not-reproducible'
         ? 'not reproducible: Trimates ran the check on the running copy in the VM and did not see it.'
-        : `couldn't test: ${f.proof.reason} (as the run recorded it).`;
+        : f.proof.saw ? `seen on a copy, and not proved. ${f.proof.reason} (as the run recorded it)` : `couldn't test: ${f.proof.reason} (as the run recorded it).`;
   const fix = f.fix;
   const fixLines = f.design
     ? designLines(f.design, whole)
@@ -257,7 +257,7 @@ export const explainFinding: Tool = {
       ...(found.length > 5 ? ['', `${found.length - 5} more match; name the file to narrow it.`] : []),
     ];
     const f = found[0]!;
-    return { output: linesFor(false).join('\n'), verb: 'Explained', target: named(f), summary: f.fix ? (f.fix.state === 'fixed' ? 'fixed' : 'still open') : f.proof.state === 'proved' ? 'proved' : f.proof.state === 'not-reproducible' ? 'not reproducible' : "couldn't test", detail: linesFor(true) };
+    return { output: linesFor(false).join('\n'), verb: 'Explained', target: named(f), summary: f.fix ? (f.fix.state === 'fixed' ? 'fixed' : 'still open') : f.proof.state === 'proved' ? 'proved' : f.proof.state === 'not-reproducible' ? 'not reproducible' : f.proof.saw ? 'seen, not proved' : "couldn't test", detail: linesFor(true) };
   },
 };
 

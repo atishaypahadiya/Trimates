@@ -1,6 +1,7 @@
 import { MADE_HERE, madeUpValue, SECRET_ITSELF, type Service, VALUE_KINDS, valueAs } from './apps.js';
 import { aboveOf, type Node, programOf, walk } from './js-tree.js';
 import { asData } from '../tools/paths.js';
+import { type Ground, onWhatGrounds, whatWasSeen } from './seen-on-copy.js';
 import { secretSetting } from './recipe-model.js';
 import { filesNamed, packagesOf } from './brought-in.js';
 import { type Files, MAX_CHARS, NOT_SHIPPED, valuesShipped, word } from './shipped-settings.js';
@@ -274,7 +275,7 @@ const BY_PACKAGE = new Set(['error-detail']);
 // Why what a copy showed of a rule on these routes, or did not, says nothing sure of the app; undefined when it does.
 // names: the settings that say it, NODE_ENV among them; none when it is not for a setting.
 // free: a setting that nothing names (unnamed.ts). said: what goes beside a proof all the same: the settings of the copy that are not the app's, and that nothing names.
-export type Held = ((rule: string, routes: string[], seen: boolean) => string | undefined) & { names?: (rule: string, routes: string[], seen: boolean) => string[]; said?: () => string | undefined };
+export type Held = ((rule: string, routes: string[], seen: boolean) => string | undefined) & { names?: (rule: string, routes: string[], seen: boolean) => string[]; grounds?: (rule: string, routes: string[]) => Ground[]; said?: () => string | undefined };
 // What a developer's command often leaves out of its own accord.
 const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf', 'plan-page']);
 export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev = false, free: (name: string) => boolean = () => false): Held {
@@ -304,13 +305,19 @@ export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev
     }
     return undefined;
   };
-  return Object.assign(why, { names, said });
+  const grounds = (rule: string, routes: string[]): Ground[] => names(rule, routes, true).map((name) => ({ name, from: doubts.find((d) => d.name === name)?.from ?? '' }));
+  return Object.assign(why, { names, grounds, said });
 }
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const byHand = (seen: boolean, why: string) => `${seen ? 'seen' : 'not seen'} on the copy, but ${why}; check it by hand`;
 export function atFullStrength(findings: ProvedFinding[], routesOf: (i: number) => string[], held: Held): ProvedFinding[] {
   return findings.map((f, i) => {
     const why = f.proof.state === 'couldnt-test' ? undefined : held(f.rule, routesOf(i), f.proof.state === 'proved');
-    if (why) return { ...f, proof: { state: 'couldnt-test', reason: byHand(f.proof.state === 'proved', why) } };
+    if (why && f.proof.state === 'proved') {
+      const grounds = held.grounds?.(f.rule, routesOf(i)) ?? [];
+      return { ...f, proof: { state: 'couldnt-test', saw: true, reason: `${whatWasSeen(f, routesOf(i))} ${grounds.length ? onWhatGrounds(grounds, asData) : `${capital(why)}, so check it by hand.`}` } };
+    }
+    if (why) return { ...f, proof: { state: 'couldnt-test', reason: byHand(false, why) } };
     const given = f.proof.state === 'proved' ? held.said?.() : undefined;
     return given && f.proof.state === 'proved' ? { ...f, proof: { ...f.proof, given } } : f;
   });
