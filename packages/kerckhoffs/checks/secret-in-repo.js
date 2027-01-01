@@ -100,7 +100,7 @@ function doubtInCompose(file, text, v) {
   const svc = of || v.svc;
   const reach = svc.published ? `${of ? `${svc.name}, the service it opens,` : 'its service'} opens a port to other machines at ${file}:${svc.published}` : `${of ? `${svc.name}, the service it opens,` : 'its service'} opens no port to other machines in this file`;
   const words = readable(passwordOf(v.value));
-  if (FOR_DEV.test(file) || SAYS_DEV.test(headOf(text))) return `the file says it is for development or tests, ${reach}, and ${UNSEEN}`;
+  if (FOR_DEV.test(file) || SAYS_DEV.test(headOf(text))) return `by its path or its first lines the file is for development, tests or a demo, ${reach}, and ${UNSEEN}`;
   return words ? `${WORDS}; ${reach}, and ${UNSEEN}` : `what the value opens was not seen; ${reach}, and ${UNSEEN}`;
 }
 function doubtInEnv(file, value) {
@@ -183,7 +183,7 @@ export function run(root) {
     // A compose file stays committed: its fix is Compose's own way in.
     const keepOut = (name) => (compose
       ? `write ${name ? `${name}: \${${name}}` : 'the value as ${NAME}'} in the compose file, which Compose fills in from the shell or from an .env file that .gitignore covers, or make it a secret (a top-level secrets: entry, named under the service's secrets:)`
-      : `read it from the environment, and add the file to .gitignore${index.paths?.has(file) ? ' and untrack it (git rm --cached)' : ''}`);
+      : !env ? 'read it from the environment the program runs in' : `read it from the environment, and add the file to .gitignore${index.paths?.has(file) ? ' and untrack it (git rm --cached)' : ''}`);
     const counts = {};
     const keyLines = new Set();
     const named = vars.flatMap((v) => {
@@ -229,7 +229,7 @@ export function run(root) {
           ...(variable ? { variable } : {}),
           basis: 'value',
           secret: { issuer: issuerOf(k.key), kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
-          fix: { kind: 'guided', locations: [...locations, ...copies], note: local ? localFix : `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
+          fix: { kind: 'guided', locations: [...locations, ...copies], note: local ? localFix : `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers)${env ? `, ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values` : ', and read it from there'}.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
         }, file),
       }, { forbidden: hiding(k.value, file, variable) });
       findings.push(doubt?.safe ? aside(said, doubt.safe) : doubt?.why && !local ? byHand(said, doubt.why) : keepReason(said, often ? OFTEN : null));

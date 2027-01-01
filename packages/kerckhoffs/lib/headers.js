@@ -104,6 +104,24 @@ function headersFile(p, file, text) {
 const anyOf = (t, marks) => t?.type === 'punct' && t.value.length === 1 && marks.includes(t.value);
 const literal = (t) => (t?.type === 'str' ? t.value : t?.type === 'tpl' && !t.holes.length ? t.value : null);
 
+// A value from token k to the end of its argument: a text, or texts joined by +.
+// null where a part of it is not written out, but for what a nonce is made of.
+function written(tokens, k) {
+  let out = '';
+  for (let j = k; ; j++) {
+    const text = literal(tokens[j]);
+    if (text !== null) out += text;
+    else if (/'nonce-$/.test(out)) {
+      out += 'made';
+      if (isPunct(tokens[j], '(')) j = closing(tokens, j);
+      while (j > 0 && isPunct(tokens[j + 1], '.') && tokens[j + 2]?.type === 'name') j += 2;
+      if (j < 0) return null;
+    } else return null;
+    if (!isPunct(tokens[j + 1], '+')) return [',', ')', '}'].some((e) => isPunct(tokens[j + 1], e)) ? out : null;
+    j++;
+  }
+}
+
 // The object that a source is written in: a rule of headers() has headers
 // beside it, one of rewrites() or redirects() a destination.
 function ruleOf(tokens, i) {
@@ -133,7 +151,7 @@ function nextConfig(p, file, tokens) {
     if (!isName(tokens[i], 'key') || !isPunct(tokens[i + 1], ':') || literal(tokens[i + 2]) === null) continue;
     const name = literal(tokens[i + 2]).toLowerCase();
     let value = null;
-    for (let k = i + 3; k < i + 8; k++) if (isName(tokens[k], 'value') && isPunct(tokens[k + 1], ':')) { value = literal(tokens[k + 2]); break; }
+    for (let k = i + 3; k < i + 8; k++) if (isName(tokens[k], 'value') && isPunct(tokens[k + 1], ':')) { value = written(tokens, k + 2); break; }
     p.headers.push({ name, value, file, line: tokens[i].line, via: 'next.config headers()', scope: '' });
   }
   if (!moved || p.anchors.some((a) => a.file === file)) return;
@@ -249,7 +267,7 @@ function serverCode(p, file, tokens, nodeHttp) {
     if (['setHeader', 'set', 'header', 'append'].includes(t.value) && literal(tokens[i + 2]) !== null && isPunct(tokens[i + 3], ',')) {
       const name = literal(tokens[i + 2]).toLowerCase();
       if (!HEADER_NAME.test(name)) continue;
-      p.headers.push({ name, value: literal(tokens[i + 4]), file, line: t.line, via: `res.${t.value}()`, scope: '', one: inOneRoute(tokens, i) });
+      p.headers.push({ name, value: written(tokens, i + 4), file, line: t.line, via: `res.${t.value}()`, scope: '', one: inOneRoute(tokens, i) });
       continue;
     }
     // res.writeHead(status, { 'Name': 'value' })
@@ -259,7 +277,7 @@ function serverCode(p, file, tokens, nodeHttp) {
       if (!obj) continue;
       for (const [a] of parts(tokens, obj[0], closing(tokens, obj[0]))) {
         const k = literal(tokens[a]) ?? (tokens[a]?.type === 'name' ? tokens[a].value : null);
-        if (k && isPunct(tokens[a + 1], ':') && HEADER_NAME.test(k.toLowerCase())) p.headers.push({ name: k.toLowerCase(), value: literal(tokens[a + 2]), file, line: tokens[a].line, via: 'res.writeHead()', scope: '', one: inOneRoute(tokens, i) });
+        if (k && isPunct(tokens[a + 1], ':') && HEADER_NAME.test(k.toLowerCase())) p.headers.push({ name: k.toLowerCase(), value: written(tokens, a + 2), file, line: tokens[a].line, via: 'res.writeHead()', scope: '', one: inOneRoute(tokens, i) });
       }
     }
     if (['render', 'sendFile'].includes(t.value) || (t.value === 'static' && isName(tokens[i - 2], 'express'))) p.html = true;

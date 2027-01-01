@@ -3856,6 +3856,10 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const policy = (value) => ({ 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value }] }] }), 'login.html': '<html><form method="post" action="/login"></form></html>' });
   tells(H, "plugins kept to the site by default-src 'self'", policy("default-src 'self'; base-uri 'self'"), /^info Check by hand: .*plugins load from this site alone, by its default-src/, /from elsewhere|<base>/);
   tells(H, 'plugins from anywhere', policy("script-src 'self'; base-uri 'self'"), /^warning .*a plugin that an injection adds can load from elsewhere/, /<base>/);
+  const sent = (value) => ({ 'login.html': '<html><form method="post" action="/login"></form></html>', 'src/a.js': `import express from 'express';\nconst app = express();\napp.use((req, res, next) => { res.setHeader('Content-Security-Policy', ${value}); next(); });\napp.listen(3000);\n` });
+  tells(H, 'a policy of texts joined by +', sent(`"default-src 'self'; " + "script-src 'self' 'nonce-" + (req.nonce ?? '') + "'"`), /a <base> tag that an injection adds can point the scripts of the page at another site/, /a list of hosts only/);
+  ok(`${H} tells: nothing of a joined policy whose last text closes it`, !told(H, sent(`"default-src 'self'; " + "object-src 'none'; base-uri 'none'"`)).length);
+  tells(H, 'a policy with a part that is not written out', sent(`"default-src 'self'; " + more`), /^info .*to a value that is not written out there/, /without object-src/);
   const hono = (path, over = '', { before = '', last = 'export default app;', file = 'src/index.js', use = 'app.use' } = {}) => ({ 'public/index.html': '<html><form method="post" action="/login"></form></html>', [file]: `import { Hono } from 'hono';\nconst POLICY = ["default-src 'self'", "object-src 'none'", "base-uri 'none'"].join('; ');\nconst app = new Hono();\n${before}${use}('${path}', async (c, next) => { await next(); ${over}c.header('Content-Security-Policy', POLICY); });\n${last}\n`, 'test/a.test.js': "import express from 'express';\nexpress().listen(0);\n" });
   tells(H, 'a policy put on some answers', hono('/files/*'), /a page with no Content-Security-Policy of its own\..*src\/index\.js:4 sets one/, /nothing .*sets one for it/);
   for (const [how, files] of [
@@ -3894,6 +3898,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(U, 'the params of a method, where a client that reads params is installed', at("bot.ask({ method: 'sendMessage', params: { token } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }), /^info .*no HTTP call was seen to take that object/);
   tells(U, 'params, where code of the project makes a query of such an object', at('ask({ params: { token } });', { 'src/ask.js': 'export const ask = ({ params }) => fetch(`/a?${new URLSearchParams(params)}`);\n' }), /src\/a\.js:1 puts .*in an object called params/);
   tells(U, 'a path parameter', at('callRoute(getRoute, { params: { token } });'), /^info .*no HTTP call was seen to take that object/);
+  tells(U, 'the secret of an authenticator app in a form of its own', at('const params = new URLSearchParams({ secret, issuer });\nexport const uri = `otpauth://totp/a?${params.toString()}`;'), /^info .*into an address that opens an app/, /proxies write|history/);
   tells(U, 'an otpauth address that a service draws', at("const uri = `otpauth://totp/a?secret=${secret}`;\nconst img = `https://draw.example/?data=${encodeURIComponent(uri)}`;"), /^info .*part of the address at line 2 too/);
   tells(U, 'a kit that only tests load', { 'kit/routes.js': "import { it } from 'vitest';\nit('a', () => fetch(`/api/me?token=${token}`));\n" }, /^info .*kit\/routes\.js:1 imports a test runner/);
   tells(U, 'a fake that only a test imports', { 'src/testing/fake.js': 'export const ask = () => fetch(`/api/me?token=${token}`);\n', 'src/a.test.js': "import { it } from 'node:test';\nimport { ask } from './testing/fake.js';\nit('a', ask);\n" }, /^info .*src\/a\.test\.js:1 imports a test runner/);
@@ -3957,7 +3962,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const D = 'debug-mode';
   const starts = (start, deps = '{}') => ({ 'package.json': `{"name":"told","private":true,"scripts":{"start":"${start}"},"dependencies":${deps}}` });
   tells(D, 'the command of a Procfile, without what else stands in its line', { 'Procfile': 'web: API_KEY=drawn-4173 npm run dev --token drawn-4173\n' }, /^warning .*runs the development command \(npm run dev\)/, /drawn-4173/);
-  tells(D, 'a watcher', starts('nodemon src/a.js'), /^info .*A watcher is made for the developer/, /stack traces|source to the browser/);
+  tells(D, 'a watcher', starts('nodemon src/a.js'), /^info .*the start script starts the app under a watcher.*A watcher is made for the developer/, /stack traces|source to the browser|in development mode \(/);
+  tells(D, 'an image that runs the development command', { ...starts('node a.js'), Dockerfile: 'FROM node:24\nCMD ["npm", "run", "dev"]\n' }, /\(npm run dev\)/);
   tells(D, 'an API in development', starts('NODE_ENV=development node src/a.js'), /^warning .*Libraries that look at NODE_ENV/, /source to the browser/);
   tells(D, 'a site in development', starts('next dev', '{"next":"16.0.0"}'), /^warning .*shows stack traces and source to the browser/);
 
@@ -3983,7 +3989,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ok(`${S} tells: nothing of the path of a folder`, !told(S, { 'compose.yaml': 'services:\n  api:\n    image: shop\n    environment:\n      PRIVATE_UPLOAD_DIR: /data/private\n' }).length);
   const hook = `whsec_${'aB3xK9'.repeat(5)}Zq`;
   tells(S, 'a text that a program looking for secrets passes over', { '.gitleaks.toml': `[allowlist]\nregexes = ['${hook}']\n` }, /^info .*holds a text in the form of .*If it was ever a real one/);
-  tells(S, 'the same text in the app', { 'src/a.js': `const s = '${hook}';\n` }, /^error .*holds a Stripe or Clerk webhook signing secret/, /in the form of/);
+  tells(S, 'the same text in the app', { 'src/a.js': `const s = '${hook}';\n` }, /^error .*holds a Stripe or Clerk webhook signing secret.*read it from the environment the program runs in\./, /in the form of|\.gitignore and untrack/);
 }
 
 // Checks measured as wrong in more than half of what was read (lib/turned-down.js).

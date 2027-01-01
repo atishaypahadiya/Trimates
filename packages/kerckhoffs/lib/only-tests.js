@@ -41,7 +41,8 @@ export function onlyTests(root) {
   const runner = (f) => { if (!runners.has(f)) runners.set(f, runnerAt(known.texts.get(f))); return runners.get(f); };
   const stem = (f) => posix.basename(f).replace(/\.[cm]?[jt]sx?$/, '');
   // A comment that gives the path of a file does not load it.
-  const names = (g, name) => { const tokens = tokensOf(known.texts.get(g)); return !tokens || tokens.some((t) => t.type === 'str' && (stem(t.value) === name || posix.basename(posix.dirname(t.value)) === name || name === 'index')); };
+  const words = new Map();
+  const names = (g, name) => { if (!words.has(g)) words.set(g, tokensOf(known.texts.get(g))?.filter((t) => t.type === 'str') ?? null); const said = words.get(g); return !said || said.some((t) => stem(t.value) === name || posix.basename(posix.dirname(t.value)) === name || name === 'index'); };
   return (file) => {
     if (PLACED.test(file)) return null;
     known ??= loadsOf(root);
