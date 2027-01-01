@@ -55,11 +55,21 @@ const lastSaid = (lines: string[]) =>
       .slice(-2)
       .join(' ')).slice(0, 400);
 
+const NAME = /^[\w.$-]{1,128}$/;
+const withAbout: Shape = (written, finding) => {
+  const e = (written.erlang ?? {}) as Record<string, unknown>;
+  const name = (v: unknown) => (typeof v === 'string' && NAME.test(v) ? v : undefined);
+  const [table, payload] = [name(e.table), name(e.payload)];
+  const columns = Array.isArray(e.index) && e.index.length <= 32 && e.index.every(name) ? (e.index as string[]) : undefined;
+  // A pool with a limit on its queries and none on connecting is reported too, and is another matter.
+  const waits = e.client === 'pg' && typeof written.message === 'string' && written.message.includes('no statement_timeout or query_timeout');
+  return table || payload || waits ? { ...finding, about: { ...(table ? { table } : {}), ...(columns?.length ? { columns } : {}), ...(payload ? { payload } : {}), ...(waits ? { waits: 'pg' as const } : {}) } } : finding;
+};
 // What Erlang is unsure of, and what is worth doing and no problem, are said as that and counted as no issue.
 const shaped: Shape = (written, read) => {
   const ext = (written.erlang ?? {}) as Record<string, unknown>;
   const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.goodPractice ? ('good-practice' as const) : undefined;
-  const f = setApart('erlang', takeReady('erlang')(written, look ? { ...read, look } : read));
+  const f = setApart('erlang', takeReady('erlang')(written, withAbout(written, look ? { ...read, look } : read)));
   // An edit that changes what people see comes beside advice and never as a fix, with a line on what changes.
   const said = (ext.offer && typeof ext.offer === 'object' ? ext.offer : {}) as Record<string, unknown>;
   const own = f.offer || f.ready ? undefined : offerIn({ changes: said.note, why: 'the list grows with the table', may: [], edits: said.edits });
