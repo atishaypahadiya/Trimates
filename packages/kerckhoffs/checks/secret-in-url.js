@@ -397,9 +397,12 @@ const webKey = (tokens, i, name) => {
 function inThePage(tokens, i, name) {
   const d = tokens.findLastIndex((t, k) => k < i && isName(t, name) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const'));
   if (d < 0 || !seenFrom(tokens, d, i)) return null;
-  const env = tokens.slice(d + 2, d + 7).findIndex((t) => isName(t, 'env'));
-  const variable = env < 0 ? null : tokens[d + 2 + env + 2]?.value;
-  return /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)\w+$/.test(variable ?? '') ? variable : null;
+  // process.env.NAME or import.meta.env.NAME and nothing else: what stands beside it may be a secret.
+  const chain = ['process', '.', 'env', '.'].every((w, k) => tokens[d + 2 + k]?.value === w) ? 4 : ['import', '.', 'meta', '.', 'env', '.'].every((w, k) => tokens[d + 2 + k]?.value === w) ? 6 : 0;
+  const at = d + 2 + chain;
+  const next = tokens[at + 1];
+  const ends = !next || isPunct(next, ';') || isPunct(next, ',') || next.line > tokens[at].line && next.type === 'name' && !isName(next, ['as', 'satisfies', 'in', 'instanceof']);
+  return chain && ends && tokens[at]?.type === 'name' && PUBLIC_PREFIX.test(tokens[at].value) ? tokens[at].value : null;
 }
 // A key that names the app to somebody else's service, which may take it no other way.
 const SERVICE_KEY = /^(?:api[_-]?key|apikey|key|appid|app[_-]?key|access[_-]?token|secret)$/i;
