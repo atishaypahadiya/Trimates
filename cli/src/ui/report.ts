@@ -25,6 +25,9 @@ export type RunReport = { parts: PartResult[]; plan?: RunPlan; compared?: Compar
 const SEEN_AND_READ = 'Trimates saw some of these problems happen on a copy of your app. Others it only found by reading your code. It can fix both, and tells you which is which.';
 const ONLY_READ = "Trimates found these problems by reading your code and hasn't seen them happen. It can fix them, and says so on each.";
 
+// New, and not agreed yet: neither of the two is true of a run that proved nothing but saw something.
+const SEEN_NOT_FIXED = 'Trimates fixed only what it found by reading your code. What it saw on a copy is not proved, and it changed nothing for it.';
+
 const PATH = INLINE_CODE;
 const INDENT = 4;
 // Between the widest title and the place column.
@@ -368,11 +371,11 @@ function didLine(part: PartResult, reads: string | undefined): string | undefine
   return `Read ${printable(reads)}${tried ? ', and tried what it found on a running copy of the app' : ''}.${part.routesSeen !== undefined ? ` ${routesSaid(part.routesSeen, part.routesFollowed, part.routesApart)}` : ''}`;
 }
 
-// Which of the two a run that fixed something it had only read can say; none when it fixed nothing of that kind.
+// Which of them a run that fixed something it had only read can say; none when it fixed nothing of that kind.
 function sourcesSaid(report: RunReport): string | undefined {
   const found = report.parts.flatMap((p) => p.findings);
   if (!report.plan?.fix || report.stopped || !found.some((f) => f.fix?.state === 'fixed' && f.fix.checked?.read)) return undefined;
-  return found.some((f) => f.proof.state === 'proved' || sawIt(f)) ? SEEN_AND_READ : ONLY_READ;
+  return found.some((f) => f.proof.state === 'proved') ? SEEN_AND_READ : found.some(sawIt) ? SEEN_NOT_FIXED : ONLY_READ;
 }
 
 function partLines(part: PartResult, report: RunReport, width: number, expanded: boolean): Line[] {
@@ -513,7 +516,8 @@ export function reportLines(report: RunReport, width: number, expanded = false):
   const out: Line[] = [];
   report.parts.forEach((p, i) => out.push(...(i ? [[]] : []), ...partLines(p, report, width, expanded)));
   for (const note of (report.notes ?? []).filter((n) => !report.stopped || !FROM_THE_STOP.test(n))) out.push([], ...wrap([/^(?:This run continued run |\d+ offers? |To be asked again|The last commit is no longer the one check )/.test(note) ? { text: '● ', dim: true, chrome: true } : { text: '✗ ', color: ERROR, chrome: true }, { text: printable(note) }], width, [{ text: '  ', chrome: true }]));
-  if (sourcesSaid(report) === SEEN_AND_READ) out.push([], ...wrap([{ text: SEEN_AND_READ }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
+  const sources = sourcesSaid(report);
+  if (sources && sources !== ONLY_READ) out.push([], ...wrap([{ text: sources }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
   const end = closing(report);
   if (end) out.push([], ...wrap([{ text: end }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
   return out;

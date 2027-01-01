@@ -704,6 +704,15 @@ describe('what was fixed on a reading of the code', () => {
       expect(all).not.toContain(BOTH);
     });
 
+    it('says that what was only seen on a copy was not touched, when nothing was proved', () => {
+      const seen: PartResult = { inspector: 'kerckhoffs', findings: [k({ rule: 'unsafe-url-scheme', file: 'a.js', line: 3, proof: { state: 'couldnt-test', saw: true, reason: 'Seen on the copy: GET /out sent the browser to another site.' } })] };
+      const all = said([seen, mended]);
+      expect(all.split("Trimates fixed only what it found by reading your code. What it saw on a copy is not proved, and it changed nothing for it.")).toHaveLength(2);
+      expect(all).not.toContain(BOTH);
+      expect(all).not.toContain(READ);
+      expect(said([GROSHER, seen, mended])).toContain(BOTH);
+    });
+
     it('is not said where it would not be true: nothing only read was fixed, or no fix was asked for', () => {
       const open = erlang({ state: 'open', attempts: 1, reason: 'the agent changed nothing' });
       for (const all of [said([GROSHER]), said([GROSHER, open]), said([open]), said([GROSHER, mended], { ...PLAN, fix: false })]) {

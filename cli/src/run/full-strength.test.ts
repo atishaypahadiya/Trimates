@@ -220,6 +220,12 @@ describe('what was seen on a copy that may not be at full strength', () => {
     expect(proof).toMatchObject({ state: 'couldnt-test', reason: expect.stringMatching(/^not seen/) });
     expect(proof).not.toHaveProperty('saw');
   });
+  it('says where each value came from, in words that are true of it', () => {
+    const from = ['made up by Trimates', 'chosen by a model', 'set for a stand-in for its mail server, run by Trimates', 'the address of a stand-in for its file store, run by Trimates'];
+    const names = ['A_ONE', 'B_TWO', 'C_THREE', 'D_FOUR'];
+    const proof = judge(finding('unsafe-url-scheme'), { files: at(`${names.map((n) => `if (process.env.${n}) app.use(guard);`).join('\n')}\napp.get('/a', h);`), doubts: names.map((name, i) => ({ name, from: from[i]! })) });
+    expect(proof).toMatchObject({ reason: "Seen on the copy: GET /a sent the browser to another site. This setting was made up there: A_ONE. This setting was chosen by a model: B_TWO. These settings were set for stand-ins that Trimates ran there: C_THREE, D_FOUR. Whether yours stop it, Trimates can't tell." });
+  });
   it('says the mode the copy ran in, apart from what was made up', () => {
     const code = "if (process.env.NODE_ENV === 'production') app.use(guard);\nif (process.env.OPEN) app.use(guard);\napp.get('/a', h);";
     expect(told(code, [], false)).toMatchObject({ saw: true, reason: "Seen on the copy: GET /a sent the browser to another site. The copy ran without NODE_ENV=production. Whether your live app does the same, Trimates can't tell." });

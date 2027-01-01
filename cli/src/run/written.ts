@@ -52,6 +52,8 @@ export function asWritten(findings: ProvedFinding[], w: Written | undefined): Pr
     const seen = w.seen.filter((s) => s.as === as && f.routes!.includes(s.route));
     const shown = as === 'a stranger' ? seen.filter((s) => s.did !== 'made') : [];
     if (shown.length) return { ...noLongerInDoubt(f, 'high'), inspector: f.inspector, proof: { state: 'proved' as const }, seen: [...new Set(shown.map((s) => s.route))], wrote: shown };
+    // A reason here would take the place of what the copy showed, and it would read as never seen.
+    if (f.proof.saw) return f;
     const reason = seen.length && seen[0]!.nobodys ? sharedSaid(seen[0]!, f.message, w)
       : seen.length ? `in the copy, ${didSaid(seen[0]!)}, and only you know whether ${as === 'a stranger' ? 'it is meant to be open' : 'people share these'}` : whyNot(f.routes, as, w);
     const asked = seen[0]?.nobodys && reason ? { message: whoseGone(f.message) } : {};

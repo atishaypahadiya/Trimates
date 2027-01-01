@@ -21,6 +21,14 @@ it('takes a row that a stranger changed or deleted as shown, at the severity the
   expect(wroteSaid(f.wrote!)).toBe('In the copy, PUT /reeds/:id from somebody not signed in changed a row of public.reeds that another person had made');
 });
 
+it('leaves what the copy already showed as it was told, unless the database shows more', () => {
+  const proof = { state: 'couldnt-test' as const, saw: true as const, reason: 'Seen on the copy: PUT /reeds/:id did its work for somebody not signed in. This setting was made up there: OPEN.' };
+  const f = open(PUT, { proof });
+  expect(only(f, did({ sent: [{ route: PUT, as: 'a stranger', why: 'no row to send it to' }] }))).toEqual(f);
+  expect(only(f, did({ why: 'the writing pass did not run' }))).toEqual(f);
+  expect(only(f, did({ seen: [{ route: PUT, as: 'a stranger', did: 'changed', table: 'public.reeds', fields: ['name'] }] })).proof).toEqual({ state: 'proved' });
+});
+
 it('leaves a row that a stranger made, or that a second person changed, to a person, and says what was seen', () => {
   const made = only(open('POST /reeds'), did({ seen: [{ route: 'POST /reeds', as: 'a stranger', did: 'made', table: 'public.reeds', fields: [] }] }));
   expect(made).toMatchObject({ severity: 'info', look: 'by-hand', proof: { state: 'couldnt-test', reason: 'in the copy, POST /reeds from somebody not signed in made a row of public.reeds, and only you know whether it is meant to be open' } });

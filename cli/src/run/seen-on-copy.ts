@@ -44,11 +44,15 @@ export function onWhatGrounds(grounds: Ground[], say: (s: string) => string): st
   const mode = grounds.some((g) => g.name === 'NODE_ENV');
   const settings = grounds.filter((g) => g.name !== 'NODE_ENV');
   const taken = settings.filter((g) => g.from.startsWith('from '));
-  const made = settings.filter((g) => !taken.includes(g));
+  const model = settings.filter((g) => g.from === 'chosen by a model');
+  const standIns = settings.filter((g) => /\ba stand-in for\b/.test(g.from));
+  const made = settings.filter((g) => ![...taken, ...model, ...standIns].includes(g));
   const files = [...new Set(taken.map((g) => g.from.slice('from '.length)))];
   const these = (all: Ground[], were: string) => `${all.length === 1 ? 'This setting was' : 'These settings were'} ${were}: ${all.map((g) => say(g.name)).join(', ')}.`;
   return [
     ...(made.length ? [these(made, 'made up there')] : []),
+    ...(model.length ? [these(model, 'chosen by a model')] : []),
+    ...(standIns.length ? [these(standIns, 'set for stand-ins that Trimates ran there')] : []),
     ...files.map((file) => these(taken.filter((g) => g.from === `from ${file}`), `taken from ${say(file)}`)),
     ...(mode ? ['The copy ran without NODE_ENV=production.'] : []),
     settings.length ? `Whether ${settings.length === 1 ? 'yours stops' : 'yours stop'} it, Trimates can't tell.` : "Whether your live app does the same, Trimates can't tell.",
