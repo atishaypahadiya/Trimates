@@ -401,26 +401,54 @@ const plainly = (a) => a && !a.code && !a.mixed;
 const same = (a, b) => a.value.trim() === b.value.trim() && plainly(a) === plainly(b);
 // What may stand between a label's tags and be a field: a part of the app's own, or what is put in there as it runs.
 const PUT_IN = /\{\s*(?:(?:props|slots|\$\$slots)\.)?\w*(?:children|field|input|control|slot)\w*\b|\{@(?:render|html)|<slot\b|<%-|<%[^%]*\b(?:include|render|yield)\b|\{\{\{|\{\{\s*>|\{%-?\s*(?:include|block|render)|<\?(?:php)?[^?]*\b(?:include|require)/i;
+// A script that gives a label its field as the page runs.
+const JOINS = /\.htmlFor\s*=[^=]|setAttribute\(\s*["']for["']/;
 const isPart = (t) => /[A-Z-]/.test(t.tag) || /^(slot|component)$/.test(t.tag);
 const takesLabel = (t) => FIELD.test(t.tag) && t.kindOfField !== 'hidden';
-// joined, loose, open when it cannot be told, other for one that no field comes after.
+const within = (t, p) => { for (let u = t.up; u; u = u.up) if (u === p) return true; return p === null; };
+// Whether something else names a field: a name of its own, or another label.
+function hasName(f, mine) {
+  const id = attr(f, 'id'), own = ['aria-label', 'aria-labelledby', 'title'].map((n) => attr(f, n)).some((a) => a && (!plainly(a) || a.value.trim()));
+  return own || mine.some((l) => /^(label|(\w+\.)?\w*Label)$/.test(l.tag) && (within(f, l) || (id && attr(l, 'for') && same(attr(l, 'for'), id))));
+}
+// The one field a loose label is for, as the page's own check takes it (inspector/measures.js): in the nearest of the two
+// elements around it that hold any, and named by nothing else. null for none, open where it cannot be told.
+function meantBy(l, mine) {
+  const unnamed = (f) => !hasName(f, mine), box = (f) => /^(checkbox|radio)$/.test(f.kindOfField);
+  const i = mine.indexOf(l), after = mine.slice(i + 1).find((t) => l.close === null || t.at >= l.close), before = mine[i - 1];
+  const beside = (t) => t && t.up === l.up && takesLabel(t) && unnamed(t);
+  if (beside(after) && !(beside(before) && box(before)) && !/=>|\bfunction\b|\breturn\b/.test(l.said.slice(l.close ?? l.end, after.at))) return after;
+  for (let p = l.up, n = 0; n < 2; p = p.up) {
+    // Two parts of one file both stand at its top, and on no page together.
+    const apart = (t) => p === null && l.kind === 'jsx' && /=>|\bfunction\b|\breturn\b/.test(l.said.slice(Math.min(l.at, t.at), Math.max(l.at, t.at)));
+    const here = mine.filter((t) => t !== l && within(t, p) && !apart(t)), fields = here.filter(takesLabel), loose = fields.filter(unnamed);
+    if (here.some((t) => isPart(t) && !/Label$/.test(t.tag))) return 'open';
+    if (fields.length) return !loose.length ? null : fields.length === 1 ? loose[0] : 'open';
+    if (p === null) return null;
+    if (!isPart(p) && p.tag !== 'template') n++;
+  }
+  return null;
+}
+// joined, loose, open when it cannot be told, other for one that is for no field.
 function labelled(l, mine, app) {
   const points = attr(l, 'for'), inside = mine.filter((t) => t.at > l.at && l.close !== null && t.at < l.close);
-  const next = mine.filter((t) => t.at > l.at && (l.close === null || t.at >= l.close)).find((t) => t.tag === 'label' || takesLabel(t)), field = next && next.tag !== 'label' ? next : null;
   if (points) {
     if (plainly(points) && points.value === '') return 'open';
     const to = mine.find((t) => { const id = attr(t, 'id'); return id && same(id, points); });
     if (to) return takesLabel(to) || /^(button|meter|output|progress)$/.test(to.tag) || (isPart(to) && givesId(to, app)) ? 'joined' : 'open';
     if (!plainly(points) || l.tag !== 'label') return 'open';
     const knows = new RegExp(`(?<![\\w-])id\\s*[=:]\\s*["'\`{]*${escaped(points.value)}(?![\\w-])`);
-    if (app.files.some((f) => knows.test(f.text)) || !field) return 'open';
+    const field = meantBy(l, mine);
+    if (app.files.some((f) => knows.test(f.text) || JOINS.test(f.text)) || !field || field === 'open') return 'open';
     const id = attr(field, 'id');
     return !field.loose.includes('...') && !/\bid\s*=/.test(field.loose) && (!id || plainly(id)) ? 'loose' : 'open';
   }
   if (inside.some(takesLabel)) return 'joined';
   if (l.tag !== 'label' || l.close === null || l.loose || l.attrs.some((a) => a.said === 'v-bind') || inside.some(isPart) || PUT_IN.test(l.said.slice(l.end, l.close))) return 'open';
+  if (attr(l, 'id') && app.files.some((f) => /aria-labelledby/i.test(f.text))) return 'open';
+  const field = meantBy(l, mine);
   if (!field) return 'other';
-  return attr(l, 'id') && app.files.some((f) => /aria-labelledby/i.test(f.text)) ? 'open' : 'loose';
+  return field === 'open' || field.loose.includes('...') || app.files.some((f) => JOINS.test(f.text)) ? 'open' : 'loose';
 }
 // Whether a part of the app hands the id it is given to a field.
 function givesId(t, app) {
@@ -486,7 +514,7 @@ function plainBox(t, app) {
 const TOP = /^(:root|html|body|\*|:host)$/;
 function accent(file, app) {
   const sheet = SHEET.test(file), set = app.style.filter((d) => d.prop === 'accent-color');
-  const boxes = app.tags.filter((t) => t.tag === 'input' && /^(checkbox|radio)$/.test(t.kindOfField) && (sheet || t.file === file)).map((t) => ({ t, plain: plainBox(t, app) })).filter((b) => b.plain !== NO);
+  const boxes = app.tags.filter((t) => t.tag === 'input' && /^(checkbox|radio)$/.test(t.kindOfField) && !t.attrs.some((a) => a.name === 'hidden' && plainly(a)) && (sheet || t.file === file)).map((t) => ({ t, plain: plainBox(t, app) })).filter((b) => b.plain !== NO);
   // One set on something else goes down to what stands in it, and what that is, another file may say.
   const strayed = set.some((d) => !d.selectors.some((s) => TOP.test(s) || app.tags.some((t) => t.kindOfField && reaches(t, s) !== NO)));
   const top = () => {

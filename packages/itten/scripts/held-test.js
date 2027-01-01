@@ -106,6 +106,7 @@ const SIZE = [
 
 // --------------------------------------------------- a label joined to its field
 const email = (label, field = '<input type="email" name="email" id="email">') => ({ 'login.ejs': `<div>\n${label}\n${field}\n</div>` });
+const JOINED = '<label for="e">E</label><input id="e">';
 const LABEL = [
   ['ejs: the for taken out', BACK + ' 2', 'login.ejs', email('<label class="x"><%= t("login.email") %></label>')],
   ['ejs: the edit there', HOLDS, 'login.ejs', email('<label for="email" class="x"><%= t("login.email") %></label>')],
@@ -134,6 +135,16 @@ const LABEL = [
   ['svelte: taken out', BACK + ' 1', 'F.svelte', { 'F.svelte': '<label>{name}</label><input bind:value={v}>' }],
   ['svelte: joined', HOLDS, 'F.svelte', { 'F.svelte': '<label for="n">{name}</label><input id="n" bind:value={v}>' }],
   ['a label named by aria instead', cannot('open'), 'a.html', { 'a.html': '<label id="l">A</label><input aria-labelledby="l">' }],
+  ['a caption over buttons, before a field with a name of its own', HOLDS, 'a.html', { 'a.html': `${JOINED}<label>Theme</label><button>Dark</button><input aria-label="Search">` }],
+  ['a caption over buttons, before a field whose label comes after it', HOLDS, 'a.html', { 'a.html': `${JOINED}<label>Theme</label><button>Dark</button><div><input id="z"></div><label for="z">Z</label>` }],
+  ['a caption in one form, a field in the next', HOLDS, 'a.html', { 'a.html': `<form>${JOINED}<label>Theme</label><button>Dark</button></form><form><input name="q"></form>` }],
+  ['a caption far from the next field', HOLDS, 'a.html', { 'a.html': `<main>${JOINED}<div><div><div><label>Theme</label></div></div></div><input name="q"></main>` }],
+  ['a caption over a part that may hold a field', cannot('open'), 'F.tsx', { 'F.tsx': '<div><label htmlFor="e">E</label><input id="e" /><label>Date</label><DatePicker /><input aria-label="n" /></div>' }],
+  ['a caption in one part, a field in the next part of the file', HOLDS, 'F.tsx', { 'F.tsx': 'const A = () => <><label htmlFor="e">E</label><input id="e" /><label>Theme</label><b>x</b></>;\nconst B = () => <input name="q" />;' }],
+  ['a label after its box, loose', BACK + ' 1', 'a.html', { 'a.html': `${JOINED}<div><input type="checkbox" id="c"><label>Agree</label></div>` }],
+  ['a label that may be of the box before it or the field after it', cannot('open'), 'a.html', { 'a.html': `${JOINED}<input type="checkbox" id="c"><label>Agree</label><input name="n">` }],
+  ['one of several labels in a flat form', BACK + ' 1', 'a.html', { 'a.html': '<form><label>Mail</label><input name="m"><input name="p"></form>' }],
+  ['a script joins them', cannot('open'), 'a.html', { 'a.html': '<label id="k">E</label><input id="e"><script>document.getElementById("k").htmlFor = "e"</script>' }],
   ['a kind that is not read', cannot('kind'), 'a.pug', { 'a.pug': 'label(for="a") A\ninput#a' }],
 ];
 
@@ -156,6 +167,7 @@ const BLUE = [
   ['a custom property nobody sets', cannot('colour'), 'site.css', box(`${ROOT}input { accent-color: var(--nowhere); }\n`)],
   ['set in another sheet now', cannot('elsewhere'), 'site.css', box(ROOT, `${BOX}<input type="radio" class="r">`, { 'b.css': '.r { accent-color: var(--brand); }' })],
   ['boxes the app draws itself', cannot('none'), 'site.css', box(`${ROOT}input[type=checkbox] { appearance: none; }\n`)],
+  ['a box that is hidden', cannot('none'), 'site.css', box(ROOT, BOX.replace('name="a"', 'hidden'))],
   ['no box left', cannot('none'), 'site.css', box(ROOT + TINT, '<link href="/site.css"><p>Hi</p>')],
   ['scss', HOLDS, 'site.scss', { 'site.scss': '$brand: #b4322a;\ninput {\n  &[type="checkbox"] { accent-color: $brand; }\n}\n', 'a.html': '<input type="checkbox">', 'a.js': "import './site.scss'" }],
   ['tailwind: the edit taken out, one box has a class', BACK, 'src/app.css', wind(`${WIND}:root { --brand-600: 180 50 42; }\n`, '<><input type="checkbox" className="accent-brand-600" /><input type="checkbox" className="h-4" /></>', { 'tailwind.config.js': "export default { theme: { extend: { colors: { brand: { 600: 'rgb(var(--brand-600))' } } } } };" })],
