@@ -2664,6 +2664,7 @@ describe('start_run fixing what it proves', () => {
       expect(m.offered[0]!.facts![0]).toEqual(['Changes', LOSES]);
       expect(facts.Why).toBe('Counted on a copy, GET /: 750 rows, and 2,250 with more in the tables');
       expect(facts.Tried).toMatch(/^not yet\. Once you take it, a fresh copy is asked the same/);
+      expect(facts).not.toHaveProperty('Not checked');
       // The proof, the round for the policy, and the offer: the same requests, each time.
       expect(m.counts).toHaveLength(3);
       for (const c of m.counts) expect(c).toEqual({ ...m.counts[0], mark: expect.stringMatching(/^[0-9a-f]{32}$/) });
@@ -2791,6 +2792,7 @@ describe('start_run fixing what it proves', () => {
         const m = unread(NONE, NONE);
         const { outcome, forModel } = await start(m.ctx, BOTH);
         expect(m.offered).toHaveLength(1);
+        expect(m.offered[0]!.facts).toContainEqual(['Not checked', expect.stringMatching(/^security: .*ran out of memory.* A fix you take stays marked as not checked for security$/)]);
         expect(load(outcome)).toMatchObject({ severity: 'medium', proof: { state: 'proved' }, fix: { state: 'fixed', checked: { unprobed: true, counted: { after: { few: 200, many: 200 } } } } });
         const k = outcome.run!.parts.find((p) => p.inspector === 'kerckhoffs')!;
         expect(k.findings.length).toBeGreaterThan(0);
