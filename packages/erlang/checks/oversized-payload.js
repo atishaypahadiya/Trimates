@@ -10,12 +10,15 @@
 //     names under smallTables. A supabase-js select('*'), or select()
 //     with no columns, is read the same way (lib/db.js); single,
 //     maybeSingle, limit(1) and eq on a unique column bound it.
-//   - DAT-08, warning: an Express or Fastify app that serves request
+//   - DAT-08, warning: an Express, Fastify or Hono app that serves request
 //     handlers with no compression. Compression is found as the
 //     `compression` middleware (Express), `@fastify/compress` registered
 //     (Fastify), or a proxy configuration in the repository that compresses
 //     (nginx `gzip on`, a Caddyfile `encode`). One finding per app, by hand
-//     where nothing it serves was seen to be large.
+//     where nothing it serves was seen to be large. A Hono app is judged
+//     where @hono/node-server serves it; its own compress needs no package,
+//     so it comes with edits. Routes of a Fastify app that its compression
+//     does not reach are reported as that.
 //   - DAT-09, warning: a call to the service's own API (a URL that starts
 //     with `/`) inside a loop over a list, with the loop's item in the URL:
 //     a page that makes one call per item. Loops over a literal list of ten
@@ -34,10 +37,11 @@ import { unwrap, origin, isLib, isGlobal, symbolAt, functionName, declOf, evalOb
 import { readSources } from '../lib/sources.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { proxyFiles } from '../lib/proxies.js';
-import { findHandlers } from '../lib/handlers.js';
+import { findHandlers, functionsOf } from '../lib/handlers.js';
 import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
 import { leftOut } from '../lib/left-out.js';
 import { readSchema, tableNamed, keyHeld, oneRowEach } from '../lib/schema.js';
+import { fastifyReach, holdsStreams, honoEdits, honoFrom, honoServed, isCompress, mixes } from '../lib/compression.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'oversized-payload';
@@ -48,7 +52,11 @@ const ITERATORS = new Set(['map', 'forEach', 'flatMap']);
 const SELECT_NOTE = 'Select the columns the response and its callers use, not every column: a list multiplies each unused column by its rows (DAT-04).';
 // @fastify/compress reaches only routes that are added once it is loaded, hence the await, and leaves an event stream as
 // it is. compression packs one like any other text, and holds its events back until something flushes them.
+const BREACH = " Leave out an answer that holds both a secret of the app's, such as a CSRF token, and what the caller sent: compressed, its length gives the secret away (BREACH).";
+const NAMES = { fastify: 'Fastify', express: 'Express', hono: 'Hono' };
+const NEEDS = { fastify: '@fastify/compress', express: 'compression middleware', hono: 'compression middleware' };
 const COMPRESS_NOTE = {
+  hono: "Where nothing in front of the app compresses, use Hono's own compress first, before the routes: import { compress } from 'hono/compress'; app.use(compress()). From hono 4.13 on it leaves live streams, parts of a file and answers that are compressed already as they are; before 4.7 it compresses a live stream too, so update hono first. Where something in front compresses, change nothing (DAT-08).",
   fastify: "Where nothing in front of the app compresses, add the package (npm install @fastify/compress), and load it before the first route and before @fastify/static: import compress from '@fastify/compress'; await app.register(compress). Without the await, routes written right after it are not compressed. It leaves live streams (text/event-stream) and answers that are compressed already as they are. Where something in front compresses, change nothing (DAT-08).",
   express: "Where nothing in front of the app compresses, add the package (npm install compression), and use it before the routes: import compression from 'compression'; app.use(compression({ filter: (req, res) => !/^text\\/event-stream/i.test(String(res.getHeader('Content-Type'))) && compression.filter(req, res) })). The filter leaves live streams as they are: compressed, their events wait until something flushes them. Where something in front compresses, change nothing (DAT-08).",
 };
@@ -235,7 +243,9 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   // Pages, scripts and lists are what compression makes smaller. A short JSON
   // answer fits in one packet either way.
   let large = false;
-  const STATIC = new Set(['@fastify/static', 'fastify-static', 'serve-static', 'sirv', 'koa-static', '@fastify/view', '@fastify/vite', 'vite', 'next']);
+  const mixed = [];
+  const partly = [];
+  const STATIC = new Set(['@hono/node-server/serve-static', '@fastify/static', 'fastify-static', 'serve-static', 'sirv', 'koa-static', '@fastify/view', '@fastify/vite', 'vite', 'next']);
   function sendsMuch(n, o) {
     if (o.k === 'import' && (STATIC.has(o.module) || o.module === 'express' && o.path?.at(-1) === 'static')) return true;
     if (n.arguments.some((a) => { const p = ts.isIdentifier(unwrap(a) ?? a) ? origin(cx, a) : null; return p?.k === 'import' && STATIC.has(p.module); })) return true;
@@ -250,6 +260,13 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     if (d.method === 'findMany') return lookup(evalObject(cx, n.arguments[0]), 'take').absent;
     return d.method === 'select' && !/\.\s*(?:limit|range|single|maybeSingle)\s*\(/.test(chainAfter(n));
   }
+  // The same of a route, a plugin or a function that is given the app: what it is given, and the functions it names.
+  function sendsLarge(n) {
+    let found = false;
+    const look = (x) => { if (found) return; if (ts.isCallExpression(x) && sendsMuch(x, origin(cx, x.expression))) found = true; else ts.forEachChild(x, look); };
+    for (const x of [n, ...[n.expression, ...n.arguments].flatMap((a) => functionsOf(cx, a))]) look(x);
+    return found;
+  }
   // What is called on what a call gives back, to the end of the chain.
   function chainAfter(n) { let e = n; while (ts.isPropertyAccessExpression(e.parent) || ts.isCallExpression(e.parent) && e.parent.expression === e) e = e.parent; return e.getText(); }
   for (const rel of rels) {
@@ -259,12 +276,19 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
           const o = origin(cx, n.expression);
           if (isLib(o, 'express')) apps.push({ node: n, framework: 'express' });
           else if (isLib(o, 'fastify') || (o.k === 'import' && o.module === 'fastify' && o.path.length === 1 && o.path[0] === 'fastify')) apps.push({ node: n, framework: 'fastify' });
-          if (isLib(o, 'compression')) compressed = true;
+          const hono = honoServed(cx, n);
+          if (hono && !apps.some((a) => a.node === hono.node)) apps.push({ node: hono.node, framework: 'hono', made: hono });
+          if (isLib(o, 'compression') || o.k === 'import' && o.module === 'hono/compress') compressed = true;
+          const mix = mixes(cx, n);
+          if (mix && H.reach(n).length) mixed.push({ ...mix, node: n });
           large ||= sendsMuch(n, o);
           const c = unwrap(n.expression);
           if (ts.isPropertyAccessExpression(c) && c.name.text === 'register' && n.arguments[0]) {
-            const p = origin(cx, n.arguments[0]);
-            if (p.k === 'import' && ['@fastify/compress', 'fastify-compress'].includes(p.module)) compressed = true;
+            if (isCompress(origin(cx, n.arguments[0]))) {
+              const { asked, misses } = fastifyReach(cx, n);
+              if (asked || misses.length) partly.push({ node: n, asked, misses });
+              compressed = true;
+            }
           }
           const d = db.dbCall(n);
           if ((d?.db === 'pg' || d?.db === 'supabase-js') && d.op === 'read') {
@@ -310,18 +334,32 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   });
   if ([...files.values()].some((t) => /['"]onSend['"]/.test(t) && /createGzip|createBrotli|gzipSync|brotliCompress|[cC]ompress\w*Hook/.test(t))) compressed = true;
   stats.apps = apps.length;
+  if (!stats.proxyCompresses.length) for (const { node: n, asked, misses } of partly) {
+    const [first] = misses;
+    const where = (m) => `${fileOf(m.node)}:${lineOf(m.node)}`;
+    const after = misses.filter((m) => !m.before);
+    const many = (list) => `${list.length === 1 ? 'the route or plugin' : `${list.length} routes or plugins`} at ${list.slice(0, 3).map(where).join(', ')}${list.length > 3 ? ' and more' : ''}`;
+    const before = misses.filter((m) => m.before);
+    const why = asked ? 'is registered with global: false, so it compresses only the answers that ask for it'
+      : [...(before.length ? [`is registered after ${many(before)}`] : []), ...(after.length ? [`is not waited for, so it is not loaded yet when ${many(after)} ${after.length === 1 ? 'is' : 'are'} added`] : [])].join(', and ');
+    findings.push({ rule: 'DAT-08', kind: 'part-compressed', node: n, reach: [], keyParts: [`${fileOf(n)}#${symbolAt(n) ?? '<module>'}`, 'part-compressed'], asked,
+      big: misses.some((m) => sendsLarge(m.node)),
+      message: `@fastify/compress ${why}.${asked ? '' : ' It reaches only what is added once it is loaded, so those are sent uncompressed.'} Where nothing in front of the app compresses, a text they answer with is sent at its full size (DAT-08).`,
+      fix: { kind: 'guided', locations: [...new Set([n, ...(asked ? [] : [first.node])].filter((x) => fileOf(x) === fileOf(n)).map(lineOf))].sort((a, b) => a - b).map((line) => ({ file: fileOf(n), line })), note: asked ? `Ask for it on the routes that answer with long texts (compress: {} in the route's options), or leave out global: false. Where something in front compresses, change nothing (DAT-08).${BREACH}` : `Load it before the first route: await app.register(compress), above every route and above @fastify/static. Where something in front compresses, change nothing (DAT-08).${BREACH}` } });
+  }
   if (compressed || stats.proxyCompresses.length) stats.skipped.compressed += apps.length;
   else if (H.handlers.length || apps.length) {
     for (const app of apps) {
       const n = app.node;
+      const edits = app.framework === 'hono' && !mixed.length && holdsStreams(honoFrom(root, fileOf(n))) ? honoEdits(app.made) : null;
       const sf = n.getSourceFile();
       const stmt = statementOf(n);
       const imports = sf.statements.filter(ts.isImportDeclaration);
       const afterImports = imports.length ? sf.getLineAndCharacterOfPosition(imports.at(-1).end).line + 2 : 1;
       const afterApp = sf.getLineAndCharacterOfPosition(stmt.end).line + 2;
       findings.push({ rule: 'DAT-08', kind: 'uncompressed', node: n, reach: [], keyParts: [`${fileOf(n)}#${symbolAt(n) ?? '<module>'}`, 'uncompressed'],
-        message: `The ${app.framework === 'fastify' ? 'Fastify' : 'Express'} app made here sends its responses uncompressed: no ${app.framework === 'fastify' ? '@fastify/compress' : 'compression middleware'} is registered, and no proxy configuration in the repository compresses. Where nothing in front of it does either, every text is sent at its full size, and compression can cut one by up to 70% (MDN). A server in front, such as nginx or the host's own edge, may do it: the code does not say (DAT-08).`,
-        fix: { kind: 'guided', locations: [...new Set([afterImports, lineOf(n), afterApp])].sort((a, b) => a - b).map((line) => ({ file: fileOf(n), line })), note: COMPRESS_NOTE[app.framework] } });
+        message: `The ${NAMES[app.framework]} app made here sends its responses uncompressed: no ${NEEDS[app.framework]} is registered, and no proxy configuration in the repository compresses. Where nothing in front of it does either, every text is sent at its full size, and compression can cut one by up to 70% (MDN). A server in front, such as nginx or the host's own edge, may do it: the code does not say (DAT-08).`,
+        fix: edits ? { kind: 'auto', edits, note: `Hono's own compress, before everything else of the app. It leaves live streams, parts of a file and answers that are compressed already as they are. Where something in front of the app compresses, change nothing (DAT-08).${BREACH}` } : { kind: 'guided', locations: [...new Set([afterImports, lineOf(n), afterApp])].sort((a, b) => a - b).map((line) => ({ file: fileOf(n), line })), note: COMPRESS_NOTE[app.framework] + BREACH } });
     }
   }
 
@@ -345,7 +383,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       where: { locations: [locationOf(f.node)], ...(endpoints.length ? { endpoints } : {}) },
       extension: { strength: 'SHOULD', payload: f.kind, ...(info ? { unresolved: true } : {}), fix: f.fix },
     });
-    if (f.kind === 'uncompressed' && edge) doubts.set(made.fingerprint, edge);
+    const mix = mixed[0];
+    if (f.kind !== 'uncompressed' && f.kind !== 'part-compressed') return made;
+    if (edge) doubts.set(made.fingerprint, edge);
+    else if (mix) doubts.set(made.fingerprint, `${fileOf(mix.node)}:${lineOf(mix.node)} answers with ${mix.secret} beside what the caller sent (${mix.sent}), and compressed, the length of that answer gives the secret away (BREACH)`);
+    else if (f.asked) doubts.set(made.fingerprint, 'which answers ask for it was not followed');
+    else if (f.kind === 'part-compressed' && !f.big) doubts.set(made.fingerprint, 'what it does not reach was not seen to answer with the files of a web app, or a list that has no end, and a short answer gains little');
     else if (f.kind === 'uncompressed' && !large) doubts.set(made.fingerprint, 'it was not seen to serve the files of a web app, or a list that has no end, and a short answer gains little');
     return made;
   });

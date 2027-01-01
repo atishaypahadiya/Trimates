@@ -41,7 +41,7 @@ In these places a word, a name or a number decides, and Erlang did not follow th
 - **`blocking-work`.** Text that went through a schema's `parse` no longer counts as request input. `JSON.parse` of a large body, `sharp` and `argon2` are not on the list of blocking calls.
 - **`cold-start` and `memory-growth`.** One removal anywhere counts as a bound, on whatever route. Values and collections kept in a class or an object are not seen.
 - **`no-load-shedding`.** A middleware with a 429 or 503 and any comparison counts as a limit.
-- **`oversized-payload`.** `compression()` called anywhere counts for every app. Whether a server in front compresses is known only where a file in the repository says so. Prisma reads without a `select` are not judged. A URL that starts with a variable is not seen.
+- **`oversized-payload`.** `compression()` called anywhere counts for every app. Whether a server in front compresses is known only where a file in the repository says so. A Hono app is judged only where `@hono/node-server` serves it. What a plugin from a package answers is not followed, nor is a secret that reaches an answer through another function. Prisma reads without a `select` are not judged. A URL that starts with a variable is not seen.
 - **`no-cache`.** A module variable that can change, or the words `cache-control` or `etag` near the read, count as a cache.
 - **`client-load`.** `document.hidden` in a comment counts, and so does any refetch option set to any value.
 - **`dynamic-page`.** A function named `auth`, `getUser` or `getSession` from a package counts as reading the request. A layout that reads a session through an auth package is not reported. Only `app/` and `src/app/` at the root are read.

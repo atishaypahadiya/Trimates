@@ -1759,7 +1759,7 @@ console.log('\nblocking-work: synchronous calls on the request thread');
 console.log('\noversized-payload: SELECT *, compression and calls per item');
 {
   const OP = ['oversized-payload'];
-  const fastify = (q, extra = '') => `import Fastify from 'fastify';\nimport compress from '@fastify/compress';\nimport pg from 'pg';\nconst pool = new pg.Pool();\nexport const app = Fastify();\napp.register(compress);\napp.get('/x', async function x(request) {\n  return (await pool.query(${q})).rows;\n});\n${extra}`;
+  const fastify = (q, extra = '') => `import Fastify from 'fastify';\nimport compress from '@fastify/compress';\nimport pg from 'pg';\nconst pool = new pg.Pool();\nexport const app = Fastify();\nawait app.register(compress);\napp.get('/x', async function x(request) {\n  return (await pool.query(${q})).rows;\n});\n${extra}`;
   expectFindings('SELECT * of a list: a warning, guided', { 'app.js': fastify("'select * from events order by id limit 50'") }, [['warning', 'app.js', 8, 'guided']], OP);
   expectFindings('SELECT e.* with a join: a warning', { 'app.js': fastify("'select e.*, u.name from events e join users u on u.id = e.user_id'") }, [['warning', 'app.js', 8, 'guided']], OP);
   expectFindings('SELECT * by primary key, LIMIT 1 and count(*): nothing', { 'app.js': fastify("'select * from events where id = $1', [1]") + "app.get('/y', async () => (await pool.query('select * from events order by id desc limit 1')).rows);\napp.get('/z', async () => (await pool.query('select count(*) from events')).rows);\n" }, [], OP);
@@ -1774,6 +1774,48 @@ console.log('\noversized-payload: SELECT *, compression and calls per item');
   expectFindings('No compression in the app, but nginx compresses (gzip on): nothing', { 'app.js': express(''), 'deploy/nginx.conf': 'server {\n  gzip on;\n  location / { proxy_pass http://127.0.0.1:3000; }\n}\n' }, [], OP);
   expectFindings('A Caddyfile with encode: nothing', { 'app.js': express(''), 'Caddyfile': 'example.com {\n  encode gzip zstd\n  reverse_proxy 127.0.0.1:3000\n}\n' }, [], OP);
   expectFindings('nginx with gzip commented out still counts as uncompressed', { 'app.js': express(''), 'nginx.conf': 'server {\n  # gzip on;\n}\n' }, [['warning', 'app.js', 3, 'guided']], OP);
+  {
+    const of = (lines, more = {}) => ({ 'app.js': ["import Fastify from 'fastify';", "import compress from '@fastify/compress';", "import pages from '@fastify/static';", "import routes from './routes.js';", 'const app = Fastify();', ...lines, 'app.listen({ port: 3000 });', ''].join('\n'), 'routes.js': "export default async function routes(app) {\n  app.get('/r', async (q, r) => r.sendFile('/srv/index.html'));\n}\n", ...more });
+    const big = "app.get('/x', async (q, r) => r.sendFile('/srv/index.html'));";
+    const said = (files) => scanOf(subject(files), OP, true).findings.filter((f) => f.erlang.payload?.endsWith('compressed')).map((f) => `${f.severity} ${f.erlang.payload} ${f.message}`).join('\n') || 'silent';
+    const at = (name, lines, want, more) => { const s = said(of(lines, more)); ok(name, want instanceof RegExp ? want.test(s) : s === want, s); };
+    // Each was tried with the package itself: what it compressed there is silent here.
+    at('Fastify, compress not waited for, a route right after it: said', ['app.register(compress);', big], /^warning part-compressed @fastify\/compress is not waited for, .*the route or plugin at app\.js:7 is added/);
+    at('Fastify, compress waited for: nothing', ['await app.register(compress);', big], 'silent');
+    at('Fastify, a route before compress: said', [big, 'await app.register(compress);'], /^warning part-compressed @fastify\/compress is registered after the route or plugin at app\.js:6/);
+    at('Fastify, compress not waited for, the routes in a plugin that comes later: nothing', ['app.register(compress);', 'app.register(routes);'], 'silent');
+    at('Fastify, the plugin with the routes before compress: said', ['app.register(routes);', 'app.register(compress);'], /^warning part-compressed .* registered after the route or plugin at app\.js:6/);
+    at('Fastify, @fastify/static before compress: said', ["app.register(pages, { root: '/srv' });", 'app.register(compress);'], /^warning part-compressed .* registered after/);
+    at('Fastify, @fastify/static after it: nothing', ['app.register(compress);', "app.register(pages, { root: '/srv' });"], 'silent');
+    at('Fastify, something else waited for in between: nothing', ['app.register(compress);', 'await app.register(async () => {});', big], 'silent');
+    at('Fastify, the route within after(): nothing', ['app.register(compress);', `app.after(() => { ${big} });`], 'silent');
+    at('Fastify, a function that is given the app adds the route: said', ['app.register(compress);', 'routes(app);'], /^warning part-compressed .*app\.js:7/);
+    at('Fastify, only a short answer missed: by hand', ['app.register(compress);', "app.get('/ok', async () => ({ ok: true }));"], /^info part-compressed .*a short answer gains little/);
+    at('Fastify, global: false: by hand', ['await app.register(compress, { global: false });', big], /^info part-compressed .*only the answers that ask for it/);
+    at('Fastify, missed, and nginx compresses: nothing', ['app.register(compress);', big], 'silent', { 'nginx.conf': 'gzip on;\n' });
+  }
+  {
+    const hono = (version, { top = '', make = 'const app = new Hono();', body = "app.use('/*', serveStatic({ root: './dist' }));", serving = 'serve({ fetch: app.fetch, port: 3000 });' } = {}) => ({ 'package.json': JSON.stringify({ name: 'a', type: 'module', dependencies: { hono: version } }), 'app.js': `import { Hono } from 'hono';\nimport { serve } from '@hono/node-server';\nimport { serveStatic } from '@hono/node-server/serve-static';\n${top}\n${make}\n${body}\napp.get('/ok', (c) => c.json({ ok: true }));\n${serving}\n` });
+    const kinds = (files) => summary(scanOf(subject(files), OP));
+    const one = (files) => scanOf(subject(files), OP, true).findings[0];
+    ok('Hono on Node, 4.13 or later: a warning with edits', ((f) => f?.severity === 'warning' && f.erlang.fix.kind === 'auto')(one(hono('^4.13.0'))), kinds(hono('^4.13.0')));
+    expectAutoFixHolds("  the edits put Hono's own compress first", hono('^4.13.0'), OP);
+    expectAutoFixHolds('  and under another name where compress is taken', hono('5.0.8', { top: 'const compress = 1;' }), OP);
+    for (const v of ['^4.6.0', '^4.12.9', '>=4.13.0', 'catalog:', 'latest']) ok(`Hono ${v}: the steps, no edits`, one(hono(v))?.erlang.fix.kind === 'guided', kinds(hono(v)));
+    ok('Hono, routes called on it as it is made: the steps, no edits', one(hono('^4.13.0', { make: "const app = new Hono().get('/a', (c) => c.text('a'));" }))?.erlang.fix.kind === 'guided');
+    ok('Hono with its compress: nothing', !one(hono('^4.13.0', { top: "import { compress } from 'hono/compress';", make: 'const app = new Hono();\napp.use(compress());' })));
+    ok('Hono that no Node server serves: nothing', !one(hono('^4.13.0', { serving: 'export default app;' })));
+    {
+      const files = { ...hono('^4.13.0'), 'make.js': "import { Hono } from 'hono';\nimport { serveStatic } from '@hono/node-server/serve-static';\nexport function createApp() {\n  const app = new Hono();\n  app.use('/*', serveStatic({ root: './dist' }));\n  app.get('/ok', (c) => c.json({ ok: true }));\n  return app;\n}\n", 'app.js': "import { serve } from '@hono/node-server';\nimport { createApp } from './make.js';\nconst app = createApp();\nserve({ fetch: app.fetch, port: 3000 });\n" };
+      ok('Hono made in a function of another file: the edits go there', ((f) => f?.erlang.fix.kind === 'auto' && f.erlang.fix.edits.every((e) => e.file === 'make.js') && f.erlang.fix.edits[1].replace === '\n  app.use(compress());')(one(files)), JSON.stringify(one(files)?.erlang.fix));
+    }
+    const answer = (line) => one(hono('^4.13.0', { body: `app.use('/*', serveStatic({ root: './dist' }));\napp.get('/s', (c) => { ${line} });` }));
+    const byHand = (f) => f?.severity === 'info' && f.erlang.fix.kind === 'guided' && /BREACH/.test(f.message);
+    ok('Hono, a secret beside what the caller sent: by hand, no edits', byHand(answer("const csrfToken = make(); return c.html(`<p>${c.req.query('q')}</p><input value=\"${csrfToken}\">`);")));
+    ok('  the same as a value with a name', byHand(answer("const q = c.req.query('q'); return c.json({ q, csrfToken: make() });")));
+    ok('  a secret alone: the edits', answer("const csrfToken = make(); return c.json({ csrfToken });")?.erlang.fix.kind === 'auto');
+    ok("  the caller's own key given back: the edits", answer("return c.json({ q: c.req.query('q'), apiKey: c.req.query('apiKey') });")?.erlang.fix.kind === 'auto');
+  }
   const page = (body) => ({ 'web/page.js': `export async function list(api) {\n  const items = await api.get('/items');\n${body}\n}\n` });
   expectFindings('Promise.all over items.map with the item in the URL: a warning', page('  return Promise.all(items.map((i) => api.get(`/items/${i.id}/stock`)));'), [['warning', 'web/page.js', 3, 'guided']], OP);
   expectFindings('fetch in a for-of over a list: a warning', page('  for (const i of items) await fetch(`/items/${i.id}`);'), [['warning', 'web/page.js', 3, 'guided']], OP);
@@ -2044,7 +2086,7 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('no-timeout: a package of pages that serves too is not', said({ 'package.json': '{"dependencies":{"react-dom":"19.0.0","express":"5.0.0"}}', 'load.js': ask('base + id'), 'a.js': servesA }, 'no-timeout'), 'error');
   is('no-timeout: a pool of the server is a problem', said({ 'db.js': "import pg from 'pg';\nexport const pool = new pg.Pool();\n", 'a.js': servesB }, 'no-timeout'), 'error');
   is('oversized-payload: a host that compresses', said({ 'vercel.json': '{}', 'a.js': `${APP}app.get('/a', (q, r) => r.json({}));\n` }, 'oversized-payload'), 'silent');
-  const PAGES = `${APP}app.use(express.static('dist'));\n`;
+  const PAGES = `${APP}app.use(express.static('dist'));\napp.get('/ok', (q, r) => r.json({}));\n`;
   for (const [file, text, want] of [
     ['render.yaml', 'services:\n  - type: web\n', /^by hand: render\.yaml says that it runs on Render, whose own edge compresses/],
     ['railway.toml', '[deploy]\n', /^by hand: railway\.toml says that it runs on Railway/],
