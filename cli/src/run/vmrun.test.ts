@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VM_SIZE } from '../tools/run.js';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { unmadeSaid } from '../../vmrun/guest/start.mjs';
+import { ownCommand, unmadeSaid } from '../../vmrun/guest/start.mjs';
 import { SHAPE } from './env-shape.js';
 import { BUN_PINNED, NODE_PINNED } from './node-major.js';
 
@@ -57,6 +57,17 @@ describe("the proving VM's settings", () => {
     expect(stage.indexOf('if [[ -n $control_mode ]]; then :')).toBeLessThan(stage.indexOf('people+=('));
   });
 
+  it("runs the project's own command for an administrator once, before anybody signs in, and tells only how it ended", () => {
+    const stage = read('guest/guest.sh').match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    expect(stage.match(/start\.mjs --own/g)).toHaveLength(1);
+    expect(stage.indexOf('start.mjs --own')).toBeGreaterThan(stage.indexOf('wall_run'));
+    expect(stage.indexOf('start.mjs --own')).toBeLessThan(stage.indexOf('/opt/vmrun/accounts.mjs'));
+    const asked: unknown[] = [];
+    expect(ownCommand({ dir: 'api', run: 'node make.js' }, { A: '1' }, (...a: unknown[]) => (asked.push(a), { status: 3, stdout: 'a password' }))).toBe(3);
+    expect(asked).toEqual([['/srv/app/api', { A: '1' }, 'export PATH="$PWD/node_modules/.bin:$PATH" && node make.js', 90_000]]);
+    expect(ownCommand({ dir: '', run: 'x' }, {}, () => ({ status: null }))).toBe(124);
+  });
+
   it('tells Kerckhoffs that it stands in a copy by a word that root alone could leave', () => {
     const stage = read('guest/guest.sh').match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
     const at = stage.indexOf('args+=(--in-copy "$word")');
@@ -74,7 +85,31 @@ describe("the proving VM's settings", () => {
     expect(at).toBeGreaterThan(stage.indexOf('control.mjs more'));
     expect(stage.indexOf('systemctl stop trimates-app')).toBeGreaterThan(at);
     expect(stage.indexOf('wall_run')).toBeLessThan(at);
-    expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json accounts\.json; do$/m);
+    expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json accounts\.json writes\.json; do$/m);
+  });
+
+  it('sends what writes when all else is written down, with the word of the copy, and never to an app somebody looks at', () => {
+    const guest = read('guest/guest.sh');
+    const stage = guest.match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const at = stage.indexOf('/opt/vmrun/writes.mjs');
+    for (const before of ['cp /srv/probe/control.json "$OUT/control.json"', 'hidden_json /srv/probe/report.json', 'hidden_json /srv/probe/accounts.json', 'hidden_json /srv/probe/count.json', 'hidden_json /srv/probe/plans.json']) {
+      expect(stage.indexOf(before)).toBeGreaterThan(0);
+      expect(stage.indexOf(before)).toBeLessThan(at);
+    }
+    expect(stage.indexOf('systemctl stop trimates-app')).toBeGreaterThan(at);
+    expect(stage.slice(at)).not.toContain('as_probe');
+    const only = stage.slice(0, at).split('\n').find((l) => l.includes("recipe '.writes"))!;
+    for (const needs of ['-n ${word:-}', "$(recipe '.hold // 0') == 0", '! -e /opt/vmrun/kept']) expect(only).toContain(needs);
+    // The launcher says that the VM is kept before the app is started.
+    const launch = read('host/launch.sh');
+    const says = launch.indexOf('\n[[ $keep != true ]] || guest touch /opt/vmrun/kept\n');
+    expect(says).toBeGreaterThan(0);
+    expect(says).toBeLessThan(launch.indexOf('\nsaid run'));
+    expect(launch).toContain('guest install -m 0644 /opt/vmrun/in/writes.mjs /opt/vmrun/writes.mjs\n');
+    expect(read('guest/writes.mjs')).toContain("\nconst KEPT = '/opt/vmrun/kept';\n");
+    expect(read('guest/writes.mjs')).toContain('kept: existsSync(KEPT)');
+    // Never where a fix is judged.
+    expect(guest).toMatch(/\(\.writes == null or \(\.control == null and \(\(\.checks \/\/ \[\]\) \| length\) == 0 and \.mark != null/);
   });
 
   it("reads what the app ships as the app's user, from its standard output, and brings it back under the same cap", () => {
@@ -86,7 +121,7 @@ describe("the proving VM's settings", () => {
     expect(guest.indexOf('phase addresses shipped_addresses')).toBeLessThan(guest.indexOf('egress_report\n}'));
     const launch = read('host/launch.sh');
     expect(launch).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/addresses\.mjs \/opt\/vmrun\/addresses\.mjs$/m);
-    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json count\.json accounts\.json; do$/m);
+    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json count\.json accounts\.json writes\.json; do$/m);
   });
 
   it('tries claims last, as the probe’s user, when the outside is long shut, and never beside a fix', () => {
@@ -358,8 +393,9 @@ describe("the proving VM's settings", () => {
     expect(run.indexOf('phase wall-run wall_run')).toBeLessThan(run.indexOf('phase canary canary'));
     // The app is started by start.mjs, the one place that runs systemd-run, called only here.
     expect(run.indexOf('phase canary canary')).toBeLessThan(run.indexOf('/opt/vmrun/start.mjs'));
-    // Its one other use only makes values for the build, and never reaches main, which starts the app.
-    expect(guest.match(/\/opt\/vmrun\/start\.mjs(?! --made )/g)).toHaveLength(1);
+    // Its two other uses make values for the build and run the project's own command, and never reach main, which starts the app.
+    expect(guest.match(/\/opt\/vmrun\/start\.mjs(?! --(?:made|own) )/g)).toHaveLength(1);
+    expect(read('guest/start.mjs')).toMatch(/process\.argv\[2\] === '--own'\) \{\n(?:  .*\n){2}\} else if \(.*process\.argv\[2\] === '--made'\) \{/);
     expect(read('guest/start.mjs')).toMatch(/process\.argv\[2\] === '--made'\) \{\n  writeFileSync\(process\.argv\[4\], JSON\.stringify\(madeFor\(/);
     expect(guest).not.toContain('systemd-run');
     expect(read('guest/start.mjs')).toContain("sh('systemd-run'");

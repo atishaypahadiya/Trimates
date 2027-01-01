@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { givenOf, secretsOf } from './full-strength.js';
-import { accountsFor, lookedUpIn, accountsSaid, authSignUpsIn, betterAuthAt, firstAdminIn, readAccounts, withFirstAdmin } from './accounts.js';
+import { accountsFor, accountsIn, lookedUpIn, accountsSaid, authSignUpsIn, betterAuthAt, firstAdminIn, readAccounts, withFirstAdmin } from './accounts.js';
 
 describe('two people in the copy', () => {
   it('are looked for only at routes that sign a person up or in, and only where there is a way to both', () => {
@@ -73,6 +73,16 @@ describe('two people in the copy', () => {
     const made = at('POST /auth/request-creation-code', 'POST /houses', 'POST /houses/:slug/rooms', 'POST /payments', 'POST /contact', 'GET /houses/:slug/rooms', 'GET /houses/:slug/rooms/:id');
     expect(made).toMatchObject({ also: ['/houses'], own: ['/houses/:slug/rooms'] });
     expect(at('POST /register', 'POST /login', 'POST /verify-email')).toEqual({ ask: [], take: ['/verify-email'] });
+  });
+  it("are told of with the project's own command, which gets the same made-up values by names of Trimates", () => {
+    const more = accountsIn({ files: ['README.md'], read: () => 'KEY_PASSWORD=x node cli.js create-user boss@house.example --admin', load: () => {} });
+    expect(more.admin).toMatchObject({ email: 'TRIMATES_ADMIN_EMAIL', password: 'TRIMATES_ADMIN_PASSWORD', by: { said: 'node cli.js create-user' } });
+    const env = withFirstAdmin({ env: {} as Record<string, string> }, { email: 'ADMIN_EMAIL', password: 'ADMIN_PASSWORD', by: more.admin!.by! }).env;
+    expect(env.TRIMATES_ADMIN_PASSWORD).toBe(env.ADMIN_PASSWORD);
+    expect(env.TRIMATES_ADMIN_EMAIL).toBe(env.ADMIN_EMAIL);
+    const made = { people: 2, shut: 4, way: 'sign-up' as const, probe: true, given: [] };
+    expect(accountsSaid({ ...made, own: { exit: 0, in: true } }, [])).toContain('nothing they may do is told as open to others');
+    expect(accountsSaid({ ...made, own: { exit: 2, in: false } }, [])).toContain('it ended with exit 2, and was not tried another way');
   });
   it('are given values of Trimates for the administrator the app makes, in place of any the project has', () => {
     const admin = { email: 'ADMIN_EMAIL', password: 'ADMIN_PASSWORD' };

@@ -116,6 +116,7 @@ limactl copy "$here/../guest/named.mjs" "$name:/opt/vmrun/in/named.mjs" >>"$log"
 limactl copy "$here/../guest/addresses.mjs" "$name:/opt/vmrun/in/addresses.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/accounts.mjs" "$name:/opt/vmrun/in/accounts.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/count.mjs" "$name:/opt/vmrun/in/count.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/writes.mjs" "$name:/opt/vmrun/in/writes.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/plan.mjs" "$name:/opt/vmrun/in/plan.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/restart.mjs" "$name:/opt/vmrun/in/restart.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/files.mjs" "$name:/opt/vmrun/in/files.mjs" >>"$log" 2>&1
@@ -139,6 +140,7 @@ guest install -m 0644 /opt/vmrun/in/named.mjs /opt/vmrun/named.mjs
 guest install -m 0644 /opt/vmrun/in/addresses.mjs /opt/vmrun/addresses.mjs
 guest install -m 0644 /opt/vmrun/in/accounts.mjs /opt/vmrun/accounts.mjs
 guest install -m 0644 /opt/vmrun/in/count.mjs /opt/vmrun/count.mjs
+guest install -m 0644 /opt/vmrun/in/writes.mjs /opt/vmrun/writes.mjs
 guest install -m 0644 /opt/vmrun/in/plan.mjs /opt/vmrun/plan.mjs
 guest install -m 0644 /opt/vmrun/in/restart.mjs /opt/vmrun/restart.mjs
 guest install -m 0644 /opt/vmrun/in/files.mjs /opt/vmrun/files.mjs
@@ -179,12 +181,15 @@ guest rm -rf /opt/vmrun/in
 stage tool
 
 mac_still
+# A copy that somebody will look at later is sent nothing that writes.
+[[ $keep != true ]] || guest touch /opt/vmrun/kept
+
 say "run"
 said run
 
 # What comes back is data from a machine that ran someone's code: fixed
 # names, a size cap, and it must parse. Nothing from it is executed.
-for f in run.json probe.json egress.json control.json addresses.json plans.json count.json accounts.json; do
+for f in run.json probe.json egress.json control.json addresses.json plans.json count.json accounts.json writes.json; do
   size=$(guest stat -c %s "/out/$f" 2>/dev/null || echo missing)
   [[ $size =~ ^[0-9]+$ ]] || { say "the guest wrote no $f"; exit 5; }
   (( size <= MAX_JSON_BYTES )) || { say "$f is $size bytes, over the cap"; exit 5; }

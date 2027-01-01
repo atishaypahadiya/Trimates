@@ -33,6 +33,6 @@ describe('counting in the VM of a run that fixes', () => {
   });
   it('sends back what was counted, hidden as every report is', () => {
     for (const f of ['count', 'accounts']) expect(guest).toContain(`hidden_json /srv/probe/${f}.json "$OUT/${f}.json"`);
-    expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json accounts\.json; do$/m);
+    expect(read('host/launch.sh')).toMatch(/^for f in run\.json .* count\.json accounts\.json writes\.json; do$/m);
   });
 });

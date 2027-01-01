@@ -126,7 +126,7 @@ const CONFIRM = /verif|confirm|activat|check your (?:e-?mail|inbox)/i;
 
 // An app that lets only its own page sign people up says so; it knows the page by an address from its settings.
 const WANTS_ORIGIN = /origin|csrf|cross-?site/i;
-const asOneOfOurs = (r) => [400, 401, 403].includes(r.status) && WANTS_ORIGIN.test(r.text.slice(0, 2000));
+export const asOneOfOurs = (r) => [400, 401, 403].includes(r.status) && WANTS_ORIGIN.test(r.text.slice(0, 2000));
 
 // One POST at a time, each with the fields the last refusal asked for.
 async function fits(base, path, fields, p, { session, origins = [], others } = {}) {
@@ -519,9 +519,10 @@ export async function accounts({ looked = [], url, dir, signUp = [], signIn = []
       }
     }
   }
-  const chief = found.length < 2 && admin && env?.[admin.email] && env[admin.password] ? { email: env[admin.email], user: env[admin.email], password: env[admin.password] } : undefined;
+  const chief = (found.length < 2 || admin?.by) && admin && !admin.ran && env?.[admin.email] && env[admin.password] ? { email: env[admin.email], user: env[admin.email], password: env[admin.password] } : undefined;
   const boss = chief && (await enter(url, signIn, chief, [], doors, went, origins));
-  if (boss?.session) {
+  const own = admin?.by ? { own: { exit: admin.ran ?? 124, in: Boolean(boss?.session) } } : {};
+  if (found.length < 2 && boss?.session) {
     const o = { session: boss.session, origins };
     for (const path of makes) {
       went.add(`POST ${path}`);
@@ -552,7 +553,7 @@ export async function accounts({ looked = [], url, dir, signUp = [], signIn = []
     for (const g of each) g.rank ||= runs(g.p.email);
     if (each.length > found.length) [found, way] = [each, 'seed'];
   }
-  if (!found.length) return { said: { ...out, why }, entered: [...went] };
+  if (!found.length) return { said: { ...out, why, ...own }, entered: [...went] };
   if (at !== undefined) await sleep(rest);
   const last = found.at(-1);
   if (database && mark && found.length === 2) {
@@ -570,8 +571,9 @@ export async function accounts({ looked = [], url, dir, signUp = [], signIn = []
   // With nothing a brief can say to sign in by, the sessions themselves are handed over.
   const held = found.length === 2 && !rights.length && !live ? Object.fromEntries(found.map((f, i) => [`KERCKHOFFS_LIVE_${'AB'[i]}_SESSION`, Buffer.from(JSON.stringify(f.session)).toString('base64')])) : undefined;
   return {
-    said: { ...out, way, people: found.length, ...(rights.length ? { rights } : {}), probe: Boolean(live ?? held) },
+    said: { ...out, ...own, way, people: found.length, ...(rights.length ? { rights } : {}), probe: Boolean(live ?? held) },
     session: last.session,
+    ...(admin?.by && boss?.session ? { chief: boss.session } : {}),
     entered: [...went],
     two: found.map(({ p, session }) => ({ p, session })),
     ...(way !== 'seed' && another ? { join: another } : {}),
@@ -583,6 +585,9 @@ export async function accounts({ looked = [], url, dir, signUp = [], signIn = []
   };
 }
 
+// Who runs the place may change what is another's, so the second is left out where they do.
+export const pairOf = ({ said, two }) => (two?.length === 2 ? two.slice(0, said.rights?.includes('b') ? 1 : 2).map((x) => x.session) : undefined);
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , live, out, folder] = process.argv;
   const { PG_URL } = await import('./start.mjs');
@@ -592,6 +597,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const got = await accounts({ url: r.url, dir: '/srv/app', ...r.accounts, env: r.env, origins: originsIn(r.url, r.env), ...(r.mail ? { box: mailbox() } : {}), ...(r.mark ? { database: PG_URL, mark: r.mark } : {}) });
     if (got.session) keep('session.json', JSON.stringify(got.session));
+    const pair = pairOf(got);
+    if (pair) keep('pair.json', JSON.stringify(pair));
+    if (got.chief) keep('admin.json', JSON.stringify(got.chief));
     if (got.live && Object.values(got.env).every((v) => /^[\x21-\x7e]{1,200}$/.test(v))) {
       // The project's own brief stays what it is; only how to sign in to this copy is Trimates'.
       let brief = { brief: 1 };
