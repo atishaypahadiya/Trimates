@@ -120,7 +120,9 @@ function memberOf(root, top, dir) {
   });
 }
 
-const listed = (names) => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+const WRITTEN_BY = { npm: ['package-lock.json', 'npm-shrinkwrap.json'], yarn: ['yarn.lock'], pnpm: ['pnpm-lock.yaml'], bun: ['bun.lock', 'bun.lockb'] };
+const managerIn = (root, dir) => { try { return /^(npm|yarn|pnpm|bun)@/.exec(JSON.parse(decode(readFileSync(join(root, dir, 'package.json')))).packageManager)?.[1]; } catch { return null; } };
+const barredNames = (names) => (names.length < 2 ? names.join() : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 // Whether any of them may come in a newer version than the one written.
 const ranged = (deps) => deps.some(([, spec]) => !/^(?:npm:.+@)?\d+\.\d+\.\d+[\w.+-]*$/.test(spec.trim()));
 
@@ -182,13 +184,16 @@ export function run(root) {
     }
     const keptOut = locks.length && locks.every((l) => !(index.paths?.has(l) ?? false) && ignored(l)) ? locks[0] : null;
     // pnpm-lock.yaml in .gitignore, and none there: whoever runs the install and commits finds nothing to commit.
-    const barred = locks.length ? [] : [dir, ...dir.split('/').map((_, k, all) => all.slice(0, k).join('/'))].flatMap((d) => LOCKFILES.map((l) => (d ? `${d}/${l}` : l))).filter((l, k, all) => all.indexOf(l) === k && ignored(l));
+    // Of those, only what the package manager writes that the project names, where it names one.
+    const above = [...new Set([dir, ...dir.split('/').map((_, k, all) => all.slice(0, all.length - 1 - k).join('/'))])];
+    const writes = locks.length ? LOCKFILES : WRITTEN_BY[above.map((d) => managerIn(root, d)).find(Boolean)] ?? LOCKFILES;
+    const barred = locks.length ? [] : above.flatMap((d) => writes.map((l) => (d ? `${d}/${l}` : l))).filter(ignored);
     const bars = [...new Set(barred.map((l) => posix.basename(l)))];
     if (isApp(pkg) && (!locks.length || keptOut)) {
       const said = push('lockfile-missing', 'warning', 'SHOULD', 'DEP-03', [], ['v5.0.0-15.1.2'], [], [dir || '.'], { file, line: 1 },
         keptOut
           ? `${keptOut} is kept out of git by .gitignore, so ${file}'s ${deps.length === 1 ? 'one dependency installs' : `${deps.length} dependencies install`} at whatever versions the registry serves on the day: each deployment can differ from what was tested, and the dependency checks have no inventory to read. Remove the rule and commit the lockfile.`
-          : `${file} declares ${deps.length === 1 ? 'a dependency' : `${deps.length} dependencies`} and no lockfile is committed with it (none here or in a workspace root above)${bars.length ? `: .gitignore keeps ${listed(bars)} out of git` : ''}. ${ranged(deps) ? 'Each install takes the newest versions that package.json allows' : 'package.json names exact versions, but each install takes the newest versions that those packages allow for their own'}, so ${Object.keys(pkg.dependencies ?? {}).length ? 'production can run code nobody tested' : 'a build or a check can run code nobody tested'}, and the dependency checks have no inventory to read. Run the package manager's install and commit the lockfile it writes.`,
+          : `${file} declares ${deps.length === 1 ? 'a dependency' : `${deps.length} dependencies`} and no lockfile is committed with it (none here or in a workspace root above)${bars.length ? `: .gitignore keeps ${barredNames(bars)} out of git` : ''}. ${ranged(deps) ? 'Each install takes the newest versions that package.json allows' : 'package.json names exact versions, but each install takes the newest versions that those packages allow for their own'}, so ${Object.keys(pkg.dependencies ?? {}).length ? 'production can run code nobody tested' : 'a build or a check can run code nobody tested'}, and the dependency checks have no inventory to read. Run the package manager's install and commit the lockfile it writes.`,
         keptOut ? `Delete the .gitignore rule that matches ${posix.basename(keptOut)} and commit the file; deploy with npm ci (or the package manager's frozen-lockfile install).` : `${bars.length ? 'Delete the .gitignore rule that matches the lockfile of your package manager. ' : ''}Run npm install (or yarn, pnpm, bun) once, commit the lockfile it writes, and deploy with npm ci (or the frozen-lockfile install) so production gets exactly those versions.`);
       const why = seldomInstalled(dir, pkg, deps);
       if ('publishConfig' in pkg && pkg.private !== true) aside(said, 'its package.json says how it is published, so it may be a library, whose own lockfile nobody who installs it reads');
