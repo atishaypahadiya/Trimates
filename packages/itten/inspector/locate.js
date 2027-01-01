@@ -75,12 +75,13 @@ export function fileOf(root, url, pageUrl) {
 
 // A CDP session on a page with the DOM and CSS domains on, and every
 // stylesheet the page has.
-export async function attach(page) {
+// share: what the run was sent already (shared.js).
+export async function attach(page, share = null) {
   const cdp = await page.context().newCDPSession(page);
   const sheets = new Map();
   cdp.on('CSS.styleSheetAdded', ({ header }) => sheets.set(header.styleSheetId, header));
   await cdp.send('DOM.enable');
-  await cdp.send('CSS.enable');
+  await (share ? share.styles(cdp) : cdp.send('CSS.enable'));
   const texts = new Map();
   const text = async (id) => { if (!texts.has(id)) texts.set(id, (await cdp.send('CSS.getStyleSheetText', { styleSheetId: id })).text); return texts.get(id); };
   return { cdp, sheets, text };

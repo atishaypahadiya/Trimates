@@ -565,6 +565,12 @@ try {
 } catch (e) {
   fail('App', `the test of what ends with its parent could not run: ${e.message.split('\n')[0]}`);
 }
+try {
+  const { run: patienceTest } = await import('./patience-test.js');
+  for (const f of await patienceTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the test of an app that turns requests away could not run: ${e.message.split('\n')[0]}`);
+}
 
 // What nobody sees, beside the fault it was mistaken for (fixtures/unseen.html).
 try {

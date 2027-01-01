@@ -24,6 +24,7 @@ Added:
 - `node inspector/look.js <url> --out <dir> [--src <folder>] [--also <path>]...` reads each path given twice, at 390 and 1280 px, and writes what it measures in `looks`, for a caller that compares the pages without an edit and with it. It judges nothing itself.
 - `node inspector/held.js <project folder> --locks <list> [--files <list>] --out <dir>` opens no page. It reads the source and says of each check and file in the list whether the mended mistake is back, is not, or cannot be told: fields under 16 px on a phone, labels joined to no field, checkboxes in the browser's blue.
 - `--files <list>` on `app.js` and `pages.js`: the files of `--src` that may be read. A file or folder that cannot be read is passed over and counted in the report's `unread`. Where git cannot say what it ignores, nothing is read.
+- A reading of an app asks it for far less: a page is opened once for each width, and a stylesheet, script, font or picture is asked for once in a run.
 - `app.js` judges each cause of a finding by itself, so one colour that a library writes no longer holds back the edit of your own. What an edit leaves out stands in `itten.rest`, by name.
 - A size or a style that only one element has is edited where that element is written, when the place is certain: the app's other copies of the same classes stay. Labels get the id of their field, and a file is named only when it is surely the page's.
 - The edit of a colour reckons with a ground that is made of the same colour, and does not come when another pair of the app would become hard to read.
@@ -31,6 +32,7 @@ Added:
 Fixed:
 
 - On a page whose Content-Security-Policy forbids inline styles, `contrast` measured the text against itself.
+- An app that allows so many requests in a time turned Itten's own away, and the refusal was measured as the page. Now Itten waits as long as the app says, at most two minutes in a run, and opens the page anew. A page that stays turned away is named in `turnedAway` and brings no finding.
 
 ## 0.7.0 · 17 December 2026
 

@@ -43,6 +43,7 @@
     "test:look": "node scripts/look-test.js",
     "test:held": "node scripts/held-test.js",
     "test:parent": "node scripts/parent-test.js",
+    "test:patience": "node scripts/patience-test.js",
     "test:ready": "node scripts/ready-test.js",
     "test:unseen": "node scripts/unseen-test.js",
     "test:clicks": "node scripts/clicks-test.js",
