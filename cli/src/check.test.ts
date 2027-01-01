@@ -1,11 +1,11 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { checkLocks } from './check.js';
 import { lockText } from './run/lock.js';
-import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, NO_BUNDLE, report1 } from './test/fake-inspectors.js';
+import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, NO_BUNDLE, report1 } from './test/fake-inspectors.js';
 
 const made: string[] = [];
 const temp = () => {
@@ -31,7 +31,7 @@ function setup(o: { lock?: string; files?: Record<string, string>; kerckhoffs?: 
   const run = () => checkLocks({ folder, env: { ...process.env, ...k.vars, ...e.vars, ...o.env }, home: temp(), trimatesHome: temp(), bundled: NO_BUNDLE });
   return { folder, k, e, run };
 }
-const ITTEN = "Design (Itten): not checked yet. It has no locks.";
+const ITTEN = 'Design (Itten): no locks.';
 
 describe('trimates check', () => {
   it('says in a line for each tool that its locks hold, and exits 0', async () => {
@@ -97,6 +97,50 @@ describe('trimates check', () => {
     expect(wrong.k.calls()).toEqual([]);
     rmSync(join(wrong.folder, 'trimates.lock.json'));
     expect(await wrong.run()).toEqual({ exit: 2, lines: ['There is no trimates.lock.json in this folder, so nothing was checked.'] });
+  });
+});
+
+// With Itten's own reader, which opens no page.
+describe('trimates check of a design lock', () => {
+  const INSPECT = join(import.meta.dirname, '../../packages/itten/inspector/inspect.js');
+  const LABEL = { by: 'itten' as const, check: 'label-loose', file: 'login.ejs' };
+  const FIELD = { by: 'itten' as const, check: 'field-text-phone', file: 'site.css' };
+  const TINT = { by: 'itten' as const, check: 'checkbox-blue', file: 'site.css' };
+  const CSS = ':root { --brand: #b4322a; accent-color: var(--brand); }\n.field { font-size: 14px; }\n@media (pointer: coarse) { .field { font-size: 16px; } }\n';
+  const PAGE = '<link href="/site.css">\n<label for="email">Email</label>\n<input class="field" id="email">\n<input type="checkbox">\n';
+  const NOT = 'Not locked: what only an open page shows, such as text that is too faint. /run looks at that again.';
+  const SAFE = ['Security (Kerckhoffs): no locks.'];
+  const LAST = ['Load (Erlang): no locks.', NOT];
+  const go = async (files: Record<string, string>, o: { git?: boolean; itten?: string } = {}) => {
+    const { folder, run } = setup({ lock: lockText(undefined, { read: [LABEL, FIELD, TINT], tries: [] }), files: { 'site.css': CSS, 'login.ejs': PAGE, ...files }, env: { TRIMATES_ITTEN: o.itten ?? INSPECT } });
+    if (o.git !== false) execFileSync('git', ['init', '-q', folder]);
+    return run();
+  };
+
+  it('says that all hold, and what no lock can hold', async () => {
+    expect(await go({})).toEqual({ exit: 0, lines: [...SAFE, 'Design (Itten): 3 locks hold.', ...LAST] });
+  });
+  it('stays silent after good changes to what mended it', async () => {
+    expect(await go({ 'site.css': CSS.replace('16px', '18px').replace('pointer: coarse', 'max-width: 700px'), 'login.ejs': PAGE.replace('<label for="email">Email</label>\n<input class="field" id="email">', '<label>Your address <input class="field"></label>') })).toMatchObject({ exit: 0 });
+  });
+  it('exits 1 for one that is back, and says where', async () => {
+    expect(await go({ 'login.ejs': PAGE.replace(' for="email"', '') })).toEqual({ exit: 1, lines: [...SAFE, 'Design (Itten): 2 locks hold, 1 lock is broken.', '  label-loose is back in login.ejs, line 2', ...LAST] });
+  });
+  it('exits 2 for what it cannot tell, with the place and why', async () => {
+    expect(await go({ 'login.ejs': PAGE.replace('class="field"', 'class="<%= cls %>"') })).toEqual({ exit: 2, lines: [...SAFE, 'Design (Itten): 2 locks hold, Trimates could not tell of 1.', '  field-text-phone in site.css: a class, a style or an id is worked out as the app runs, see login.ejs, line 3', ...LAST] });
+  });
+  it('cannot tell in a folder whose files git does not list, nor with a copy of Itten that has no reader', async () => {
+    const off = await go({}, { git: false });
+    expect([off.exit, off.lines[2]]).toEqual([2, '  label-loose in login.ejs: git could not list the files of this folder']);
+    const old = await go({}, { itten: fakeItten(temp(), {}).program });
+    expect([old.exit, old.lines[2]]).toEqual([2, '  label-loose in login.ejs: this copy of Itten cannot read the code for a lock']);
+  });
+  it('is not misled by a file that git lists and that is gone', async () => {
+    const { folder, run } = setup({ lock: lockText(undefined, { read: [LABEL], tries: [] }), files: { 'login.ejs': PAGE, 'old.ejs': '<p>' }, env: { TRIMATES_ITTEN: INSPECT } });
+    execFileSync('git', ['init', '-q', folder]);
+    execFileSync('git', ['-C', folder, 'add', '-A']);
+    rmSync(join(folder, 'old.ejs'));
+    expect((await run()).exit).toBe(0);
   });
 });
 

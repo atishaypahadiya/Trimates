@@ -124,18 +124,19 @@ export function fakeInspector(dir: string, plan: FakeInspectorPlan, binary = 'ke
 
 // A fake itten in dir: a script linked onto PATH and not executable, as Itten's inspect.js is, so it runs
 // only through the node on PATH, which comes next on it.
-// pages, look: what the scripts beside it do, which read the whole app and measure it; left out, it is a copy that has none.
-export function fakeItten(dir: string, plan: FakeInspectorPlan & { pages?: FakeInspectorPlan; look?: FakeInspectorPlan }): { calls: () => FakeInspectorCall[]; pagesCalls: () => FakeInspectorCall[]; lookCalls: () => FakeInspectorCall[]; path: string; program: string; script: string; vars: Record<string, string> } {
+// pages, look, held: what the scripts beside it do, which read the whole app, measure it and read its code for a lock; left out, it is a copy that has none.
+export function fakeItten(dir: string, plan: FakeInspectorPlan & { pages?: FakeInspectorPlan; look?: FakeInspectorPlan; held?: FakeInspectorPlan }): { calls: () => FakeInspectorCall[]; pagesCalls: () => FakeInspectorCall[]; lookCalls: () => FakeInspectorCall[]; path: string; program: string; script: string; vars: Record<string, string> } {
   mkdirSync(join(dir, 'checkout', 'inspector'), { recursive: true });
   mkdirSync(join(dir, 'bin'), { recursive: true });
   const log = logFile();
   const script = join(dir, 'checkout', 'inspector', 'inspect.js');
-  const { pages, look, ...one } = plan;
+  const { pages, look, held, ...one } = plan;
   const pagesLog = logFile();
   const lookLog = logFile();
   writeFileSync(script, source({ version: 'itten 0.5.3 d5679c7d5a55c8d2f7dc464239d55e2591732082', outFolder: true, ...one }, log, '/usr/bin/env node'));
   if (pages) writeFileSync(join(dir, 'checkout', 'inspector', 'pages.js'), source({ outFolder: true, ...pages }, pagesLog, '/usr/bin/env node'));
   if (look) writeFileSync(join(dir, 'checkout', 'inspector', 'look.js'), source({ outFolder: true, ...look }, lookLog, '/usr/bin/env node'));
+  if (held) writeFileSync(join(dir, 'checkout', 'inspector', 'held.js'), source({ outFolder: true, ...held }, logFile(), '/usr/bin/env node'));
   chmodSync(script, 0o644);
   writeFileSync(join(dir, 'checkout', 'package.json'), JSON.stringify({ name: 'itten', private: true }));
   const program = join(dir, 'bin', 'itten');

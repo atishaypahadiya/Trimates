@@ -35,7 +35,7 @@ const plainEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filt
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd, env: plainEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const BRANCH = 'trimates/kerckhoffs/abc123';
 
-type Setup = { offers?: number; parts?: number; locks?: boolean; answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
+type Setup = { offers?: number; parts?: number; locks?: boolean; designLocks?: boolean; answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
 const GITHUB = 'https://github.com/pat/shop.git';
 const REAL_GIT = execFileSync('which', ['git']).toString().trim();
 
@@ -67,6 +67,7 @@ function setup(s: Setup = {}) {
     git(project, 'add', '-A');
     git(project, 'commit', '-q', '-m', 'Say how to check the locks');
   }
+  if (s.designLocks) git(project, 'commit', '-q', '--allow-empty', '-m', 'Lock the design fixes');
   git(project, 'checkout', '-q', 'main');
   const marks = temp('marks');
   const hooks = join(project, '.git', 'hooks');
@@ -168,6 +169,12 @@ describe('merge_run', () => {
       expect(asked[0]!.reason).toContain(line);
       if (how === 'pr') expect(asked[0]!.reason).toContain('titled "Fix csp-missing in server.js:2", from 2 commits');
     }
+  });
+
+  it('counts the commit that locks the design fixes as no fix', async () => {
+    const { ctx, asked } = setup({ locks: true, designLocks: true });
+    await merge(ctx, { branch: BRANCH });
+    expect(asked[0]!.reason).toContain('titled "Fix csp-missing in server.js:2", from 3 commits');
   });
 
   it('names every commit of the person’s own that the push publishes, counting past the ones it lists', async () => {

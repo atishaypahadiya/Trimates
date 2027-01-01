@@ -18,6 +18,8 @@ The report has one note with every route whose code never asks who is calling, s
 
 For a design point without a ready edit, `/run fix` asks your coding agent for one, and keeps it by the same measuring. It may use only the colours and sizes your app uses, and it gets no picture.
 
+Three kinds of design fix can now be locked: field text on a phone, labels joined to their fields, and the colour of checkboxes. `trimates check` says when one is back. An older Trimates refuses a `trimates.lock.json` that holds such a lock.
+
 ### Starting an app
 
 An app that uses MongoDB now gets one in the VM, downloaded from MongoDB's own server and named in the question first.

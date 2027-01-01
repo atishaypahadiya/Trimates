@@ -42,6 +42,8 @@ A fix that should only make your app faster is kept when the app still gives the
 
 A fix that holds can leave a lock in `trimates.lock.json`: what was mended, and in which file. `trimates check` reads the code against those locks without starting your app: it exits 0 when they hold, 1 when a mistake is back and 2 when it could not tell.
 
+Of the design, a lock holds only what the code shows: field text on a phone, labels joined to their fields, and the colour of checkboxes. What needs an open page is not locked.
+
 ## Merging
 
 Only when you ask, Trimates opens a pull request for that branch with `gh` under your own login, or merges it into a folder with no uncommitted changes.

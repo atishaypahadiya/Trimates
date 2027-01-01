@@ -53,7 +53,7 @@ const ERLANG = erlangReport([{ check: 'no-timeout', severity: 'warning', file: '
 // Erlang's report with advice in place of edits.
 const guided = (report: ReturnType<typeof erlangReport>) => ({ ...report, findings: report.findings.map((f) => ({ ...f, erlang: { ...f.erlang, fix: { kind: 'guided', note: 'Give it a timeout.' } } })) });
 
-type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan & { pages?: FakeInspectorPlan; look?: FakeInspectorPlan }; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none'; files?: Record<string, string> };
+type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan & { pages?: FakeInspectorPlan; look?: FakeInspectorPlan; held?: FakeInspectorPlan }; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none'; files?: Record<string, string> };
 
 // A home with a project in it, committed, fake inspectors on PATH, and questions answered by answer. onAsk sees
 // the project as it stands while the question is up.
@@ -2518,6 +2518,47 @@ describe('start_run fixing what it proves', () => {
       expect(made.i!.lookCalls().map((c) => c.env.ITTEN_SEND)).toEqual(Array(2).fill(`x-trimates-door: ${'f'.repeat(64)}`));
       expect(made.i!.lookCalls().map((c) => [c.argv[0], c.argv.slice(c.argv.indexOf('--also')), c.cwd === made.project])).toEqual(Array.from({ length: 2 }, () => ['http://127.0.0.1:4173/', ['--also', '/', '--also', '/orders'], false]));
       expect(JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'proved', fixes: [{ rule: 'csp-missing' }, { rule: 'field-text-phone', where: 'site.css:1', checked: { measured: { widths: [390, 1280] } } }] });
+    });
+
+    describe('and the code that can be read for a lock', () => {
+      const LOCK = { by: 'itten', check: 'field-text-phone', file: 'site.css' };
+      const says = (state: object) => ({ ...ittenReport([]), itten: { held: [{ check: LOCK.check, file: LOCK.file, ...state }] } });
+      const BACK = { state: 'broken', line: 1 };
+      const withHeld = (held: FakeInspectorPlan, findings: unknown[] = [FIELD], after: string[] = []) => designSetup(findings, { report: looksAt(['field-text-phone', 'gap']), then: { file: 'site.css', has: '16px', report: looksAt(after) } }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET }, itten: { pages: pages(findings), look: { report: looksAt(['field-text-phone', 'gap']), then: { file: 'site.css', has: '16px', report: looksAt(after) } }, held } });
+      const subjects = (made: ReturnType<typeof withHeld>) => git(made.project, 'log', '--format=%s', `${made.head}..${made.branch()}`).split('\n');
+
+      it('locks the one that stayed, in a commit of its own after the measuring that touches no page', async () => {
+        const made = withHeld({ report: says(BACK), then: { file: 'site.css', has: '16px', report: says({ state: 'holds' }) } });
+        const { outcome, forModel } = await go(made.ctx);
+        expect(subjects(made)).toEqual(['Lock the design fixes', 'Fix field-text-phone in site.css:1']);
+        expect(JSON.parse(git(made.project, 'show', `${made.branch()}:trimates.lock.json`))).toEqual({ format: 'trimates-lock/1', read: [LOCK], tries: [] });
+        expect(git(made.project, 'show', '--format=', '--name-only', made.branch()).split('\n').sort()).toEqual(['AGENTS.md', 'trimates.lock.json']);
+        expect(made.looked).toHaveLength(2);
+        expect(JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8')).commit).toBe(git(made.project, 'rev-parse', made.branch()));
+        expect(outcome.run!.notes!.join('\n')).toContain('Trimates wrote a lock into trimates.lock.json, in a commit of its own, so that the mistake is seen if it comes back: field-text-phone in site.css.');
+        expect(forModel).toContain('Not locked: what only an open page shows, such as text that is too faint. /run looks at that again.');
+      });
+
+      it.each([
+        ['does not see the mistake in the code without the edit', { report: says({ state: 'holds' }) }, 'the code without the fix did not show the mistake'],
+        ['cannot tell of the code with it', { report: says(BACK), then: { file: 'site.css', has: '16px', report: says({ state: 'unsure', why: 'open' }) } }, 'a class, a style or an id is worked out as the app runs'],
+        ['still sees it with the edit in', { report: says(BACK) }, 'the code with the fix still shows the mistake'],
+        ['gives no report', { exit: 70 }, 'the code could not be read: '],
+      ] as [string, FakeInspectorPlan, string][])('writes none where the reader %s, and keeps the fix', async (_what, held, why) => {
+        const made = withHeld(held);
+        const { outcome } = await go(made.ctx);
+        expect(subjects(made)).toEqual(['Fix field-text-phone in site.css:1']);
+        expect(outcome.run!.notes!.join('\n')).toContain(`No lock was written for field-text-phone in site.css: ${why}`);
+      });
+
+      it('writes none for a fix that mends a part, and says what stays unlocked', async () => {
+        const PART = finding('field-text-phone', 1, { fix: { kind: 'auto', edits: [edit(1, 21, 4, '16px')] }, rest: '"Code": the size is forced' });
+        const named = (places: string[], stays?: string[]) => { const l = looksAt(['field-text-phone']); return { ...l, looks: l.looks.map((x) => ({ ...x, found: x.found.map((f) => ({ ...f, places, ...(stays ? { stays } : {}) })) })) }; };
+        const made = designSetup([PART], {}, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET }, itten: { pages: pages([PART]), look: { report: named(['Email', 'Code'], ['Code']), then: { file: 'site.css', has: '16px', report: named(['Code']) } }, held: { report: says(BACK), then: { file: 'site.css', has: '16px', report: says({ state: 'holds' }) } } } });
+        const { outcome } = await go(made.ctx);
+        expect(subjects(made)).toEqual(['Mend part of field-text-phone in site.css:1']);
+        expect(outcome.run!.notes!.join('\n')).toContain('Not locked: what only an open page shows');
+      });
     });
 
     it('puts back the one that makes a page worse, tells it as before with what it did, and never puts an offer in', async () => {

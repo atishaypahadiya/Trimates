@@ -207,8 +207,8 @@ export type InspectorAdapter = {
   // The arguments for one read-only run on target ('.', the folder it runs in, which is folder), writing its
   // report to out; url is the page, for an inspector of pages.
   // also: paths of the app to open beside the page, for one that reads several. files: a list of the only files of the
-  // folder it may read for the code; none given, it reads no code.
-  args(input: { target: string; out: string; folder: string; url?: string; also?: readonly string[]; files?: string }): string[];
+  // folder it may read for the code; none given, it reads no code. locks: a list of the locks to tell of.
+  args(input: { target: string; out: string; folder: string; url?: string; also?: readonly string[]; files?: string; locks?: string }): string[];
   // The result, from however the run went. Never throws: anything it cannot read is an error result.
   parse(run: RunOutput): Parsed;
   // What it printed, as it may be shown, given the findings parse made of it (none when the run never got

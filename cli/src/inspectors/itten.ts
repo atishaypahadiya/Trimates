@@ -89,13 +89,26 @@ export const ITTEN_LOOK: InspectorAdapter = {
   parse: parseLook,
 };
 
+// The code alone, for the locks of mended design mistakes: inspector/held.js beside inspect.js. It starts no browser and
+// nothing else, and needs no page.
+const { programs: _programs, timeoutMs: _timeout, scope: _scope, ...PLAIN } = ITTEN;
+export const ITTEN_HELD: InspectorAdapter = {
+  ...PLAIN,
+  entry: 'inspector/held.js',
+  input: 'folder',
+  offline: true,
+  startsProcesses: false,
+  envFor: () => ({ ITTEN_PARENT: String(process.pid) }),
+  args: ({ out, target, files, locks }) => [target, ...(locks ? ['--locks', locks] : []), ...(files ? ['--files', files] : []), '--out', dirname(out)],
+};
+
 // The closer look at the first page, in a run: what the page sends is held back there too. Only beside pages.js, since an
 // older copy of Itten refuses a flag it does not know.
 export const ITTEN_CLOSE: InspectorAdapter = { ...ITTEN, args: (o) => [...ITTEN.args(o), '--get-only'] };
 
 // An older copy of Itten, named by TRIMATES_ITTEN, has no such script, and a run then reads the one page.
 export const pagesScript = (path: string) => besideInspect(path, 'pages.js');
-export function besideInspect(path: string, name: 'pages.js' | 'look.js'): string | undefined {
+export function besideInspect(path: string, name: 'pages.js' | 'look.js' | 'held.js'): string | undefined {
   try {
     const script = join(dirname(realpathSync(path)), name);
     return existsSync(script) ? script : undefined;

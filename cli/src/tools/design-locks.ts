@@ -1,0 +1,81 @@
+import { besideInspect, ITTEN_HELD } from '../inspectors/itten.js';
+import type { InspectorResult } from '../inspectors/types.js';
+import { commitFiles } from '../run/commit-files.js';
+import { mendsPart } from '../run/design-looks.js';
+import type { Held, Judge } from '../run/held.js';
+import { DESIGN_CHECKS, DESIGN_NOT_LOCKED, DESIGN_SUBJECT, isFile, keepsAll, LOCK_FILE, lockText, readLock, type ReadLock, withLines } from '../run/lock.js';
+import type { ProvedFinding, RunWorktree } from '../run/types.js';
+import { rebuildRunWorktree, sealRunWorktree } from '../run/worktree.js';
+import { roomForLocks, saysIn } from './locks.js';
+import { names } from './on-copy.js';
+import type { ToolContext } from './types.js';
+
+export type DesignReadRequest = { adapter: typeof ITTEN_HELD; path: string; folder: string; files: string[]; locks: { check: string; file: string }[] };
+type Asked = {
+  // What became of each finding with edits, as it was measured.
+  findings: ProvedFinding[];
+  wt: RunWorktree;
+  // The branch before the design fixes, and with those that stayed.
+  before: string;
+  head: string;
+  folder: string;
+  own: string;
+  rel: string;
+  // Itten's script that detection found.
+  itten: string;
+  read: (r: DesignReadRequest, onReport: (judge: Judge) => void) => Promise<InspectorResult>;
+  ctx: ToolContext;
+};
+
+// The design fixes were measured after the locks of the others were written, so theirs come in a commit on top. It adds
+// the lock file and the lines that say how to check it, and no page holds either: what was measured stays as it was.
+export async function lockDesign(o: Asked): Promise<{ head: string; notes: string[] }> {
+  const opts = { home: o.ctx.home, signal: o.ctx.signal };
+  const stayed = o.findings.filter((f) => f.fix?.state === 'fixed' || (f.fix?.state === 'open' && f.fix.part));
+  const same = (...notes: string[]) => ({ head: o.head, notes: [...notes, ...(stayed.length ? [DESIGN_NOT_LOCKED] : [])] });
+  const asked = new Map<string, ReadLock>();
+  for (const f of stayed) if (f.fix?.state === 'fixed' && !mendsPart(f) && DESIGN_CHECKS.includes(f.rule)) for (const e of f.ready ?? []) if ('file' in e && isFile(e.file)) asked.set(JSON.stringify([f.rule, e.file]), { by: 'itten', check: f.rule, file: e.file });
+  const locks = [...asked.values()];
+  const script = besideInspect(o.itten, 'held.js');
+  if (!locks.length || !script || o.ctx.signal.aborted) return same();
+
+  const room = await roomForLocks({ ...o, base: o.before }, false);
+  if ('why' in room) return same(room.why);
+  const { path, files, had } = room;
+  const without = await readAt(o.before, locks, script, o);
+  const withIt = 'error' in without ? without : await readAt(o.head, locks, script, o);
+  const back = await rebuildRunWorktree(o.wt, o.head, [], opts);
+  if ('error' in back) return same(`No design fix was locked: the run's checkout could not be put back: ${back.error}.`);
+  const why = (l: ReadLock): string | undefined => {
+    if ('error' in without || 'error' in withIt) return `the code could not be read: ${'error' in without ? without.error : (withIt as { error: string }).error}`;
+    const [was, now] = [without.judge(l), withIt.judge(l)];
+    if (was.state !== 'broken') return was.state === 'unsure' ? `of the code without the fix Trimates could not tell: ${was.why}` : 'the code without the fix did not show the mistake';
+    return now.state === 'holds' ? undefined : now.state === 'unsure' ? now.why : 'the code with the fix still shows the mistake';
+  };
+  const each = locks.map((l) => ({ l, why: why(l) }));
+  const not = each.flatMap(({ l, why: w }) => (w ? [`No lock was written for ${l.check} in ${l.file}: ${w}.`] : []));
+  const read = each.flatMap(({ l, why: w }) => (w ? [] : [l]));
+  if (!read.length) return same(...not);
+
+  const { says, untracked } = saysIn(files, o);
+  const sealed = await sealRunWorktree(o.wt, o.head, [], { message: DESIGN_SUBJECT, add: (file) => ({ [path]: lockText(had, { read, tries: [] }), ...Object.fromEntries(says.map((p) => [p, withLines(file(p))!])) }) }, opts);
+  const whole = 'error' in sealed ? undefined : await readLock(commitFiles(o.wt.path, sealed.head)?.read(path) ?? '');
+  if ('error' in sealed || !whole || 'wrong' in whole || !keepsAll(had, whole.lock)) {
+    const lost = await rebuildRunWorktree(o.wt, o.head, [], opts);
+    return same(...not, `No design fix was locked: ${'error' in sealed ? sealed.error : 'the file came out wrong'}. The fixes stay as they were.${'error' in lost ? ` The run's checkout could not be put back either: ${lost.error}.` : ''}`);
+  }
+  const wrote = `Trimates wrote ${read.length === 1 ? 'a lock' : 'locks'} into ${path}, in a commit of its own, so that the mistake is seen if it comes back: ${names(read.map((l) => `${l.check} in ${l.file}`))}. The file was added after the last VM ran.${says.length ? ` That commit also says in ${names(says)} how to check ${LOCK_FILE}.` : ''}`;
+  return { ...same(wrote, ...(untracked ? [`Nothing was added to ${untracked}, since one is in the folder and not in the commit.`] : []), ...not), head: sealed.head };
+}
+
+async function readAt(commit: string, locks: ReadLock[], path: string, o: Asked): Promise<{ judge: (l: ReadLock) => Held } | { error: string }> {
+  const at = await rebuildRunWorktree(o.wt, commit, [], { home: o.ctx.home, signal: o.ctx.signal });
+  if ('error' in at) return at;
+  const top = o.rel ? `${o.rel}/` : '';
+  const files = commitFiles(o.wt.path, commit)?.files.flatMap((f) => (f.startsWith(top) ? [f.slice(top.length)] : []));
+  if (!files) return { error: 'git could not give the files of the commit' };
+  let judge: Judge | undefined;
+  const r = await o.read({ adapter: ITTEN_HELD, path, folder: o.folder, files, locks: locks.map(({ check, file }) => ({ check, file })) }, (j) => void (judge = j));
+  if (r.status === 'error' || r.partial || !judge) return { error: (r.error ?? r.partial ?? 'the check gave no report').replace(/\.$/, '') };
+  return { judge };
+}

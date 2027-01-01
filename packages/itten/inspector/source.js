@@ -79,13 +79,15 @@ function kept(root, names) {
 // unread: how many files and folders could not be read, so that a place written in one of them may be missed.
 export function openSource(root, { only = null } = {}) {
   const files = [];
+  const passed = [];
   let unread = 0;
   const names = only ? only.filter((n) => wanted(n)) : kept(root, [...walk(root, () => unread++)].map((p) => relative(root, p).split('\\').join('/')));
   for (const file of names) {
     let text;
     try {
       const p = join(root, file), st = lstatSync(p);
-      if (!st.isFile() || st.size > MOST) continue;
+      if (!st.isFile()) continue;
+      if (st.size > MOST) { passed.push(file); continue; }
       text = readFileSync(p, 'utf8');
     } catch { unread++; continue; }
     if (!built(text)) files.push({ file, text, style: STYLE.has(extname(file)) });
@@ -141,6 +143,8 @@ export function openSource(root, { only = null } = {}) {
   return {
     files: files.length,
     unread,
+    // Those too large to be read.
+    passed,
     all: files,
     file: (name) => files.find((f) => f.file === name) ?? null,
     // With several apps in one project, the one nearest to the files asked about. Null when two are as near.

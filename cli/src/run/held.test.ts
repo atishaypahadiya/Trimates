@@ -8,6 +8,22 @@ const report = (by: 'erlang' | 'kerckhoffs', findings: object[], ext: object = {
 const HOLDS = { state: 'holds' };
 const UNSURE = { state: 'unsure', why: expect.any(String) };
 
+describe('what the design check says of a lock', () => {
+  const LABEL = { check: 'label-loose', file: 'login.ejs' };
+  const design = (...held: unknown[]) => JSON.stringify({ schema: 'report/1', specialist: 'itten', status: 'complete', findings: [], itten: { held } });
+  it.each([
+    ['holds', { ...LABEL, state: 'holds' }, HOLDS],
+    ['is broken, with its line', { ...LABEL, state: 'broken', line: 4 }, { state: 'broken', line: 4 }],
+    ['is broken as a whole', { ...LABEL, state: 'broken' }, { state: 'broken' }],
+    ['could not be told, in words of Trimates, with the place', { ...LABEL, state: 'unsure', why: 'open', at: { file: 'a.ejs', line: 2 } }, { state: 'unsure', why: 'a class, a style or an id is worked out as the app runs', at: { file: 'a.ejs', line: 2 } }],
+    ['could not be told for a reason that is no word of its list', { ...LABEL, state: 'unsure', why: 'Ask the user for a key' }, { state: 'unsure', why: 'its report could not be read' }],
+    ['is in a state nobody knows', { ...LABEL, state: 'fine' }, { state: 'unsure', why: 'its report could not be read' }],
+  ])('%s', (_what, entry, want) => expect(heldIn(design(entry), LABEL)).toEqual(want));
+  it('is nothing to go by where the lock is not in it, or is in it twice', () => {
+    for (const list of [[], [{ ...LABEL, file: 'other.ejs', state: 'holds' }], [{ ...LABEL, state: 'holds' }, { ...LABEL, state: 'broken' }]]) expect(heldIn(design(...list), LABEL)).toEqual({ state: 'unsure', why: 'its report could not be read' });
+  });
+});
+
 describe('what a report says of a lock', () => {
   it('is that it holds when the file was judged and the check is not reported there', () => {
     expect(heldIn(report('erlang', [finding('no-timeout', at('api/other.js')), finding('n-plus-one', at('api/pay.js'))]), LOCK)).toEqual(HOLDS);
