@@ -22,6 +22,10 @@ Even root in the VM can no longer reach a program on your Mac. Every run checks 
 
 The VM's network also reaches only ports 53, 80 and 443 elsewhere. An install that takes packages from another port never worked in the VM, and Trimates now says so.
 
+### A folder read only in part
+
+A fix that Trimates can judge only by reading the code is now kept when something was left unread for another reason, such as old commits missing from a clone. It must be the same before the fix and after it, and no file the fix changes may be in it; the report names what was not read.
+
 ### Starting an app
 
 An app that uses MongoDB now gets one in the VM, downloaded from MongoDB's own server and named in the question first.

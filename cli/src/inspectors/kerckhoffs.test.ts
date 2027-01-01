@@ -47,6 +47,38 @@ describe('what Kerckhoffs read only in part', () => {
   });
 });
 
+describe('the list of what Kerckhoffs did not read', () => {
+  const read = (scope: unknown, over = {}) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { ...over, kerckhoffs: { scope } })) });
+  const SHALLOW = 'the commits before the oldest in this shallow clone were never fetched, so a key committed in them was not looked for: in CI, use actions/checkout with fetch-depth: 0; in a local clone, run git fetch --unshallow';
+  it('has each place with its reason, and says plainly that old commits were missing', () => {
+    const r = read({ partly: 3, short: [SHALLOW, 'this loop was followed for one round only: src/a.ts:4, src/b.ts'] });
+    expect(r.notRead).toEqual([{ by: 'kerckhoffs', why: "the old commits weren't there", files: [] }, { by: 'kerckhoffs', why: 'this loop was followed for one round only', files: ['src/a.ts:4', 'src/b.ts'] }]);
+    expect(r.partial).toContain("the old commits weren't there, so a key committed in them was not looked for");
+    expect(r.partial).not.toContain('clone');
+  });
+  it.each<[string, unknown, object?]>([
+    ['the places are cut short', { partly: 7, short: ['x: a.ts:1, b.ts:1, c.ts:1, d.ts:1, e.ts:1, and 2 more'] }],
+    ['fewer are named than counted', { partly: 3, short: ['x: a.ts:1'] }],
+    ['a reason names no place', { partly: 1, short: ['something was not read'] }],
+    ['the count is missing', { short: ['x: a.ts:1'] }],
+    ['the whole report is partial', { partly: 1, short: ['x: a.ts:1'] }, { status: 'partial', reason: 'a file was too big' }],
+  ])('is missing when %s', (_, scope, over) => {
+    const r = read(scope, over);
+    expect(r.partial).toBeTruthy();
+    expect(r.notRead).toBeUndefined();
+  });
+
+  it('takes every place from the whole list, where the short one stops at five', () => {
+    const at = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((f) => `src/${f}.ts:1`);
+    const LOOP = 'this loop was followed for one round only';
+    const OLD = 'the commits before the oldest in this shallow clone were never fetched, so a key committed in them was not looked for';
+    const read = (inPart: unknown, partly = 8) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { scope: { partly, short: [OLD, `${LOOP}: ${at.slice(0, 5).join(', ')}, and 2 more`], inPart } } })) }).notRead;
+    expect(read([{ why: OLD, at: [] }, { why: LOOP, at }])).toEqual([{ by: 'kerckhoffs', why: "the old commits weren't there", files: [] }, { by: 'kerckhoffs', why: LOOP, files: at }]);
+    // A list that names fewer places than were counted, a reason with no place, or one that cannot be read says nothing.
+    for (const bad of [undefined, 'x', [{ why: OLD, at: [] }, { why: LOOP, at: at.slice(1) }], [{ why: OLD, at: [] }, { why: LOOP, at: [] }], [{ why: OLD, at: [] }, { why: LOOP, at: [...at.slice(1), 7] }], [{ why: OLD, at: [] }, { why: LOOP, at: [...at.slice(1), 'somewhere'] }]]) expect(read(bad)).toBeUndefined();
+  });
+});
+
 describe('how many routes Kerckhoffs saw', () => {
   const seen = (kerckhoffs: Record<string, unknown>) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs })) }).routesSeen;
   it('is each method and path once, past what a fix run compares, 0 for none, and unknown where the report does not say', () => {

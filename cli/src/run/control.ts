@@ -580,7 +580,8 @@ export const unprobedOf = (v: unknown): Unprobed | undefined => (v === undefined
 // counted: the same requests counted again with the fix in, beside what they came to before it.
 // unprobed: the security check gave nothing on the copy before any fix, so no later one tells whether the fix opened something.
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; counted?: CountedAgain; unprobed?: Unprobed };
+// notRead: what no inspector read, before the fix or after it, of a fix that only reading judged.
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; counted?: CountedAgain; unprobed?: Unprobed; notRead?: string[] };
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
 // boolean, which reads as a yes when what is left to check is dropped on the way.
@@ -608,7 +609,10 @@ export const ON_ONE = 'its answers were compared on one database, where one the 
 export const onOneSaid = (c: Checked | undefined): string => (c?.onOne ? ` I${ON_ONE.slice(1)}.` : '');
 export const countedAgainSaid = (c: Checked | undefined): string => (c?.counted ? ` ${againSaid(c.counted)}.` : '');
 export const unprobedSaid = (c: Checked | undefined): string => (c?.unprobed ? ` Not checked on the copy: security${c.unprobed === 'read-in-part' ? ', and only part of the code was read again' : ''}.` : '');
-export const stillToCheck = (c: Checked | undefined): string => `${countedAgainSaid(c)}${unprobedSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
+// A list that does not read back still says that something was left out.
+export const notReadOf = (lines: string[]): string[] => (lines.length ? lines : ['what was left out could not be read back']);
+export const notReadSaid = (c: Checked | undefined): string => (c?.notRead ? ` It was checked by reading the code only, and these parts were not read, before the fix or after it: ${c.notRead.join('; ')}.` : '');
+export const stillToCheck = (c: Checked | undefined): string => `${notReadSaid(c)}${countedAgainSaid(c)}${unprobedSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
 export const besidesOf = (plan: Pick<Plan, 'may'>, changes: Changes | undefined): Beside[] =>
   (plan.may ?? []).filter((b) => {
     const c = changes?.[b.route];

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding } from '../inspectors/types.js';
 import { commitMessage, type FixSteps, fixLoop, fixPrompt, MAX_VMS, type ReadFinding, RETRY } from './fix-loop.js';
+import type { Unreads } from './unread.js';
 import { type Baselines, comparedSet, type Plan, planFor } from './control.js';
 import type { AgainSaid } from './count-again.js';
 import { proveLive, routesProved } from './live-proof.js';
@@ -45,7 +46,7 @@ type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
-function world(script: Record<string, Move[]>, over: { files?: (vm: number) => { checked: number; before: number; unchecked: number }; breaks?: (vm: number) => string | undefined; blocks?: (vm: number) => boolean; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; left?: { only: boolean; routes: { method: string; path: string }[] }; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController; own?: (vm: number) => { broken?: string; passed: number; unchecked: string[] } | undefined; refuses?: string; reads?: (chain: Commit[]) => ReadFinding[] | string; partly?: (chain: Commit[]) => string | undefined; altered?: string[] } = {}) {
+function world(script: Record<string, Move[]>, over: { files?: (vm: number) => { checked: number; before: number; unchecked: number }; breaks?: (vm: number) => string | undefined; blocks?: (vm: number) => boolean; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; left?: { only: boolean; routes: { method: string; path: string }[] }; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController; own?: (vm: number) => { broken?: string; passed: number; unchecked: string[] } | undefined; refuses?: string; reads?: (chain: Commit[]) => ReadFinding[] | string; partly?: (chain: Commit[]) => string | undefined; unread?: (chain: Commit[]) => Unreads; altered?: string[] } = {}) {
   let chain: Commit[] = [];
   let made: { rule: string; move: Move; attempt: number } | undefined;
   let n = 0;
@@ -98,7 +99,7 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
     async read() {
       const found = over.reads?.(chain) ?? [];
       const partial = over.partly?.(chain);
-      return typeof found === 'string' ? { error: found } : { found, ...(partial ? { partial } : {}) };
+      return typeof found === 'string' ? { error: found } : { found, ...(partial ? { partial } : {}), ...(over.unread ? { unread: over.unread(chain) } : {}) };
     },
     async commit(message) {
       if (!made) return { unchanged: true };
@@ -655,6 +656,38 @@ describe('a finding made by reading, which nobody proved', () => {
     expect(after.prompts.join('\n')).not.toContain(words);
     const always = world({}, { reads, partly: () => 'two files could not be read' });
     expect((await loop(always)).outcomes[2]).toEqual({ state: 'open', attempts: 0, reason: expect.stringContaining('two files could not be read'), patches: [] });
+  });
+
+  describe('on a folder that was read only in part', () => {
+    const OLD = { by: 'kerckhoffs' as const, why: "the old commits weren't there", files: [] };
+    const LOOP = { by: 'kerckhoffs' as const, why: 'this loop was followed for one round only', files: ['src/a.ts:4'] };
+    const only = async (unread: (fixed: boolean) => Unreads) => {
+      const w = world({ 'no-timeout': ['none', 'none', 'none'] }, { reads, partly: () => 'x', unread: (c) => unread(gone(c)) });
+      const reasons = reasonsOf(w);
+      const fix = (await loop(w)).outcomes[2]!;
+      return { fix, said: [...reasons, ...(fix.state === 'open' ? [fix.reason] : [])].join('\n') };
+    };
+    const changed = (fixed: boolean) => (fixed ? ['api/pay.js'] : []);
+    it('is fixed when exactly the same was left out before it, and names that', async () => {
+      const r = await only((fixed) => ({ before: [OLD, LOOP], now: [LOOP, OLD], changed: changed(fixed) }));
+      expect(r.fix).toMatchObject({ state: 'fixed', checked: { read: 'erlang', notRead: ["Kerckhoffs: the old commits weren't there", 'Kerckhoffs: this loop was followed for one round only: src/a.ts:4'] } });
+    });
+    it.each<[string, string, (fixed: boolean) => Unreads]>([
+      ['more was left out after it', 'not the same parts', (fixed) => ({ before: [OLD], now: fixed ? [OLD, LOOP] : [OLD], changed: changed(fixed) })],
+      ['less was', 'not the same parts', (fixed) => ({ before: [OLD, LOOP], now: fixed ? [OLD] : [OLD, LOOP], changed: changed(fixed) })],
+      ['another file was left out in place of one', 'not the same parts', (fixed) => ({ before: [LOOP], now: [fixed ? { ...LOOP, files: ['src/b.ts:4'] } : LOOP], changed: changed(fixed) })],
+      ['the same file was, for another reason', 'not the same parts', (fixed) => ({ before: [LOOP], now: [fixed ? { ...LOOP, why: 'it ran out of time' } : LOOP], changed: changed(fixed) })],
+      ['it touches a file that was not read', 'changes a file', (fixed) => ({ before: [LOOP], now: [LOOP], changed: fixed ? ['src/a.ts'] : [] })],
+      ['it touches one, in an app of a larger repository', 'changes a file', (fixed) => ({ before: [LOOP], now: [LOOP], changed: fixed ? ['apps/web/src/a.ts'] : [] })],
+      ['the trade that found it did not read every file', 'did not read everything itself', (fixed) => ({ before: [{ ...LOOP, by: 'erlang' }], now: [{ ...LOOP, by: 'erlang' }], changed: changed(fixed) })],
+      ['what was left out before is not known', 'could not tell', (fixed) => ({ now: [OLD], changed: changed(fixed) })],
+      ['what was left out after it is not known', 'could not tell', (fixed) => ({ before: [OLD], ...(fixed ? {} : { now: [OLD] }), changed: changed(fixed) })],
+    ])('is not fixed when %s', async (_, why, unread) => {
+      const r = await only(unread);
+      expect(r.fix.state).toBe('open');
+      expect(r.said).toContain('only part of the code was read');
+      expect(r.said).toContain(why);
+    });
   });
 
   describe('that counting rows proved', () => {
