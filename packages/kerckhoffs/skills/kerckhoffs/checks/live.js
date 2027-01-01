@@ -674,6 +674,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       return { status: res.status, h, no: refusal(res.status, h), left: (p) => h.counters[p]?.remaining ?? null };
     };
     const end = (says, why) => ({ from: says, ...(why ? { why } : {}), asked });
+    const ANOTHER = "something other than the caller's address may have refused it there, such as a limit for all callers together";
     const FROM_THE_END = "it takes an address counted from the end of the list. That is right behind as many proxies of your own as it counts, and a caller who reaches the app without them can still write it";
     // most: the attempts after which the limit has refused there, where no count is told.
     const works = async (most) => {
@@ -682,7 +683,9 @@ export async function probe(root, { target, live = null, env = process.env, only
       for (let k = 0; k < (most ?? 3); k++) {
         const now = await post(`${madeUp()}, ${PROXIES}`);
         const left = most === undefined ? now.left(policy) : null;
-        if (now.no || (least !== null && left !== null && left < least)) return end('unknown', FROM_THE_END);
+        // One made-up address alone was let through just before. Refused now, it is not for where the address is taken from.
+        if (now.no) return end('unknown', (await post(madeUp())).no ? ANOTHER : FROM_THE_END);
+        if (least !== null && left !== null && left < least) return end('unknown', FROM_THE_END);
         if (noAnswer(now.status) || now.status >= 500 || (most === undefined && left === null)) return end('unknown', 'with more than one address in the header its answer did not say which it takes');
         least = left;
       }
@@ -696,9 +699,9 @@ export async function probe(root, { target, live = null, env = process.env, only
           if (!k) return end('unknown', 'the first attempt from there was refused already, by a limit that was used up before it');
           const spoofed = await post(madeUp());
           // A limit for all callers together refuses there too, and that is not the header's doing. Where the trick is known to work, it tells the two apart.
-          if (spoofed.no) return (await post(madeUp(), false)).no ? end('unknown', "something other than the caller's address may have refused it there, such as a limit for all callers together") : end('own');
+          if (spoofed.no) return (await post(madeUp(), false)).no ? end('unknown', ANOTHER) : end('own');
           if (noAnswer(spoofed.status)) return end('unknown', `it answered ${spoofed.status} there`);
-          return (await post()).no ? works(k + 1) : end('unknown', 'its limit there did not hold from one attempt to the next');
+          return (await post()).no ? await works(k + 1) : end('unknown', 'its limit there did not hold from one attempt to the next');
         }
         if (noAnswer(now.status) || now.status >= 500) return end('unknown', `it answered ${now.status} there`);
         const was = had && policy !== null ? had.left(policy) : null;
@@ -710,7 +713,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         if (s !== null && (s < is || (s === is && spoofed.no))) return end('own');
         if (s === null || s <= is || spoofed.no) return end('unknown', 'its count there did not say whether the header was believed');
         const last = (await post()).left(policy);
-        return last !== null && last < is ? works() : end('unknown', 'its count there did not go on falling');
+        return last !== null && last < is ? await works() : end('unknown', 'its count there did not go on falling');
       }
       return end('unknown', 'no limit was met from there');
     } catch (e) {
@@ -723,12 +726,15 @@ export async function probe(root, { target, live = null, env = process.env, only
     const note = 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.';
     const before = http.sent();
     const from = { beside: 0 };
+    const row = probed.find((p) => p.check === 'limiter-spoofable-key' && p.method === r.method && p.route === r.path);
+    // Whatever stops the second asking, this is no route where nothing was seen.
+    if (copy && row) Object.assign(row, { outcome: 'unclear', reason: "the trick works from the app's own machine, and asking again from another address did not end" });
     const b = copy ? await besides(r, n, policy, from) : null;
     const aside = http.sent() - before;
     // Without the check's name: a note that names one says that it did not run.
     if (from.beside) notes.push(`live: POST ${r.path} was asked ${from.beside} ${from.beside === 1 ? 'time' : 'times'} from ${besideLoopback(interfaces)}, which is this machine's own address and not loopback`);
     const all = [...requests, ...(b?.asked ?? [])];
-    const row = probed.find((p) => p.check === 'limiter-spoofable-key' && p.method === r.method && p.route === r.path);
+    if (b?.from === 'seen' && row) { delete row.outcome; delete row.reason; }
     if (!b || b.from === 'seen') add('limiter-spoofable-key', { ...said, requests: all, note, message: `${what}: the limiter keys on a header any caller writes.${b ? ' Asked from another address, it did the same.' : ''}` });
     else if (b.from === 'own') {
       if (row) Object.assign(row, { outcome: 'not-seen', reason: 'the app believes X-Forwarded-For only from its own machine' });
