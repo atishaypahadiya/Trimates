@@ -55,7 +55,7 @@ let fresh = [];
 export const rest = (on) => { resting = on; fresh = []; };
 export const letGo = () => { forget(); for (const a of fresh) if (a.of.about === a) a.of.about = undefined; fresh = []; };
 // One value reaches the whole project it came from, so none of an earlier one
-// may stay: with --live a project is read twice, and had room for one.
+// may stay: who scans twice in one process had room for one.
 export const startOver = () => { letGo(); afresh(); before = null; for (const clear of clears) clear(); };
 const clears = [];
 let made = 0;
