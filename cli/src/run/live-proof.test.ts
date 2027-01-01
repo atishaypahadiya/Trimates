@@ -152,7 +152,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
     const out = proveLive(JSON.stringify(json), 1, []);
     if ('error' in out) throw new Error(out.error);
     expect(out.findings.map((f) => [f.message, f.severity, f.proof.state]).sort()).toEqual([['from anywhere.', 'high', 'proved'], ['from its own machine.', 'high', 'couldnt-test'], ['only from its own machine.', 'info', 'couldnt-test']]);
-    expect(out.findings.filter((f) => f.proof.state !== 'proved').map((f) => 'reason' in f.proof && f.proof.reason)).toEqual([expect.stringMatching(/only from the app's own machine/), expect.stringMatching(/can't tell whether it works from anywhere else/)]);
+    expect(out.findings.filter((f) => f.proof.state !== 'proved').map((f) => 'reason' in f.proof && f.proof.reason)).toEqual([expect.stringMatching(/only from the app's own machine/), expect.stringMatching(/can't tell whether it works for any caller/)]);
     expect(seenLive(JSON.stringify(json), out.findings, TEXT)[0]!.seen).toEqual(['POST /reset']);
   });
   it('names no place in an app that was not started, and tells what was seen by its route', () => {

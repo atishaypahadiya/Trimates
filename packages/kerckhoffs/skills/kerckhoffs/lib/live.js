@@ -71,6 +71,9 @@ export function besideLoopback(interfaces = networkInterfaces) {
   return (own.find((a) => a.family === 'IPv4') ?? own[0])?.address ?? null;
 }
 
+// An app may believe every such address, and a caller from the internet has none.
+export const privateAddress = (address) => /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|f[cd]|fe[89ab])/i.test(address);
+
 // Set-Cookie headers to [{ name, value, attrs: { lowercased: value|true } }].
 export function parseSetCookie(lines) {
   return [lines ?? []].flat().map((line) => {
