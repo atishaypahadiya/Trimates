@@ -61,7 +61,7 @@ export async function checkLocks(o: Asked): Promise<LocksChecked> {
 // Itten's reader of the code, with the files it may read: the fence starts no git that could say what is ignored.
 function designReader(folder: string, path: string | undefined, locks: ReadLock[]) {
   const script = path && besideInspect(path, 'held.js');
-  if (!script) return { lost: 'this copy of Itten cannot read the code for a lock' };
+  if (!script) return { lost: 'Trimates cannot read the code for it: that part is missing from this copy' };
   const listed = readGit(['-c', 'core.quotePath=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], folder);
   if (listed === undefined) return { lost: 'git could not list the files of this folder' };
   const files = [...new Set(listed.split('\0'))].filter((f) => f && lstatSync(join(folder, f), { throwIfNoEntry: false })?.isFile());

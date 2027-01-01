@@ -133,7 +133,7 @@ describe('trimates check of a design lock', () => {
     const off = await go({}, { git: false });
     expect([off.exit, off.lines[2]]).toEqual([2, '  label-loose in login.ejs: git could not list the files of this folder']);
     const old = await go({}, { itten: fakeItten(temp(), {}).program });
-    expect([old.exit, old.lines[2]]).toEqual([2, '  label-loose in login.ejs: this copy of Itten cannot read the code for a lock']);
+    expect([old.exit, old.lines[2]]).toEqual([2, '  label-loose in login.ejs: Trimates cannot read the code for it: that part is missing from this copy']);
   });
   it('is not misled by a file that git lists and that is gone', async () => {
     const { folder, run } = setup({ lock: lockText(undefined, { read: [LABEL], tries: [] }), files: { 'login.ejs': PAGE, 'old.ejs': '<p>' }, env: { TRIMATES_ITTEN: INSPECT } });
