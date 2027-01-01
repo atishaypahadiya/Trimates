@@ -10,9 +10,7 @@
 //     security_invoker, that reads, directly or through views without it, a table
 //     the role could not read freely on its own: one with row-level security on, one in a schema or under
 //     grants the role cannot reach, or anything in auth (auth.users holds
-//     every user's email and phone) [S33, lints 0010 and 0002]. A warning
-//     where its own query has a where: that may already hold back what
-//     nobody should see, and the text names what it gives out;
+//     every user's email and phone) [S33, lints 0010 and 0002];
 //   relation-unprotectable (warning): a materialized view or foreign table
 //     an API role can select from, since row-level security cannot apply to
 //     either [S33, lints 0016 and 0017].
@@ -85,15 +83,13 @@ export function run(root) {
         const names = [...new Set(guarded.map((n) => `${n.schema}.${n.name}`))];
         const users = names.includes('auth.users');
         const { columns, chooses } = givesOut(r.query);
-        const shown = columns ? columns.slice(0, 12).join(', ') + (columns.length > 12 ? ` and ${columns.length - 12} more` : '') : 'the columns its query selects';
-        // Its own query may already leave out what nobody should see.
-        const chosen = !users && chooses;
+        const shown = `${columns ? columns.slice(0, 12).join(', ') + (columns.length > 12 ? ` and ${columns.length - 12} more` : '') : 'the columns its query selects'}${chooses ? ', of the rows its own where lets through' : ''}`;
         findings.push(finding({
           specialist: 'kerckhoffs',
           check: 'view-bypasses-rls',
-          severity: chosen ? 'warning' : 'error',
+          severity: 'error',
           fingerprint: fingerprint('view-bypasses-rls', p.dir || '.', id),
-          message: `${id} is a view without security_invoker, so it reads ${names.join(', ')} with its owner's rights, past ${users ? "auth's own protection" : 'their row-level security'}, and ${roles.join(' and ')} can select from it (${endpoint(r)}): ${who(p, roles)} can read every row it returns${users ? ', every user\'s email and phone among them' : chosen ? `: ${shown}, of the rows its own where lets through. Look at whether that is meant for everyone; if it is, the view may stay as it is` : ''}. ${users ? 'Do not expose auth.users through a view: keep the fields users may see in a public profiles table that a trigger fills, with its own policies.' : `${chosen ? 'If it is not, recreate' : 'Recreate'} it with security_invoker = true (alter view ${id} set (security_invoker = true)), so the tables' policies apply to the caller.`}`,
+          message: `${id} is a view without security_invoker, so it reads ${names.join(', ')} with its owner's rights, past ${users ? "auth's own protection" : 'their row-level security'}, and ${roles.join(' and ')} can select from it (${endpoint(r)}): ${who(p, roles)} can read every row it returns${users ? ', every user\'s email and phone among them' : `: ${shown}`}. ${users ? 'Do not expose auth.users through a view: keep the fields users may see in a public profiles table that a trigger fills, with its own policies.' : `Where that is not meant for everyone, recreate it with security_invoker = true (alter view ${id} set (security_invoker = true)), so the tables' policies apply to the caller.`}`,
           floor: 'security',
           detection: ['static'],
           rules: ['AUZ-05'],

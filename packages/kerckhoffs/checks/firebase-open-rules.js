@@ -23,7 +23,7 @@
 // declares public or public-read is info; both quote the brief's access
 // and reason.
 // A grant that only reads, under a comment that says no more than that everyone
-// may, is a warning, with the comment quoted.
+// may, is an error like the others, and the text quotes the comment.
 // A Realtime Database grant also overrides every narrower rule below it,
 // and the finding names them. A test-mode rule whose date has passed denies
 // every client: it is a note, not a finding. So is an allow written directly
@@ -132,7 +132,7 @@ function openFinding(root, p, rs, o) {
   if ((entry?.reason || entry?.read?.reason || entry?.write?.reason) && unconditional(st)) parts.push(declaration(entry, p.briefFile));
   if (explained) parts.push(`Reported as information, not a defect: the brief says anyone may read it. Every ${rs.service === 'storage' ? 'file' : rs.service === 'database' ? 'child' : 'document'} added here later is readable by anyone too.`);
   const comment = meant(root, rs, o);
-  if (comment) parts.push(`The comment at ${rs.file}:${comment.line} says "${comment.text}", so it looks meant: look at whether every field of these ${NOUN[rs.service]} may be public.`);
+  if (comment) parts.push(`The comment at ${rs.file}:${comment.line} says "${comment.text}", and a comment holds nobody back.`);
   if (publicWrite) parts.push('A brief explains a grant but does not excuse a write with no condition: nothing checks who writes or what they write.');
   if (testMode) parts.push(`It is Firebase's test-mode rule, open until ${testMode}; after that it denies every client and the app stops working.`);
   if (who === 'signed-in') parts.push(`A rule over the whole database that admits any signed-in user admits everyone who can create an account. ${anonymousSentence(p.brief, p.briefFile)}`);
@@ -160,7 +160,7 @@ function openFinding(root, p, rs, o) {
   return finding({
     specialist: 'kerckhoffs',
     check: CHECK,
-    severity: explained ? 'info' : comment ? 'warning' : 'error',
+    severity: explained ? 'info' : 'error',
     fingerprint: fingerprint(CHECK, rs.file, path, methods.join(',')),
     message: parts.join(' '),
     floor: 'security',
