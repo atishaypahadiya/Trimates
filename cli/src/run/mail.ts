@@ -84,10 +84,12 @@ export const needsMail = (plans: Plan[]) => NEEDS.test(JSON.stringify(plans.map(
 
 // The recipe for a copy these plans are tried on: with the catcher when one of them needs it, else as it was. why: they
 // need it and the app cannot be given it.
-export function recipeForPlans(recipe: AppRecipe, files: Files, plans: Plan[]): { recipe: AppRecipe; why?: string } {
-  if (!needsMail(plans)) return { recipe };
+// people: the two people of the copy may come in by a mail. They may also come in another way, so the copy goes on without.
+export function recipeForPlans(recipe: AppRecipe, files: Files, plans: Plan[], people = false): { recipe: AppRecipe; why?: string } {
+  const needed = needsMail(plans);
+  if (!needed && !people) return { recipe };
   const got = mailSettings(files);
-  if ('why' in got) return { recipe, why: got.why };
+  if ('why' in got) return { recipe, ...(needed ? { why: got.why } : {}) };
   const names = Object.keys(got.env).sort();
   const { shapes, ...rest } = recipe;
   const kept = Object.fromEntries(Object.entries(shapes ?? {}).filter(([n]) => !names.includes(n)));

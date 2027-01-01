@@ -73,7 +73,14 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   const reads = [];
   // By declaration, as an import can give a table another name.
   const added = new Set();
+  // The statements that delete some of a table's rows at a time.
+  const batches = [];
   const { callers } = indexCalls(cx, rels, gaps, (n) => {
+    if (ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)) {
+      const text = n.getText();
+      const from = /\blimit\b/i.test(text) && text.match(/\bdelete\s+from\s+["`\\]*(?:\w+["`\\]*\.["`\\]*)?(\w+)/i);
+      if (from) batches.push({ table: from[1].toLowerCase(), text });
+    }
     if (ts.isCallExpression(n) || ts.isTaggedTemplateExpression(n)) {
       const d = dbCall(n);
       if (d?.table && d.method === 'insert' && !onlyPrepares(relOf(n.getSourceFile().fileName))) added.add(d.table);
@@ -128,7 +135,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const doubt = v.client ? null
       : v.grouped ? 'it gives one row for each group, and the code does not show how many groups there get to be'
       : v.made ? 'its rows come from a function of the database, and what that reads is not in this code'
-      : v.one ? `it reads the rows of one ${v.one}, and the code does not show that one of them gets many`
+      : v.one && !inBatches(d, names, v.one) ? `it reads the rows of one ${v.one}, and the code does not show that one of them gets many`
       : v.since ? `it reads only the rows whose ${v.since} comes after a moment counted from the clock, and the code does not show how many of them there get to be`
       : v.fixed ? `it reads only the rows whose ${v.fixed} is one fixed value, and the code does not show how many of them there get to be`
         : names.some(Boolean) && !added.has(d.table) && !addsTo(files, names) ? 'nothing in the app was seen to add rows to it, so whether it grows is unknown' : null;
@@ -137,6 +144,20 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       keyParts: [key(locations[0]), d.db, d.model ? `${d.model}.${d.method}` : d.method, v.client ? 'page-size' : 'no-limit'],
       extension: { strength: STRENGTH, client: d.db, rows: v.client ? 'client page size' : flow.sent ? 'sent' : 'loaded', ...(unsure ? { unresolved: true } : {}) },
     });
+  }
+
+  // Whether the app's own code works through the rows of one owner a batch at a
+  // time: it deletes them with a limit, or reads them page after page.
+  function inBatches(d, names, column) {
+    const table = names.filter(Boolean).map((n) => n.toLowerCase());
+    const col = new RegExp(`\\b${column}\\b`, 'i');
+    if (batches.some((b) => table.includes(b.table) && col.test(b.text))) return true;
+    return reads.some((o) => o.node !== d.node && o.db === d.db && (d.model ? o.model === d.model : d.table && o.table === d.table) && inLoop(o.node)
+      && /\b(?:take|limit|range)\b/i.test(o.node.getText()) && /\b(?:skip|cursor|offset|range)\b/i.test(o.node.getText()) && col.test(o.node.getText()));
+  }
+  function inLoop(node) {
+    for (let n = node.parent; n && !ts.isFunctionLike(n); n = n.parent) if (ts.isWhileStatement(n) || ts.isDoStatement(n) || ts.isForStatement(n)) return true;
+    return false;
   }
 
   function judgeSupabase(d) {

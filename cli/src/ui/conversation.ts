@@ -4,7 +4,7 @@ import type { Ambient } from '../agent/ambient.js';
 import { type Brain, BrainError, type ChatMessage, hint, type ToolCall } from '../brain/brain.js';
 import { systemPrompt } from '../brain/system.js';
 import type { Decision, PermissionRequest, SessionRules } from '../tools/permissions.js';
-import type { Permit, ToolOutcome } from '../tools/types.js';
+import type { OfferAnswer, OfferRequest, Permit, ToolOutcome } from '../tools/types.js';
 import type { LiveRun } from '../run/types.js';
 import { duration, type Entry } from './blocks.js';
 import { type Inspector, INSPECTORS } from './theme.js';
@@ -24,7 +24,29 @@ export type Live = {
 // A question waiting for the person's answer, first come first asked.
 // id is new for every question, even one asking about the same command again.
 // call: the tool call waiting on it, which has not started yet.
-export type Asking = { id: number; request: PermissionRequest; call?: string; answer: (decision: Decision) => void };
+export type Asking = { id: number; call?: string } & ({ request: PermissionRequest; offer?: undefined; answer: (decision: Decision) => void } | { offer: OfferRequest; answer: (answer: OfferAnswer) => void });
+
+// How a turn asks the person: each question waits in line, and a turn that is stopped answers what is still open, a command
+// with No and an offer with nobody's answer.
+export function permitOver(rules: SessionRules, signal: AbortSignal, line: { next: () => number; put: (a: Asking) => void; drop: (a: Asking) => void; declined: () => void }): Permit {
+  const wait = <T>(stopped: T, make: (answer: (a: T) => void) => Asking) =>
+    new Promise<T>((resolve) => {
+      if (signal.aborted) return resolve(stopped);
+      const answered = (a: T) => {
+        line.drop(item);
+        resolve(a);
+      };
+      const item = make(answered);
+      signal.addEventListener('abort', () => answered(stopped), { once: true });
+      line.put(item);
+    });
+  return {
+    rules,
+    declined: line.declined,
+    ask: (request, call) => wait<Decision>('no', (answer) => ({ id: line.next(), request, ...(call ? { call } : {}), answer })),
+    offer: (offer, call) => wait<OfferAnswer>('none', (answer) => ({ id: line.next(), offer, ...(call ? { call } : {}), answer })),
+  };
+}
 
 // The model that answered last, and the one that was asked: they differ when the provider fell back.
 export type Served = { asked: string; model: string };
@@ -81,25 +103,14 @@ export function useConversation(_folder: string, initial: { entries?: Entry[]; m
     const abort = new AbortController();
     controller.current = abort;
     // A No ends the turn, so the person can say what to do instead; Escape, or any end, answers what is still open with No.
-    const permit: Permit | undefined = options.rules && {
-      rules: options.rules,
-      declined: () => abort.abort(),
-      ask: (request, call) =>
-        new Promise<Decision>((resolve) => {
-          const item: Asking = {
-            id: ++asked.current,
-            request,
-            ...(call ? { call } : {}),
-            answer: (decision) => {
-              setAsking((q) => q.filter((x) => x !== item));
-              resolve(decision);
-            },
-          };
-          if (abort.signal.aborted) return resolve('no');
-          abort.signal.addEventListener('abort', () => item.answer('no'), { once: true });
-          setAsking((q) => [...q, item]);
-        }),
-    };
+    const permit =
+      options.rules &&
+      permitOver(options.rules, abort.signal, {
+        next: () => ++asked.current,
+        put: (item) => setAsking((q) => [...q, item]),
+        drop: (item) => setAsking((q) => q.filter((x) => x !== item)),
+        declined: () => abort.abort(),
+      });
     const state: Live = { text: '', thinking: '', startedAt: Date.now(), tools: [], tokens: 0 };
     // Tokens per request: estimated from characters while it streams, the provider's count once it gives
     // one, whichever is more, so the number on screen never goes back. done adds up the finished requests.

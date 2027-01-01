@@ -78,7 +78,7 @@ describe('run_inspector', () => {
       expect(fake!.calls()[0]!.cwd).toBe(project);
       expect(outcome).toMatchObject({ verb: 'Ran', target: 'Kerckhoffs', inspector: 'kerckhoffs', summary: expect.stringMatching(/^1 high, 1 medium · \d+\.\ds$/) });
       expect(outcome.findings!.map((f) => f.rule)).toEqual(['rls-disabled', 'brief-missing']);
-      expect(forModel).toMatch(/^Kerckhoffs scanned ~\/shop, read-only, in \d+\.\ds: 1 high, 1 medium\.\nFindings, most severe first:\nhigh rls-disabled supabase\/migrations\/001\.sql:2: Row-level security is off on public\.payouts\.\nmedium brief-missing /);
+      expect(forModel).toMatch(/^Kerckhoffs: Trimates checked ~\/shop, read-only, in \d+\.\ds: 1 high, 1 medium\.\nFindings, most severe first:\nhigh rls-disabled supabase\/migrations\/001\.sql:2: Row-level security is off on public\.payouts\.\nmedium brief-missing /);
     }
   });
 
@@ -92,11 +92,11 @@ describe('run_inspector', () => {
     const { outcome } = await call(outer.ctx, { inspector: 'kerckhoffs', target: '../other' });
     expect(outer.asked).toEqual([
       {
-        title: 'Run Kerckhoffs (read-only) in ~/other',
+        title: 'Run the security check (Kerckhoffs), read-only, in ~/other',
         command: 'kerckhoffs ~/other',
         cwd: '',
         tier: 2,
-        reason: 'That folder is outside ~/shop, the project Trimates was started in. Kerckhoffs reads it, its .env files included, and changes nothing.',
+        reason: 'That folder is outside ~/shop, the project Trimates was started in. Trimates reads it, its .env files included, and changes nothing.',
       },
     ]);
     expect(outer.fake!.calls()[0]!.cwd).toBe(outer.other);
@@ -107,14 +107,14 @@ describe('run_inspector', () => {
     const { ctx, asked, other } = setup();
     ctx.cwd = other;
     await call(ctx, { inspector: 'kerckhoffs' });
-    expect(asked.map((a) => a.title)).toEqual(['Run Kerckhoffs (read-only) in ~/other']);
+    expect(asked.map((a) => a.title)).toEqual(['Run the security check (Kerckhoffs), read-only, in ~/other']);
   });
 
   it('asks for every scan when Trimates was started in the home folder', async () => {
     const { ctx, asked, home } = setup();
     ctx.inspectors = { ...ctx.inspectors!, root: home };
     await call(ctx, { inspector: 'kerckhoffs' });
-    expect(asked).toMatchObject([{ title: 'Run Kerckhoffs (read-only) in ~/shop', reason: 'Kerckhoffs reads it, its .env files included, and changes nothing.' }]);
+    expect(asked).toMatchObject([{ title: 'Run the security check (Kerckhoffs), read-only, in ~/shop', reason: 'Trimates reads it, its .env files included, and changes nothing.' }]);
   });
 
   it('stops the turn when the person says no, and runs nothing', async () => {
@@ -128,24 +128,24 @@ describe('run_inspector', () => {
   it('lists the inspectors when called with none, and with one it does not know', async () => {
     const { ctx } = setup();
     const list = await call(ctx, {});
-    expect(list.outcome).toMatchObject({ verb: 'Listed', target: 'inspectors', summary: '3 inspectors' });
+    expect(list.outcome).toMatchObject({ verb: 'Listed', target: 'the checks', summary: '3 checks' });
     expect(list.forModel).toBe(
-      'The inspectors:\n- kerckhoffs: Kerckhoffs, security. Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes. ready, 0.6.0 (from TRIMATES_KERCKHOFFS).\n' +
-        '- itten: Itten, design. Design linter for rendered pages: content that sticks out, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. Itten cannot be run: the copy of Itten bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/itten/inspector/inspect.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.\n' +
-        '- erlang: Erlang, reliability. Load checker for Node.js services, read from the source: calls with no timeout, unbounded queries, a query per item, pools and limits that break under load. Erlang cannot be run: the copy of Erlang bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/erlang/bin/erlang.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.',
+      'The checks Trimates has:\n- kerckhoffs: the security check (Kerckhoffs). Security scanner for apps on Supabase and Firebase: open tables, leaked keys, unchecked routes. ready, 0.6.0 (from TRIMATES_KERCKHOFFS).\n' +
+        '- itten: the design check (Itten). Design linter for rendered pages: content that sticks out, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. The design check cannot be run: the copy of Itten bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/itten/inspector/inspect.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.\n' +
+        '- erlang: the load check (Erlang). Load checker for Node.js services, read from the source: calls with no timeout, unbounded queries, a query per item, pools and limits that break under load. The load check cannot be run: the copy of Erlang bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/erlang/bin/erlang.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.',
     );
     const unknown = await call(ctx, { inspector: 'k6' });
-    expect(unknown.outcome).toMatchObject({ failed: true, summary: 'no inspector called k6' });
-    expect(unknown.forModel).toMatch(/^There is no inspector called k6\. The inspectors:\n- kerckhoffs: .*\n- itten: .*\n- erlang: /);
+    expect(unknown.outcome).toMatchObject({ failed: true, summary: 'no check called k6' });
+    expect(unknown.forModel).toMatch(/^There is no check called k6\. The checks Trimates has:\n- kerckhoffs: .*\n- itten: .*\n- erlang: /);
   });
 
   it('says why one cannot be run when its bundled copy is missing, in the call and in the list', async () => {
     const { ctx } = setup('none');
     const { outcome, forModel } = await call(ctx, { inspector: 'kerckhoffs' });
     expect(outcome).toMatchObject({ failed: true, summary: 'cannot be run' });
-    expect(forModel).toBe('Kerckhoffs cannot be run: the copy of Kerckhoffs bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/kerckhoffs/bin/kerckhoffs.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.');
+    expect(forModel).toBe('The security check cannot be run: the copy of Kerckhoffs bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/kerckhoffs/bin/kerckhoffs.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.');
     const listed = await call(ctx, {});
-    expect(listed.forModel).toContain('Kerckhoffs cannot be run: the copy of Kerckhoffs bundled with Trimates is missing');
+    expect(listed.forModel).toContain('The security check cannot be run: the copy of Kerckhoffs bundled with Trimates is missing');
   });
 
   it('refuses the home folder and a credential folder before it runs anything', async () => {
@@ -184,7 +184,7 @@ describe('run_inspector', () => {
     const c = await call(crash.ctx, { inspector: 'kerckhoffs' });
     expect(c.outcome).toMatchObject({ failed: true, isError: true, summary: expect.stringMatching(/^failed · /) });
     // What it printed when it failed is on the screen, never sent to the model: it can quote a file it read.
-    expect(c.forModel).toBe("Kerckhoffs failed (exit 70); what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read.");
+    expect(c.forModel).toBe("The security check failed (exit 70); what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read.");
     expect(c.outcome.detail).toEqual(['kerckhoffs: internal failure during the scan (TypeError: x)']);
   });
 
@@ -238,12 +238,12 @@ describe('run_inspector with itten', () => {
       const { outcome } = await call(ctx, { inspector: 'itten', url: 'http://localhost:5173' });
       expect(asked).toEqual([
         {
-          title: 'Run Itten (read-only) on http://localhost:5173/',
+          title: 'Run the design check (Itten), read-only, on http://localhost:5173/',
           command: 'itten http://localhost:5173/',
           cwd: '',
           tier: 2,
-          reason: 'Itten opens the page in a headless browser and measures it, and changes no file. The browser can reach port 5173 on this computer and nothing else.',
-          always: "Yes, and don't ask again for Itten on http://localhost:5173 in this session",
+          reason: 'Trimates opens the page in a headless browser and measures it, and changes no file. The browser can reach port 5173 on this computer and nothing else.',
+          always: "Yes, and don't ask again for the design check (Itten) on http://localhost:5173 in this session",
         },
       ]);
       expect(fake.calls()[0]!.argv.slice(0, 2)).toEqual(['http://localhost:5173/', '--no-engines']);
@@ -256,19 +256,19 @@ describe('run_inspector with itten', () => {
     const s = setupItten({ report: PAGE, exit: 1 });
     const { installs, command } = chromium(s, 'missing');
     const first = await call(s.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
-    expect(s.asked.map((a) => a.title)).toEqual(['Run Itten (read-only) on http://localhost:5173/', 'Download Chromium for Itten']);
+    expect(s.asked.map((a) => a.title)).toEqual(['Run the design check (Itten), read-only, on http://localhost:5173/', 'Download Chromium for the design check (Itten)']);
     expect(s.asked[1]).toEqual({
-      title: 'Download Chromium for Itten',
+      title: 'Download Chromium for the design check (Itten)',
       command,
       cwd: '~/Library/Caches/ms-playwright',
       tier: 2,
-      reason: "Itten measures pages in Chromium, which is not on this Mac yet. The Playwright bundled with Trimates downloads it from Playwright's servers (cdn.playwright.dev) into ~/Library/Caches/ms-playwright, where Playwright keeps its browsers: about 590 MB on disk. Nothing in your project changes, and later runs use it without asking.",
+      reason: "For the design check (Itten), Trimates measures pages in Chromium, which is not on this Mac yet. The Playwright bundled with Trimates downloads it from Playwright's servers (cdn.playwright.dev) into ~/Library/Caches/ms-playwright, where Playwright keeps its browsers: about 590 MB on disk. Nothing in your project changes, and later runs use it without asking.",
     });
     expect(installs).toHaveLength(1);
     expect(s.fake.calls()).toHaveLength(1);
     expect(first.outcome.failed).toBeFalsy();
     await call(s.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
-    expect(s.asked.filter((a) => a.title === 'Download Chromium for Itten')).toHaveLength(1);
+    expect(s.asked.filter((a) => a.title === 'Download Chromium for the design check (Itten)')).toHaveLength(1);
     expect(installs).toHaveLength(1);
   });
 
@@ -277,18 +277,18 @@ describe('run_inspector with itten', () => {
       const s = setupItten({ report: PAGE }, mode);
       const { installs, command } = chromium(s, 'missing');
       // Yes to the page, no to the download.
-      s.ctx.permit = { ...s.ctx.permit!, ask: async (r) => (s.asked.push(r), r.title === 'Download Chromium for Itten' ? 'no' : 'once') };
+      s.ctx.permit = { ...s.ctx.permit!, ask: async (r) => (s.asked.push(r), r.title === 'Download Chromium for the design check (Itten)' ? 'no' : 'once') };
       const { outcome, forModel } = await call(s.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
       expect(installs).toEqual([]);
       expect(s.fake.calls()).toEqual([]);
       expect(outcome).toMatchObject({ failed: true, summary: mode === 'ask' ? 'Chromium not downloaded' : 'no Chromium' });
       expect(forModel).toBe(
         mode === 'ask'
-          ? `The user said no, so Chromium was not downloaded and Itten was not run. To install it yourself: ${command}`
-          : `Itten needs Chromium, which is not installed, and read-only mode downloads nothing. To install it yourself: ${command}`,
+          ? `The user said no, so Chromium was not downloaded and the design check (Itten) was not run. To install it yourself: ${command}`
+          : `The design check (Itten) needs Chromium, which is not installed, and read-only mode downloads nothing. To install it yourself: ${command}`,
       );
       // Read-only mode never asks about the download at all.
-      expect(s.asked.map((a) => a.title)).toEqual(mode === 'ask' ? ['Run Itten (read-only) on http://localhost:5173/', 'Download Chromium for Itten'] : ['Run Itten (read-only) on http://localhost:5173/']);
+      expect(s.asked.map((a) => a.title)).toEqual(mode === 'ask' ? ['Run the design check (Itten), read-only, on http://localhost:5173/', 'Download Chromium for the design check (Itten)'] : ['Run the design check (Itten), read-only, on http://localhost:5173/']);
     }
   });
 
@@ -296,12 +296,12 @@ describe('run_inspector with itten', () => {
     const broken = setupItten({ report: PAGE });
     const { command } = chromium(broken, 'missing', 'Download failed: server returned code 503');
     const failedRun = await call(broken.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
-    expect(failedRun.forModel).toBe(`Chromium could not be installed: Download failed: server returned code 503. Itten was not run. To try again: ${command}`);
+    expect(failedRun.forModel).toBe(`Chromium could not be installed: Download failed: server returned code 503. The design check (Itten) was not run. To try again: ${command}`);
     expect(broken.fake.calls()).toEqual([]);
     const ready = setupItten({ report: PAGE });
     const { installs } = chromium(ready, 'ready');
     await call(ready.ctx, { inspector: 'itten', url: 'http://localhost:5173' });
-    expect(ready.asked.map((a) => a.title)).toEqual(['Run Itten (read-only) on http://localhost:5173/']);
+    expect(ready.asked.map((a) => a.title)).toEqual(['Run the design check (Itten), read-only, on http://localhost:5173/']);
     expect(installs).toEqual([]);
     expect(ready.fake.calls()).toHaveLength(1);
   });
@@ -309,7 +309,7 @@ describe('run_inspector with itten', () => {
   it('says when the settings would come from a folder outside the project', async () => {
     const outer = setupItten({}, 'auto');
     await call(outer.ctx, { inspector: 'itten', url: 'http://127.0.0.1:4173/', target: '../other' });
-    expect(outer.asked.map((a) => a.reason)).toEqual(['Its settings come from a folder outside ~/shop, the project Trimates was started in. Itten opens the page in a headless browser and measures it, and changes no file. The browser can reach port 4173 on this computer and nothing else.']);
+    expect(outer.asked.map((a) => a.reason)).toEqual(['Its settings come from a folder outside ~/shop, the project Trimates was started in. Trimates opens the page in a headless browser and measures it, and changes no file. The browser can reach port 4173 on this computer and nothing else.']);
     expect(outer.fake.calls()[0]!.cwd).toBe(outer.other);
   });
 
@@ -328,9 +328,9 @@ describe('run_inspector with itten', () => {
     const { ctx, asked } = setupItten({}, 'ask', 'always');
     await call(ctx, { inspector: 'itten', url: 'http://localhost/' });
     await call(ctx, { inspector: 'itten', url: 'http://localhost:80/about' });
-    expect(asked.map((a) => a.always)).toEqual(["Yes, and don't ask again for Itten on http://localhost:80 in this session"]);
+    expect(asked.map((a) => a.always)).toEqual(["Yes, and don't ask again for the design check (Itten) on http://localhost:80 in this session"]);
     await call(ctx, { inspector: 'itten', url: 'https://localhost/' });
-    expect(asked.map((a) => a.always)).toEqual(["Yes, and don't ask again for Itten on http://localhost:80 in this session", "Yes, and don't ask again for Itten on https://localhost:443 in this session"]);
+    expect(asked.map((a) => a.always)).toEqual(["Yes, and don't ask again for the design check (Itten) on http://localhost:80 in this session", "Yes, and don't ask again for the design check (Itten) on https://localhost:443 in this session"]);
   });
 
   it('stops the turn when the person says no, and opens nothing', async () => {
@@ -345,15 +345,15 @@ describe('run_inspector with itten', () => {
     const { ctx, asked, fake } = setupItten({}, 'auto');
     const far = await call(ctx, { inspector: 'itten', url: 'https://example.com/' });
     expect(far.outcome).toMatchObject({ failed: true, summary: 'not a page on this computer' });
-    expect(far.forModel).toBe('Itten cannot run: it runs only on pages served on this computer (localhost, 127.0.0.1 or [::1]), and example.com is not one.');
+    expect(far.forModel).toBe('The design check cannot run: it runs only on pages served on this computer (localhost, 127.0.0.1 or [::1]), and example.com is not one.');
     const none = await call(ctx, { inspector: 'itten' });
     expect(none.outcome).toMatchObject({ failed: true, summary: 'no address given' });
-    expect(none.forModel).toBe('Itten cannot run: it needs the address of a page, such as http://localhost:5173/.');
+    expect(none.forModel).toBe('The design check cannot run: it needs the address of a page, such as http://localhost:5173/.');
     expect(asked).toEqual([]);
     expect(fake.calls()).toEqual([]);
     const k = setup();
     const wrong = await call(k.ctx, { inspector: 'kerckhoffs', url: 'http://localhost:5173/' });
-    expect(wrong.forModel).toBe('Kerckhoffs scans a folder, not a page: give target, and leave url out.');
+    expect(wrong.forModel).toBe('The security check reads a folder, not a page: give target, and leave url out.');
     expect(k.fake!.calls()).toEqual([]);
   });
 
@@ -362,7 +362,7 @@ describe('run_inspector with itten', () => {
     const { outcome, forModel } = await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
     expect(outcome.findings!.map((f) => `${f.rule} ${f.file}`)).toEqual(['overflow body > div.hero', 'spacing-scale body > h1']);
     const lines = forModel.split('\n');
-    expect(lines[0]).toMatch(/^Itten scanned http:\/\/localhost:5173\/, read-only, in \d+\.\ds: 1 high, 1 medium\.$/);
+    expect(lines[0]).toMatch(/^Itten: Trimates checked http:\/\/localhost:5173\/, read-only, in \d+\.\ds: 1 high, 1 medium\.$/);
     expect(lines[1]).toBe(ITTEN.scope);
     expect(ITTEN.scope).toContain('Nothing on the page was clicked');
     expect(lines[2]).toMatch(/^The browser could reach port 5173 on this computer and nothing else/);
@@ -373,7 +373,7 @@ describe('run_inspector with itten', () => {
     const { ctx } = setup('none', 'auto');
     const { outcome, forModel } = await call(ctx, { inspector: 'itten', url: 'http://localhost:5173/' });
     expect(outcome).toMatchObject({ failed: true, summary: 'cannot be run' });
-    expect(forModel).toBe('Itten cannot be run: the copy of Itten bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/itten/inspector/inspect.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.');
+    expect(forModel).toBe('The design check cannot be run: the copy of Itten bundled with Trimates is missing (/nonexistent/trimates-test/inspectors/itten/inspector/inspect.js); reinstalling Trimates puts it back, and in a source checkout npm run bundle makes it.');
   });
 
   it('shows as a row on the page while it runs, then what it found', async () => {

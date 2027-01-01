@@ -77,13 +77,20 @@ orders.get('/:id{[0-9]+}', (c) => {
 });
 orders.delete('/:id{[0-9]+}', (c) => {
   const { changes } = db.prepare('delete from orders where id = ? and user_id = ?').run(Number(c.req.param('id')), c.get('user').id);
-  return changes ? c.json({ ok: true }) : c.json({ error: 'no such order' }, 404);
+  return c.json({ deleted: changes });
 });
 app.route('/api/orders', orders);
 
 app.delete('/api/products/:id', signedIn, (c) => {
   const { changes } = db.prepare('delete from products where id = ?').run(Number(c.req.param('id')));
-  return changes ? c.json({ ok: true }) : c.json({ error: 'no such product' }, 404);
+  return c.json({ deleted: changes });
+});
+
+// The product is looked for before anyone is asked who they are.
+const productOf = async (c, next) => (db.prepare('select id from products where id = ?').get(Number(c.req.param('id'))) ? next() : c.json({ error: 'no such product' }, 404));
+app.delete('/api/products/:id/photo', productOf, signedIn, (c) => {
+  db.prepare('update products set photo = null where id = ?').run(Number(c.req.param('id')));
+  return c.json({ ok: true });
 });
 
 app.post('/api/products/:id/notes', signedIn, async (c) => {

@@ -12,7 +12,7 @@ import { rehearse } from './run.js';
 export function knownFix(root, wall) {
   if (!wall?.line) return { fix: null, why: 'no line was named, so there is nothing to fix' };
   const at = [wall.line, wall.through].filter(Boolean);
-  const there = scan(root).findings.filter((f) => f.where.locations.some((l) => at.includes(`${l.file}:${l.line}`)));
+  const there = scan(root, { each: true }).findings.filter((f) => f.where.locations.some((l) => at.includes(`${l.file}:${l.line}`)));
   const auto = there.find((f) => f.erlang.fix.kind === 'auto');
   if (auto) return { fix: auto.erlang.fix, check: auto.check };
   const guided = there.find((f) => f.erlang.fix.kind === 'guided');

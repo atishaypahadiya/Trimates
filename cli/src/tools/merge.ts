@@ -1,4 +1,6 @@
+import { LOCK_FILE, SAYS_SUBJECT } from '../run/lock.js';
 import { statSync } from 'node:fs';
+import { OFFER_SUBJECT } from '../run/change.js';
 import { branchState, checkedText, type Commits, FIX_BRANCH, mergeEnv, mergeLocally, openPullRequest, pushBranch } from '../run/merge.js';
 import { gitIdentity, probeRepo } from '../run/repo.js';
 import { findProgram } from '../run/vm.js';
@@ -62,6 +64,8 @@ export const mergeRun: Tool = {
     if (!state.fixes.count) return fail(`${branch} has nothing that is not already on ${state.current.name}.`);
     const subjects = state.fixes.listed.map((c) => c.subject);
 
+    const locks = state.locks ? `It holds ${LOCK_FILE}, which says what was mended and where: deploy the fix before that file is public, or together with it.` : undefined;
+
     if (how === 'merge') {
       if (state.dirty) return fail(`${state.current.name} has uncommitted changes in this folder, and a merge goes only into a clean one. Ask the user to commit or stash them first, or open a pull request instead.`);
       const who = gitIdentity(repo.root, ctx.home);
@@ -70,7 +74,7 @@ export const mergeRun: Tool = {
         `Merge ${branch} into ${state.current.name}`,
         `git merge --no-ff ${state.tip.slice(0, 7)}  (${branch})`,
         repo.root,
-        `It makes a merge commit on ${state.current.name}, as ${who.name} <${who.email}>, bringing in ${many(state.fixes.count)}:\n${listed(state.fixes)}\n${checkedText(state)}\nThe merge commit's message says the same. git's hooks stay off and the merge commit is not signed. No tracked file in your folder has uncommitted changes, so none is touched; if the branch conflicts, nothing is merged.`,
+        `It makes a merge commit on ${state.current.name}, as ${who.name} <${who.email}>, bringing in ${many(state.fixes.count)}:\n${listed(state.fixes)}\n${checkedText(state)}\n${locks ? `${locks}\n` : ''}The merge commit's message says the same. git's hooks stay off and the merge commit is not signed. No tracked file in your folder has uncommitted changes, so none is touched; if the branch conflicts, nothing is merged.`,
         target,
         ctx,
       );
@@ -85,7 +89,11 @@ export const mergeRun: Tool = {
     const gh = findProgram('gh', ctx.env, [repo.root, root, ctx.cwd]);
     if (!gh) return fail('gh, the GitHub command line, is not installed, so no pull request can be opened. The user can install it (brew install gh) and sign in with gh auth login, or merge locally instead.');
     const remote = { ...state.remote, repo: state.remote.repo };
-    const title = state.fixes.count === 1 ? subjects[0]! : `Fix ${state.fixes.count} ${state.checked?.some((f) => f.checked.read) ? 'findings' : 'security findings'}`;
+    const mends = subjects.filter((s) => s !== SAYS_SUBJECT);
+    const fixes = state.fixes.count - (subjects.length - mends.length);
+    const offers = mends.filter((s) => s.startsWith(OFFER_SUBJECT)).length;
+    const [mended, taken] = [fixes - offers, `${offers} offer${offers === 1 ? '' : 's'}`];
+    const title = fixes <= 1 ? (mends[0] ?? subjects[0]!) : !mended ? `Take ${taken}` : `Fix ${mended} ${state.checked?.some((f) => f.checked.read) ? '' : 'security '}finding${mended === 1 ? '' : 's'}${offers ? ` and take ${taken}` : ''}`;
     const body = [checkedText(state), '', listed(state.fixes)].join('\n');
     const yes = await asked(
       `Open a pull request for ${branch}`,
@@ -95,6 +103,7 @@ export const mergeRun: Tool = {
         `It pushes ${branch} to ${remote.name} (${remote.url}), with git's hooks off, and opens a pull request into ${state.current.name} on ${remote.repo} with your own GitHub login, titled "${title}", from ${many(state.fixes.count)}:\n${listed(state.fixes)}`,
         `Its description says what was checked:\n${checkedText(state)}`,
         ...(remote.others > 0 ? [`The push also publishes ${many(remote.others)} of yours that ${remote.name} did not have when you last fetched from it, which the branch was made on. All the commits it publishes:\n${listed(remote.missing)}`] : []),
+        ...(locks ? [locks] : []),
         'Nothing in your folder changes.',
       ].join('\n'),
       target,

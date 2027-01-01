@@ -375,18 +375,18 @@ exports[`an Itten check on the screen > asks first, naming the page and the one 
 
 
 
-
   ╭───────────────────────────────────────────────────────╮
-  │ Run Itten (read-only) on http://localhost:5173/       │
+  │ Run the design check (Itten), read-only, on           │
+  │ http://localhost:5173/                                │
   │                                                       │
   │   itten http://localhost:5173/                        │
-  │   Itten opens the page in a headless browser and      │
+  │   Trimates opens the page in a headless browser and   │
   │   measures it, and changes no file. The browser can   │
   │   reach port 5173 on this computer and nothing else.  │
   │                                                       │
   │ ❯ 1. Yes                                              │
-  │   2. Yes, and don't ask again for Itten on            │
-  │      http://localhost:5173 in this session            │
+  │   2. Yes, and don't ask again for the design check    │
+  │      (Itten) on http://localhost:5173 in this session │
   │   3. No, and tell Trimates what to do instead         │
   │                                                       │
   │ ↑↓ or a number to choose · enter to confirm           │
@@ -418,16 +418,16 @@ exports[`an Itten check on the screen > asks first, naming the page and the one 
 
 
   ╭───────────────────────────────────────────────────────────────────────────╮
-  │ Run Itten (read-only) on http://localhost:5173/                           │
+  │ Run the design check (Itten), read-only, on http://localhost:5173/        │
   │                                                                           │
   │   itten http://localhost:5173/                                            │
-  │   Itten opens the page in a headless browser and measures it, and changes │
-  │   no file. The browser can reach port 5173 on this computer and nothing   │
-  │   else.                                                                   │
+  │   Trimates opens the page in a headless browser and measures it, and      │
+  │   changes no file. The browser can reach port 5173 on this computer and   │
+  │   nothing else.                                                           │
   │                                                                           │
   │ ❯ 1. Yes                                                                  │
-  │   2. Yes, and don't ask again for Itten on http://localhost:5173 in this  │
-  │      session                                                              │
+  │   2. Yes, and don't ask again for the design check (Itten) on             │
+  │      http://localhost:5173 in this session                                │
   │   3. No, and tell Trimates what to do instead                             │
   │                                                                           │
   │ ↑↓ or a number to choose · enter to confirm · esc for No                  │
@@ -455,16 +455,16 @@ exports[`an Itten check on the screen > asks first, naming the page and the one 
 
 
 
-
   ╭────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ Run Itten (read-only) on http://localhost:5173/                                                    │
+  │ Run the design check (Itten), read-only, on http://localhost:5173/                                 │
   │                                                                                                    │
   │   itten http://localhost:5173/                                                                     │
-  │   Itten opens the page in a headless browser and measures it, and changes no file. The browser can │
-  │   reach port 5173 on this computer and nothing else.                                               │
+  │   Trimates opens the page in a headless browser and measures it, and changes no file. The browser  │
+  │   can reach port 5173 on this computer and nothing else.                                           │
   │                                                                                                    │
   │ ❯ 1. Yes                                                                                           │
-  │   2. Yes, and don't ask again for Itten on http://localhost:5173 in this session                   │
+  │   2. Yes, and don't ask again for the design check (Itten) on http://localhost:5173 in this        │
+  │      session                                                                                       │
   │   3. No, and tell Trimates what to do instead                                                      │
   │                                                                                                    │
   │ ↑↓ or a number to choose · enter to confirm · esc for No                                           │
@@ -494,14 +494,14 @@ exports[`an Itten check on the screen > asks first, naming the page and the one 
 
 
   ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-  │ Run Itten (read-only) on http://localhost:5173/                                                                   │
+  │ Run the design check (Itten), read-only, on http://localhost:5173/                                                │
   │                                                                                                                   │
   │   itten http://localhost:5173/                                                                                    │
-  │   Itten opens the page in a headless browser and measures it, and changes no file. The browser can reach port     │
+  │   Trimates opens the page in a headless browser and measures it, and changes no file. The browser can reach port  │
   │   5173 on this computer and nothing else.                                                                         │
   │                                                                                                                   │
   │ ❯ 1. Yes                                                                                                          │
-  │   2. Yes, and don't ask again for Itten on http://localhost:5173 in this session                                  │
+  │   2. Yes, and don't ask again for the design check (Itten) on http://localhost:5173 in this session               │
   │   3. No, and tell Trimates what to do instead                                                                     │
   │                                                                                                                   │
   │ ↑↓ or a number to choose · enter to confirm · esc for No                                                          │

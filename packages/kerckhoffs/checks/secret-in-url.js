@@ -26,7 +26,7 @@
 // publishable or anon key, and a one-time token in a link sent by email
 // (reset, verify, invite, magic link), which the flow needs in the URL.
 // Left to a person: a plain token in a link whose path says it is one of
-// those, a form of an OAuth token request the code does not follow, a link
+// those or signed for a single file, a form of an OAuth token request the code does not follow, a link
 // that opens an app and not a site, the id of a session that may be a
 // record's, and a params object that no HTTP call is seen to take. A line
 // that runs only in development is not reported.
@@ -192,7 +192,7 @@ function useAt(toks, a, b) {
     const around = bracket(toks, s);
     if (around && isPunct(toks[around.open], '{') && (isPunct(one, ',') || around.open === s - 1)) return 'body';
   }
-  if (isPunct(one, '=') && two?.type === 'name' && !isPunct(toks[s - 3], '.')) return { name: two.value };
+  if (isPunct(one, '=') && two?.type === 'name' && !isPunct(toks[s - 3], '.')) return { name: two.value, ...(isName(toks[s - 3], ['const', 'let']) ? { made: two } : {}) };
   // axios.post(url, form) and req.write(form).
   const b0 = bracket(toks, s);
   const by = b0 && isPunct(toks[b0.open], '(') ? calleeAt(toks, b0.open) : null;
@@ -262,6 +262,18 @@ function* usesOf(toks, name, inHole = false) {
   }
 }
 
+// The block a const or let is seen in: another function's body is not this one.
+function whereSeen(root, made) {
+  const at = made ? root.indexOf(made) : -1;
+  let open = at;
+  for (let depth = 0; open >= 0 && depth <= 0; open--) {
+    if (isPunct(root[open], '}')) depth--;
+    else if (isPunct(root[open], '{') && ++depth > 0) break;
+  }
+  const close = open > 0 ? closing(root, open) : -1;
+  return close > at ? root.slice(open, close + 1) : root;
+}
+
 // Where new URLSearchParams(...) at toks[i] goes: 'url' when any use puts
 // it in a URL, 'body', 'app' or 'fragment' when every use the file shows is
 // that, and 'unknown' otherwise. root is the whole file, for the names it is given to.
@@ -275,9 +287,10 @@ function reachOf(toks, i, root, afterQuery) {
   const followed = new Set();
   const follow = (use) => {
     if (typeof use === 'string') return [use];
-    if (followed.has(use.name)) return [];
-    followed.add(use.name);
-    return [...usesOf(root, use.name)].flatMap(follow);
+    if (followed.has(use.made ?? use.name)) return [];
+    followed.add(use.made ?? use.name);
+    const here = [...usesOf(whereSeen(root, use.made), use.name)];
+    return (here.length ? here : [...usesOf(root, use.name)]).flatMap(follow);
   };
   const uses = follow(useAt(toks, a, close));
   if (uses.includes('url')) return 'url';
@@ -367,6 +380,17 @@ function madeFrom(tokens, i) {
 }
 
 const LINK = /reset|verif|invit|confirm|magic|unsubscribe|activat/i;
+const SIGNS = /(?:\bs|S)ign(?:ed)?(?:Upload|Download)?(?:Url|URL|Link)/;
+const ONE_FILE = /\/sign(?:ed)?\/|[?&]alt=media&token=/;
+// config.client[0].api_key[0].current_key is how google-services.json holds the
+// web key of a Firebase app, which every copy of the app carries.
+const webKey = (tokens, i, name) => {
+  const d = tokens.findLastIndex((t, k) => k < i && isName(t, name) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const'));
+  if (d < 0 || !seenFrom(tokens, d, i)) return null;
+  const end = tokens.findIndex((t, k) => k > d && isPunct(t, ';'));
+  const read = tokens.slice(d + 2, end < 0 ? d + 24 : end).filter((t) => t.type === 'name').map((t) => t.value);
+  return /^\w+ client api_key current_key$/.test(read.join(' ')) ? tokens[d].line : null;
+};
 // Why a secret in an address is not known to do harm there: { safe }, { why } or {}.
 function settled(q, v, tokens, text, file) {
   const i = indexOf(tokens, q.at);
@@ -374,6 +398,8 @@ function settled(q, v, tokens, text, file) {
   if (schemeOf(q.text) === 'otpauth') return { safe: 'an otpauth: address is shown to an authenticator app and sent to no server', line: q.at.line };
   if (dev?.proof) return { safe: 'it runs in development alone', line: dev.line };
   if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
+  const web = v.name && v.plain ? webKey(tokens, i, v.name) : null;
+  if (web) return { safe: 'it is the web key of a Firebase app, which is public', line: web };
   if (v.once) return { sign: 'its name says that it is made to be used once, and whether it is used up was not seen' };
   if (v.name && v.plain && tokens.some((t, k) => isName(t, v.name) && seenFrom(tokens, k, i) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { sign: MADE_UP };
   if (q.reach === 'app' || schemeOf(q.text)) return { why: 'the address opens an app on the device and not a site, so no server or proxy writes it down, and whether another app can take the same address was not seen' };
@@ -382,7 +408,8 @@ function settled(q, v, tokens, text, file) {
   if (q.sent === false) return { why: NOT_SEEN_SENT };
   if (/^token$/i.test(q.param)) {
     const inside = around(tokens, i).find((b) => b.fn)?.fn ?? '';
-    if (LINK.test(q.text ?? '') || LINK.test(inside) || LINK.test(madeFrom(tokens, i))) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
+    if (LINK.test(q.text ?? '') || LINK.test(inside) || LINK.test(madeFrom(tokens, i)) || v.plain && /invit/i.test(file.split('/').at(-1))) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
+    if (v.plain && SIGNS.test(inside) || ONE_FILE.test(q.text ?? '')) return { why: 'the link looks like one that is signed for a single file, where the token opens that file and nothing else, and how long it lasts was not seen' };
     if (q.reach === 'fragment') return { why: 'a fragment is not sent to any server, and whether the page takes it out of the address and what the token opens was not seen' };
   }
   if (SESSION.test(q.param) && SESSION.test((v.name ?? '')) && !fromSignIn(text, v.what.replace(/^the secret in /, ''))) return { why: MAY_BE_A_RECORD };

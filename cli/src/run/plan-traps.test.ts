@@ -130,7 +130,7 @@ describe('is no proof', () => {
     let n = 0;
     const slow = login(async (_, good) => { if (!good) await new Promise((r) => setTimeout(r, Math.min(300, 2 * 1.3 ** n++))); });
     expect(await tried([slow], NAMES, limit)).toMatchObject({ state: 'seen', facts: { slower: true } });
-  }, 30_000);
+  });
 
   it('that an account is shut for its owner, when it opens again in a moment', async () => {
     let until = 0;

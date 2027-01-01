@@ -816,6 +816,9 @@ function takenFrom(tokens, from, to, names) {
 // to the browser.
 const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value === 'use server' && (i === 0 || isPunct(tokens[i - 1], '{')));
 
+// ipcRenderer.send(), window.ipcRenderer.send(): how a window of an Electron app talks to it.
+const inWindow = (tokens, i) => isPunct(tokens[i - 1], '.') && isName(tokens[i - 2], 'ipcRenderer');
+
 function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null, texts = null) {
   let left = null;
   const names = errorNames(tokens);
@@ -918,6 +921,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       if (said === true && proved({ check: 'error-detail', file, line: t.line }, 'the answer holds no text of the error, only what the code says of it', { file, line })) continue;
       doubt = said ?? (/(?:^|\/)(?:scripts|tools)\//.test(file) && onlyHere(tokens) ? 'a script starts this server for this machine alone, so whoever reads it may be who runs it' : null);
     }
+    if (verb === 'sends' && !quiet && inWindow(tokens, tokens.indexOf(t))) doubt ??= 'it goes from a window of a desktop app to the app it belongs to, and no caller reads it';
     if (carried) doubt ??= 'it is taken out of what the error carries, and whether that is made to be read by anyone was not followed';
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt);
   }

@@ -1,6 +1,6 @@
 # trimates
 
-Three verifiers for your web app, in one terminal app: Itten for design, Kerckhoffs for security and Erlang for load.
+Trimates checks the design (Itten), security (Kerckhoffs) and load (Erlang) of your web app, from your terminal.
 
 ## Install
 
@@ -20,11 +20,11 @@ It runs on macOS with Apple Silicon and Node 22 or later. Proving findings on a 
 
 ## Runs
 
-Type `/run` to check the folder you are in with Kerckhoffs, Erlang and Itten, or `/run fix` to also fix what it proves. Itten looks at your page when your dev server is running. One question first covers everything the run will do; read-only mode refuses a run.
+Type `/run` to check the folder you are in, or `/run fix` to also fix what it proves; your page's design is checked when your dev server is running. One question first says everything the run will do, and read-only mode refuses a run.
 
 ## Proving
 
-A run finds the apps in your repository, starts each in a fresh VM, and marks each of Kerckhoffs' findings proved, ruled out or not tested. It starts apps that run on Node or Bun; Itten's and Erlang's findings are not tested this way yet.
+Trimates starts each app in your repository that runs on Node or Bun in a fresh VM, and marks each security finding proved, ruled out or not tested. Design and load findings are not tested this way yet.
 
 ## Start command
 
@@ -32,7 +32,11 @@ Trimates works out how each app starts and saves it in your project's `TRIMATES.
 
 ## Fixes
 
-Ask in words, such as "fix them", and Trimates fixes what the VM proved, and what Erlang finds by reading and brings a fix for, never in your folder. A fix holds only when the problem is no longer found and your app still works in a fresh VM, as far as Trimates can check. The ones that hold go on a branch, `trimates/<id>`.
+Ask in words, such as "fix them", and Trimates fixes what it proved, and the load problems it only found by reading but has edits for, on a branch and never in your folder. It keeps a fix only when it no longer finds the problem and your app still works in a fresh VM, as far as it can check.
+
+## Locks
+
+A fix that holds can leave a lock in `trimates.lock.json`: what was mended, and in which file. `trimates check` reads the code against those locks without starting your app: it exits 0 when they hold, 1 when a mistake is back and 2 when it could not tell.
 
 ## Merging
 

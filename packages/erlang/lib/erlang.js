@@ -32,7 +32,9 @@ import { report, write } from '../core/report.js';
 import { describe } from '../lib/isolate.js';
 import { readSources } from './sources.js';
 import { readScope, enter, leave } from '../lib/scope.js';
-import { byHand, TURNED_DOWN } from '../lib/doubt.js';
+import { byHand, PRACTICE, practice, TURNED_DOWN } from '../lib/doubt.js';
+import { gathered } from './gathered.js';
+import { unused } from './unused.js';
 import { start as startLeftOut, taken, sentence } from './left-out.js';
 import * as noTimeout from '../checks/no-timeout.js';
 import * as perItem from '../checks/per-item.js';
@@ -125,11 +127,12 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 
 // `only` limits the run to the named checks; `modules` replaces the list of
 // check modules (for controls); `weigh` false leaves out what turns a finding
-// into one to check by hand (lib/doubt.js), for tests of what a check reads. A
+// into one to check by hand (lib/doubt.js), for tests of what a check reads;
+// `each` true reports the same fault once for each place. A
 // check returns { findings, run, doubts?, incomplete? }, doubts a Map from a
 // fingerprint to why: any incomplete entry makes the report partial. An error that
 // escapes a check stops that check only; the report is partial and names it.
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS, weigh = true } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, weigh = true, each = !weigh } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -147,7 +150,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   enter(root, scope.exclude);
   startLeftOut();
   try {
-    run.scope.tests = readSources(root).tests.length;
+    const read = readSources(root);
+    run.scope.tests = read.tests.length;
+    const why = unused(root, read.files, read.tests);
+    // Where one of its places is code that serves, the whole of it stays.
+    const nobodyWaits = (f) => { const at = (f.where.locations ?? []).map((l) => l.file).filter((x) => read.files.has(x)).map(why); return at.length && at.every(Boolean) ? at[0] : null; };
     for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
       let r;
       try { r = c.run(root, { started, handlers: scope.handlers, smallTables: scope.smallTables, database: scope.database }); } catch (e) {
@@ -155,15 +162,16 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
         continue;
       }
       const kept = only ? r.findings.filter((f) => only.includes(f.check)) : r.findings;
-      findings.push(...kept.map((f) => { const why = weigh && (r.doubts?.get(f.fingerprint) ?? TURNED_DOWN[f.check]); return why ? byHand(f, why) : f; }));
+      findings.push(...kept.map((f) => { if (weigh && PRACTICE.has(f.check)) return practice(f); const doubt = weigh && (r.doubts?.get(f.fingerprint) ?? TURNED_DOWN[f.check] ?? nobodyWaits(f)); return doubt ? byHand(f, doubt) : f; }));
       run.checks[namesOf(c).join('+')] = r.run;
       incomplete.push(...(r.incomplete ?? []));
     }
   } finally { leave(); }
+  const said = each ? findings : gathered(findings);
   const notJudged = taken();
   if (notJudged.length) run.notJudged = notJudged;
-  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings, run });
-  return report({ ...base, findings, run });
+  if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });
+  return report({ ...base, findings: said, run });
 }
 
 // Error and warning fail a run; info never does.

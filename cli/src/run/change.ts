@@ -6,7 +6,7 @@ export const where = (f: Finding) => (/^[A-Z]+ \//.test(f.file) ? `on ${f.file}`
 const placeOf = (f: Finding) => (f.cause ? `in ${f.cause.file}:${f.cause.line}` : where(f));
 
 const editsKey = (f: Finding) => f.ready && JSON.stringify(f.ready);
-const causeKey = (f: Finding) => JSON.stringify([f.rule, placeOf(f)]);
+export const causeKey = (f: Finding) => JSON.stringify([f.rule, placeOf(f)]);
 
 // The findings that go in one change, by their place in the list: those whose edits are the same, and those of one
 // check with one cause. What names no cause is its own, so one check on one line is one change.
@@ -40,6 +40,10 @@ export function commitMessage(...findings: Finding[]): string {
   const named = rules.length > 1 ? `${rules.slice(0, 3).join(', ')}${rules.length > 3 ? ` and ${rules.length - 3} more` : ''}` : rules[0];
   return `Fix ${named} ${placeOf(findings[0]!)}${more > 0 ? ` and ${more} more ${more === 1 ? 'place' : 'places'}` : ''}`;
 }
+
+// Said by its subject too, so that the branch and the pull request tell an offer from a fix.
+export const OFFER_SUBJECT = 'Take the offer for ';
+export const offerMessage = (...findings: Finding[]): string => commitMessage(...findings).replace(/^Fix /, OFFER_SUBJECT);
 
 const ASKED = { nobody: 'someone who is not signed in', A: 'a signed-in person', B: 'another signed-in person', owner: 'the signed-in owner' } as const;
 const COUNT_SAID = { statements: 'database statement', writes: 'database write', calls: 'call' } as const;

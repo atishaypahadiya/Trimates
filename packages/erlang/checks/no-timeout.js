@@ -37,7 +37,7 @@ import { ts, build, position, relOf } from '../lib/program.js';
 import { MAX_DEPTH, unwrap, declOf, origin, isLib, isGlobal, mutated, evalObject, lookup, isZero, symbolAt, nameOfFunction } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
 import { findHandlers } from '../lib/handlers.js';
-import { notServed } from '../lib/doubt.js';
+import { notServed, onlyPrepares, pagesOnly } from '../lib/doubt.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { insertProperty, appendArgument, insertAfter } from '../lib/fix.js';
@@ -141,6 +141,10 @@ export function run(root, { handlers: brief = [] } = {}) {
   const rels = [...files.keys()].sort();
   const H = findHandlers(cx, rels, gaps, brief);
   const waited = (node) => H.reach(node).length > 0;
+  const mayWait = (node) => waited(node) || H.handedOver(node);
+  const inPages = pagesOnly(root, H);
+  // fetch('/api/orders'): only a page has an address of its own to add.
+  const asksItsOwn = (n) => { const a = ts.isCallExpression(n) ? unwrap(n.arguments[0]) : null; return !!a && (ts.isStringLiteralLike(a) ? a.text : ts.isTemplateExpression(a) ? a.head.text : '').match(/^\/(?!\/)/) !== null; };
   const stats = { files: files.size, calls: { fetch: 0, axios: 0, got: 0, 'node:http': 0, pg: 0, nodemailer: 0, resend: 0 }, bounded: 0, deferred: 0 };
 
   // Every call in the program, by the function it calls, for helpers whose
@@ -567,6 +571,14 @@ export function run(root, { handlers: brief = [] } = {}) {
     const fix = guided([head], 'Set the deadline at this call, after anything spread into its options, so it does not depend on code Erlang cannot read: signal: AbortSignal.timeout(ms) for fetch and http, timeout for axios and got, statement_timeout and connectionTimeoutMillis for pg.');
     return make(list, client, 'info', `Whether this ${client} call${inName(head)} has a deadline is unknown: ${why}.`, fix, { unresolved: true, via: !!chain && chain.length > 1 });
   }
+  // What a pool of connections or a mail transport is made for is not shown by
+  // where it is made. A call is there to be waited for, by a request or by nobody.
+  function unwaited(list, client) {
+    if (list.every((n) => inPages(fileOf(n)) || asksItsOwn(n))) return "it is in code of the browser's, so a slow answer holds up only the one who waits there";
+    if (list.every((n) => onlyPrepares(fileOf(n)))) return 'it is in a script somebody starts, so a slow answer holds up only the one who waits there';
+    if (client === 'pg' || client === 'nodemailer' || !H.handlers.length) return null;
+    return 'no request was seen to wait for it, so a slow answer holds up only what runs it';
+  }
   // A finding's parts: where it is and which client, and for a call through
   // a helper, the call inside the helper too. extra.via marks such a chain.
   function make(nodes, client, severity, message, fix, extra = {}) {
@@ -574,8 +586,8 @@ export function run(root, { handlers: brief = [] } = {}) {
     const locations = list.map(locationOf);
     const key = (l) => `${l.file}#${l.symbol ?? '<module>'}`;
     const keyParts = [key(locations[0]), client, ...(extra.via ? [key(locations.at(-1))] : [])];
-    const where = list.some(waited) ? [] : list.map((n) => notServed(cx, fileOf(n), H));
-    const doubt = where.length && where.every(Boolean) ? `it is in ${where[0]}, so a slow answer holds up only the one who waits there` : null;
+    const where = list.some(mayWait) ? [] : list.map((n) => notServed(cx, fileOf(n), H));
+    const doubt = where.length && where.every(Boolean) ? `it is in ${where[0]}, so a slow answer holds up only the one who waits there` : list.some(mayWait) ? null : unwaited(list, client);
     return { severity, client, message, fix, locations, keyParts, extra, doubt };
   }
 

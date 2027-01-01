@@ -16,6 +16,12 @@ switch (command.kind) {
   case 'version':
     process.stdout.write(`trimates ${version()}\n`);
     break;
+  case 'check': {
+    const { lines, exit } = await (await import('./check.js')).check();
+    process.stdout.write(`${lines.join('\n')}\n`);
+    process.exitCode = exit;
+    break;
+  }
   case 'usage':
     fail(command.problem, USAGE);
     break;

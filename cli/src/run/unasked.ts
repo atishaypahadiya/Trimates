@@ -1,0 +1,67 @@
+import type { Finding } from '../inspectors/types.js';
+import type { Inspector } from '../ui/theme.js';
+import type { Baselines, Changes } from './control.js';
+
+// The checks whose own edits a run may put in without a question of their own: with them the app gives everybody the same
+// answers as before, or a VM has to prove the change first. A check that is not here has its finding told and its edits
+// left alone, so an edit nobody has judged yet stays out.
+const UNASKED: Partial<Record<Inspector, readonly string[]>> = {
+  erlang: ['blocking-work', 'missing-index', 'n-plus-one', 'pool-exhaustion', 'rls-cost'],
+  kerckhoffs: ['csp-missing'],
+};
+
+// Their edits rewrite the code that makes the answer, so one goes in only where the app gave that answer in the VM first:
+// a route that was not asked, or that refused, would look the same after any change, and so would a list with no rows.
+const SAME_ANSWER = new Set(['blocking-work', 'n-plus-one']);
+const EACH_ROW = new Set(['n-plus-one']);
+export function answerUnseen(f: Finding, before: Baselines | undefined): string | undefined {
+  if (!SAME_ANSWER.has(f.rule)) return undefined;
+  const seen = (f.routes ?? []).map((route) => ({ route, was: before?.[route] }));
+  if (!seen.length || seen.some(({ was }) => !was || 'none' in was || was.status >= 400)) return 'no answer of its own route was seen in the VM before the fix, so nothing could show that it stays the same';
+  for (const { route, was } of seen) {
+    if (!was || 'none' in was) continue;
+    if (was.values === undefined) return `two answers of ${route} before the fix already differed, so nothing could show that a later one stays the same`;
+    if (EACH_ROW.has(f.rule) && (was.rows ?? 0) < 2) return `no answer of ${route} with two rows or more was seen in the VM before the fix, so nothing could show that each row stays the same`;
+  }
+  return undefined;
+}
+
+// Why a VM with the change does not bear out that the answers stayed as they were.
+export function answerOther(f: Finding, changes: Changes | undefined): string | undefined {
+  if (!SAME_ANSWER.has(f.rule)) return undefined;
+  for (const route of f.routes ?? []) {
+    const c = changes?.[route];
+    if (!c || 'unreachable' in c || !c.values) return `nothing showed whether ${route} still answers with the same values`;
+    if (c.values === 'other') return `the values ${route} answers with, or their order, are no longer those of before the fix`;
+  }
+  return undefined;
+}
+
+// The edits that change what somebody gets back, and what. Each is the owner's to decide, so a run offers it with these words.
+export const ASKS_FIRST: Partial<Record<Inspector, Readonly<Record<string, string>>>> = {
+  erlang: {
+    'memory-growth': 'the oldest entries are dropped once there are many',
+    'no-timeout': 'an answer that takes longer than the limit becomes an error',
+    'per-row-writes': 'a write to a row that is not there no longer fails',
+    'pool-sizing': 'when many ask at once, some wait for a connection and may get an error',
+    'retry-policy': 'a call that would have come through late ends in an error',
+    'unbounded-query': 'a list ends at a number of rows',
+  },
+  kerckhoffs: {
+    'firebase-rules-permissive': 'people lose access that the rules gave them',
+    'public-key-open-table': 'people lose access that the table gave them',
+    'rls-disabled': 'nobody reaches the table until it has policies',
+    'rls-permissive': 'people lose access that the policies gave them',
+    'secret-public-prefix': 'a setting gets another name',
+    'source-map-sources': 'source maps are no longer built',
+  },
+};
+
+// Itten's edits pull a stray onto the app's own measure, which is a fix.
+export const goesInUnasked = (inspector: Inspector, rule: string) => inspector === 'itten' || !!UNASKED[inspector]?.includes(rule);
+
+export function withoutAsked<F extends Finding>(inspector: Inspector, f: F): F {
+  if (!f.ready || goesInUnasked(inspector, f.rule)) return f;
+  const { ready: _, ...told } = f;
+  return told as F;
+}

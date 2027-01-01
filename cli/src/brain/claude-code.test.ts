@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BrainError, ChatMessage, StreamPart, ToolCall, ToolSpec } from './brain.js';
 import { ClaudeCodeBrain, cannotTalk, claudeCodeService, talkArgs, talkEnv } from './claude-code.js';
 
@@ -11,7 +11,7 @@ import { ClaudeCodeBrain, cannotTalk, claudeCodeService, talkArgs, talkEnv } fro
 // A call marked denied is one Claude Code settles itself, as it does a tool it will not run: its result comes
 // as a user line before the message ends, and Trimates is never asked.
 type Turn = { error?: string; text?: string; calls?: { name: string; input: Record<string, unknown>; denied?: boolean }[]; after?: string; permission?: boolean; foreign?: boolean; hang?: boolean; serial?: boolean };
-type Plan = { mode?: string; commands?: string[]; tools?: string[]; turns: Turn[] };
+type Plan = { mode?: string; commands?: string[]; tools?: string[]; startsAfter?: number; endsAfter?: number; turns: Turn[] };
 
 const FAKE = String.raw`
 const fs = require('node:fs');
@@ -64,7 +64,7 @@ process.stdin.on('data', (d) => {
     log({ heard: m.type, subtype: m.request?.subtype ?? m.response?.subtype });
     if (m.type === 'control_response') { const w = waiting.get(m.response.request_id); waiting.delete(m.response.request_id); w?.(m.response); }
     else if (m.type === 'control_request' && m.request.subtype === 'initialize') {
-      mcp('initialize', { protocolVersion: '2025-06-18' }, 1).then(() => mcp('tools/list', {}, 2)).then((r) => {
+      new Promise((r) => setTimeout(r, plan.startsAfter ?? 0)).then(() => mcp('initialize', { protocolVersion: '2025-06-18' }, 1)).then(() => mcp('tools/list', {}, 2)).then((r) => {
         log({ listed: r.response.mcp_response.result.tools.map((t) => t.name) });
         out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { claude_code_version: '2.1.357', current_permission_mode: plan.mode ?? 'default', commands: plan.commands ?? [], account: { email: 'someone@example.com' } } } });
       });
@@ -74,7 +74,7 @@ process.stdin.on('data', (d) => {
     } else if (m.type === 'user') { const t = plan.turns[turn]; turn++; void play(t ?? { text: 'no more turns' }); }
   }
 });
-process.stdin.on('end', () => process.exit(0));
+process.stdin.on('end', () => setTimeout(() => process.exit(0), plan.endsAfter ?? 0));
 `;
 
 const PING: ToolSpec = { name: 'ping', description: 'ping', parameters: { type: 'object', properties: {} } };
@@ -211,6 +211,29 @@ describe('Claude Code as the model Trimates talks to', () => {
     await brain.close();
     expect(() => process.kill(pid, 0)).toThrow();
     expect(existsSync(join(home, 'talk')) ? readdirSync(join(home, 'talk')) : []).toEqual([]);
+  });
+
+  it('waits, when it is closed, for a program that a stopped turn is already ending', async () => {
+    const { brain, log } = fake({ endsAfter: 700, turns: [{ hang: true }] });
+    const stop = new AbortController();
+    const going = turn(brain, [{ role: 'user', content: 'hi' }], stop.signal);
+    going.catch(() => {});
+    await vi.waitFor(() => expect(log().filter((l) => l.heard === 'user')).toHaveLength(1), 5000);
+    stop.abort();
+    await expect(going).rejects.toBeDefined();
+    const pid = log().find((l) => l.argv)!.pid as number;
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    await brain.close();
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+
+  it('ends a program that was still starting when it is closed', async () => {
+    const { brain, log } = fake({ startsAfter: 1500, turns: [] });
+    brain.prepare('sys', [PING]);
+    await vi.waitFor(() => expect(log().some((l) => l.argv)).toBe(true), 5000);
+    const pid = log().find((l) => l.argv)!.pid as number;
+    await brain.close();
+    expect(() => process.kill(pid, 0)).toThrow();
   });
 
   // What claude -p --bare answers with no key (checked with 2.1.357), as bare mode becoming the default would.
