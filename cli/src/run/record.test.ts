@@ -35,7 +35,7 @@ const base = (over: Partial<RunRecord> = {}): RunRecord => ({
   findings: [
     { inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'server.js', line: 2, message: 'No Content-Security-Policy.', proof: { state: 'proved' }, seen: { where: ['GET /'], seen: ['GET /'] } },
     { inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'GET /', message: 'GET / has no CSP.', live: true, proof: { state: 'proved' }, seen: { where: ['GET /'], seen: ['GET /'] } },
-    { inspector: 'kerckhoffs', rule: 'rls-disabled', severity: 'high', file: 'api/db.sql', line: 2, message: 'RLS off.', proof: { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for rls-disabled' } },
+    { inspector: 'kerckhoffs', rule: 'rls-disabled', severity: 'high', file: 'api/db.sql', line: 2, message: 'RLS off.', proof: { state: 'couldnt-test', reason: 'Trimates has no live probe for rls-disabled' } },
   ],
   control: { salt: 'f'.repeat(32), left: [], baselines: { 'GET /': { status: 200, title: 'aaaaaaaaaaaaaaaa' } } },
   ...over,
@@ -228,7 +228,7 @@ describe('reusing what a run proved', () => {
   it('says why not when nothing was proved, the findings differ, or a fix run has no baseline', () => {
     const now = read([['csp-missing', 'server.js', 2], ['rls-disabled', 'api/db.sql', 2]]);
     expect(reuseProof(now, base({ proved: false }), true)).toEqual({ why: 'run abcdefgh stopped before the VM had proved anything, so its findings are proved again' });
-    expect(reuseProof(read([['csp-missing', 'server.js', 3]]), base(), true)).toEqual({ why: "Kerckhoffs' findings at aaaaaaa are not the ones run abcdefgh recorded (1 new, 2 gone), so they are proved again" });
+    expect(reuseProof(read([['csp-missing', 'server.js', 3]]), base(), true)).toEqual({ why: "the security findings (Kerckhoffs) at aaaaaaa are not the ones run abcdefgh recorded (1 new, 2 gone), so they are proved again" });
     expect(reuseProof(now, base({ control: undefined, fix: false }), true)).toEqual({ why: 'run abcdefgh was report-only, so it kept no record of how the app answered before any fix, and the findings are proved again with one' });
     expect('part' in reuseProof(now, base({ control: undefined, fix: false }), false)).toBe(true);
     // GPT review of 097691c6, finding 5: how the project's own checks ran before any fix was lost with the run.

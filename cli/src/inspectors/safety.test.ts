@@ -102,7 +102,7 @@ describe('the folder it inspects', () => {
       const fake = fakeInspector(temp('k'), {});
       const r = await inspect({ adapter: KERCKHOFFS, path: fake.program, target, env: { PATH: fake.path }, home: p.home, trimatesHome: p.trimatesHome }).done;
       expect(r.status).toBe('error');
-      expect(r.error).toMatch(/^Kerckhoffs was not run: /);
+      expect(r.error).toMatch(/^The security check was not run: /);
       expect(fake.calls()).toEqual([]);
     }
   });
@@ -145,7 +145,7 @@ describe('stopping it', () => {
     const started = Date.now();
     const r = await inspection.done;
     expect(r.status).toBe('error');
-    expect(r.error).toBe('Kerckhoffs did not finish within 1s and was stopped.');
+    expect(r.error).toBe('The security check did not finish within 1s and was stopped.');
     expect(Date.now() - started).toBeLessThan(4500);
     const call = fake.calls()[0]!;
     expect(call.childPid).toBeGreaterThan(0);
@@ -162,7 +162,7 @@ describe('stopping it', () => {
     await begun(one.fake.calls);
     expect(one.fake.calls()[0]!.childPid).toBeGreaterThan(0);
     one.inspection.stop();
-    expect((await one.inspection.done).error).toMatch(/^Kerckhoffs was stopped after \d+\.\ds, before it finished\.$/);
+    expect((await one.inspection.done).error).toMatch(/^The security check was stopped after \d+\.\ds, before it finished\.$/);
     for (const p of [one.fake.calls()[0]!.pid, one.fake.calls()[0]!.childPid]) expect(await gone(p)).toBe(true);
     const abort = new AbortController();
     const two = run({ hang: true }, { signal: abort.signal });
@@ -308,7 +308,7 @@ describe('Itten, an inspector of pages, inside the fence', () => {
       const { inspection, fake } = itten({}, { url });
       const r = await inspection.done;
       expect(r.status).toBe('error');
-      expect(r.error).toMatch(/^Itten was not run: /);
+      expect(r.error).toMatch(/^The design check was not run: /);
       expect(fake.calls()).toEqual([]);
     }
     expect(pageAddress('http://localhost:5173')).toEqual({ url: 'http://localhost:5173/', port: 5173 });
@@ -322,7 +322,7 @@ describe('Itten, an inspector of pages, inside the fence', () => {
     for (const target of [p.home, '/', join(p.home, '.ssh')]) {
       const fake = fakeItten(temp('i'), {});
       const r = await inspect({ adapter: ITTEN, path: fake.program, target, url: `http://127.0.0.1:${port}/`, env: { PATH: fake.path }, home: p.home, trimatesHome: p.trimatesHome }).done;
-      expect(r.error).toMatch(/^Itten was not run: /);
+      expect(r.error).toMatch(/^The design check was not run: /);
       expect(fake.calls()).toEqual([]);
     }
   });
@@ -344,7 +344,7 @@ describe('Itten, an inspector of pages, inside the fence', () => {
     for (const start = Date.now(); !fake.calls()[0]?.childPid && Date.now() - start < 3000; ) await new Promise((r) => setTimeout(r, 20));
     inspection.stop();
     const r = await inspection.done;
-    expect(r.error).toMatch(/^Itten was stopped after \d+\.\ds, before it finished\.$/);
+    expect(r.error).toMatch(/^The design check was stopped after \d+\.\ds, before it finished\.$/);
     for (const pid of [fake.calls()[0]!.pid, fake.calls()[0]!.childPid]) expect(await gone(pid)).toBe(true);
   });
 

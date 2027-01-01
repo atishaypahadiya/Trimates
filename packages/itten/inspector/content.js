@@ -195,8 +195,9 @@ export async function content(opts) {
       // Capitals across more than one line: set as capitals, or written so.
       if (p.caps) {
         for (const [b, rec] of blocks) {
-          const letters = (rec.text.match(/\p{L}/gu) || []).length;
-          if (letters < 12 || !live(b, check)) continue;
+          // A script with one case has no capitals: a few Latin letters in a Chinese sentence are not a text in them.
+          const letters = (rec.text.match(/\p{L}/gu) || []).length, cased = (rec.text.match(/[\p{Lu}\p{Ll}]/gu) || []).length;
+          if (cased < 12 || cased < letters / 2 || !live(b, check)) continue;
           if (style(b).textTransform !== 'uppercase' && /\p{Ll}/u.test(rec.text)) continue;
           if (lines(b) < 2) continue;
           els.push(b); n++; first ||= rec.text;
@@ -333,5 +334,6 @@ export function focused(pad) {
   const rv = cs.borderTopLeftRadius.split(' ')[0];
   bounds.r = Math.min(rv.endsWith('%') ? parseFloat(rv) / 100 * Math.min(q.width, q.height) : parseFloat(rv) || 0, bounds.w / 2, bounds.h / 2);
   const typing = el.matches('input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=image]), textarea, [contenteditable=""], [contenteditable="true"]');
-  return { element, clip, typing, box: bounds, ua };
+  const ring = cs.outlineStyle !== 'none' ? `outline ${cs.outlineWidth} ${cs.outlineStyle} ${cs.outlineColor}` : cs.boxShadow !== 'none' ? `box-shadow ${cs.boxShadow}` : `border-color ${cs.borderTopColor}`;
+  return { element, clip, typing, box: bounds, ua, ring };
 }

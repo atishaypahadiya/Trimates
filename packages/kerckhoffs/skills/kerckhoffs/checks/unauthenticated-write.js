@@ -46,6 +46,7 @@ import { middlewareFor } from '../lib/next.js';
 import { projectOf } from '../lib/refs.js';
 import { sentNames, usesSent } from '../lib/standing.js';
 import { Quiet } from '../lib/quiet.js';
+import { mayTurnAway } from '../lib/callers.js';
 import { asksForCaller, bestOf, callerFor, programFor } from '../lib/proofs.js';
 
 const TEST = outsideRoutes(TESTS);
@@ -238,6 +239,9 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
 // A visitor with no account is the one these are for.
 const FOR_VISITORS = /(?:sign|log)[_ -]?(?:up|in|out|on|off)\b|regist(?:er|ration)|contact|newsletter|subscribe|waitlist|webhook|forgot|reset|verif|otp|oauth|\bsso\b|callback|refresh|\bauth\b/i;
 const INTAKE = /lead|feedback|review|rating|comment|message|enquir|inquir|appointment|booking|reserv|order|checkout|cart|donat|apply|application|submission|survey|vote|event|track|analytic|view|visit|click|log|report|rsvp|guest|webhook|hook|callback|cron|session|verification|(?:sign|log)_?-?(?:in|up|out|on)|register|registr|password|otp|oauth|sso|setup|onboard|install|seed|public/i;
+// Of a route that a probe found open (checks/live.js): its name alone may lower
+// what is said of it, never settle it.
+export const forVisitors = (r) => { const words = r.path.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' '); return FOR_VISITORS.test(words) || /\bpublic\b/i.test(words) || r.method === 'POST' && (INTAKE.test(words) || /\b(?:join|accept|invit\w*|rsvp)\b/i.test(words)); };
 const SAID = /^(?:message|comment|feedback|rating|subject|enquiry|inquiry)$/i;
 const ACCOUNT = /\b(?:users?|accounts?|admins?)\b/i;
 // Where a sign-in is under way and nobody is signed in yet.
@@ -252,8 +256,9 @@ function meant(follow, home, { r, ctx, uses, layers, project }, at, sent) {
   const { from, to } = r.handler;
   const about = aboutWrite(at.ctx, at.from, at.w);
   const words = `${r.path} ${r.kind === 'action' ? r.handler.name : ''} ${about} ${at.ctx.tokens[at.w + 2]?.type === 'name' ? at.ctx.tokens[at.w + 2].value : ''}`.replace(/([a-z])([A-Z])/g, '$1 $2');
-  if (!signsPeopleIn(follow, project)) return 'nothing in the project signs anyone in, so it may be meant to be open, or to run where only its owner gets to it';
-  if (INTAKE.test(words) || [...sent.values()].some((f) => SAID.test(f))) return 'it looks like something a visitor with no account is meant to send';
+  if (!signsPeopleIn(follow, project)) return 'no sign-in that is known here was found in the project, so it may be meant to be open, or to run where only its owner gets to it';
+  if (/\/internal(?:\/|$)/i.test(r.path)) return 'its address calls it internal, and whether others are kept from reaching it is for the proxy or the compose file to say';
+  if (INTAKE.test(words) || [...sent.values()].some((f) => SAID.test(f))) return 'its name, or what it is sent, is of a kind that is often open on purpose';
   if (/supabase/i.test(about)) return CLIENT_POLICY;
   if ([follow.reach(ctx, [from, to]), ...layers].some(limits)) return 'it counts how often it is called, as a route that is open on purpose does';
   if (r.kind === 'action' && middlewareFor(follow.root, project === '.' ? '' : project)?.auth) return 'the middleware of the project asks for a sign-in on its pages, and whether a page it leaves open can reach this action could not be told';
@@ -347,12 +352,14 @@ export function run(root) {
       quiet.sign(asks, 'it seems to ask who is calling, and what it does with the answer was not followed');
       const sources = r.kind === 'action' && given ? given.flatMap(([a]) => (tokens[a].type === 'name' ? [[tokens[a].value]] : [])) : req ? ['params', 'body', 'query'].map((p) => [req, p]) : [];
       const sent = sentNames(ctx, from, to, sources);
-      if (ACCOUNT.test(aboutWrite(at.ctx, at.from, at.w)) && /^(?:create|insert)/.test(at.ctx.tokens[at.w].value)) quiet.sign(true, 'it makes an account, which is most often open to everyone');
+      const makes = ACCOUNT.test(aboutWrite(at.ctx, at.from, at.w)) && /^(?:create|insert)/.test(at.ctx.tokens[at.w].value);
+      quiet.sign(makes, 'it makes an account, which is most often open to everyone');
       if (FOR_VISITORS.test(`${file.split('/').at(-1)} ${r.path.replace(/\([^)]*\)$/, '')} ${r.handler.name ?? ''}`.replace(/([a-z])([A-Z])/g, '$1 $2'))) quiet.sign(true, 'by its name it is for visitors who are not signed in');
       const project = projectOf(root, file) ?? '.';
       const spoken = `${aboutWrite(at.ctx, at.from, at.w)} ${at.ctx.tokens[at.w + 2]?.type === 'name' ? at.ctx.tokens[at.w + 2].value : ''}`.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
       quiet.sign(UNDER_WAY.test(spoken), 'by its name what it writes belongs to a sign-in that is under way');
-      const why = stored ? `it keeps this in memory only (${stored.name}), and what rests on it could not be told` : [...sent.values()].some((f) => PROOF.test(f)) ? 'the request carries a token, which the caller may have to know before anything is changed' : asks === null ? 'it runs more code than was followed, and some of that may ask who is calling' : meant(follow, home, { r, ctx, uses, layers, project }, at, sent);
+      const may = r.kind === 'nest' && !makes ? mayTurnAway(follow, home, r) : null;
+      const why = may ?? (stored ? `it keeps this in memory only (${stored.name}), and what rests on it could not be told` : [...sent.values()].some((f) => PROOF.test(f)) ? 'the request carries a token, which the caller may have to know before anything is changed' : asks === null ? 'it runs more code than was followed, and some of that may ask who is calling' : meant(follow, home, { r, ctx, uses, layers, project }, at, sent));
       const route = { file, line: r.line };
       const write = { file: at.ctx.file, line: at.ctx.tokens[at.w].line, column: at.ctx.tokens[at.w].column };
       report({ method: r.method, path: r.path, file }, write, signsPeopleIn(follow, project) ? OTHERS_ASK : NEVER_ASKS, false, write.file === file && write.line === route.line ? [route] : [route, write]);
@@ -425,5 +432,12 @@ export function run(root) {
     if (f.asks === 'maybe') byHand(said, 'it hands the request to a function in another file, which may ask who is calling');
     else if (FOR_VISITORS.test(words) || INTAKE.test(words)) byHand(said, 'its name says that a visitor with no account, or another service, is meant to call it');
   });
+  // What is left to a person may have been asked in a way that was not followed: a password, a signature.
+  // One that names a fault of the check it saw keeps its words.
+  for (const f of findings) {
+    if (!f.kerckhoffs.byHand) continue;
+    const said = f.message.replace(`with no authentication: ${NEVER_ASKS}`, 'and no check of who is calling was found on the way to it').replace('with no authentication: nothing on the route authenticates the caller', 'and no check of who is calling was found on the route').replace('with no authentication: whether the check', 'and whether the check');
+    if (said !== f.message) f.message = said.replace('Anyone, signed in or not, can make this change. Refuse', 'If nothing turns a stranger away, anyone can make this change: refuse');
+  }
   return { findings, run: { judged, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

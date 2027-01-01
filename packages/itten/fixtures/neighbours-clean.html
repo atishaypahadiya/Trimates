@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What is near by chance</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 16px/24px Arial, sans-serif; color: #1a1a1a; background: #fff; }
+  section { padding: 24px 0; }
+  .frame { margin-left: 16px; width: 260px; border: 1px solid #555; }
+  .frame p { background: #eee; }
+  .after { padding-left: 16px; }
+  .split { display: flex; }
+  .side { width: 118px; background: #eee; }
+  .page { padding-left: 2px; }
+  .page p { background: #dde; }
+  .in { margin-left: 40px; width: 200px; padding: 3px; background: #dde; }
+  .in b { display: block; width: 40px; background: #fff; }
+  .under { margin-left: 43px; width: 60px; background: #eee; }
+  .mid { display: flex; align-items: center; gap: 8px; padding-left: 60px; }
+  .mid small { font-size: 12px; line-height: 16px; }
+  .cell { margin-left: 80px; width: 120px; background: #dde; }
+  .cell span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shell { overflow: hidden; }
+  .wide { margin-left: 100px; width: 200px; overflow-x: auto; }
+  .wide p { width: 600px; white-space: nowrap; }
+  .fold { margin-left: 120px; height: 60px; overflow-y: auto; }
+  .zh { margin-left: 140px; width: 40em; max-width: calc(100% - 140px); }
+  .phone { margin: 0 41px; }
+  code { font-size: 13px; padding: 2px 4px; background: #eee; }
+</style>
+</head>
+<body>
+<main>
+  <section id="frame"><div class="frame"><p>A cell in a frame</p></div><p class="after">Text at the frame's own edge</p></section>
+  <section id="beside"><div class="split"><nav class="side">Side</nav><div class="page"><p>The page beside it</p></div></div></section>
+  <section id="deeper"><div class="in"><b>In</b></div></section>
+  <section id="under"><div class="in">Over</div><p class="after"><span>Between</span></p></section>
+  <section id="middle"><div class="mid"><p>Name</p><small>12 days ago</small></div></section>
+  <section id="ellipsis"><div class="cell"><span>https://example.com/a/very/long/address/of/a/page</span></div></section>
+  <section id="scrolls"><div class="shell"><div class="wide" tabindex="0"><p>A table row wider than its box, which the reader moves sideways to see the end of it.</p></div></div></section>
+  <section id="fold"><div class="shell"><div class="fold" tabindex="0"><p>One</p><p>Two</p><p>Three</p><p>Four</p></div></div></section>
+  <section id="chinese" lang="zh"><p class="zh">这个日历只保存在你自己的服务器上，不会把任何内容发送给第三方，你可以随时导出全部数据，也可以随时删除账户以及其中的所有日程和联系人，删除之后不能恢复，请先确认已经做好备份再继续下一步操作，这样就不会丢失任何重要的安排，查询不发往第三方地图服务。</p></section>
+  <section id="phone"><p class="phone">On the smallest phone a card leaves a column that no layout can make wide enough for a full line, so it is not judged there.</p></section>
+  <section id="code"><p class="after">Send the key with each request in the header called <code>X-API-Key</code>.</p></section>
+</main>
+</body>
+</html>

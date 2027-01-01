@@ -4,6 +4,7 @@
 // load, then each job).
 // - A healthy server: complete; the overflow is seen at all three widths. The
 //   page's own 404, there on every load, sends no job round again.
+// - A page whose service worker answers for it: complete, as without one.
 // - The stylesheet reset on the 768 px job's load only: the job is run
 //   again, the run is complete, and the report names the job and the request.
 // - Reset on both of that job's loads, and answered 503 on both: the job is
@@ -27,7 +28,7 @@ import { findingsOf } from '../inspector/finding.js';
 import { readArgs } from '../inspector/usage.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
+const TYPES = { '.js': 'text/javascript; charset=utf-8', '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
 
 // fault(file, n): what to do with the n-th request for a file: 'reset',
 // 503, 'stall', or nothing.
@@ -56,10 +57,10 @@ export async function run({ quiet = true } = {}) {
   const fails = [];
   const { system } = loadSystem(join(ROOT, 'fixtures', 'itten.system.json'));
   let port = 5700 + Math.floor(Math.random() * 200);
-  const go = async (name, fault, extra = {}) => {
+  const go = async (name, fault, { page = 'health', ...extra } = {}) => {
     const server = await serve(++port, fault);
     try {
-      return await inspect(`http://127.0.0.1:${port}/health.html`, {
+      return await inspect(`http://127.0.0.1:${port}/${page}.html`, {
         system, systemPath: 'fixtures/itten.system.json', quiet, out: join(ROOT, 'dist', 'fixtures', `health-${name}`),
         widths: [320, 768, 1440], keyWidths: [1440], passes: ['light'], workers: 1, timings: false, aroundBreakpoints: false, lock: false, ...extra,
       });
@@ -78,6 +79,12 @@ export async function run({ quiet = true } = {}) {
     if (seenAt(ok) !== '320, 768, 1440') fails.push(`healthy: the overflow is seen at ${seenAt(ok)}`);
     if (ok.health.retried.length || ok.health.dropped.length) fails.push(`healthy: jobs run again or dropped: ${JSON.stringify(ok.health)} (the page's own 404 is not the server's failure)`);
     if (!findingsOf(ok).some((i) => i.fingerprint === 'page-load|requests')) fails.push('healthy: the page\'s own failed request is not reported');
+  }
+
+  const worker = await go('worker', () => null, { page: 'health-worker', passes: ['light', 'contrast'], keyWidths: [320, 768, 1440] });
+  if (worker) {
+    if (worker.status !== 'complete') fails.push(`a page with a service worker: the run is ${worker.status} (${worker.reason})`);
+    if (seenAt(worker) !== '320, 768, 1440') fails.push(`a page with a service worker: the overflow is seen at ${seenAt(worker)}`);
   }
 
   const once = await go('once', css(3));

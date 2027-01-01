@@ -7,6 +7,7 @@ import { inspect, reportText } from './inspectors/runner.js';
 import type { Judge } from './run/held.js';
 import { LOCK_FILE, readLock, type ReadLock } from './run/lock.js';
 import { partResult } from './run/proof.js';
+import { capital, type Inspector, tradeNamed } from './ui/theme.js';
 
 type Asked = { folder: string; env: NodeJS.ProcessEnv; home: string; trimatesHome: string; bundled?: string };
 export type LocksChecked = { lines: string[]; exit: 0 | 1 | 2 };
@@ -24,27 +25,28 @@ export async function checkLocks(o: Asked): Promise<LocksChecked> {
   const found = read.length ? await detectInspectors(o.env, undefined, o.bundled) : [];
   const parts = await Promise.all(
     INSPECTORS.map(async (adapter) => {
-      if (adapter.input === 'page') return { lines: [`${adapter.name}: the design isn't checked yet. It has no locks.`], broken: 0, unsure: 0 };
+      const label = capital(tradeNamed(adapter.id as Inspector));
+      if (adapter.input === 'page') return { lines: [`${label}: not checked yet. It has no locks.`], broken: 0, unsure: 0 };
       const mine = read.filter((l) => l.by === adapter.id);
-      if (!mine.length) return { lines: [`${adapter.name}: no locks.`], broken: 0, unsure: 0 };
+      if (!mine.length) return { lines: [`${label}: no locks.`], broken: 0, unsure: 0 };
       const at = found.find((f) => f.id === adapter.id);
       let judge: Judge | undefined;
       const part = at?.status === 'found' ? partResult(adapter.id as ReadLock['by'], await inspect({ adapter, path: at.path!, target: o.folder, env: o.env, home: o.home, trimatesHome: o.trimatesHome, onReport: (j) => void (judge = j) }).done) : undefined;
-      const lost = part ? (part.couldntTest ?? (part.partial && `${adapter.name} read only part of the code: ${part.partial}`)) : notReady(adapter, at);
+      const lost = part ? (part.couldntTest ?? (part.partial && `Trimates read only part of the code: ${part.partial}`)) : notReady(adapter, at);
       const broken: string[] = [];
       const unsure: string[] = [];
       for (const l of mine) {
         const held = judge?.(l);
         const file = reportText(l.file, o.env);
-        const why = away(o.folder, l) ?? lost ?? (held?.state === 'holds' ? undefined : held?.state === 'unsure' ? held.why : `${adapter.name} gave no report`);
+        const why = away(o.folder, l) ?? lost ?? (held?.state === 'holds' ? undefined : held?.state === 'unsure' ? held.why : 'the check gave no report');
         // Seen in a part of the code, it is there, whatever else was left unread.
         if (held?.state === 'broken') broken.push(`  ${l.check} is back in ${file}${held.line ? `, line ${held.line}` : ''}`);
         else if (why) unsure.push(`  ${l.check} in ${file}: ${why}`);
       }
       const n = (count: number, one: string, more: string) => (count ? [`${count} ${count === 1 ? one : more}`] : []);
       const holds = mine.length - broken.length - unsure.length;
-      const said = [...n(holds, 'lock holds', 'locks hold'), ...n(broken.length, 'lock is broken', 'locks are broken'), ...(unsure.length ? [`it could not tell of ${unsure.length}`] : [])].join(', ');
-      return { lines: [`${adapter.name}: ${said}.`, ...broken, ...unsure], broken: broken.length, unsure: unsure.length };
+      const said = [...n(holds, 'lock holds', 'locks hold'), ...n(broken.length, 'lock is broken', 'locks are broken'), ...(unsure.length ? [`Trimates could not tell of ${unsure.length}`] : [])].join(', ');
+      return { lines: [`${label}: ${said}.`, ...broken, ...unsure], broken: broken.length, unsure: unsure.length };
     }),
   );
   return {

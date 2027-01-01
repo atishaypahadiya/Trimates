@@ -8,6 +8,7 @@
 //
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
+import { alike } from '../lib/alike.js';
 import { holdsOrigin } from '../lib/origin-pattern.js';
 import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -838,12 +839,13 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a route that could not be read is named and sent nothing', p.notes.some((n) => /server\.js:5\) is not sent anything: /.test(n)), p.notes.join('; '));
   }
   {
-    // An Express router hung under another path than its file says. Express
-    // answers the path as written with its own 404, which is not the handler's.
+    // An Express app served under another path than its file says, by what
+    // stands in front of it. Express answers the path as written with its own
+    // 404, which is not the handler's.
     const one = join(UNIT, 'live-express-mounted');
     mkdirSync(one, { recursive: true });
     writeFileSync(join(one, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"5.2.1"}}\n');
-    writeFileSync(join(one, 'server.js'), "const router = require('express').Router();\nrouter.post('/host/:host', async (req, res) => { await db.query('update hosts set seen = now() where id = $1', [req.params.host]); res.json({}); });\nrouter.delete('/orders/:id', async (req, res) => { const { rowCount } = await db.query('delete from orders where id = $1', [req.params.id]); if (!rowCount) return res.status(404).json({ error: 'no such order' }); res.json({}); });\nrouter.post('/login', async (req, res) => { const user = await users.check(req.body.email, req.body.password); if (!user) return res.status(401).json({ error: 'wrong' }); req.session.user = user.id; res.json({}); });\nmodule.exports = router;\n");
+    writeFileSync(join(one, 'server.js'), "const router = require('express')();\nrouter.post('/host/:host', async (req, res) => { await db.query('update hosts set seen = now() where id = $1', [req.params.host]); res.json({}); });\nrouter.delete('/orders/:id', async (req, res) => { const { rowCount } = await db.query('delete from orders where id = $1', [req.params.id]); if (!rowCount) return res.status(404).json({ error: 'no such order' }); res.json({}); });\nrouter.post('/login', async (req, res) => { const user = await users.check(req.body.email, req.body.password); if (!user) return res.status(401).json({ error: 'wrong' }); req.session.user = user.id; res.json({}); });\nmodule.exports = router;\n");
     const express = createServer((req, res) => {
       const own = req.method === 'DELETE' && /^\/orders\/[^/]+$/.test(req.url);
       res.writeHead(404, { 'content-type': own ? 'application/json' : 'text/html; charset=utf-8' });
@@ -854,7 +856,37 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     express.close();
     const on = (check, route) => p.probed.find((q) => q.check === check && q.route === route);
     ok("live: the app's own 404 for a path it does not have proves nothing of an Express route", !p.findings.some((f) => f.where.endpoints.some((e) => e.route === '/host/:host')) && on('unauthenticated-write', '/host/:host')?.outcome === 'unclear' && !p.findings.some((f) => f.check === 'auth-rate-limit') && on('auth-rate-limit', '/login')?.outcome === 'unclear', JSON.stringify([p.probed, p.findings.map((f) => f.message)]));
-    ok("live: and a 404 that is the handler's own still does", p.findings.some((f) => f.check === 'unauthenticated-write' && f.where.endpoints.some((e) => e.route === '/orders/:id')) && on('unauthenticated-write', '/orders/:id')?.outcome === 'seen', JSON.stringify(p.probed));
+    ok("live: nor does a 404 of the handler's own: a guard that hides the route answers the same", !p.findings.some((f) => f.check === 'unauthenticated-write') && on('unauthenticated-write', '/orders/:id')?.outcome === 'unclear' && /a guard that hides the route/.test(on('unauthenticated-write', '/orders/:id')?.reason ?? ''), JSON.stringify(p.probed));
+  }
+  {
+    // What a stranger is told, beside what a signed-in person is told twice.
+    const told = (v, status = 200, path = '/x') => ({ status, path, text: typeof v === 'string' ? v : JSON.stringify(v), json: typeof v === 'string' ? null : v });
+    const at = (s) => `2026-01-02T03:04:${s}Z`;
+    const u = (n) => `00000000-0000-4000-8000-00000000000${n}`;
+    const rows = [
+      ['a new id each time', { id: 41 }, { id: 42 }, { id: 43 }, true],
+      ['a time in it', { ok: true, at: at('05') }, { ok: true, at: at('06') }, { ok: true, at: at('07') }, true],
+      ['a new id and nobody as its maker', { id: u(1), createdBy: null }, { id: u(2), createdBy: 'ann' }, { id: u(3), createdBy: 'ann' }, true],
+      ['a new row in a wrapper, its maker left out', { data: { id: 1, tags: [] } }, { data: { id: 2, tags: [], userId: 7 } }, { data: { id: 3, tags: [], userId: 7 } }, true],
+      ['a time that did not move between the two', { id: 41, at: at('05') }, { id: 42, at: at('06') }, { id: 43, at: at('06') }, true],
+      ['the same as a number', { id: 41, at: Date.now() - 9 }, { id: 42, at: Date.now() }, { id: 43, at: Date.now() }, true],
+      ['nobody as its maker, and only a time that is new', { at: at('05'), createdBy: null }, { at: at('06'), createdBy: 'ann' }, { at: at('07'), createdBy: 'ann' }, false],
+      ['a number that went up, in words', 'Saved as 41', 'Saved as 42', 'Saved as 43', true],
+      ['the same words', { deleted: 0 }, { deleted: 0 }, { deleted: 0 }, true],
+      ['nothing done', { ok: true, queued: false }, { ok: true, queued: true }, { ok: true, queued: true }, false],
+      ['nothing done, beside a time', { ok: true, queued: false, at: at('05') }, { ok: true, queued: true, at: at('06') }, { ok: true, queued: true, at: at('07') }, false],
+      ['nobody as its maker and nothing new', { ok: true, createdBy: null }, { ok: true, createdBy: 'ann' }, { ok: true, createdBy: 'ann' }, false],
+      ['no id', { id: null }, { id: 42 }, { id: 43 }, false],
+      ['an id of nothing', { id: 0 }, { id: 42 }, { id: 43 }, false],
+      ['a word for an id', { id: 'none' }, { id: u(2) }, { id: u(3) }, false],
+      ['another field', { id: 41, message: 'sign in to keep it' }, { id: 42 }, { id: 43 }, false],
+      ['other words', 'Please sign in', 'Saved as 42', 'Saved as 43', false],
+      ['a list, and none of it', { items: [] }, { items: [{ id: 1 }] }, { items: [{ id: 2 }] }, false],
+    ];
+    const wrong = rows.filter(([, s, a, b, want]) => alike(told(s), told(a), told(b)) !== want).map((r) => r[0]);
+    ok('live: a stranger is answered as a signed-in person where only what changes for that person too is another', wrong.length === 0 && !alike(told({ id: 1 }, 201), told({ id: 2 }), told({ id: 3 })), wrong.join('; '));
+    let deep = {}; for (let i = 0; i < 20000; i++) deep = { deep };
+    ok('live: an answer nested past reason is not compared', alike({ ...told('a'), json: deep }, { ...told('b'), json: deep }, { ...told('c'), json: deep }) === false);
   }
   {
     // The pinned Public Suffix List: the file is the one vendor/publicsuffix/README.md names.

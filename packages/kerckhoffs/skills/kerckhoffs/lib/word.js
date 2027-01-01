@@ -23,14 +23,31 @@ const same = (entry, method, path) => {
   // A route that takes every method is public only where the entry says ALL.
   return (m === 'ALL' || m === method) && (p === path || p.endsWith('/*') && path.startsWith(p.slice(0, -1)));
 };
-// For a check that leaves the route out itself: who asked is kept.
-export function saidPublic(method, path, check) {
-  const e = word().publicRoutes.find((q) => same(q, method, path));
-  if (!e) return false;
+// For a check that leaves the route out itself: who asked is kept. A route
+// that answers at several addresses is public where each of them is said to be.
+export function saidPublic(method, path, check, places = null) {
+  const at = (places ?? [{ path }]).map((p) => ({ path: p.path, e: word().publicRoutes.find((q) => same(q, method, p.path)) }));
+  if (!at.every((p) => p.e)) return false;
   const { asked } = currentScan();
-  if (!asked.has(e)) asked.set(e, new Map());
-  asked.get(e).set(`${check} on ${method} ${path}`, check);
+  for (const { path: said, e } of at) {
+    if (!asked.has(e)) asked.set(e, new Map());
+    asked.get(e).set(`${check} on ${method} ${said}`, check);
+  }
   return true;
+}
+
+// Names, on each finding, every address its route answers at. A check writes
+// one, and a route mounted twice is as open at the other.
+export function atEach(findings, routes) {
+  const many = routes.filter((r) => r.also);
+  if (!many.length) return;
+  for (const f of findings) {
+    const had = f.where.endpoints;
+    if (!had?.length) continue;
+    const more = had.flatMap((e) => many.filter((r) => r.also[0] === e.route && (r.method === e.method || r.method === 'ALL') && f.where.locations?.some((l) => l.file === r.file && l.line === r.line)).flatMap((r) => r.also.slice(1).map((route) => ({ method: e.method, route }))));
+    const fresh = more.filter((e, i) => ![...had, ...more.slice(0, i)].some((h) => h.method === e.method && h.route === e.route));
+    if (fresh.length) f.where = { ...f.where, endpoints: [...had, ...fresh] };
+  }
 }
 
 // A middleware is the one named, or is made inside it: adminAuth, or what
@@ -52,6 +69,8 @@ const some = (list, n = 8) => `${list.slice(0, n).join(', ')}${list.length > n ?
 // routes: every route the scan knows, as { method, path, file, line, admins }.
 // Takes what an entry answers out of findings and adds a finding per entry.
 export function heed(findings, routes, notes) {
+  // One route may answer at several addresses, each said by an entry of its own.
+  const said = (method, path) => word().publicRoutes.some((q) => same(q, method, path));
   for (const e of word().publicRoutes) {
     const on = routes.filter((r) => same(e, r.method, r.path));
     if (!on.length) { notes.push(`${CONFIG}: publicRoutes entry ${e.route} matches no route`); continue; }
@@ -59,12 +78,12 @@ export function heed(findings, routes, notes) {
     // A finding names one method of a route registered for all of them.
     const whole = (p) => {
       const named = routes.filter((r) => r.path === p.route && (r.method === 'ALL' || r.method === p.method));
-      return named.length > 0 && named.every((r) => same(e, r.method, r.path));
+      return named.length > 0 && named.every((r) => said(r.method, r.path));
     };
     for (let i = findings.length - 1; i >= 0; i--) {
       const f = findings[i];
       const at = f.where.endpoints ?? [];
-      if (WHO.has(f.check) && !f.kerckhoffs?.notJudged && at.length && at.every((p) => same(e, p.method, p.route) && whole(p))) { held.set(`${f.check} on ${at.map((p) => `${p.method} ${p.route}`).join(', ')}`, f.check); findings.splice(i, 1); }
+      if (WHO.has(f.check) && !f.kerckhoffs?.notJudged && at.some((p) => same(e, p.method, p.route)) && at.every(whole)) { held.set(`${f.check} on ${at.map((p) => `${p.method} ${p.route}`).join(', ')}`, f.check); findings.splice(i, 1); }
     }
     const locations = on.filter((r) => r.file).slice(0, 50).map((r) => ({ file: r.file, line: r.line }));
     findings.push(finding({

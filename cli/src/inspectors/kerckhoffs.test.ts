@@ -47,6 +47,26 @@ describe('what Kerckhoffs read only in part', () => {
   });
 });
 
+describe('how many routes Kerckhoffs saw', () => {
+  const seen = (kerckhoffs: Record<string, unknown>) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs })) }).routesSeen;
+  it('is each method and path once, past what a fix run compares, 0 for none, and unknown where the report does not say', () => {
+    const many = Array.from({ length: 620 }, (_, i) => ({ method: 'GET', path: `/a/${i}` }));
+    expect(seen({ routes: [...many, many[0]!] })).toBe(620);
+    expect(seen({ routes: many.slice(0, 500), routesTotal: 620 })).toBe(620);
+    expect(seen({ routes: [] })).toBe(0);
+    expect(seen({})).toBeUndefined();
+  });
+  it('and those with no address to ask it at', () => {
+    const apart = (routesApart: unknown) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { routes: [], routesApart } })) }).routesApart;
+    expect([apart(3), apart(0), apart('3'), apart(undefined)]).toEqual([3, undefined, undefined, undefined]);
+  });
+  it('and how many it followed to the end, or nothing where the numbers cannot be so', () => {
+    const followed = (routesFollowed: unknown) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { routesFollowed } })) }).routesFollowed;
+    expect(followed({ of: 9, toTheEnd: 7, withDoubt: 2 })).toEqual({ of: 9, toTheEnd: 7, withDoubt: 2 });
+    for (const odd of [undefined, null, 'x', { of: 9 }, { of: 1, toTheEnd: 7, withDoubt: 2 }, { of: 9, toTheEnd: 1, withDoubt: 2 }, { of: 9, toTheEnd: -1, withDoubt: -2 }]) expect(followed(odd)).toBeUndefined();
+  });
+});
+
 describe("a Kerckhoffs finding about a secret, in Trimates' words", () => {
   it('says where, what kind and a masked fingerprint, from fields that hold no part of the value, and none of its own words', () => {
     const r = parseKerckhoffs({ code: 1, lines: [], report: JSON.stringify(slipped) });
@@ -84,14 +104,14 @@ describe("a Kerckhoffs finding about a secret, in Trimates' words", () => {
     ];
     expect(retellKerckhoffs(printed, r.findings)).toEqual([
       'error   secret-in-repo  .env:1  Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed. Rotate it, then keep it out of the repository.',
-      'error   secret-in-repo  .env:9  A secret Kerckhoffs found; its words about it are not shown.',
+      'error   secret-in-repo  .env:9  A secret was found; what was printed about it is not shown.',
       'error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off on public.payouts.',
       'complete: 4 finding(s). Report: ../report.json',
     ]);
     // A run that never got to its findings has its lines told in no words of Kerckhoffs' either, whatever check.
     expect(retellKerckhoffs([printed[0]!, `error   dockerfile  Dockerfile:3  ARG STRIPE_SECRET_KEY=${stripe}`], [])).toEqual([
-      'error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.',
-      'error   dockerfile  Dockerfile:3  Its words are not shown: no report says whether it is about a secret.',
+      'error   secret-in-repo  .env:1  A secret was found; what was printed about it is not shown.',
+      'error   dockerfile  Dockerfile:3  What was printed is not shown: no report says whether it is about a secret.',
     ]);
   });
 
@@ -195,7 +215,7 @@ describe('a Kerckhoffs scan of a project with secrets committed, through Trimate
     const all = JSON.stringify(r);
     for (const v of values) expect(all).not.toContain(v);
     expect(r.raw).toContain('debug: key in code [hidden]');
-    expect(r.raw[0]).toBe('error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.');
+    expect(r.raw[0]).toBe('error   secret-in-repo  .env:1  A secret was found; what was printed about it is not shown.');
   });
 
   it('takes a private key out of what it printed as it comes, so one longer than the lines kept is not left without its first line', async () => {

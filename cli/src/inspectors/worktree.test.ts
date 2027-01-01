@@ -177,7 +177,7 @@ describe("an inspector on a run's worktree", () => {
     expect(inspection.pid).toBeUndefined();
     const result = await inspection.done;
     expect(result.status).toBe('error');
-    expect(result.error).toMatch(/^Kerckhoffs was not run: /);
+    expect(result.error).toMatch(/^The security check was not run: /);
     expect(result.error).toMatch(why);
     expect(p.results()).toEqual([]);
   });

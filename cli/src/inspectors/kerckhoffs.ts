@@ -1,4 +1,4 @@
-import { routesOf } from '../run/control.js';
+import { apartOf, followedOf, routeCount, routesOf } from '../run/control.js';
 import { setApart } from '../run/offers.js';
 import { takeReady } from './ready.js';
 import { FINDING_LINE, findingsFromOutput, readReport } from './report.js';
@@ -154,13 +154,13 @@ export function retellKerckhoffs(lines: string[], findings: Finding[]): string[]
     const same = findings.filter((f) => f.rule === rule && (f.line ? `${f.file}:${f.line}` : f.file) === where);
     const ours = same.find((f) => told.has(f));
     if (!ours && same.length && !SECRET_CHECKS.has(rule!)) return l;
-    return `${l.slice(0, l.length - said!.length)}${ours?.message ?? (SECRET_CHECKS.has(rule!) ? 'A secret Kerckhoffs found; its words about it are not shown.' : 'Its words are not shown: no report says whether it is about a secret.')}`;
+    return `${l.slice(0, l.length - said!.length)}${ours?.message ?? (SECRET_CHECKS.has(rule!) ? 'A secret was found; what was printed about it is not shown.' : 'What was printed is not shown: no report says whether it is about a secret.')}`;
   });
 }
 
 // Kerckhoffs reads credentials, and what it prints when it fails can quote a file it read: the model is told
 // how it ended, and what it printed stays with the run, hidden as the rest is.
-const SEE_OUTPUT = "what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read";
+const SEE_OUTPUT = "what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read";
 
 // What Kerckhoffs read only in part (its report's kerckhoffs.scope.partly and .short, from 493e9c89), as one
 // note: something there may have been missed, so the screen says so beside the findings.
@@ -184,13 +184,13 @@ function partlyRead(json: string | undefined): string | undefined {
 export function parseKerckhoffs(run: RunOutput): Parsed {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
-  if (code === 64) return error(`Kerckhoffs was given a wrong argument (exit 64); ${SEE_OUTPUT}.`);
-  if (code === 70) return error(`Kerckhoffs failed (exit 70); ${SEE_OUTPUT}.`);
-  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Kerckhoffs ended without an exit code' : `Kerckhoffs ended with exit ${code}, which it never uses; ${SEE_OUTPUT}.`);
+  if (code === 64) return error(`The security check was given a wrong argument (exit 64); ${SEE_OUTPUT}.`);
+  if (code === 70) return error(`The security check failed (exit 70); ${SEE_OUTPUT}.`);
+  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'The security check ended without an exit code' : `The security check ended with exit ${code}, which it never uses; ${SEE_OUTPUT}.`);
 
   const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, shapeOwn);
   if ('error' in report) {
-    if (code === 2) return error(`Kerckhoffs refused the scan, and ${report.error}; ${SEE_OUTPUT}.`);
+    if (code === 2) return error(`The security check refused the scan, and ${report.error}; ${SEE_OUTPUT}.`);
     // What it printed still says what it found; the exit code says whether that is all of it.
     const findings = findingsFromOutput(run.lines).map((f) => {
       if (!SECRET_CHECKS.has(f.rule)) return f;
@@ -199,18 +199,21 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
       return out;
     });
     const failing = findings.some((f) => f.severity !== 'info');
-    if (code === 1 && !failing) return error(`Kerckhoffs found failing findings, but ${report.error} and its output names none`);
+    if (code === 1 && !failing) return error(`The security check found failing findings, but ${report.error} and its output names none`);
     return {
       status: failing ? 'findings' : 'pass',
       counts: countOf(findings),
       findings,
-      partial: `${report.error}; these are from what Kerckhoffs printed${code === 3 ? ', and it said not everything could be read' : ''}`,
+      partial: `${report.error}; these are from what the security check printed${code === 3 ? ', and it said not everything could be read' : ''}`,
     };
   }
-  if (report.status === 'refused' || code === 2) return error(`Kerckhoffs refused the scan: ${report.reason ?? 'no reason given'}`);
+  if (report.status === 'refused' || code === 2) return error(`The security check refused the scan: ${report.reason ?? 'no reason given'}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
   const located = locatedIn(run.report!);
   const routes = routesOf(run.report);
+  const routesSeen = routeCount(run.report);
+  const routesFollowed = followedOf(run.report);
+  const routesApart = apartOf(run.report);
   const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   const partly = partlyRead(run.report);
   if (partly) notes.push(partly);
@@ -222,5 +225,8 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
     ...(notes.length ? { partial: notes.join('; ') } : {}),
     ...(located.length ? { located } : {}),
     ...(routes.length ? { routes } : {}),
+    ...(routesSeen !== undefined ? { routesSeen } : {}),
+    ...(routesFollowed ? { routesFollowed } : {}),
+    ...(routesApart ? { routesApart } : {}),
   };
 }

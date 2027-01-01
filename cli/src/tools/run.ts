@@ -15,7 +15,7 @@ import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
-import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, readSaid, refusedSaid, summaryOf } from '../run/control.js';
+import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
 import { pageFor, type ProjectFiles } from '../run/dev-server.js';
@@ -39,7 +39,7 @@ import { browserFolder, CHECKS_BUDGET_S, checksKey, judgeChecks, projectChecks }
 import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
 import { redact } from '../sandbox/launch.js';
 import { gitFence } from '../sandbox/git-programs.js';
-import { type Inspector, INSPECTORS } from '../ui/theme.js';
+import { type Inspector, INSPECTORS, capital, checksNamed, theCheck, tradeNamed } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
@@ -98,7 +98,7 @@ async function partsFor(requested: Inspector[], given: string | undefined, targe
         url = at.url;
       }
       const page = pageAddress(url);
-      if ('error' in page) return { inspector, adapter, cannot: `${adapter.name} cannot load ${oneLine(url).slice(0, 200)}: ${page.error}` };
+      if ('error' in page) return { inspector, adapter, cannot: `Trimates cannot load ${oneLine(url).slice(0, 200)}: ${page.error}` };
       return { inspector, adapter, path: found.path, page };
     }),
   );
@@ -135,26 +135,26 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const timed = home ? vmMinutes(home) : undefined;
   const minutes = (n: number) => `${n} minute${n === 1 ? '' : 's'}`;
   const howLong = timed && fixing ? `about ${minutes(timed.minutes)} for each VM, one to prove${several ? ' each app' : ''} and up to ${MAX_VMS} more to check ${several ? 'its' : 'the'} fixes${tries ? ', and two more to try the locks' : ''}${checked ? `, and up to ${minutes(CHECKS_BUDGET_S / 60)} more in each for the project's own tests and CI steps` : ''}` : timed ? `about ${minutes(timed.minutes * provings.length)}${several ? `, ${minutes(timed.minutes)} for each app's VM` : ''}` : `time (not measured on this Mac yet; each VM stops after ${minutes(limit)})`;
-  const reading = parts.filter((p) => !p.cannot && !p.page).map((p) => p.adapter.name);
+  const reading = checksNamed(parts.filter((p) => !p.cannot && !p.page).map((p) => p.inspector));
   const page = parts.find((p) => !p.cannot && p.page);
   const who = fixing && `${fixing.who.name} <${fixing.who.email}>`;
   const checkout = Boolean(head && reading.length);
   const pageUrl = page && oneLine(page.page!.url);
   const reads = [checkout && `the last commit, ${short(head!)}, in a checkout of its own`, pageUrl && `the page at ${pageUrl}`].filter(Boolean).join(', and ');
-  const before = [chromium && 'the Chromium download first', reading.length && `${names(reading)}, read-only`, page && 'Itten in a headless browser', proving && vm.runs].filter((s): s is string => Boolean(s));
+  const before = [chromium && 'the Chromium download first', reading.length && `${reading}, read-only`, page && `${checksNamed(['itten'])} in a headless browser`, proving && vm.runs].filter((s): s is string => Boolean(s));
   const runs = `${before.join(', then ')}${vm.besides}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [vm.otherWays ? `TRIMATES.md gets how ${several ? 'each app that starts was' : 'the app was'} started, if that is new` : saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
   const costs = [proving && howLong, offers && `up to ${MAX_ASKED} more VMs, one for each offer you take`, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
   const decision = await ctx.permit!.ask({
-    title: fixing ? `Start a run that fixes what it proves${unproved ? ', and what Erlang finds by reading' : ''}` : 'Start a report-only run',
+    title: fixing ? `Start a run that fixes what it proves${unproved ? ', and load problems it only reads in the code' : ''}` : 'Start a report-only run',
     facts: [
       ['Folder', oneLine(scope)],
       ['Reads', reads],
       ...(cannot.length ? [["Can't", cannot.join('; nor ')] as [string, string]] : []),
       ...(vm.starts.length ? [['Starts', `${vm.starts.join('; ')}. To start ${several ? 'one' : 'it'} another way, say no and give the command`] as [string, string]] : []),
       ['Runs', runs],
-      ...(unproved ? [['Not proved', 'the run may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for'] as [string, string]] : []),
+      ...(unproved ? [['Not proved', 'Trimates may also fix load problems it finds only by reading your code, without seeing them happen. It marks each one'] as [string, string]] : []),
       ...(offers ? [['Asks later', 'about each change to what your users see or can do; this yes takes none'] as [string, string]] : []),
       ['Changes', changed.length ? `${changed.join(', and ')}; nothing else in your folder` : 'nothing in your folder'],
       ['Costs', costs.length > 1 ? `${costs.slice(0, -1).join(', ')}, and ${costs.at(-1)}` : (costs[0] ?? 'nothing but time')],
@@ -171,15 +171,15 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
     tier: 2,
     reason: [
       checkout
-        ? `The run makes a temporary git worktree of the last commit, ${short(head!)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. ${names(reading)} ${reading.length === 1 ? 'reads' : 'read'} it and change${reading.length === 1 ? 's' : ''} nothing.`
+        ? `The run makes a temporary git worktree of the last commit, ${short(head!)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. Trimates reads it with ${reading}, and changes nothing.`
         : '',
-      page ? `${page.adapter.name} opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.` : '',
+      page ? `For ${checksNamed(['itten'])}, Trimates opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.` : '',
       chromium ? chromium.disclosure : '',
       proving
         ? `${vm.why}${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
         : '',
       fixing
-        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Where an inspector wrote the edits for a finding itself, Trimates puts those in first, without asking ${fixing.name}.${` Each fix that holds may get a lock, in its own commit: a line in ${LOCK_FILE} that says which mistake it mended and where, so that it is seen if it comes back.${tries ? ' For the locks that are requests to the app, two more VMs try them, one without the fixes and one with them.' : ''}`}${unproved ? ` It may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for. Such a fix is kept only if Erlang no longer reports the problem, no inspector that reads the code reports anything new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, ${fixing.name} is asked to fix that problem too.` : ''}${offers ? ' After the fixes, Trimates may offer changes to what your users see or can do. It asks for each one, and tries each you take in one more VM.' : ''}${handed ? ` What check ${handed} found guides the fixes; the run proves it again itself.` : ''} Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more${several ? ` for each app` : ''}. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
+        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Where Trimates has its own edits for a finding, it puts those in first, without asking ${fixing.name}.${` Each fix that holds may get a lock, in its own commit: a line in ${LOCK_FILE} that says which mistake it mended and where, so that it is seen if it comes back.${tries ? ' For the locks that are requests to the app, two more VMs try them, one without the fixes and one with them.' : ''}`}${unproved ? ` Trimates may also fix load problems it finds only by reading your code, without seeing them happen, where it has its own edits for them. Such a fix is kept only if Trimates, reading the code again, no longer finds the problem and finds nothing new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, ${fixing.name} is asked to fix that problem too.` : ''}${offers ? ' After the fixes, Trimates may offer changes to what your users see or can do. It asks for each one, and tries each you take in one more VM.' : ''}${handed ? ` What check ${handed} found guides the fixes; the run proves it again itself.` : ''} Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more${several ? ` for each app` : ''}. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
         : '',
     ]
       .filter(Boolean)
@@ -187,7 +187,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   });
   if (decision !== 'no') return 'yes';
   ctx.permit!.declined();
-  const output = chromium ? `${DECLINED} Nothing was downloaded or started. Itten needs Chromium, which is not installed: it installs with ${chromium.command}, or the run can start without itten.` : DECLINED;
+  const output = chromium ? `${DECLINED} Nothing was downloaded or started. The design check (Itten) needs Chromium, which is not installed: it installs with ${chromium.command}, or the run can start without itten.` : DECLINED;
   return { output, isError: true, failed: true, verb: 'Declined', target: fixing ? 'a fix run' : 'a report-only run', summary: 'You said no', detail: [] };
 }
 
@@ -253,28 +253,27 @@ const PROOF_WORD = { proved: 'proved', 'not-reproducible': 'not reproducible', '
 // share a state and a reason, finding by finding when they do not.
 function proofFor(p: PartResult): string | undefined {
   if (p.couldntTest || !p.findings.length) return undefined;
-  const name = INSPECTORS[p.inspector].name;
-  const its = name.endsWith('s') ? `${name}'` : `${name}'s`;
+  const check = checksNamed([p.inspector]);
   const say = (f: PartResult['findings'][number]) => (f.proof.state === 'couldnt-test' ? `couldn't test: ${f.proof.reason}` : PROOF_WORD[f.proof.state]);
   const all = new Set(p.findings.map(say));
   if (all.size === 1) {
     const one = [...all][0]!;
-    if (one === `couldn't test: ${STATIC_REASON}`) return `No finding of ${its} was proved or ruled out: ${STATIC_REASON}. Each is "couldn't test".`;
-    return `Every finding of ${its} is ${one}.`;
+    if (one === `couldn't test: ${STATIC_REASON}`) return `No finding of ${check} was proved or ruled out: ${STATIC_REASON}. Each is "couldn't test".`;
+    return `Every finding of ${check} is ${one}.`;
   }
-  return [`${its} findings, each with its proof, for what the user asks next; none that is not proved is confirmed:`, ...p.findings.slice(0, 50).map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}${f.seen?.length ? `, seen live on ${f.seen.join(', ')}` : ''}: ${say(f)}`)].join('\n');
+  return [`The findings of ${check}, each with its proof, for what the user asks next; none that is not proved is confirmed:`, ...p.findings.slice(0, 50).map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}${f.seen?.length ? `, seen live on ${f.seen.join(', ')}` : ''}: ${say(f)}`)].join('\n');
 }
 
 // What the model hears: what the run read and left out, each part as run_inspector would say it, and what was
 // proved of it, for questions after; then that the report is already on the screen, and what to say under it.
 export const UNDER_THE_REPORT =
   'The user already sees the report Trimates drew of this run, finding by finding: do not repeat it. Under it, say at most three sentences: what changed for the app, and the one thing to look at next. No counts, no list of findings, no branch name. Never call a finding confirmed that the run did not prove, and never call a scan full when checks did not run.';
-const notRun = (p: Part): PartResult => ({ inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${p.adapter.name} did not run.`, ...(p.nothing ? { nothing: true as const } : {}) });
+const notRun = (p: Part): PartResult => ({ inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${capital(theCheck(p.adapter))} did not run.`, ...(p.nothing ? { nothing: true as const } : {}) });
 
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
   return [
-    `${plan.fix ? `Fix run on ${plan.scope}: fixes go on a branch of the run's own, not into the folder.` : `Report-only run on ${plan.scope}, read-only.`}${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}${plan.unread ? ` Kerckhoffs cannot read ${names(unreadSaid(plan.unread))} here${plan.unread.mostly ? ', which is most of this project, so never call the project clean' : ''}.` : ''}`,
-    ...parts.map((p) => (p.nothing ? `${INSPECTORS[p.inspector].name} was not run: ${p.couldntTest}.` : p.couldntTest ? `${INSPECTORS[p.inspector].name} couldn't test: ${p.couldntTest}` : said.get(p.inspector)!)),
+    `${plan.fix ? `Fix run on ${plan.scope}: fixes go on a branch of the run's own, not into the folder.` : `Report-only run on ${plan.scope}, read-only.`}${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}${plan.unread ? ` Trimates cannot read ${names(unreadSaid(plan.unread))} here${plan.unread.mostly ? ', which is most of this project, so never call the project clean' : ''}.` : ''}`,
+    ...parts.map((p) => (p.nothing ? `${capital(tradeNamed(p.inspector))}: not checked: ${p.couldntTest}.` : p.couldntTest ? `${capital(tradeNamed(p.inspector))}: couldn't test: ${p.couldntTest}` : said.get(p.inspector)!)),
     ...parts.flatMap((p) => proofFor(p) ?? []),
     ...notes,
     UNDER_THE_REPORT,
@@ -534,12 +533,12 @@ async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree
   const changed = await changedSince(wt, base, { home: ctx.home, signal: ctx.signal });
   if ('error' in changed) return changed;
   const steers = changed.files.find((f) => STEERS.has(foldName(f.split('/').at(-1)!)));
-  if (steers) return { error: `a change of this run touches ${steers}, which tells an inspector what to report` };
+  if (steers) return { error: `a change of this run touches ${steers}, which tells Trimates what to report` };
   const readers = runnable.filter((p) => !p.page && before.some((b) => b.inspector === p.inspector && !b.couldntTest));
   const reports = new Map<string, Judge>();
   const parts = await Promise.all(readers.map(async (p) => partResult(p.inspector, await inspectIn(p, folder, wt, `${scope} with the fixes`, ctx, (judge) => void reports.set(p.inspector, judge)))));
   const lost = parts.find((p) => p.couldntTest);
-  if (lost) return { error: `${INSPECTORS[lost.inspector].name} could not be run again: ${lost.couldntTest}` };
+  if (lost) return { error: `${checksNamed([lost.inspector])} could not be run again: ${lost.couldntTest}` };
   const partial = parts.flatMap((p) => (p.partial ? [`${INSPECTORS[p.inspector].name}: ${p.partial}`] : [])).join('; ');
   return { found: parts.flatMap((p) => p.findings), reports, ...(partial ? { partial } : {}) };
 }
@@ -553,10 +552,10 @@ async function crossCheck(runnable: Part[], results: Map<Inspector, PartResult>,
   const before = results.get('erlang');
   if (erlang && before && !before.couldntTest && !ctx.signal.aborted) {
     const changed = await changedSince(wt, base, { home: ctx.home, signal: ctx.signal });
-    if ('error' in changed) out.push(`Erlang was not run again on the fixed code: ${changed.error}.`);
+    if ('error' in changed) out.push(`Load (Erlang): the fixed code was not read again: ${changed.error}.`);
     else if (changed.files.length) {
       const after = partResult('erlang', await inspectIn(erlang, folder, wt, `${scope} with the fixes`, ctx));
-      if (after.couldntTest) out.push(`Erlang, run again on the fixed code, couldn't test: ${after.couldntTest}.`);
+      if (after.couldntTest) out.push(`Load (Erlang): the fixed code couldn't be tested: ${after.couldntTest}.`);
       else {
         // By check and file, since a fix moves the lines below it.
         const key = (f: { rule: string; file: string }) => `${f.rule}\u0000${f.file}`;
@@ -567,11 +566,11 @@ async function crossCheck(runnable: Part[], results: Map<Inspector, PartResult>,
           had.set(key(f), n - 1);
           return n <= 0;
         });
-        out.push(added.length ? `Erlang, run again on the fixed code, found ${added.length} it did not find before: ${added.slice(0, 10).map((f) => `${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}`).join('; ')}.` : 'Erlang, run again on the fixed code, found nothing it had not found before.');
+        out.push(added.length ? `Load (Erlang): reading the fixed code, Trimates found ${added.length} it did not find before: ${added.slice(0, 10).map((f) => `${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}`).join('; ')}.` : 'Load (Erlang): reading the fixed code, Trimates found nothing it had not found before.');
       }
     }
   }
-  if (runnable.some((p) => p.inspector === 'itten')) out.push("Itten couldn't test the fixes: the page it reads is served from the user's folder, not from the fix branch.");
+  if (runnable.some((p) => p.inspector === 'itten')) out.push("Design (Itten): the fixes couldn't be tested: the page is served from the user's folder, not from the fix branch.");
   return out;
 }
 
@@ -586,16 +585,16 @@ const BRANCH_SAID: Record<BranchProof, string> = {
 function fixesForModel(fixing: Fixing, by: { model: boolean; edits: boolean }, done: PartResult[], branch: string | undefined, proven: BranchProof, patched: boolean, notes: string[], checks: string[], compared: ComparedSummary | undefined, ctx: ToolContext): string[] {
   const tried = done.find((p) => p.inspector === 'kerckhoffs')?.findings.filter((f) => f.fix) ?? [];
   const read = done.find((p) => p.inspector === 'erlang')?.findings.filter((f) => f.fix) ?? [];
-  if (!tried.length && !read.length) return ["Nothing was fixed: the VM proved none of Kerckhoffs' findings, so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
+  if (!tried.length && !read.length) return ["Nothing was fixed: the VM proved none of the security findings (Kerckhoffs), so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
   const openSaid = (f: ProvedFinding) => (f.fix?.state !== 'open' ? '' : f.fix.attempts ? `still open after ${f.fix.attempts} ${f.fix.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix.reason}` : `still open: ${f.fix.reason}`);
-  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${readSaid(c.read!)}.${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
+  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
   const all = [...tried, ...read];
   return [
     [
       branch
-        ? `Fixes by ${names([...(by.model || !by.edits ? [fixing.name] : []), ...(by.edits ? ["the inspectors' own edits"] : [])])}, on a new branch in the user's repository, ${branch}; nothing in their folder changed. ${BRANCH_SAID[proven]}`
+        ? `Fixes by ${names([...(by.model || !by.edits ? [fixing.name] : []), ...(by.edits ? ["Trimates' own edits"] : [])])}, on a new branch in the user's repository, ${branch}; nothing in their folder changed. ${BRANCH_SAID[proven]}`
         : "No fix held, so no branch was made; nothing in the user's folder changed.",
-      ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Kerckhoffs ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}${refusedSaid(f.fix!.checked) ? `.${refusedSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.besides?.length ? `.${besideSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.own ? `.${ownChecksSaid(f.fix!.checked.own)}${f.fix!.checked.own.unchecked.length ? ' Tell the user this fix is not proved until those checks pass' : ''}` : ''}` : ''}` : openSaid(f)}`),
+      ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Trimates ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}${refusedSaid(f.fix!.checked) ? `.${refusedSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.besides?.length ? `.${besideSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.own ? `.${ownChecksSaid(f.fix!.checked.own)}${f.fix!.checked.own.unchecked.length ? ' Tell the user this fix is not proved until those checks pass' : ''}` : ''}` : ''}` : openSaid(f)}`),
       ...read.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' && f.fix!.checked?.read ? readFixSaid(f.fix!.checked) : openSaid(f)}`),
       ...(all.some((f) => f.fix!.state === 'fixed') && compared ? [comparedText(compared), `Only those requests were checked. ${ownChecksAll(all.filter((f) => f.fix!.state === 'fixed').map((f) => (f.fix!.state === 'fixed' ? f.fix!.checked?.own : undefined)))} Say so.`] : []),
       ...(patched ? [`The attempts that did not hold are kept as patches in ${tidy(fixing.patches, ctx.home)}.`] : []),
@@ -611,11 +610,11 @@ export const startRun: Tool = {
   spec: {
     name: 'start_run',
     description:
-      "Start a report-only run on the project: the inspectors you choose read a clean checkout of its last commit, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on a page the user's dev server is already serving on this computer (give url). Kerckhoffs' findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. Erlang's and Itten's stay couldn't test for now. With fix, each finding the VM proves is then fixed in the run's own checkout, by the inspector's own edits or by the user's coding agent; so is what Erlang finds by reading and brings edits for, which is never proved. Then Trimates reproves the fixes in fresh VMs and puts those that hold on a new branch; set fix only when the user has asked for the findings to be fixed.",
+      "Start a report-only run on the project: Trimates reads a clean checkout of its last commit with the checks you choose, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on a page the user's dev server is already serving on this computer (give url). To the user, Trimates is the one who does all of it, and those names are only labels. The security findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. The load and design findings stay couldn't test for now. With fix, each finding the VM proves is then fixed in the run's own checkout, by Trimates' own edits or by the user's coding agent; so are the load problems found by reading that Trimates has edits for, which are never proved. Then Trimates reproves the fixes in fresh VMs and puts those that hold on a new branch; set fix only when the user has asked for the findings to be fixed.",
     parameters: {
       type: 'object',
       properties: {
-        inspectors: { type: 'array', items: { type: 'string', enum: Object.keys(INSPECTORS) }, description: 'Which inspectors the request needs, at least one.' },
+        inspectors: { type: 'array', items: { type: 'string', enum: Object.keys(INSPECTORS) }, description: 'Which checks the request needs, at least one.' },
         url: { type: 'string', description: 'For itten: the address of the page on this computer, such as http://localhost:5173/. Left out, it is the dev server already running from this project.' },
         target: { type: 'string', description: 'The folder to run on, inside the folder Trimates was started in; relative to the working directory. Default: the working directory.' },
         start: { type: 'string', description: "The one command that starts the app, only as the user gave it, for when a run said it could not tell or the app did not start. Otherwise leave it out: Trimates reads TRIMATES.md, or finds it in the repository's files and asks." },
@@ -623,7 +622,7 @@ export const startRun: Tool = {
         fix: { type: 'boolean', description: "true only when the user asked, in their own words, for what the run proves to be fixed (such as 'fix them'). Needs kerckhoffs. The user is asked once, for the whole run." },
         handed: { type: 'string', description: 'With fix: the id a check gave when it handed over what it found, only as it gave it.' },
         agent: { type: 'string', enum: [...AGENT_IDS], description: 'With fix: fix with this installed agent instead of the one chosen with /agent.' },
-        continue: { type: 'string', description: 'Only when the user asks to continue a run that stopped or crashed: "last", or the run\'s id. It takes the inspectors and fix from that run unless given, reuses what its VM proved and tries only the fixes still open. The user is asked first, as for any run.' },
+        continue: { type: 'string', description: 'Only when the user asks to continue a run that stopped or crashed: "last", or the run\'s id. It takes the checks and fix from that run unless given, reuses what its VM proved and tries only the fixes still open. The user is asked first, as for any run.' },
       },
     },
   },
@@ -644,11 +643,11 @@ export const startRun: Tool = {
     const fix = input.fix === true;
     const what = fix ? 'a fix run' : 'a report-only run';
     const fail = (message: string) => failed('Ran', what, message);
-    if (!ctx.inspectors) return fail('Inspectors are not available here.');
+    if (!ctx.inspectors) return fail('The checks are not available here.');
     const asked = Array.isArray(input.inspectors) ? input.inspectors : [];
     const requested = [...new Set(asked.filter((i): i is Inspector => typeof i === 'string' && Object.hasOwn(INSPECTORS, i)))];
-    if (!requested.length || requested.length !== new Set(asked).size) return fail(`Name the inspectors to run, from ${Object.keys(INSPECTORS).join(', ')}.`);
-    if (fix && !requested.includes('kerckhoffs')) return fail('Only what Kerckhoffs proves can be fixed, and what Erlang brings edits for, since Kerckhoffs tries the app after each fix: start the run with kerckhoffs among the inspectors.');
+    if (!requested.length || requested.length !== new Set(asked).size) return fail(`Name the checks to run, in inspectors, from ${Object.keys(INSPECTORS).join(', ')}.`);
+    if (fix && !requested.includes('kerckhoffs')) return fail('Trimates fixes only what it proves in the security check (Kerckhoffs), and load problems it has edits for, and it tries the app after each fix with that same check: start the run with kerckhoffs among the inspectors.');
 
     const target = real(resolvePath(str(input.target) ?? '.', ctx));
     let folder = false;
@@ -674,7 +673,7 @@ export const startRun: Tool = {
     const needed = itten && (await chromiumNeeded(ctx, itten.path!));
     if (ctx.permit.rules.mode === 'read-only') return fail(`A run records a temporary checkout in the project's .git, which read-only mode does not allow. run_inspector reads the project in place; or the user can leave read-only mode with shift+tab.${needed && 'error' in needed ? ` ${needed.error}` : ''}`);
     const chromium = needed && !('error' in needed) ? needed : undefined;
-    if (!runnable.length) return fail(`No inspector could run. ${parts.map((p) => `${p.cannot}.`).join(' ')}`);
+    if (!runnable.length) return fail(`No check could run. ${parts.map((p) => `${capital(p.cannot!)}.`).join(' ')}`);
     const checkout = runnable.some((p) => !p.page);
 
     let repo: { root: string; head: string; rel: string; dirty: boolean } | undefined;
@@ -731,7 +730,7 @@ export const startRun: Tool = {
     const proving = provings[0];
     let fixing: Fixing | undefined;
     if (fix) {
-      if (!kerckhoffs || !repo) return fail(`Only what Kerckhoffs proves can be fixed, and ${kerckhoffs ? 'there is no commit to check out' : `Kerckhoffs cannot run: ${parts.find((p) => p.inspector === 'kerckhoffs')?.cannot ?? 'it is not installed'}`}.`);
+      if (!kerckhoffs || !repo) return fail(`Trimates fixes only what it proves in the security check (Kerckhoffs), and ${kerckhoffs ? 'there is no commit to check out' : `that check cannot run: ${parts.find((p) => p.inspector === 'kerckhoffs')?.cannot ?? 'it is not installed'}`}.`);
       if (!proving) {
         const startAsk = noProof?.startsWith('Trimates could not tell how to start the app') ? ' Ask the user for the command that starts the app, then start the run again with it as start.' : noProof?.endsWith('so there is nothing to start') ? ' If it does serve something, the user can give the command that starts it; without one, a run that only reads works.' : '';
         return fail(`Fixes are made only for findings proved in a fresh VM, and that cannot happen here: ${noProof}.${startAsk}`);
@@ -751,12 +750,12 @@ export const startRun: Tool = {
 
     // A continued run asks the same one question, saying first what it continues or why it cannot.
     const told = from
-      ? `This continues run ${from.id}, which ${from.state === 'stopped' ? 'stopped' : 'ended without finishing'} in its ${from.phase} phase: ${from.proved ? `what its VM proved is reused if Kerckhoffs finds the same again${fix ? ', and only the fixes still open are tried' : ''}` : 'its VM had proved nothing yet, so this is that run again from the start'}.`
+      ? `This continues run ${from.id}, which ${from.state === 'stopped' ? 'stopped' : 'ended without finishing'} in its ${from.phase} phase: ${from.proved ? `what its VM proved is reused if Trimates finds the same again${fix ? ', and only the fixes still open are tried' : ''}` : 'its VM had proved nothing yet, so this is that run again from the start'}.`
       : stale;
     const permit = ctx.permit;
     const asking: ToolContext = told ? { ...ctx, permit: { ...permit, ask: (r) => permit.ask({ ...r, ...(from && r.title ? { title: `Continue run ${from.id}: ${r.title[0]!.toLowerCase()}${r.title.slice(1)}` } : {}), reason: `${told} ${r.reason}` }) } } : ctx;
     const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, provings, fixing, chromium, asking, [
-      ...parts.filter((p) => p.cannot && !p.nothing).map((p) => `run ${p.adapter.name}: ${p.cannot}`),
+      ...parts.filter((p) => p.cannot && !p.nothing).map((p) => `run ${checksNamed([p.inspector])}: ${p.cannot}`),
       ...(plan.unread ? [`read ${names(unreadSaid(plan.unread))}`] : []),
       ...(kerckhoffs && !proving && noProof ? [`try what it finds on a running app: ${noProof}`] : []),
     ], handed && handedId, handed?.findings.some((f) => f.plan && requested.includes(f.inspector)), handed?.findings.some((f) => f.offer && requested.includes(f.inspector)));
@@ -788,7 +787,7 @@ export const startRun: Tool = {
     }
     const asks: string[] = [];
     const shownLater: string[] = [];
-    if (!proving && noProof?.startsWith('Trimates could not tell how to start the app')) asks.push('To prove Kerckhoffs\' findings, Trimates needs the command that starts the app. Ask the user for it, then start the run again with it as start.');
+    if (!proving && noProof?.startsWith('Trimates could not tell how to start the app')) asks.push('To prove the security findings (Kerckhoffs), Trimates needs the command that starts the app. Ask the user for it, then start the run again with it as start.');
     if (provings.length && appQuestion) asks.push(`Trimates could not tell how one app starts. Ask the user: ${appQuestion} Then start the run again with the answer in starts, under that app's folder.`);
     let savedStart = false;
     // Only a start command that brought its app up in the VM is kept, so TRIMATES.md never remembers a guess
@@ -839,7 +838,7 @@ export const startRun: Tool = {
     for (const p of handed?.plansRefused ?? []) shown.push(`The requests check ${handedId} handed over for ${asData(p.rule)} at ${asData(p.file)} were left out: ${asData(p.why)}.`);
     for (const p of handed?.offersRefused ?? []) shown.push(`The offer check ${handedId} handed over for ${asData(p.rule)} at ${asData(p.file)} was left out with its edits: ${asData(p.why)}.`);
     const strays = handed?.findings.filter((h) => !requested.includes(h.inspector)).length ?? 0;
-    if (strays) shown.push(`Of what check ${handedId} handed over, ${strays} ${strays === 1 ? 'finding is' : 'findings are'} of an inspector that is not in this run.`);
+    if (strays) shown.push(`Of what check ${handedId} handed over, ${strays} ${strays === 1 ? 'finding is' : 'findings are'} for a check that is not in this run.`);
     let wt: RunWorktree | undefined;
     if (repo) {
       await pruneRunWorktrees(repo.root, { home: ctx.home, signal: ctx.signal });
@@ -1176,7 +1175,7 @@ export const startRun: Tool = {
         if (several && reused && 'part' in reused) shown.push(`Run ${from!.id}'s proof was not reused: this run starts ${provings.length} apps, each in a VM of its own, and proves them again.`);
         const reuse = reused && 'part' in reused && !several ? reused : undefined;
         if (reuse?.control?.checks && proving?.checks) proving.checks.before = reuse.control.checks.before.map((c) => c ?? undefined);
-        if (reuse) continued.push(`This run continued run ${from!.id}: Kerckhoffs' findings were not proved again; their proof is the one run ${from!.id}'s VM gave.`);
+        if (reuse) continued.push(`This run continued run ${from!.id}: the security findings (Kerckhoffs) were not proved again; their proof is the one run ${from!.id}'s VM gave.`);
         if (proving && wt && several) {
           await proveApps(read, wt, inCheckout!, repo!.rel, repo!.head);
         } else if (proving && wt) {

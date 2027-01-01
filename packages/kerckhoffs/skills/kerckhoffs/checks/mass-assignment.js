@@ -19,7 +19,7 @@
 
 import { KEEPS_NO_ROW, MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTakenAway, isTally } from '../lib/app/left.js';
-import { notReadFindings } from '../lib/route-frameworks.js';
+import { notReadFindings, untoldFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from '../lib/env.js';
@@ -38,7 +38,7 @@ import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
-import { follower } from '../lib/follow.js';
+import { callsIn, follower } from '../lib/follow.js';
 import { restrictedTo } from '../lib/guards.js';
 
 export const CHECK = 'mass-assignment';
@@ -108,7 +108,7 @@ function bodyWrites(tokens, from, to, body, req) {
     // Object.assign(target, body): the body is a source, not the target.
     for (const [a, b] of call === 'Object.assign()' ? args.slice(1) : args) {
       const hit = wholeBodyAt(tokens, a, b, body, req);
-      if (hit) { out.push({ at: i, line: tokens[i].line, column: tokens[i].column, call, ...hit }); break; }
+      if (hit) { out.push({ at: i, line: tokens[i].line, column: tokens[i].column, call, ...hit, on: i }); break; }
     }
   }
   return out;
@@ -241,6 +241,84 @@ function judge(r, on, push) {
 
 const routeMessage = (r, what, call, at) => `${r.method} ${r.path} passes ${what} to ${call} (${at}), so the client chooses which fields are written: a request can add status, role, a price or another user's id, and the write takes it. List the fields this action may set and read only those; set the rest on the server.`;
 
+// A NestJS method hands what it was sent to a service of the project, and
+// that writes it or does not: followed by its parameter, from call to call.
+// { w, ctx } of the write that takes it whole, 'lost' where a call on
+// something that was not found takes it, or null.
+function wholeIn(follow, ctx, [from, to], given, seen = new Set()) {
+  const { tokens } = ctx;
+  let lost = null;
+  const body = { wholes: new Map([...given.names].map((n) => [n, { line: tokens[from].line, column: tokens[from].column, rest: false }])), fields: new Map(), direct: [], through: new Map() };
+  if (given.req) { const own = bodyIn(tokens, from, to, given.req); for (const [n, v] of own.wholes) body.wholes.set(n, v); body.through = own.through; }
+  const within = follow.classAround(ctx, from);
+  const calls = callsIn(tokens, from, to);
+  const own = new Map(calls.map((c) => [c.at, follow.target(ctx, c, within)]));
+  for (const w of bodyWrites(tokens, from, to, body, given.req)) {
+    const def = own.get(w.on);
+    // createHmac('sha256', key).update(body) writes nothing.
+    const hashes = isName(tokens[w.on], 'update') && tokens.slice(Math.max(from, w.on - 30), w.on).some((t) => isName(t, ['createHmac', 'createHash', 'createSign', 'createVerify']));
+    if (def?.range && !def.ext || w.picks || hashes) continue;
+    return { w, ctx };
+  }
+  for (const c of calls) {
+    const args = parts(tokens, ...c.args);
+    const hits = args.map(([a, b]) => wholeBodyAt(tokens, a, b, body, given.req));
+    if (!hits.some((h) => h && !h.picks && !h.one)) continue;
+    const def = own.get(c.at);
+    if (!def?.range || def.cls) { if (!def?.ext && c.chain[0] === 'this') lost ??= 'lost'; continue; }
+    const id = `${def.ctx.file}:${def.range[0]}`;
+    if (seen.has(id) || seen.size > 40) continue;
+    seen.add(id);
+    const at = def.ctx.tokens;
+    if (!isPunct(at[def.range[0]], '(')) continue;
+    const shut = closing(at, def.range[0]);
+    const names = parts(at, def.range[0], shut).flatMap(([a], i) => (hits[i] && at[a]?.type === 'name' ? [at[a].value] : []));
+    if (!names.length) continue;
+    const got = wholeIn(follow, def.ctx, [shut + 1, def.range[1]], { names, req: null }, seen);
+    if (got && got !== 'lost') return got;
+    lost ??= got;
+  }
+  return lost;
+}
+// Whether a pipe of the project gives back what it was handed: it checks the
+// body, and drops nothing of it.
+function handsBack(follow, ctx, range) {
+  for (let i = range[0]; i <= range[1]; i++) {
+    const def = ctx.tokens[i].type === 'name' && !isPunct(ctx.tokens[i - 1], '.') ? follow.define(ctx, ctx.tokens[i].value) : null;
+    const fn = def?.cls ? follow.member(def, 'transform') : null;
+    if (!fn) continue;
+    const { tokens } = fn.ctx;
+    const name = tokens.slice(fn.range[0] + 1).find((t) => t.type === 'name')?.value;
+    for (let k = fn.range[0]; k < fn.range[1]; k++) if (isName(tokens[k], 'return') && isName(tokens[k + 1], name) && !['.', '(', '['].some((p) => isPunct(tokens[k + 2], p))) return true;
+  }
+  return false;
+}
+// What a pipe on @Body() leaves: 'named' for a zod object that drops the rest.
+function leftByPipe(follow, checked) {
+  if (checked.some(({ ctx, range }) => handsBack(follow, ctx, range))) return UNREAD;
+  for (const { ctx, range } of checked) for (let i = range[0]; i <= range[1]; i++) {
+    if (ctx.tokens[i].type !== 'name' || isPunct(ctx.tokens[i - 1], '.')) continue;
+    const def = follow.define(ctx, ctx.tokens[i].value);
+    if (!def?.range || def.cls) continue;
+    const all = def.ctx.tokens.slice(def.range[0], def.range[1] + 1);
+    if (isName(all[0], ['z', 'zod']) && isName(all[2], ['object', 'strictObject']) && !all.some((t) => isName(t, LETS))) return 'named';
+  }
+  return UNREAD;
+}
+function byService(follow, ctx, r, push, describe, proved, untold) {
+  const { from, to, req, checked } = r.handler;
+  const got = wholeIn(follow, ctx, [from, to], { names: [], req });
+  if (!got) return;
+  const about = { check: CHECK, file: ctx.file, line: r.line, route: `${r.method} ${r.path}` };
+  const left = checked.length ? leftByPipe(follow, checked) : 'whole';
+  if (left === 'named' && proved(about, 'the schema it goes through keeps the fields it names and drops the rest', { file: ctx.file, line: r.line })) return;
+  if (got === 'lost') { untold.push({ r, file: ctx.file }); return; }
+  const at = { file: got.ctx.file, line: got.w.line, column: got.w.column };
+  const said = push(ctx.file, fingerprint(CHECK, ctx.file, `${r.method} ${r.path}`), [at, ...(at.file === ctx.file && at.line === r.line ? [] : [{ file: ctx.file, line: r.line }])], { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }] },
+    routeMessage(r, describe({ ...got.w, name: null }), got.w.call, `${at.file}:${at.line}`));
+  if (got.w.one) aside(said, ONE); else if (left !== 'whole') aside(said, left); else if (r.handler.unread) aside(said, 'a class or a decorator of its own stands between, and which fields that leaves was not read');
+}
+
 const RUNS_IT = /admin|staff|role|owner|manager|super_?user/i;
 
 export function run(root) {
@@ -248,7 +326,8 @@ export function run(root) {
   const follow = follower(root);
   const notes = [];
   const gaps = [];
-  const push = (file, fp, locations, where, message, framework = null) => findings.push(weigh(framework, finding({
+  const untold = [];
+  const push = (file, fp, locations, where, message, framework = null) => findings[findings.push(weigh(framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -265,7 +344,7 @@ export function run(root) {
       top10: ['A08:2025'],
       fix: { kind: 'guided', locations, note: 'Name the fields this action may set, read only those from the request (const { items } = req.body, or a schema that lists them and drops the rest), and set everything else on the server: the owner from the session, the status and totals from server logic.' },
     }, file),
-  })));
+  }))) - 1];
   const describe = (w) => (w.rest ? `the body minus a block-list (${w.name})` : w.name ? `the whole body (${w.name})` : 'the whole body');
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -275,6 +354,7 @@ export function run(root) {
     const { routes, uses } = routesIn(file, text, tokens);
     const inRoutes = [];
     for (const r of routes) {
+      if (r.kind === 'nest') { if (r.handler) byService(follow, ctx, r, push, describe, proved, untold); continue; }
       if (!r.handler) continue;
       const { from, to, req } = r.handler;
       inRoutes.push([from, to]);
@@ -331,6 +411,7 @@ export function run(root) {
   });
   const meta = { rule: 'INP-02', strength: 'MUST', cwe: ['CWE-915'], asvs: ['v5.0.0-15.3.3'], top10: ['A08:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether the request body is written whole', (r, unknown, on) => judge(r, on, push), null, REASONS));
+  findings.push(...untoldFindings(root, CHECK, meta, untold, 'hand the whole body to something whose code was not found', 'it hands the whole body to something whose code was not found'));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes write the request body whole'));
   return { findings, run: { notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

@@ -31,12 +31,17 @@ import { MISSING_ID, absent, limitsIn, unsafe } from '../lib/app/send.js';
 import { covers } from '../lib/app/paths.js';
 import { meetAll } from '../lib/app/values.js';
 import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
+import { alike } from '../lib/alike.js';
 import { perFile } from '../lib/isolate.js';
+import { isAside } from '../lib/aside.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { nestOf } from '../lib/nest.js';
+import { openapiOf } from '../lib/oapi.js';
 import { META as HEADER_META } from './security-headers.js';
 import { META as LIMIT_META } from './rate-limits.js';
 import { META as ERROR_META } from './errors-and-logs.js';
+import { forVisitors } from './unauthenticated-write.js';
 
 const PROBE_ORIGIN = 'http://kerckhoffs-probe.invalid';
 const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register|session|sessions|token|otp|verify|magic-?link|password|reset|forgot)(?:\/|$)/i;
@@ -126,18 +131,33 @@ export const LIVE_CHECKS = ['served-dotfiles', 'object-ownership', 'unauthentica
 // followed also has app (the framework), at (paths to ask for whose ids are
 // not there) and may(what, as), why a request is not sent to it, or null.
 // every: also takes each route, those no request is sent to included.
-export function routeTable(root, gaps = [], every = []) {
+// lost takes the ones whose address was not found, and apart the apps whose
+// routes were not, each with why.
+export function routeTable(root, gaps = [], every = [], lost = [], apart = []) {
   const out = [];
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
+    // A test's own app, or a tool's bundle, is not what the project serves.
+    if (isAside(file)) return;
     const read = readJs(root, file, []);
     if (!read) return;
     const { routes, uses } = routesIn(file, read.text, read.tokens);
     for (const r of routes) {
+      if (r.kind === 'nest') continue;
       const signedIn = middlewareOf(r, uses).some((m) => authMiddleware(m.name)) || (r.handler ? guardAt(read.tokens, r.handler.from, r.handler.to) >= 0 : false);
-      out.push({ method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' });
+      const row = { method: r.method, path: r.path, file, line: r.line, signedIn, own: r.middleware.length, project: projectOf(root, file) ?? '.' };
+      if (r.unplaced) lost.push({ ...row, why: r.unplaced });
+      else for (const p of r.places ?? [r]) out.push({ ...row, path: p.path, signedIn: signedIn || !!p.asks, ...(r.places?.length > 1 && p === r.places[0] ? { also: [...new Set(r.places.map((q) => q.path))] } : {}) });
     }
   });
-  every.push(...out);
+  for (const read of [nestOf, openapiOf]) {
+    const all = perFile(gaps, '.', () => read(root));
+    if (!all) continue;
+    const row = ({ method, path, file, line, signedIn, own, behind, why }) => ({ method, path, file, line, signedIn, own, project: projectOf(root, file) ?? '.', ...(behind ? { behind } : {}), ...(why ? { why } : {}) });
+    out.push(...all.routes.map(row));
+    lost.push(...all.lost.map(row));
+    apart.push(...all.gaps);
+  }
+  every.push(...out, ...lost);
   const read = out.filter((r) => r.path.startsWith('/') && !r.path.includes('*') && r.method !== 'ALL');
   return [...read, ...followed(root)];
 }
@@ -265,6 +285,15 @@ export async function probe(root, { target, live = null, env = process.env, only
   const strangers = new Map();
   const answered = { yes: 0, no: 0 };
   const same = (res) => `${res.status} ${res.text.replaceAll(res.path, '')}`;
+  // Why an answer does not show that the handler did what it was asked: a 404
+  // may come from a guard, or from a lookup that stands before the sign-in.
+  const nothingShown = (res, sent) => {
+    if (res.status === 404) return `${sent} it answered 404: a guard that hides the route, or a record looked for before the caller is, answers the same`;
+    if (res.status < 200 || res.status >= 300) return `${sent} it answered ${res.status}`;
+    if (isHtml(res)) return `${sent} it answered ${res.status} with a page, which may be the sign-in`;
+    const { ok, success, error, errors } = res.json ?? {};
+    return ok === false || success === false || error || errors?.length ? `${sent} it answered ${res.status}, and the answer says that it failed` : null;
+  };
   const unreached = async (check, r, res, opts) => {
     const first = r.path.split('/')[1];
     const path = `/${first.startsWith(':') ? '' : `${first}/`}kerckhoffs-no-such-path/a/b/c/d`;
@@ -451,16 +480,20 @@ export async function probe(root, { target, live = null, env = process.env, only
       const opts = { body: r.method === 'DELETE' ? undefined : {} };
       const res = await ask(r, opts);
       if (![401, 403, 405, 429].includes(res.status) && await unreached('unauthenticated-write', r, res, opts)) return;
-      const judged = [401, 403, 404, 405, 429].includes(res.status) || (res.status >= 200 && res.status < 300);
-      ran('unauthenticated-write', r.method, r.path, judged ? null : 'unclear', judged ? null : `with no credentials it answered ${res.status}`);
-      if (res.status === 401 || res.status === 403 || res.status === 405 || res.status === 429) return;
-      if (res.status >= 200 && res.status < 300) {
-        add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
-          message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status}: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
-      } else if (res.status === 404) {
-        add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
-          message: `${res.method} ${res.path}, sent with no credentials for a record that does not exist, answers 404, not 401 or 403: the handler went looking for the record without asking who is calling, so for a record that exists the write would run.`, note: 'Authenticate the caller before looking the record up (middleware on the route, or a check that returns 401 first).' });
-      } else notes.push(`live unauthenticated-write: ${r.method} ${res.path} with no credentials answered ${res.status}; not conclusive`);
+      if ([401, 403, 405, 429].includes(res.status)) { ran('unauthenticated-write', r.method, r.path); return; }
+      const open = (why) => { ran('unauthenticated-write', r.method, r.path, 'unclear', why); notes.push(`live unauthenticated-write: ${r.method} ${r.path}: ${why}`); };
+      const short = nothingShown(res, 'with no credentials');
+      if (short) { open(short); return; }
+      if (forVisitors(r)) { open(`it answers a stranger ${res.status}, and its name says that a visitor with no account, or another service, is meant to call it`); return; }
+      if (!signed('a')) { open(`it answers a stranger ${res.status}, and no test account is signed in to compare that with`); return; }
+      const kept = r.app && r.may('id', true);
+      if (kept) { open(`it answers a stranger ${res.status}, and a signed-in request to compare that with is not sent: ${kept}`); return; }
+      const theirs = [];
+      for (let i = 0; i < 2; i++) theirs.push(await send({ method: r.method, path: res.path, ...opts, as: 'a' }));
+      if (!alike(res, ...theirs)) { open(`it answers a stranger ${res.status}, and test account a otherwise, so nothing shows that the write ran`); return; }
+      ran('unauthenticated-write', r.method, r.path);
+      add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res, ...theirs],
+        message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status} as it does for test account a when signed in: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
     });
   });
 
@@ -576,9 +609,11 @@ export async function probe(root, { target, live = null, env = process.env, only
       const opts = { body: r.method === 'DELETE' ? undefined : simple ? '{}' : {}, raw: simple, as: 'a', headers: { ...crossed, ...(simple ? { 'content-type': 'text/plain' } : {}) } };
       const res = await ask(r, opts);
       if (![401, 403, 405].includes(res.status) && await unreached('csrf', r, res, opts)) return;
-      ran('csrf', r.method, r.path, ...(r.app && res.status >= 400 && ![401, 403, 404, 405].includes(res.status) ? ['unclear', `sent from another origin it answered ${res.status}`] : []));
-      if (res.status === 403 || res.status === 401 || res.status === 405) return;
-      if (res.status < 300 || res.status === 404 || !r.app && (res.status === 400 || res.status === 422)) add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
+      if ([401, 403, 405].includes(res.status)) { ran('csrf', r.method, r.path); return; }
+      const short = nothingShown(res, 'sent from another origin');
+      ran('csrf', r.method, r.path, ...(short ? ['unclear', short] : []));
+      if (short) { notes.push(`live csrf: ${r.method} ${r.path}: ${short}`); return; }
+      add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
         message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
         note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite=Lax.' });
     });

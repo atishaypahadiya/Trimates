@@ -329,6 +329,6 @@ describe('whether a copy can be run here', () => {
     const link = join(root, 'kerckhoffs-link');
     symlinkSync(join(pkg, 'bin', 'kerckhoffs.js'), link);
     expect(kerckhoffsTool(link)).toEqual({ dir: pkg, script: 'bin/kerckhoffs.js' });
-    expect(kerckhoffsTool(join(root, 'none'))).toEqual({ error: 'Kerckhoffs could not be found where PATH says it is' });
+    expect(kerckhoffsTool(join(root, 'none'))).toEqual({ error: 'the security check (Kerckhoffs) could not be found where PATH says it is' });
   });
 });

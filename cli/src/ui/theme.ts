@@ -6,11 +6,22 @@ export const ERROR = '#F85149'; // errors and removals; always with ✗ or -, ne
 // Each inspector's identity, from the logo's dots, only on its name, face and dot. Kerckhoffs's
 // green and Erlang's red are the logo's deeper shades, apart from the brighter success and error.
 export type Inspector = 'itten' | 'kerckhoffs' | 'erlang';
-export const INSPECTORS: Record<Inspector, { name: string; color: string | undefined }> = {
-  itten: { name: 'Itten', color: undefined }, // the first dot takes the terminal's foreground, as in the header
-  kerckhoffs: { name: 'Kerckhoffs', color: '#1F8F52' },
-  erlang: { name: 'Erlang', color: '#C1282D' },
+export const INSPECTORS: Record<Inspector, { name: string; label: string; check: string; color: string | undefined }> = {
+  itten: { name: 'Itten', label: 'design (Itten)', check: 'the design check', color: undefined }, // the first dot takes the terminal's foreground, as in the header
+  kerckhoffs: { name: 'Kerckhoffs', label: 'security (Kerckhoffs)', check: 'the security check', color: '#1F8F52' },
+  erlang: { name: 'Erlang', label: 'load (Erlang)', check: 'the load check', color: '#C1282D' },
 };
+
+// Trimates is the one who finds, tries, fixes and asks: a name is only ever a label on one of its checks.
+const known = (id: string) => (Object.hasOwn(INSPECTORS, id) ? INSPECTORS[id as Inspector] : undefined);
+export const tradeNamed = (i: Inspector) => INSPECTORS[i].label;
+export const theCheck = (check: { id: string; name: string }) => known(check.id)?.check ?? `the ${check.name} check`;
+export const checkNamed = (check: { id: string; name: string }) => (known(check.id) ? `${theCheck(check)} (${check.name})` : theCheck(check));
+export function checksNamed(ids: Inspector[]): string {
+  if (ids.length === 1) return checkNamed({ id: ids[0]!, name: INSPECTORS[ids[0]!].name });
+  return ids.length ? `the ${ids.slice(0, -1).map(tradeNamed).join(', ')} and ${tradeNamed(ids.at(-1)!)} checks` : '';
+}
+export const capital = (s: string) => `${s.slice(0, 1).toUpperCase()}${s.slice(1)}`;
 
 // Blocks that set their own background also set their own text colour, so they read the same on
 // a light terminal and a dark one.
