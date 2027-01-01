@@ -33,6 +33,17 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo '${RUN()}' > "$out/run.json"; echo '{"schema":"report/1"}' > "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1, report: '{"schema":"report/1"}\n' });
   });
 
+  it('hands over only plain routes that write, and hands back only what it can read of them', async () => {
+    const wrote = JSON.stringify({ format: 'trimates-writes/1', other: 'raw', sent: [{ route: 'POST /a', why: 'it answered 404' }], seen: [{ route: 'POST /a', as: 'anybody' }] });
+    const over = { mark: 'a'.repeat(32), writes: { routes: ['GET /a', 'POST /a', 'POST /a?x=1'] } };
+    const r = await run(`cp "$out/recipe.json" "$out/given.json"; echo '${RUN()}' > "$out/run.json"; echo '${wrote}' > "$out/writes.json"`, over);
+    expect(r).toMatchObject({ writes: { sent: [{ route: 'POST /a', why: 'it answered 404' }], seen: [] } });
+    expect(JSON.stringify(r)).not.toContain('raw');
+    expect((JSON.parse(readFileSync(join(lastOut, 'given.json'), 'utf8')) as { writes: object }).writes).toEqual({ routes: ['POST /a'] });
+    await run(`cp "$out/recipe.json" "$out/given.json"; echo '${RUN()}' > "$out/run.json"`, { ...over, writes: { routes: ['GET /a'] } });
+    expect(JSON.parse(readFileSync(join(lastOut, 'given.json'), 'utf8'))).not.toHaveProperty('writes');
+  });
+
   it("reads from the VM's record that a build had answers in place of Google Fonts", async () => {
     expect(await run(`echo '${RUN(',"fontsAnswered":true')}' > "$out/run.json"; echo null > "$out/probe.json"`)).toMatchObject({ fonts: true });
     expect(await run(`echo '${RUN(',"fontsAnswered":null')}' > "$out/run.json"; echo null > "$out/probe.json"`)).not.toHaveProperty('fonts');

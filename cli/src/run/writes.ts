@@ -1,12 +1,13 @@
-// What vmrun/guest/writes.mjs did to a copy with requests that write. proofs: what a request was seen to have done in
-// the database, each with the request that did it and no value it carried. why: what left a request unproved, which
-// never says that the route is shut; refused says that it turned this one away.
+// What requests that write did to a copy (vmrun/guest/writes.mjs). seen: what stood in the database after, each with the
+// request that did it and no value it carried. It is no finding by itself: a contact form is open on purpose and a row
+// may be shared, so only where the code says that the route wants a sign-in, or the row's owner, does it show a hole.
+// why: what left nothing seen, which never says that the route is shut; refused: it turned this one away.
 
 export type WritesInput = { routes: string[] };
 type As = 'a stranger' | 'another person';
 type Did = 'made' | 'changed' | 'deleted';
-export type WriteProof = { route: string; as: As; did: Did; table: string; fields: string[] };
-export type Written = { why?: string; trying?: string; stopped?: string; proofs: WriteProof[]; sent: { route: string; as?: As; refused?: true; why?: string }[] };
+export type WriteSeen = { route: string; as: As; did: Did; table?: string; fields: string[] };
+export type Written = { why?: string; trying?: string; stopped?: string; seen: WriteSeen[]; sent: { route: string; as?: As; refused?: true; why?: string }[] };
 
 const MAX_ROUTES = 60;
 const PLAIN = /^(?:POST|PUT|PATCH|DELETE) \/[^*[\](){}?#\s]{0,200}$/;
@@ -35,11 +36,11 @@ export function readWrites(text: string, say: (s: string) => string): Written | 
     ...(str(o.why) ? { why: say(o.why) } : {}),
     ...(route(o.trying) ? { trying: o.trying } : {}),
     ...(route(after) ? { stopped: after } : {}),
-    proofs: list(o.proofs, 2 * MAX_ROUTES).flatMap((v): WriteProof[] => {
+    seen: list(o.seen, 2 * MAX_ROUTES).flatMap((v): WriteSeen[] => {
       const p = obj(v);
       const fields = obj(p?.request)?.fields;
-      if (!p || !route(p.route) || !isAs(p.as) || !isDid(p.did) || !str(p.table) || !Array.isArray(fields) || fields.length > 50 || !fields.every(isField)) return [];
-      return [{ route: p.route, as: p.as, did: p.did, table: say(p.table), fields }];
+      if (!p || !route(p.route) || !isAs(p.as) || !isDid(p.did) || (p.table !== undefined && !str(p.table)) || !Array.isArray(fields) || fields.length > 50 || !fields.every(isField)) return [];
+      return [{ route: p.route, as: p.as, did: p.did, ...(str(p.table) ? { table: say(p.table) } : {}), fields: fields.map(say) }];
     }),
     sent: list(o.sent, 3 * MAX_ROUTES).flatMap((v): Written['sent'] => {
       const s = obj(v);

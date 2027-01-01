@@ -106,6 +106,8 @@ describe("the proving VM's settings", () => {
     expect(says).toBeGreaterThan(0);
     expect(says).toBeLessThan(launch.indexOf('\nsaid run'));
     expect(launch).toContain('guest install -m 0644 /opt/vmrun/in/writes.mjs /opt/vmrun/writes.mjs\n');
+    expect(read('guest/writes.mjs')).toContain("\nconst KEPT = '/opt/vmrun/kept';\n");
+    expect(read('guest/writes.mjs')).toContain('kept: existsSync(KEPT)');
     // Never where a fix is judged.
     expect(guest).toMatch(/\(\.writes == null or \(\.control == null and \(\(\.checks \/\/ \[\]\) \| length\) == 0 and \.mark != null/);
   });

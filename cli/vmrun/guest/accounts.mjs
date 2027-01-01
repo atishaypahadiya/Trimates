@@ -126,7 +126,7 @@ const CONFIRM = /verif|confirm|activat|check your (?:e-?mail|inbox)/i;
 
 // An app that lets only its own page sign people up says so; it knows the page by an address from its settings.
 const WANTS_ORIGIN = /origin|csrf|cross-?site/i;
-const asOneOfOurs = (r) => [400, 401, 403].includes(r.status) && WANTS_ORIGIN.test(r.text.slice(0, 2000));
+export const asOneOfOurs = (r) => [400, 401, 403].includes(r.status) && WANTS_ORIGIN.test(r.text.slice(0, 2000));
 
 // One POST at a time, each with the fields the last refusal asked for.
 async function fits(base, path, fields, p, { session, origins = [], others } = {}) {
