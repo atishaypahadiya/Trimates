@@ -14,7 +14,7 @@
 // compared or looked up in a list) or the resolved address (a DNS lookup,
 // or a private-address check such as isPrivate or ipaddr), or where the
 // request is given a lookup of the app's own. Without either, an error that
-// says which is missing. An address of another kind (s3://) is none.
+// says which is missing. The name of a file in a store (s3://) is none.
 //
 // Not read: a check in a helper the handler calls, and an agent or
 // library that filters addresses for every request (request-filtering-
@@ -234,7 +234,7 @@ function hostParts(parts, joined = false, from = '-') {
     if (p === '') continue;
     // `${base}/${id}`, base being '' where it is not set: then it is no address.
     // `${base}${base.includes('?') ? '&' : '?'}id=`: either way what follows is no host.
-    if (typeof p !== 'string' && seen === '\0' && settled(p).k === 'any' && settled(p).alts.every((a) => isStr(a.v) && /^[?#&]/.test(a.v.v))) break;
+    if (typeof p !== 'string' && seen === '\0' && settled(p).k === 'any' && settled(p).alts.every((a) => isStr(a.v) && /^[?#&]/.test(a.v.v)) && settled(p).alts.some((a) => a.v.v === '?')) break;
     if (typeof p !== 'string') { if (/^(?:[a-z][a-z0-9+.-]*:\/\/[^/?#\\\0]+|\0)$/i.test(seen) && (slashed(p) || cutTo(p, from)) || seen === '\0/' && !find(out[0], sent, settledOn)) break; out.push(p); seen += '\0'; continue; }
     seen += p;
     if (/^(?:[a-z\0][a-z0-9+.\0-]*:)?\/\/[^/?#\\]+[/?#\\]/i.test(seen) || (!/^\0/.test(seen) && !/^[a-z][a-z0-9+.-]*:/i.test(seen)) && !(joined && /^\/\0?$/.test(seen)) || /^\0(?:\/(?!\/).|[?#])/.test(seen)) break;
@@ -253,7 +253,7 @@ function destinations(to, set = [], from = '-') {
 function leads(to, set, from) {
   for (let { v: at } of alts(settled(to))) {
     // s3://bucket/key is no address of a server.
-    if (at.k === 'tpl' && typeof at.parts[0] === 'string' && /^(?!https?:|wss?:)[a-z][a-z0-9+.-]*:\/\//i.test(at.parts[0])) continue;
+    if (at.k === 'tpl' && typeof at.parts[0] === 'string' && /^(?:s3|gs):\/\//i.test(at.parts[0])) continue;
     // url.host = host
     for (const e of set) { const got = e.on === at && find(e.v, sent, opaque); if (got) { const v = settled(e.v); return { v: got, slug: v.k === 'tpl' && ((p) => p[0] === got && p.length === 2 && /^\.[\w-]+(?:\.[\w-]+)+$/.test(p[1]))(v.parts.filter((p) => p !== '')) }; } }
     while (at.k === 'x' && at.recv?.url && /^(?:href|toString|origin|host|hostname)$/.test(at.name ?? '')) at = at.recv;
@@ -526,7 +526,9 @@ export function run(root) {
       const quiet = new Quiet({ check: 'ssrf', file, line: r.line, route: `${r.method} ${r.path}` });
       const own = follower(root).own(at, text, tokens);
       quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');
-      const lookup = calls.every((c) => opts(c).some((t, k, o) => isName(t, 'lookup') && (isPunct(o[k + 1], ':') || isPunct(o[k + 1], ','))));
+      // dns.lookup is what Node asks anyway, and refuses nothing.
+      const nodes = /\blookup\b[^;]*\bfrom\s*['"](?:node:)?dns|\blookup\b[^;=]*=\s*require\(['"](?:node:)?dns/.test(text);
+      const lookup = !nodes && calls.every((c) => opts(c).some((t, k, o) => isName(t, 'lookup') && (isPunct(o[k + 1], ',') || isPunct(o[k + 1], ':') && o[k + 2]?.type === 'name' && !isName(o[k + 2], ['dns', 'dnsPromises', 'undefined', 'null']))));
       quiet.sign(lookup, 'the addresses it may connect to are chosen by a function of its own (lookup), and what that refuses was not followed');
       const missing = [lookup ? OWN_LOOKUP : !hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? FOLLOWED : null].filter(Boolean);
       const c = calls[0];

@@ -403,7 +403,13 @@ export class ErrorText {
     const program = this.program(file);
     const path = program ? pathTo(program, at) : [];
     const b = this.bound(name, path, -1);
-    return b?.how === 'param' ? this.handedIn(file, program, path, name, b.node) : null;
+    const got = b?.how === 'param' ? this.handedIn(file, program, path, name, b.node) : null;
+    if (got !== true) return got;
+    // A template may hold the error under another name: only whole words settle it.
+    const called = b.node.id?.name ?? path[path.lastIndexOf(b.node) - 1].id.name;
+    const i = b.node.params.findIndex((p) => p.name === name);
+    const word = (n) => /^(?:String|Numeric)Literal$/.test(bare(n)?.type ?? '') || bare(n)?.type === 'TemplateLiteral' && !bare(n).expressions.length;
+    return some(program, (n) => isCall(n) && bare(n.callee).name === called && !word(n.arguments[i])) ? `it is what ${called}() is handed as ${name}, and what the texts put together for it hold was not followed` : true;
   }
 
   isCaught(name, path) {

@@ -124,8 +124,8 @@ function plain(re) {
   return !/(?<!\\)\.|\[\^|\\[sSWD]|["'`;<>&|]|\s/.test(rest) && !/(?<!\\)\|/.test(rest.replace(/\((?:[^()]*)\)/g, ''));
 }
 const strippedPlain = (re, by) => re?.type === 'RegExpLiteral' && /g/.test(re.flags) && /^\[\^[\w\s\\-]*\]\+?$/.test(re.pattern) && !/\\[SWD]/.test(re.pattern) && by?.type === 'StringLiteral' && !/["'`<>;]/.test(by.value);
-// The same with any text that has no < of its own: \u003c in a script, a space.
-const losesOpen = (re, by) => by?.type === 'StringLiteral' && !by.value.includes('<') && (re?.type === 'RegExpLiteral' && /g/.test(re.flags) && /^(?:<|\[(?!\^)[^\]]*<[^\]]*\])$/.test(re.pattern));
+// JSON.stringify(data).replace(/</g, '\\u003c'), which only a script reads as it was.
+const losesOpen = (re, by) => by?.type === 'StringLiteral' && /^\\u003c$/i.test(by.value) && (re?.type === 'RegExpLiteral' && /g/.test(re.flags) && /^(?:<|\[(?!\^)[^\]]*<[^\]]*\])$/.test(re.pattern));
 const swaps = (re, by, ch, to, f, flow) => (re?.type === 'StringLiteral' ? re.value === ch : re?.type === 'RegExpLiteral' && /g/.test(re.flags) && re.pattern.includes(ch)) && (by?.type === 'StringLiteral' ? by.value === to : to === '&lt;' && !!by && /&lt;|&#0*60;|&#x0*3c;/i.test(mapped(by, f, flow)));
 // The text of a swap that works out what to put, with the table it looks in.
 function mapped(by, f, flow) {
@@ -200,7 +200,8 @@ function mayBeEmpty(node, f, flow, left = 4) {
   return !!d?.node && d.node !== n && mayBeEmpty(d.node, d.f, flow, left - 1);
 }
 // /^\/(?:app|admin)(?:\/|$)/: a name stands right after the first /, so the host is this one.
-const NAMED_PATH = /^\^\\\/(?:[\w-]|\((?:\?:)?[\w-]+(?:\|[\w-]+)*\))(?:[^|()]|\((?:\?:)?[^()]*\))*$/;
+// Not where the name may be left out, or where a later line may be the one that fits.
+const NAMED_PATH = /^\^\\\/(?:[\w-]|\((?:\?:)?[\w-]+(?:\|[\w-]+)*\))(?![?*]|\{0)(?:[^|()]|\((?:\?:)?[^()]*\))*$/;
 const SAFE_LEAD = /^(?:https?:|mailto:|tel:|sms:|blob:|data:image\/|[/#?.]|[\w-]+\/)/i;
 
 function sinks(flow) {
@@ -229,7 +230,7 @@ function sinks(flow) {
       return { ...host, readsHelpers: true,
         clean: (n, name, d) => !d?.node && host.clean(n, name, d),
         begins: (arg, t, f) => (arg?.value === '/' ? enough(t, f) : host.begins(arg)),
-        pattern: (re, t, f) => (host.pattern(re) && (!t || NAMED_PATH.test(re.pattern) || !/^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) || enough(t, f, re))),
+        pattern: (re, t, f) => (host.pattern(re) && (!t || NAMED_PATH.test(re.pattern) && !/m/.test(re.flags) || !/^\^\(?(?:\?:)?\\\//.test(re.pattern) || plain(re) || enough(t, f, re))),
         parts: (list, f) => leading(list, f, flow) };
     },
     html: { clean: (n, name, d, f, _, ctx) => cleansHtml(n, name, d, f, flow, ctx) || few(n, name), strips: (re, by, f, w) => swaps(re, by, '<', '&lt;', f, w) || losesOpen(re, by) || strippedPlain(re, by), pattern: plain,
@@ -392,8 +393,6 @@ function judge(f, flow, kinds, push) {
     const v = weighed(flow, starts, as, file, text.slice(node.start, node.end), about);
     if (v?.level !== 'hand') return v;
     const parts = openParts(flow, node, g, kinds[kind]);
-    // Each part that goes into it was followed to its end, and only the whole was too long to be.
-    if (!parts.length && v.why.includes('more code than this reader') && starts.every((s) => !/^(?:stored|reply|unknown|request|person)$/.test(s.k) || /^it goes through more code/.test(s.what)) && proved(about, 'every part that goes into it is written in the code or made there', { file, line: about.line })) return null;
     if (!parts.length) return { ...v, parts };
     const best = parts.find((p) => p.starts.some((s) => s.checked)) ?? parts.find((p) => p.starts.some((s) => s.k === 'stored' || s.k === 'reply')) ?? parts.find((p) => p.starts.some((s) => s.k === 'unknown' && !VAGUE.test(s.what))) ?? parts[0];
     const said = quoted(best.node, best.f);
@@ -431,7 +430,8 @@ function judge(f, flow, kinds, push) {
     }, note, v);
   };
   const named = [];
-  const does = (what, tag) => (what === 'location' ? 'sends the browser to' : what === 'window.open' ? 'opens a window at' : tag && /^[A-Z]|[.-]/.test(tag) ? `gives <${tag}>, as an address to follow,` : tag === 'form' ? 'sends a form to' : 'sets the address of a link to');
+  const RECORD = 'the href of a record';
+  const does = (what, tag) => (what === RECORD ? 'sets the href of a record to' : what === 'location' ? 'sends the browser to' : what === 'window.open' ? 'opens a window at' : tag && /^[A-Z]|[.-]/.test(tag) ? `gives <${tag}>, as an address to follow,` : tag === 'form' ? 'sends a form to' : 'sets the address of a link to');
   const link = (node, line, what, jsx = false, tag = null) => {
     const value = bare(node);
     if (/Literal$/.test(value.type) && !value.expressions?.length) return;
@@ -439,8 +439,7 @@ function judge(f, flow, kinds, push) {
     let v = ask(node, f, 'link', line);
     if (v?.level !== 'problem' && what === 'location') filtered(node, node, line);
     if (!v) return;
-    const inner = v.level === 'hand' && jsx && /^[A-Z]\w*$/.test(tag ?? '') && linksItself(tag);
-    if (inner && proved(about('unsafe-url-scheme', node), `<${tag}> is the app's own, and the link in it is looked at where it stands`, inner)) return;
+    if (what === RECORD) v = { ...v, level: 'hand', why: 'whether a link of a page is made from the record was not followed' };
     const name = isMember(value) ? keyOf(value) : value.type === 'Identifier' ? value.name : null;
     // An address nobody could follow is said by itself where its name says it is one, and together with the others where not.
     if (v.level === 'hand' && !(name && URL_NAME.test(name))) { named.push({ line, why: v.why, shown: into(v, node), does: does(what, tag) }); return; }
@@ -454,16 +453,6 @@ function judge(f, flow, kinds, push) {
       `Parse the value with new URL() and use it only when its protocol is 'https:' or 'http:' (otherwise render no link), in one helper such as safeUrl(${name ?? 'value'}) used at every link.`, v);
   };
 
-  // Where a component of the app puts an address of its own in a link, and hands on none that is not seen there.
-  const linksItself = (tag) => {
-    const d = flow.def({ type: 'Identifier', name: tag, top: true }, f);
-    if (!/Function/.test(d?.node?.type ?? '')) return null;
-    const own = d.f.text.slice(d.node.start, d.node.end);
-    const at = /\s(?:href|action)=\{/.exec(own);
-    const el = at && elementAt(d.f.text, d.node.start + at.index + 1);
-    if (!el || !FOLLOWED.has(el) || /<[\w.]+[^<>]*\{\s*\.\.\./.test(own)) return null;
-    return { file: d.f.file, line: d.f.text.slice(0, d.node.start + at.index + 1).split('\n').length };
-  };
   // link.href = x, where link is a record that the code made, or the object of a class that is none of the page's.
   const noElement = (left) => {
     const o = bare(left.object);
@@ -603,7 +592,7 @@ function judge(f, flow, kinds, push) {
     if (PERSON_URL.test(v.from.split(',')[0])) v = { level: 'hand', why: 'by its name it is the address of somebody\'s own site, which is meant to lead away' };
     const lets = passed.includes('//') ? '//' : '/\\';
     // Without its first /, and still clean: what holds the host was followed.
-    if (!weighed(flow, flow.starts(to, f, kinds.path(null)), 'link', file) && proved({ check: 'redirect-filter', file, line }, 'the host of the address is held to one that the caller does not choose', { file, line })) return;
+    if (passed.every((x) => x === NEARBY) && !weighed(flow, flow.starts(to, f, kinds.path(null)), 'link', file) && proved({ check: 'redirect-filter', file, line }, 'the host of the address is held to one that the caller does not choose', { file, line })) return;
     if (passed.every((x) => x === NEARBY)) v = { level: 'hand', why: 'the code beside it looks at a backslash or at the host, and that a wrong address is refused there was not followed' };
     if (lets !== '//' && isCall(n) && escapesBackslash(n) && proved({ check: 'redirect-filter', file, line }, 'this version of Express writes a backslash as %5C in the address it sends', { file, line })) return;
     const r = routeAt(n);
@@ -614,7 +603,7 @@ function judge(f, flow, kinds, push) {
     // redirect(308, to), redirect(StatusCodes.FOUND, to): the first says how, and not where to.
     const status = (a) => a.type === 'NumericLiteral' || isMember(a) && /status|http/i.test(text.slice(bare(a.object).start, bare(a.object).end)) && /^[A-Z_]+$|^\$?\d+/.test(keyOf(a) ?? '');
     const given = n.arguments.map(bare).filter((a) => a.type !== 'ObjectExpression');
-    const to = given.find((a) => !status(a));
+    const to = given.find((a) => !status(a)) ?? given.find((a) => a.type !== 'NumericLiteral');
     if (!to) return;
     let v = ask(to, f, 'away', line);
     if (v?.level !== 'problem') filtered(n, to, line);
@@ -637,7 +626,7 @@ function judge(f, flow, kinds, push) {
       const left = bare(n.left);
       const key = isMember(left) ? keyOf(left) : left.type === 'Identifier' && left.name === 'location' && !isLocal('location', n) ? 'location' : null;
       if (key === 'innerHTML' || key === 'outerHTML') html(n.right, lineOf(isMember(left) ? left.property : left), `${key} is set to`, isMember(left) ? left.object : null);
-      else if (n.operator === '=' && key === 'href' && isMember(left) && noElement(left) && proved({ check: 'unsafe-url-scheme', file, line: lineOf(left) }, 'it is a field of a record that the code makes, and no link of a page', { file, line: lineOf(noElement(left)) })) {}
+      else if (n.operator === '=' && key === 'href' && isMember(left) && noElement(left)) link(n.right, lineOf(left), RECORD);
       else if (n.operator === '=' && key === 'href' && isMember(left) && loadsOnly(left) && proved({ check: 'unsafe-url-scheme', file, line: lineOf(left) }, 'it is a <link> element, which the page loads from and nobody follows', { file, line: lineOf(loadsOnly(left)) })) {}
       else if (n.operator === '=' && key === 'href') link(n.right, lineOf(left), isMember(left) && /(?:^|\.)location$/.test(text.slice(left.object.start, left.object.end)) ? 'location' : "a link's href");
       else if (n.operator === '=' && key === 'location' && (left.type === 'Identifier' || /^(?:window|document)$/.test(bare(left.object).name ?? ''))) link(n.right, lineOf(left), 'location');
@@ -664,14 +653,20 @@ function judge(f, flow, kinds, push) {
 // A page or a script that the file holds as text and hands to a browser: what
 // is in it is no code of this file, so its values were not followed.
 const IN_TEXT = [
-  ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=|\s*(?:''|""|'[^'\n]*'|"[^"\n]*")\s*(?:[;}\n]|\\?["']|$))|insertAdjacentHTML\(|document\.write\((?!\s*(?:'[^'\n]*'|"[^"\n]*")\s*\))|\bv-html=/g, 'writes HTML into a page with a value in it'],
+  ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=|\s*(?:''|""|'[^'\n]*'|"[^"\n]*")\s*(?:[;}]|\n(?!\s*\+)|\\?["'](?=[\s>/])))|insertAdjacentHTML\(|document\.write\((?!\s*(?:'[^'\n]*'|"[^"\n]*")\s*\))|\bv-html=/g, 'writes HTML into a page with a value in it'],
   ['dynamic-eval', /(?<![\w$.])(?:eval|Function)\(/g, 'runs code built at run time'],
-  ['unsafe-url-scheme', /window\.open\((?!\s*(?:['"`)]|(?:window\.)?URL\.createObjectURL))|\.href\s*=(?!=|\s*(?:['"`](?!\s*javascript:)|(?:window\.)?URL\.createObjectURL|location\b|window\.location\b))|\bhref=\{(?!\s*['"`])|(?<=\s):href="/g, 'opens or links to an address that it works out'],
+  ['unsafe-url-scheme', /window\.open\((?!\s*(?:['"`)]|(?:window\.)?URL\.createObjectURL))|\.href\s*=(?!=|\s*(?:['"`](?!\s*javascript:)|(?:window\.)?URL\.createObjectURL|(?:window\.)?location\.(?:origin|pathname|href)\s*[;+}]))|\bhref=\{(?!\s*['"`])|(?<=\s):href="/g, 'opens or links to an address that it works out'],
 ];
 // l = document.createElement('link'); l.href = file: a page loads from it, and nobody follows it.
-const loadedIn = (text, m, all) => { const name = m[0].startsWith('.href') && /([\w$]+)$/.exec(text.slice(0, m.index))?.[1]; return !!name && new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*=\\s*document\\.createElement\\(\\\\?["']link\\\\?["']\\)`).test(all); };
+function loadedIn(text, m, all) {
+  const name = m[0].startsWith('.href') && /(?<![\w$.])([\w$]+)$/.exec(text.slice(0, m.index))?.[1]?.replace(/\$/g, '\\$');
+  const times = (re) => (all.match(new RegExp(`(?<![\\w$.])${name}\\s*=(?!=)${re}`, 'g')) ?? []).length;
+  const made = name ? times('\\s*document\\.createElement\\(\\\\?["\']link\\\\?["\']\\)') : 0;
+  // The same name may stand for another element further on.
+  return made > 0 && made === times('');
+}
 // ON a.href = b.href: a column of that name, in a query.
-const IN_SQL = /\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|WITH|JOIN|WHERE|MERGE)\b(?![^]*(?:<\/?script|\bfunction\b|=>|document\.|window\.))/;
+const IN_SQL = /\b(?:SELECT\b[^]*\bFROM|INSERT\s+INTO|UPDATE\b[^]*\bSET|DELETE\s+FROM|MERGE\s+INTO)\b(?![^]*(?:<\/?\w|\bfunction\b|=>|document\.|window\.))/;
 function asText(f, push, seen) {
   const at = new Map();
   const whole = (n) => { const up = f.parent.get(n); return up?.type === 'TemplateLiteral' ? f.text.slice(up.start, up.end) : f.text.slice(n.start, n.end); };
@@ -680,8 +675,9 @@ function asText(f, push, seen) {
     if (n.type !== 'TemplateElement' && n.type !== 'StringLiteral') continue;
     const text = f.text.slice(n.start, n.end);
     if (text.length < 40) continue;
-    if (/\bhref\s*=/.test(text) && IN_SQL.test(whole(n)) && proved({ check: 'unsafe-url-scheme', file: f.file, line: n.loc.start.line }, 'href is the name of a column here, in a query', { file: f.file, line: n.loc.start.line })) continue;
-    for (const [check, re] of IN_TEXT) for (const m of text.matchAll(re)) if (!loadedIn(text, m, added(n))) at.set(check, [...(at.get(check) ?? []), n.loc.start.line + text.slice(0, m.index).split('\n').length - 1]);
+    const column = /\bhref\s*=/.test(text) && IN_SQL.test(whole(n));
+    const inQuery = column && proved({ check: 'unsafe-url-scheme', file: f.file, line: n.loc.start.line }, 'href is the name of a column here, in a query', { file: f.file, line: n.loc.start.line });
+    for (const [check, re] of IN_TEXT) if (!inQuery || check !== 'unsafe-url-scheme') for (const m of text.matchAll(re)) if (!loadedIn(text, m, added(n))) at.set(check, [...(at.get(check) ?? []), n.loc.start.line + text.slice(0, m.index).split('\n').length - 1]);
   }
   for (const [check, , what] of IN_TEXT) {
     const lines = [...new Set(at.get(check) ?? [])].sort((a, b) => a - b);
@@ -720,7 +716,7 @@ function template(f, flow, html, link, push) {
   ];
   for (const [check, re, use, here] of uses) for (const m of text.matchAll(re)) {
     if (/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index)) || !here(m.index + 1)) continue;
-    if (/\.html?$/.test(f.file) && /\{[{%]$/.test(text.slice(0, m.index + m[0].length + 1))) continue;
+    if (/\.html?$/.test(f.file) && /\{\{$/.test(text.slice(0, m.index + m[0].length + 1))) continue;
     const open = m[1] === undefined ? text.indexOf('{', m.index) : -1;
     const code = m[1] ?? braced(open)?.replace(/^@html\s/, '      ');
     const line = lineAt(m.index);
@@ -735,10 +731,10 @@ function template(f, flow, html, link, push) {
 function filledIn(f, push, lineAt) {
   const { text, file } = f;
   const open = [];
-  for (const m of text.matchAll(/(?<=\s)(?:href|action)\s*=\s*"\{\{[{-]?\s*([^}]*?)\s*-?\}?\}\}/g)) {
+  for (const m of text.matchAll(/(?<=\s)(?:href|action)\s*=\s*["']?\{\{[{-]?\s*([^}]*?)\s*-?\}?\}\}/g)) {
     if (/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index)) || !followed(elementAt(text, m.index + 1))) continue;
     const line = lineAt(m.index);
-    if (/^(['"])(?!\s*javascript:)[^'"]*\1\s*(?:\|\s*\w+(?:\s*:\s*[^|]*)?\s*)*$/i.test(m[1]) && proved({ check: 'unsafe-url-scheme', file, line }, 'the address is written in the template', { file, line })) continue;
+    if (/^(['"])(?:https?:\/\/|\/|#)[^'"]*\1\s*(?:\|\s*\w+\s*)*$/i.test(m[1]) && proved({ check: 'unsafe-url-scheme', file, line }, 'the address is written in the template', { file, line })) continue;
     open.push({ line, shown: `\`{{ ${m[1].slice(0, 50)} }}\`` });
   }
   if (!open.length) return;

@@ -66,7 +66,7 @@ export function* children(n) {
 const COUNTS = /^(?:toFixed|indexOf|findIndex|lastIndexOf|charCodeAt|codePointAt|localeCompare|toISOString|includes|some|every|has|test|startsWith|endsWith|getTime|getTimezoneOffset|get(?:UTC)?(?:FullYear|Month|Date|Day|Hours|Minutes|Seconds|Milliseconds)|toLocale(?:Date|Time)String)$/;
 const NUMBER = /^(?:parseInt|parseFloat|Number|BigInt|Boolean|isNaN|isFinite)$/;
 const NUMERIC = /^(?:parseInt|parseFloat|Number|BigInt|Boolean|isNaN|round|floor|ceil|abs|min|max|random|now|isInteger|isSafeInteger)$/;
-const MADE = /^(?:randomUUID|randomBytes|randomInt|uuid|uuidv4|uuidv7|v4|v7|nanoid|createId|cuid|ulid|useId|createObjectURL|toDataURL|toPng|toJpeg|toSvg|createHash|digest|createHmac)$/;
+const MADE = /^(?:randomUUID|randomBytes|randomInt|uuid|uuidv4|uuidv7|v4|v7|nanoid|createId|cuid|ulid|useId|createObjectURL|toDataURL|toPng|toJpeg|createHash|digest|createHmac)$/;
 const MAKERS = /^(?:(?:node:)?crypto|uuid|nanoid|@paralleldrive\/cuid2|cuid|ulidx?|react|qrcode|html-to-image|dom-to-image(?:-more)?)$/;
 const SCHEMAS = /^(?:zod(?:\/.*)?|@hono\/zod-openapi|valibot|yup|@sinclair\/typebox)$/;
 // Only their own text or list goes on; what they are given picks a part of it.
@@ -84,7 +84,7 @@ const STORE = /^(?:findMany|findUnique|findUniqueOrThrow|findFirst|findFirstOrTh
 // Their ref, cache, computed and the like hand on what they are given.
 const RENDERS = /^(?:react|preact|vue|@vue\/.*|svelte|solid-js|(?:node:)?(?:path|url|util))(?:\/.*)?$/;
 const NODE = /^(?:node:)?(?:path|os|url|fs|fs\/promises|child_process|readline|readline\/promises|util)$/;
-// What gives back a path of this app, or its own settings, whatever it is asked with.
+// What gives back the path of this app that it is asked for, and the app's own settings.
 const PATHS = [[/^\$app\/paths$/, /^(?:resolve|resolveRoute|asset|assets|base)$/], [/^(?:react-router(?:-dom)?|@remix-run\/react)$/, /^useHref$/], [/^vue-router$/, /^resolve$/]];
 const SETTINGS = [[/^config$/, /./], [/^envalid$/, /^cleanEnv$/], [/^vitepress$/, /^useData$/], [/^(?:dotenv|convict|env-var|@t3-oss\/env-.+)$/, /./]];
 const WORDS = /^(?:http-status(?:-codes)?|http-status-codes\/.+)$/;
@@ -257,7 +257,7 @@ export class Flow {
     if (n.type === 'Identifier') {
       const b = this.lookup(n.top ? f.top : this.scopeOf(f, n), n.name);
       if (!b) return this.ofWindow(n.name, f, depth + 1);
-      if (b.kind === 'param' && !b.path.length && !b.writes.length) { const at = f.parent.get(b.fn); return isCall(at) && bare(at.callee) === b.fn && at.arguments[b.index] ? this.def(at.arguments[b.index], f, depth + 1) : null; }
+      if (b.kind === 'param' && !b.path.length && !b.writes.length) { const at = f.parent.get(b.fn); return isCall(at) && bare(at.callee) === b.fn && at.arguments[b.index] && !at.arguments.some((x) => x.type === 'SpreadElement') ? this.def(at.arguments[b.index], f, depth + 1) : null; }
       if (b.kind === 'import') {
         const m = this.module(f.file, b.from);
         if (m.ext) return { ext: m.ext, want: b.want };
@@ -280,7 +280,7 @@ export class Flow {
       if (c?.ext) return { ext: c.ext, want: c.want, node: n, f };
       // const api = factory(); return { escape }: what one plain function hands back.
       const back = isFn(c?.node) && !n.arguments.length && c.node.body.type === 'BlockStatement' ? c.node.body.body.at(-1) : null;
-      if (back?.type === 'ReturnStatement' && bare(back.argument)?.type === 'ObjectExpression') return { node: bare(back.argument), f: c.f };
+      if (back?.type === 'ReturnStatement' && bare(back.argument)?.type === 'ObjectExpression' && (c.f.text.slice(c.node.start, back.start).match(/\breturn\b/g) ?? []).length === inner(c.node.body, back)) return { node: bare(back.argument), f: c.f };
     }
     return null;
   }
@@ -297,6 +297,9 @@ export class Flow {
     const module = !f.markup && (f.exports.size || [...f.top.names.values()].some((b) => b.kind === 'import'));
     const says = new RegExp(`\\bfunction\\s+${name.replace(/\$/g, '\\$')}\\b|\\b(?:window|self|globalThis|root|global|var|const|let)[.\\s]\\s*${name.replace(/\$/g, '\\$')}\\s*=`);
     const got = [];
+    // A page or a module that puts the same name on the window may be the one that is meant.
+    const puts = new RegExp(`\\b(?:window|self|globalThis)\\.${name.replace(/\$/g, '\\$')}\\s*=(?!=)`);
+    if (this.files.some((x) => x !== f.file && !/\.[cm]?js$/.test(x) && puts.test(this.text(x) ?? ''))) return null;
     for (const x of this.files) {
       if (x === f.file || !/\.[cm]?js$/.test(x) || !says.test(this.text(x) ?? '') || f.markup && !f.text.includes(x.split('/').at(-1))) continue;
       const g = this.open(x);
@@ -1035,8 +1038,8 @@ export class Flow {
       const back = isFn(fn) ? fn.body.type === 'BlockStatement' ? bare(fn.body.body.findLast((s) => s.type === 'ReturnStatement')?.argument) : bare(fn.body) : null;
       const held = names(back)[0];
       if (!held) continue;
-      const sets = (f.mine.get(n.name) ?? []).some((m) => f.parent.get(m)?.type === 'AssignmentExpression' && f.parent.get(m).left === m);
-      if (name === 'data' && sets) this.start('unknown', held, f, path, 'the component keeps it and sets it later, and what it is set to was not followed');
+      // It may be set as vm.url, by v-model, or by a whole object put over it.
+      if (name === 'data') this.start('unknown', held, f, path, 'the component keeps it, and what it is set to later was not followed');
       this.at(held.value ?? held, f, null, path, 0);
       return true;
     }
@@ -1047,7 +1050,7 @@ export class Flow {
   imported(b, n, f, path, depth) {
     const m = this.module(f.file, b.from);
     if (m.own) return this.start('fixed', n, f);
-    if (m.ext && (WORDS.test(m.ext) || (this.sink.scheme || this.sink.home) && named(PATHS, m.ext, b.want))) return this.start('fixed', n, f);
+    if (m.ext && (WORDS.test(m.ext) || (this.sink.scheme || this.sink.home) && /^(?:base|assets)$/.test(b.want) && named(PATHS, m.ext, b.want))) return this.start('fixed', n, f);
     if (m.ext && named(SETTINGS, m.ext, b.want)) return this.start('own', n, f, path, OWN_SETTING);
     if (m.ext) return this.start('unknown', n, f, path, `it comes from the package ${m.ext}`);
     if (!m.f) return this.start('unknown', n, f, path, m.file ? `${m.file} was not read` : `${b.from} was not found`);
@@ -1427,8 +1430,8 @@ export class Flow {
       return this.start('unknown', n, f, path, 'it comes with an event');
     }
     if (i > 0 && /^(?:get|post|put|patch|delete|all|use|route|register)$/.test(name) && b.index <= 1 && REQUEST_FIELD.test(path[0] ?? '')) return this.start('request', n, f, path, 'the request');
-    // c.env of Hono: what the one who runs the server set for it.
-    if (/^(?:get|post|put|patch|delete|all|use|on|onError|notFound)$/.test(name) && b.index <= 1 && path[0] === 'env' && path.length > 1) return this.start('own', n, f, path, 'a setting of the server');
+    // c.env.BASE_URL of Hono: what the one who runs the server set for it. c.env.incoming is the request.
+    if (/^(?:get|post|put|patch|delete|all|use|onError|notFound)$/.test(name) && b.index <= 1 && path[0] === 'env' && /^[A-Z][A-Z0-9_]*$/.test(path[1] ?? '')) return this.start('own', n, f, path, 'a setting of the server');
     return this.start('unknown', n, f, path, `it is handed over by ${name ? `${name}()` : 'a call'}`);
   }
 
@@ -1455,15 +1458,18 @@ export class Flow {
 
   // Whether a function gives back nothing open, whatever it is handed. Asked from
   // its own start, so that one called deep inside other code is known for what it is.
+  // What is clean in a page is not so in a query, so each sink has its own answer.
   seals(d) {
-    this.sealing ??= new Map();
-    if (!this.sealing.has(d.node)) {
-      this.sealing.set(d.node, false);
+    this.sealing ??= new WeakMap();
+    if (!this.sealing.has(this.sink)) this.sealing.set(this.sink, new Map());
+    const known = this.sealing.get(this.sink);
+    if (!known.has(d.node)) {
+      known.set(d.node, false);
       const any = d.node.params.map((p) => ({ node: { type: 'Anything', start: p.start, end: p.end, loc: p.loc }, f: d.f, ctx: null }));
       const got = any.length ? this.aside(() => this.returns(d.node, d.f, null, [], 0, any)) : [];
-      this.sealing.set(d.node, got.length > 0 && got.every(([, s]) => s.k === 'fixed' || s.k === 'own'));
+      known.set(d.node, got.length > 0 && got.every(([, s]) => s.k === 'fixed' || s.k === 'own'));
     }
-    return this.sealing.get(d.node);
+    return known.get(d.node);
   }
 
   call(n, f, ctx, path, depth) {
@@ -1504,7 +1510,7 @@ export class Flow {
     if (on && !d?.ext && /^(?:test|has)$/.test(name) && !this.tells(on, f)) return this.start('unknown', n, f, path, `what ${name}() gives back there was not followed`);
     if (!d?.ext && (on ? COUNTS.test(name) || NUMERIC.test(name) && this.builtin(on, f, /^(?:Math|Number|Date|BigInt|performance)$/) : !d && NUMBER.test(name))) return this.start('fixed', n, f);
     if (name === 'valueOf' && on) return this.at(on, f, ctx, path, depth);
-    if ((this.sink.scheme || this.sink.home) && (named(PATHS, d?.ext, name) || !on && nameOf(bare(this.lookup(this.scopeOf(f, n), name)?.init)?.callee) === 'useLocalePath')) return this.start('fixed', n, f);
+    if ((this.sink.scheme || this.sink.home) && (named(PATHS, d?.ext, name) || !on && nameOf(bare(this.lookup(this.scopeOf(f, n), name)?.init)?.callee) === 'useLocalePath')) return args[0] ? this.at(args[0], f, ctx, [], depth) : this.start('fixed', n, f);
     if (named(SETTINGS, d?.ext, d?.ext === 'vitepress' ? d.want : name) || !d && !on && name === 'useRuntimeConfig') return this.start('own', n, f, path, OWN_SETTING);
     if (d?.ext === 'vitepress' && name === 'withBase' || !d && /^\$(?:derived|state)$/.test(name) && /\.svelte(?:\.[jt]s)?$/.test(f.file)) return args[0] ? this.at(args[0], f, ctx, path, depth) : this.start('fixed', n, f);
     if (!d && on?.name === '$derived' && name === 'by' && isFn(bare(args[0]))) return this.returns(bare(args[0]), f, ctx, path, depth, []);
@@ -1601,8 +1607,9 @@ export class Flow {
     return null;
   }
 
-  // new Intl.NumberFormat() and the like, whose words are figures, dates and the names of places.
-  formats(on, f) { const m = bare(this.def(on, f)?.node ?? on); const c = (m?.type === 'NewExpression' || isCall(m)) && bare(m.callee); return isMember(c) && this.builtin(bare(c.object), f, /^Intl$/); }
+  // new Intl.NumberFormat() and the like, whose words are figures, dates and the names of places. Not
+  // ListFormat, which joins what it is given.
+  formats(on, f) { const m = bare(this.def(on, f)?.node ?? on); const c = (m?.type === 'NewExpression' || isCall(m)) && bare(m.callee); return isMember(c) && /^(?:Number|DateTime|RelativeTime)Format$|^(?:PluralRules|DisplayNames)$/.test(keyName(c.property, c.computed) ?? '') && this.builtin(bare(c.object), f, /^Intl$/); }
 
   // Whether the project writes a function or a method of that name itself.
   declares(name) {
@@ -1762,6 +1769,8 @@ export class Flow {
   isTool(file) { return TOOL.test(file) || /(?:^|\/)[\w.-]+\.config\.[cm]?[jt]s$/.test(file) || /^#!/.test(this.text(file) ?? ''); }
 }
 
+// How often what stands in a body before its last return hands something back from a function of its own.
+function inner(body, last) { let n = 0; const look = (x, within) => { if (x === last) return; if (x.type === 'ReturnStatement' && within) n++; for (const c of children(x)) look(c, within || isFn(x)); }; look(body, false); return n; }
 const frame = (level) => ({ level, open: true, said: false, head: null });
 const bodyText = (d) => { const all = d.f.text.slice(d.node.start, d.node.end); return all.slice(all.indexOf(')')); };
 const checkedBy = (name) => `${name}() looks at it or at what it comes with, and what that lets through was not worked out`;

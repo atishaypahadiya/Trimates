@@ -16,8 +16,9 @@
 //                          a Next.js server action (its value goes to the
 //                          browser) counts as a response, and a TypeScript
 //                          cast ((e as Error).message) is read through.
-//                          What is run once an answer is sent, and a React
-//                          component that tells its own store, answer nobody.
+//                          What is run once an answer is sent is no part of it.
+//                          To be checked by hand: what a React component gives
+//                          to something of its own.
 //   debug-mode     ERR-02  configuration that runs development mode or
 //                          ships source maps: a start script (package.json
 //                          scripts.start, a Procfile web line, a Dockerfile
@@ -41,8 +42,7 @@
 //                          one, the whole environment, or a request's body
 //                          with a password in it, and not only tested
 //                          (x ? ... : ...). Not one that runs only in
-//                          development, nor a pass that is counted up, nor
-//                          ::add-mask::. Left to a person: one passed through a
+//                          development, nor one that ::add-mask:: hides. Left to a person: one passed through a
 //                          function named for masking (mask, redact, hash,
 //                          scrub, truncate), the id of a session the file does not take
 //                          from a sign-in, a script run by hand, the browser's
@@ -819,14 +819,14 @@ function withoutThrown(args) {
   return out;
 }
 
-// socket.send(bytes, (error) => ...): what is run once it is sent is no part of it.
+// socket.send(bytes, (error) => { ... }): what is run once it is sent is no part of it, where it gives nothing back.
 function withoutCallback(args) {
   let depth = 0;
   for (let i = 0; i < args.length; i++) {
     if (depth === 0 && isPunct(args[i], ',')) {
       const n = isName(args[i + 1], 'async') ? i + 2 : i + 1;
       const close = isPunct(args[n], '(') ? closing(args, n) : -1;
-      if (isName(args[n], 'function') || args[n]?.type === 'name' && isPunct(args[n + 1], '=>') || close > 0 && isPunct(args[close + 1], '=>')) return args.slice(0, i);
+      if (isName(args[n], 'function') || args[n]?.type === 'name' && isPunct(args[n + 1], '=>') || close > 0 && isPunct(args[close + 1], '=>')) { const from = args.findIndex((a, k) => k > n && isPunct(a, '{') && !(close > 0 && k < close)); const arrow = args.findIndex((a, k) => k > n && isPunct(a, '=>')); if (from > 0 && (isName(args[n], 'function') || arrow === from - 1) && !args.slice(from).some((a, k, all) => isName(a, 'return') && !isPunct(all[k + 1], ';') && !isPunct(all[k + 1], '}'))) return args.slice(0, i); }
     }
     if (['(', '[', '{'].some((x) => isPunct(args[i], x))) depth++;
     else if ([')', ']', '}'].some((x) => isPunct(args[i], x))) depth--;
@@ -884,7 +884,7 @@ const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value
 // ipcRenderer.send(), window.ipcRenderer.send(): how a window of an Electron app talks to it.
 const inWindow = (tokens, i) => isPunct(tokens[i - 1], '.') && isName(tokens[i - 2], 'ipcRenderer');
 
-// A hook of React is called in a component, and no component that has one runs for a request alone.
+// A hook of React is called in a component: what a file with one gives an error to is seldom an answer.
 const pageHook = (tokens) => (tokens.some((t, i) => t.type === 'str' && t.value === 'react' && isName(tokens[i - 1], 'from')) ? tokens.find((t, i) => isName(t, ['useState', 'useEffect', 'useCallback', 'useMemo', 'useRef', 'useReducer']) && isPunct(tokens[i + 1], '(')) ?? null : null);
 
 function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null, texts = null) {
@@ -966,7 +966,8 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
   for (const { t, leak, verb, told = 'caller', at = t.start, span, carried = false, said: shown = undefined } of found) {
     // Followed as an answer of a route, which says more than its words do.
     if (followed?.has(t.line)) continue;
-    if (hook && isPunct(tokens[tokens.indexOf(t) - 1], '.') && t.value !== 'json' && !isName(tokens[tokens.indexOf(t) - 2], ['res', 'reply', 'response', 'resp']) && proved({ check: 'error-detail', file, line: t.line }, 'the code runs in the page, which answers no caller', { file, line: hook.line })) continue;
+    const on = tokens.indexOf(t) - 2;
+    const inPage = hook && verb === 'sends' && isPunct(tokens[on + 1], '.') && t.value !== 'json' && tokens[on]?.type === 'name' && !isName(tokens[on], ['res', 'reply', 'response', 'resp']);
     let doubt = null;
     if (quiet) {
       const name = leak.match(/^(?:String\()?([\w$]+)/)[1];
@@ -996,7 +997,8 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     }
     if (verb === 'sends' && !quiet && inWindow(tokens, tokens.indexOf(t))) doubt ??= 'it goes from a window of a desktop app to the app it belongs to, and no caller reads it';
     if (carried) doubt ??= carried === 'answer' ? 'it is read from what another server answered, and what that one writes there was not followed' : 'it is taken out of what the error carries, and whether that is made to be read by anyone was not followed';
-    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown);
+    if (inPage) doubt ??= 'the file holds a part of a page, and whether what it gives this to hands it on to a caller was not followed';
+    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown ?? (inPage ? `gives ${leak} to ${tokens[on].value}.${t.value}()` : undefined));
   }
   return left;
 }
@@ -1089,15 +1091,14 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
         else if (/^(?:get|header)$/.test(last) && /^(?:req|request|headers?|c|ctx)$/.test(chain.at(-2) ?? '') && isPunct(arg[end + 1], '(') && arg[end + 2]?.type === 'str' && /^(?:authorization|cookie|x-api-key)$/i.test(arg[end + 2].value) && !TESTED.test(arg[end + 4]?.value ?? '') && !isPunct(arg[end + 4], '?')) what = `the ${arg[end + 2].value} header`;
         else if (SECRET_NAME.test(last) && !(chain.length === 1 && isPunct(arg[k + 1], ':'))) {
           const name = chain.join('.');
-          // let pass = 0: a count of what went well.
+          // let pass = 0: a count of what went well, unless another pass stands in the same file.
           const number = last === 'pass' && chain.length === 1 && tokens.find((y, q) => isName(y, 'pass') && (isPunct(tokens[q + 1], '=') && tokens[q + 2]?.type === 'num' || isPunct(tokens[q + 1], '++')));
-          if (number && proved({ check: 'secret-in-log', file, line: t.line }, 'it is a number that the code counts with', { file, line: number.line })) { k = end; continue; }
           // ::add-mask:: tells the runner of a build to take the value out of its log.
-          const hidden = arg.find((y) => typeof y.value === 'string' && y.value.startsWith('::add-mask::'));
+          const hidden = typeof arg[0]?.value === 'string' && arg[0].value.startsWith('::add-mask::') && !arg.some((y) => isPunct(y, ',')) ? arg[0] : null;
           if (hidden && proved({ check: 'secret-in-log', file, line: t.line }, 'the line is a command to the build runner, which hides the value from then on', { file, line: hidden.line })) { k = end; continue; }
           // Beside a count of the others, pass is a count too.
           const counted = last === 'pass' && arg.some((y) => y.type === 'name' && /^(?:fail|total|count)/i.test(y.value));
-          const why = counted ? COUNTED : into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
+          const why = counted ? COUNTED : number ? 'pass is a number that is counted up elsewhere in this file, and whether it is the same one was not followed' : into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
             : SESSION.test(last) && !fromSignIn(text, name) ? MAY_BE_A_RECORD
             : refused(tokens, i, last) ? 'the check around this line has just refused it, so it opens nothing here, though it may be an old one or one that was mistyped'
             : null;
