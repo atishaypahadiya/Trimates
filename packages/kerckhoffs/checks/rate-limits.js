@@ -298,12 +298,12 @@ function pays(v) {
     // url.host = 'api.openai.com'
     const set = (a) => (a.url ? a.sets ?? [] : []).map((q) => con(`${/:\/\//.test(q.v) ? '' : 'https://'}${q.v}/`));
     for (const a of links.flatMap((l) => [...(l.args ?? []).flatMap((q) => [q, ...set(q)]), ...l.v.of?.args ?? []])) for (const [list, stop] of [[texts], [near, besides]]) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) list.push(t); return false; }, stop);
-    const calls = (what, is) => (near.some((t) => is.test(t)) ? what : 'calls an address that comes from the same place as that of a paid API, and which of them it is was not followed');
+    const calls = (is) => !near.some((t) => is.test(t));
     if (links.some((l) => sends(l.v)) && links.some((l) => (l.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => !!w.recv?.env && PAID_ENV.test(w.name ?? ''))))) return { name: name || 'fetch', what: 'calls a paid API' };
-    if (texts.some((t) => AI_PATH.test(t)) && !texts.some((t) => AT_HOME.test(t))) return { name: name || 'fetch', what: calls('calls a paid AI API', AI_PATH) };
+    if (texts.some((t) => AI_PATH.test(t)) && !texts.some((t) => AT_HOME.test(t))) return { name: name || 'fetch', what: 'calls a paid AI API', either: calls(AI_PATH) };
     // A code changed for a key at the same service.
     if (texts.length && texts.every((t) => !PAID_HOST.test(t) || GRANTS.test(t))) return null;
-    if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: calls('calls a paid API', PAID_HOST), mail: texts.some((t) => MAIL_HOST.test(t)) };
+    if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: 'calls a paid API', either: calls(PAID_HOST), mail: texts.some((t) => MAIL_HOST.test(t)) };
   }
   return null;
 }
@@ -648,6 +648,14 @@ function sentOnce(root, r, e, i) {
 // createUser() of an admin kit is asked by this server, for whoever comes: what
 // the service counts is not the visitor.
 const byStaff = (v) => /firebase-admin/.test(specOf(v) ?? '') && !/^(?:signIn|verify)\w*$/.test(v.name ?? '') || chain(v).some((l) => l.name === 'admin') || /@clerk\/|@workos-inc|auth0/.test(specOf(v) ?? '') && /^(?:create(?:User|_user)?|(?:get|list|find|search)_?\w*|update\w*|delete\w*)$/i.test(v.name ?? '');
+// What is open of a paid call that nothing was seen to count.
+function openCost(r, e, c, who) {
+  const lost = r.trace.opaque ?? (r.trace.spent ? 'its code is longer than this reader follows' : null);
+  if (lost) return `not all that runs there was read, and a limit may be in the rest: ${lost}`;
+  if (!who.ok || !c.mail && !/^sends (?:email|a message)$/.test(c.what ?? '')) return PLAIN['costly-unlimited'];
+  const by = placed(restsOn(shownBy(r.trace, who)));
+  return `it asks first who is calling${by ? ` (${by})` : ''}, so not everybody can set it off, and how often one caller would have it sent is not in the code`;
+}
 // What is open of a sign-in that nothing was seen to count.
 function openOf(r, sent, tries) {
   const lost = r.trace.opaque ?? handsOver(r.trace) ?? (r.trace.spent ? 'its code is longer than this reader follows' : null);
@@ -781,8 +789,9 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
       if (once.ok) { on.safe('sent-once', once.at); continue; }
       if (limit.maybe ?? once.maybe) { on.unsure(limit.maybe ?? once.maybe); continue; }
       if (c.own && who.ok) { on.unsure(`whether the model ${c.name} asks at ${e.file}:${e.line} is the project's own or one that is paid for could not be told`); continue; }
+      if (c.either) { on.unsure(`the address called at ${e.file}:${e.line} is kept beside that of a paid API, and which of them it calls could not be told`); continue; }
       if (c.host) { on.unsure(`what ${c.host} does with what ${e.file}:${e.line} sends it, and whether each request is paid for, is not known`); continue; }
-      push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c, `${e.file}:${e.line}`) : (/^calls a paid/.test(c.what) && !c.mail ? paidMessage : costlyMessage)(r, c.what, c.name, `${e.file}:${e.line}`), c.own ? OWN_FIX : COSTLY_FIX, [endpointOf(r)], [], r.framework, who.ok && (c.mail || /^sends (?:email|a message)$/.test(c.what ?? '')) ? 'a mail or a text set off by somebody who is signed in often goes out once for each change they make, and code does not always say so' : null);
+      push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c, `${e.file}:${e.line}`) : (/^calls a paid/.test(c.what) && !c.mail ? paidMessage : costlyMessage)(r, c.what, c.name, `${e.file}:${e.line}`), c.own ? OWN_FIX : COSTLY_FIX, [endpointOf(r)], [], r.framework, openCost(r, e, c, who));
       return on.hit(true);
     }
     const why = r.trace.opaque ?? handsOver(r.trace) ?? unheard(r.trace) ?? queued(r.trace);
@@ -793,8 +802,13 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
   const told = new Map();
   const desk = [];
   const tell = ({ r, k, h, at, once }, doubt = null) => told.set(once, push('limiter-spoofable-key', [r.file, `${r.method} ${r.path}`, k.name], projectAt(r.file), place(at),
-    byChosen(r, `${h.field ? '' : 'the header '}${h.name}`, `${k.name}, ${at.file}:${at.line}`, h.field),
-    'On Cloudflare, key on cf-connecting-ip, which Cloudflare sets itself. On Node, Bun or Deno, take the address from getConnInfo(c) when nothing stands in front, or from the entry your own proxy adds. Add the account or normalized email as a second key.', [endpointOf(r)], [], r.framework, doubt));
+    byChosen(r, `${h.field ? '' : 'the header '}${h.name}`, `${k.name}, ${at.file}:${at.line}`, h.field, [h.trusted ? `It counts by request.ip, which is the first entry of that header because trustProxy is on${trustAt(r)}.` : '', h.gate ? `It reads the header only where ${h.gate} is set.` : ''].filter(Boolean).join(' ')),
+    h.field ? FIELD_FIX : addressFix(r, onCloudflare(root, r.file)), [endpointOf(r)], [], r.framework, doubt ?? (h.gate ? `whether ${h.gate} is set where this runs, and whether a proxy there writes the header anew or only adds to it, is not in the code` : PLAIN[h.field ? 'limiter-spoofable-key/field' : 'limiter-spoofable-key'])));
+  // trustProxy, where the project sets it in one place.
+  const trustAt = (r) => {
+    const all = jsFiles(root).filter((f) => projectAt(f) === projectAt(r.file) && !TESTS.test(f)).flatMap((f) => (readJs(root, f, [])?.tokens ?? []).filter((t, i, l) => isName(t, 'trustProxy') && isPunct(l[i + 1], ':')).map((t) => `${f}:${t.line}`));
+    return all.length === 1 ? ` (${all[0]})` : '';
+  };
   each('limiter-spoofable-key', (r, unknown, on) => {
     const keys = [];
     const seen = new Set();
@@ -979,6 +993,8 @@ const ownRow = (trace, key) => rowOf(trace, key) && !addsTo(trace, key);
 const addsTo = (trace, key) => { const ops = accesses(trace).map(({ op }) => op); return key.k === 'arr' && ops.some((op) => !op.write && !!op.table && filters(op).some((v) => key.items.includes(v)) && ops.some((q) => q.write && q.table === op.table && /^(?:insert|create|add|upsert)/i.test(q.verb))); };
 function spoofable(key, { secret = false, row = false, cloudflare, sets = () => false, anyone, known = false, facts = [], signedIn = false, own = false, joins = false, looks = false, asks = null }) {
   let why = null;
+  // A header that is read only where a setting says so, unless it is read elsewhere as well.
+  let gated = null;
   let held = [...facts];
   let sure = known;
   const whole = !(key.k === 'tpl' && key.parts.filter((p) => typeof p !== 'string').length > 1) && key.k !== 'arr';
@@ -1017,11 +1033,14 @@ function spoofable(key, { secret = false, row = false, cloudflare, sets = () => 
       // Read only from a proxy whose address the app wrote down, or where it
       // was told that one stands in front. The first entry of x-forwarded-for
       // is the sender's all the same.
+      let gate = null;
       const sent = find(a.v, (w) => w.src?.in === 'header');
-      if (sent && sent.src.path[0] !== 'x-forwarded-for') {
-        if ([...a.facts].some((f) => f.t && (f.eq ?? [f.v]).some((q) => q && find(q, (w) => !!w.peer)) && !(f.eq ?? [f.v]).some((q) => q && hasInput(q)) && (f.eq || ['has', 'includes'].includes(f.v?.name)))) continue;
+      if (sent) {
+        const first = sent.src.path[0] === 'x-forwarded-for';
+        if (!first && [...a.facts].some((f) => f.t && (f.eq ?? [f.v]).some((q) => q && find(q, (w) => !!w.peer)) && !(f.eq ?? [f.v]).some((q) => q && hasInput(q)) && (f.eq || ['has', 'includes'].includes(f.v?.name)))) continue;
         const told = [...a.facts].flatMap((f) => (f.eq && f.t || f.v && f.t ? (f.eq ?? [f.v]).map((q) => find(q, (w) => w.k === 'x' && /proxy|trust|behind|cloudflare|nginx/i.test(w.name ?? '') && !!find(w, (o) => !!o.env || o.name === 'process.env'))) : [])).find(Boolean);
-        if (told) { why = `its limiter is keyed on ${sent.src.path[0]} where ${told.name} is set: whether a proxy that writes it stands in front could not be told`; continue; }
+        if (told && first) gate = told.name;
+        else if (told) { why = `its limiter is keyed on ${sent.src.path[0]} where ${told.name} is set: whether a proxy that writes it stands in front could not be told`; continue; }
       }
       const outer = held;
       const were = sure;
@@ -1031,6 +1050,7 @@ function spoofable(key, { secret = false, row = false, cloudflare, sets = () => 
       const h = walk(a.v, depth + 1);
       held = outer;
       sure = were;
+      if (h && gate && !h.field) { gated ??= { ...h, gate }; continue; }
       if (h) return h;
       if (cloudflare && find(a.v, (w) => w.src?.in === 'header' && w.src.path[0] === 'cf-connecting-ip')) return null;
     }
@@ -1055,7 +1075,7 @@ function spoofable(key, { secret = false, row = false, cloudflare, sets = () => 
     }
     if (h.path || h.src?.in === 'url') return { name: h.path ? 'the path' : 'the address of the request', field: true };
     if (calledBy(h)) return { name: 'host' };
-    const name = h.src.path.at(-1) ?? 'the whole of it';
+    const name = h.src.path.at(-1) ?? ({ body: 'the body as a whole', query: 'the query as a whole' }[h.src.in] ?? 'the whole of what it is sent');
     if (h.src.in === 'header' && PLATFORM.test(h.src.path[0] ?? '')) { why = `its limiter is keyed on ${h.src.path[0]}, which only the host it is named for sets: whether every request comes through it could not be told`; return null; }
     if (h.src.in !== 'header') return { name, field: true };
     if (sets(h.src.path[0] ?? '') === 'unsure') { why = `its limiter is keyed on ${h.src.path[0]}, which a proxy or a host this project names writes: whether every request comes through it could not be told`; return null; }
@@ -1063,7 +1083,10 @@ function spoofable(key, { secret = false, row = false, cloudflare, sets = () => 
     if (!cloudflare) why = 'its limiter is keyed on cf-connecting-ip, which only Cloudflare sets: whether every request comes through Cloudflare could not be told';
     return null;
   };
-  return walk(key, 0) ?? (why ? { why } : null);
+  const got = walk(key, 0) ?? gated;
+  // Fastify's own reading of request.ip, and no line of the project.
+  if (got && !got.field && find(key, (w) => w.name === 'split' && w.always && !w.node && w.recv?.src?.path[0] === 'x-forwarded-for')) got.trusted = true;
+  return got ?? (why ? { why } : null);
 }
 
 // Where what is counted by is read, or else the limiter that has its own way.
@@ -1083,7 +1106,9 @@ function limitsTries(root, trace, at) {
   if (trace && refusals(trace).some((q) => q.status === 429) || !at?.file || LIMITS.test(at.file)) return true;
   try { return LIMITS.test(decode(readFileSync(join(root, at.file))).split('\n').slice(Math.max(0, at.line - 31), at.line + 30).join('\n')); } catch { return true; }
 }
-const byChosen = (r, what, where, field = false) => `${r.method} ${r.path} limits by ${what} (${where}), which ${field ? 'the request names itself' : 'a client can send itself'}. Where nothing checks it${field ? '' : ' or writes over it'} first, each request can carry a new value and so has a fresh allowance. ${field ? "Count by the connection's address as well." : "Key the limit on the connection's address and on the account."}`;
+const FIELD_FIX = "Count by the address of the connection as well, whatever the request says, and count what the request names only as a second key.";
+const addressFix = (r, cloudflare) => `${cloudflare ? 'Key on cf-connecting-ip, which Cloudflare sets itself.' : r.framework === 'Fastify' ? 'Key on request.ip, and set trustProxy to the number or the addresses of the proxies that stand in front, and never to true: request.ip is then the address the nearest of them saw.' : 'Take the address from getConnInfo(c) where nothing stands in front, and otherwise the entry that your own proxy adds, which is the last one.'} Add the account or the normalized email as a second key.`;
+const byChosen = (r, what, where, field = false, how = '') => `${r.method} ${r.path} limits by ${what} (${where}), which ${field ? 'the request names itself' : 'a client can send itself'}.${how && ` ${how}`} Where nothing checks it${field ? '' : ' or writes over it'} first, each request can carry a new value and so has a fresh allowance. ${field ? "Count by the connection's address as well." : "Key the limit on the connection's address and on the account."}`;
 const paidMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}), and no rate limit was found before that. With none, whoever may call it can do so in a loop, and the provider's bill is yours. Limit it per account and per client address, and cap what one account can spend in a day.`;
 const costlyMessage = (r, what, name, at) => `${r.method} ${r.path} ${what} (${name}, ${at}), and no rate limit was found before that. With none, whoever may call it can have as many sent as they like, wherever a repeated call sends again: the provider's bill is yours, and your domain ends up on spam lists. Limit it per account and per client address, and cap what one account can send in a day.`;
 const ownMessage = (r, { name, unnamed }, at) => (unnamed
