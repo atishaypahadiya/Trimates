@@ -817,6 +817,17 @@ export function limitIn(follow, ctx, from, w) {
 const ANSWERS = /^(?:bcrypt(?:js)?|bcrypt-ts|@node-rs\/(?:bcrypt|argon2)|argon2|oslo|otplib|speakeasy|@simplewebauthn\/)/;
 const THROWS = /^(?:google-auth-library|jose|jsonwebtoken|firebase-admin|openid-client|apple-signin|@oslojs\/)/;
 const JUDGES = /^(?:compare(?:Sync)?|verify\w*|check|validate|jwtVerify|callback|grant|authorizationCodeGrant)$/;
+function allSent(ctx, from, at, [a, b], left = 3) {
+  const { tokens } = ctx;
+  if (isName(tokens[a], 'await')) a++;
+  if (tokens[a]?.type !== 'name' || !left) return false;
+  let e = a;
+  while (e < b && (tokens[e].type === 'name' || dot(tokens[e]))) e++;
+  const chain = tokens.slice(a, e + 1).filter((t) => t.type === 'name').map((t) => t.value);
+  if (/^(?:req|request|c|ctx|context)$/.test(chain[0]) && chain.slice(1).some((n) => ['body', 'query', 'params', 'json', 'parseBody'].includes(n)) || chain[0] === 'body' && chain.length > 1) return true;
+  const init = boundTo(ctx, from, at, tokens[a].value);
+  return !!init && allSent(ctx, from, at, init, left - 1);
+}
 // The package whose answer tokens a..b hold: a call of it, or a name bound to one.
 function judgedBy(follow, ctx, from, at, [a, b]) {
   const { tokens } = ctx;
@@ -829,6 +840,8 @@ function judgedBy(follow, ctx, from, at, [a, b]) {
   const def = follow.target(ctx, c);
   if (def?.range || !settles(follow, ctx, c, def)) return '';
   const spec = def?.ext ?? madeOf(follow, ctx, c);
+  // compare(body.password, body.hash): whoever sends both always sends two that fit.
+  if (parts(tokens, ...c.args).every((p) => allSent(ctx, from, at, p))) return '';
   return ANSWERS.test(spec) && JUDGES.test(c.name) && (!/simplewebauthn/.test(spec) || isName(tokens[b], 'verified')) ? spec : '';
 }
 // A password, a code or a token that a package judges in the handler, where a wrong one never comes to token w.
@@ -840,17 +853,18 @@ export function proofAsked(follow, ctx, from, w) {
     const spec = isPunct(tokens[a], '!') ? judgedBy(follow, ctx, from, at, [a + 1, b]) : isOne(tokens[b - 1], EQUAL) && isName(tokens[b], 'false') ? judgedBy(follow, ctx, from, at, [a, b - 2]) : '';
     if (spec) return says(at, spec);
   }
-  // if (user && compareSync(sent, user.hash)) { ...a session }: only a right one comes to it.
-  for (const { at, cond } of holding(ctx, from, w)) for (const part of allOf(tokens, cond)) {
-    const spec = judgedBy(follow, ctx, from, at, part);
-    if (spec) return says(at, spec);
-  }
   for (const c of calls) {
     const def = follow.target(ctx, c);
     const spec = def?.range ? '' : def?.ext ?? madeOf(follow, ctx, c);
     // With a function to call back it hands the error on, and throws nothing.
     if (THROWS.test(spec) && JUDGES.test(c.name) && settles(follow, ctx, c, { ext: spec }) && !flat(tokens, ...c.args).some((t) => isPunct(t, '=>') || isName(t, 'function'))) return says(c.at, spec);
   }
+  return null;
+}
+
+// if (user && compareSync(sent, user.hash)) { ...a session }: the comparison that has to hold for the code to come to token w.
+export function comparedAround(follow, ctx, from, w) {
+  for (const { at, cond } of holding(ctx, from, w)) for (const [a, b] of allOf(ctx.tokens, cond)) if (judgedBy(follow, ctx, from, at, [a, b])) return { a, b, line: ctx.tokens[a].line };
   return null;
 }
 

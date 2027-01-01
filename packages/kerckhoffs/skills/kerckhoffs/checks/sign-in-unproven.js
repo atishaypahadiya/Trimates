@@ -40,7 +40,7 @@ import { Quiet } from '../lib/quiet.js';
 import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { takenIn, takenInApp } from '../lib/account-taken.js';
-import { callerFor, everyPlace, bestOf, programFor, proofAsked } from '../lib/proofs.js';
+import { callerFor, comparedAround, everyPlace, bestOf, programFor, proofAsked } from '../lib/proofs.js';
 
 export const CHECK = 'sign-in-unproven';
 const WHO = /^(?:e_?mail|email_?address|user_?name|login|phone(?:_?number)?|user_?id|account_?id|google_?id|github_?id|facebook_?id|apple_?id|provider_?(?:account_?)?id|firebase_?uid|uid|sub|open_?id)$/i;
@@ -243,6 +243,8 @@ export function run(root) {
       // What it is sent that may be the proof, and the call that is given it.
       const proof = read2.find((x) => PROOF.test(x));
       const compared = proof && callsIn(tokens, from, to).find((c) => c.args && VERIFIES.test(c.name) && flat(tokens, ...c.args).some((t) => t.type === 'name' && t.value === proof));
+      const around = issued.length ? issued.map((k) => comparedAround(follow, ctx, from, k)) : [null];
+      const read3 = around.every(Boolean) && !whole ? around[0] : null;
       const asked = proof ? `and whether the ${proof} it is sent is proved right before that was not settled${compared ? `: ${compared.name}() is given it at line ${tokens[compared.at].line}` : ''}. Where it is not, anyone` : 'and asks for no password, code or token that proves who is calling. Anyone';
       const f = finding({
         specialist: 'kerckhoffs', check: CHECK, severity: nobody ? 'warning' : 'error', fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
@@ -251,6 +253,13 @@ export function run(root) {
         where: { endpoints: [{ method: r.method, route: r.path }], locations },
         extension: extensionOf(locations, file),
       });
+      if (read3) {
+        const said = text.slice(tokens[read3.a].start, tokens[read3.b].end).replace(/\s+/g, ' ');
+        f.message = `${r.method} ${r.path} (${file}:${r.line}) finds the account by the ${who} it is sent (line ${at.line}) and hands back a session for it only where \`${said.length <= 120 ? said : `${compared?.name ?? 'the comparison'}(...)`}\` holds (line ${read3.line}).`;
+        f.kerckhoffs.fix.note = 'Nothing is to be changed for this.';
+        findings.push(byHand(f, `the code compares what was sent at line ${read3.line} before it makes a session`));
+        continue;
+      }
       findings.push(quiet.tell(doubt ? byHand(f, doubt) : f));
     }
   });

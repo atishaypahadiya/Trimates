@@ -157,14 +157,24 @@ const wharf = (guard) => ({ 'guard.ts': `import { createMiddleware } from 'hono/
 const turns = (guard) => reported({ hono: '4.6.0' }, wharf(guard), 'unauthenticated-write', '/quays/:id')[0]?.message ?? '(nothing)';
 const LOCAL = "  if (!c.env.KEY) {\n    if (new URL(c.req.url).hostname === 'localhost') return await next();\n    return c.json({}, 503);\n  }\n";
 const whole = turns(`${LOCAL}  const given = c.req.header('X-Key');\n  if (!given || !(await same(given, c.env.KEY))) {\n    return c.json({}, 401);\n  }\n  await next();`);
-is('a check is told with what it turns on and every line that lets a request on', /At guard\.ts:10 a request is refused where `!given \|\| !\(await same\(given, c\.env\.KEY\)\)`, and it lets a request on at line 5 and line 12/.test(whole), whole);
+is('a check is told with what it turns on and every line that lets a request on', /At guard\.ts:10 a request is refused where `!given \|\| !\(await same\(given, c\.env\.KEY\)\)`, and what goes on at line 12 comes after that\. It also lets a request on at line 5, where `new URL\(c\.req\.url\)\.hostname === 'localhost'`, without that question: see that no stranger gets there\./.test(whole) && !/was not settled/.test(whole), whole);
 const advised = reported({ hono: '4.6.0' }, wharf(`${LOCAL}  if (!(await same(c.req.header('X-Key'), c.env.KEY))) return c.json({}, 401);\n  await next();`), 'unauthenticated-write', '/quays/:id')[0]?.kerckhoffs.fix.note ?? '(nothing)';
 is('where a check stands, the advice is to look at it and not to add one', /^Look at guard\.ts:8 and at line 5 and line 9\./.test(advised) && !/put the auth middleware/.test(advised), advised);
 const holed = turns("  if (c.req.header('X-Preview')) return await next();\n  if (!(await same(c.req.header('X-Key'), c.env.KEY))) return c.json({}, 401);\n  await next();");
-is('a check with a way round it is reported still, and the line of that way is named', /changes data/.test(holed) && /lets a request on at line 4 and line 6/.test(holed), holed);
+is('a check with a way round it is reported still, and the line of that way is named', /changes data/.test(holed) && /comes after that\. It also lets a request on at line 4, where `c\.req\.header\('X-Preview'\)`, without that question/.test(holed), holed);
+const only = turns("  const userId = given(c.env.PROPS);\n  if (!userId) return c.json({}, 401);\n  await next();");
+is('where the only way on comes after the refusal, what is left is where its name is filled', /where `!userId`, and the only way on \(line 6\) comes after that\. `userId` is filled at line 4: see that a stranger cannot fill it\./.test(only) && /was not followed to its start/.test(only) && !/was not settled/.test(only), only);
+for (const [what, guard] of [
+  ['answers and does not leave', "  const userId = given(c.env.PROPS);\n  if (!userId) { c.json({}, 401); }\n  await next();"],
+  ['asks a promise that nobody waits for', "  const userId = given(c.env.PROPS);\n  const check = async (id) => id === c.env.KEY;\n  if (!check(userId)) return c.json({}, 401);\n  await next();"],
+  ['stands in a block of its own', "  const userId = given(c.env.PROPS);\n  if (c.env.STRICT) {\n    if (!userId) return c.json({}, 401);\n  }\n  await next();"],
+  ['comes after the way on', "  const userId = given(c.env.PROPS);\n  await next();\n  if (!userId) return c.json({}, 401);"],
+]) { const told = turns(guard); is(`a refusal that ${what} is never said to hold the way on`, /changes data|writes/.test(told) && !/comes? after that/.test(told), told); }
 const keyed = turns("  if (c.env.STRICT && !(await same(c.req.header('X-Key'), 'mooring-7741-lantern'))) return c.json({}, 401);\n  await next();");
 is('a key written in the condition is never quoted', !/7741/.test(keyed) && /lets a request on at line 5/.test(keyed), keyed);
 
+const asksFirst = shop('user && bcrypt.compareSync(req.body.password, user.hash)');
+is('a session made only inside the right password is said to be that, with its line, and asks for nothing', asksFirst.length === 1 && /hands back a session for it only where `bcrypt\.compareSync\(req\.body\.password, user\.hash\)` holds \(line 9\)\./.test(asksFirst[0].message) && !/anyone who knows|not settled/i.test(asksFirst[0].message) && asksFirst[0].severity === 'info', asksFirst[0]?.message);
 // One router, two apps, and a check in front of one of them alone.
 const twin = (second) => ({ 'quays.ts': "import { Hono } from 'hono';\nimport { db } from './db.js';\nexport const quays = new Hono();\nquays.delete('/quays/:id', async (c) => { await db.query('delete from quays where id = $1', [c.req.param('id')]); return c.json({}); });\n", 'main.ts': "import { Hono } from 'hono';\nimport { quays } from './quays';\nimport { same } from './gone';\nexport const main = new Hono();\nmain.use('*', async (c, next) => {\n  if (!(await same(c.req.header('X-Key')))) return c.json({}, 401);\n  await next();\n});\nmain.route('/', quays);\nexport default main;\n", 'side.ts': `import { Hono } from 'hono';\nimport { same } from './gone';\nimport { quays } from './quays';\nconst side = new Hono();\n${second}side.route('/', quays);\nexport const ask = (req) => side.fetch(req);\n` });
 const both = (second) => reported({ hono: '4.6.0' }, twin(second), 'unauthenticated-write', '/quays/:id')[0];

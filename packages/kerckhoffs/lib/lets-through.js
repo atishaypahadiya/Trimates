@@ -22,24 +22,67 @@ export function letsThrough(root, file, line) {
   const it = read(root, file);
   if (!it) return null;
   let way = null;
+  let call = null;
   const find = (n, up) => {
     if (!n.loc || n.loc.start.line > line || n.loc.end.line < line) { if (n.loc) return; }
-    if (/^(?:ReturnStatement|ThrowStatement|CallExpression|AwaitExpression)$/.test(n.type) && n.loc.start.line === line) { way ??= [...up, n]; return; }
+    if (LEAVES.test(n.type) && n.loc.start.line === line) { way ??= [...up, n]; return; }
+    if (/^(?:Call|Await)Expression$/.test(n.type) && n.loc.start.line === line) call ??= [...up, n];
     for (const c of children(n)) find(c, [...up, n]);
   };
   find(it.program, []);
+  way ??= call;
   if (!way) return null;
   const k = way.findLastIndex(isFn);
   if (k < 0) return null;
   const fn = way[k];
   const ifs = way.slice(k + 1).flatMap((n, j, all) => (n.type === 'IfStatement' && all[j + 1] === n.consequent ? [n] : []));
-  const test = ifs.at(-1)?.test;
-  const cond = test && it.text.slice(test.start, test.end).replace(/\s+/g, ' ');
+  const at = ifs.at(-1);
+  const test = at?.test;
+  const cond = test && short(it.text, test);
   const next = bare(fn.params.at(-1));
-  const on = [];
+  const on = new Map();
   if (next?.type === 'Identifier' && fn.params.length > 1) {
-    const look = (n) => { if (n !== fn && isFn(n) && n.params.some((p) => bare(p)?.name === next.name)) return; if (n.type === 'CallExpression' && bare(n.callee)?.name === next.name && !n.arguments.length) on.push(n.loc.start.line); for (const c of children(n)) look(c); };
-    look(fn);
+    const look = (n, up) => {
+      if (n !== fn && isFn(n) && n.params.some((p) => bare(p)?.name === next.name)) return;
+      if (n.type === 'CallExpression' && bare(n.callee)?.name === next.name && !n.arguments.length) on.set(n.loc.start.line, { line: n.loc.start.line, after: !!at && ifs.length === 1 && comesAfter(at, n, up, way), where: whereOf(it.text, n, up) });
+      for (const c of children(n)) look(c, [...up, n]);
+    };
+    look(fn, []);
   }
-  return { cond: cond && cond.length <= 120 && !cond.includes('`') && !MAY_BE_KEY.test(cond) ? cond : null, on: [...new Set(on)].sort((a, b) => a - b) };
+  const ways = [...on.values()].sort((a, b) => a.line - b.line);
+  return { cond, on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null };
+}
+
+const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !MAY_BE_KEY.test(said) ? said : null; };
+const LEAVES = /^(?:Return|Throw)Statement$/;
+const leaves = (n) => LEAVES.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
+// What answers at once, whatever it is asked. Anything else that nobody waits for may be a promise, which always holds.
+const AT_ONCE = /^(?:header|get|includes|has|test|startsWith|endsWith|some|every|Boolean|String|Number|trim|toLowerCase|isArray)$|Sync$/;
+function waited(test) {
+  let all = true;
+  const look = (n, up) => {
+    if (n.type === 'CallExpression' && up?.type !== 'AwaitExpression') { const c = bare(n.callee); if (!AT_ONCE.test(c?.type === 'Identifier' ? c.name : c?.property?.name ?? '')) all = false; }
+    for (const c of children(n)) look(c, n);
+  };
+  look(test, null);
+  return all;
+}
+// Whether a way on is come to only past the refusal: that one leaves, stands by itself in a block, and the way on
+// stands later in the same block.
+function comesAfter(at, n, up, way) {
+  const block = way[way.indexOf(at) - 1];
+  return !at.alternate && leaves(at.consequent) && waited(at.test) && block?.type === 'BlockStatement' && up.includes(block) && n.start > at.end;
+}
+function whereOf(text, n, up) {
+  const k = up.findLastIndex((u) => u.type === 'IfStatement');
+  return k >= 0 && (up[k + 1] ?? n) === up[k].consequent ? short(text, up[k].test) : null;
+}
+// Where the name that the refusal turns on, !userId, gets its value in the same function.
+function filledAt(fn, test, at) {
+  const q = bare(test);
+  const name = q.type === 'UnaryExpression' && q.operator === '!' && bare(q.argument).type === 'Identifier' ? bare(q.argument).name : null;
+  const found = [];
+  const look = (n) => { if (n.type === 'VariableDeclaration' && n.kind === 'const' && n.start < at.start) for (const d of n.declarations) { const own = d.id.type === 'Identifier' ? [d.id.name] : d.id.type === 'ObjectPattern' ? d.id.properties.map((p) => bare(p.value)?.name) : []; if (own.includes(name)) found.push(d.loc.start.line); } for (const c of children(n)) look(c); };
+  if (name) look(fn);
+  return found.length === 1 ? { name, line: found[0] } : null;
 }
