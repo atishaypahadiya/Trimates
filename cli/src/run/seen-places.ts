@@ -77,9 +77,9 @@ export function joinSeen(report: string, places: Places | undefined, inCopy: ((f
       continue;
     }
     // No report names this place, as where it is one of several under one doubt. What was seen there is told as a report
-    // of its own, and elsewhere is how it is kept from proving the others.
+    // of its own.
     if (same.mine && !live(same) && linesOf(same).length && !told.has(placed(same.check, linesOf(same)[0]!))) {
-      Object.assign(same, got, { where: { ...got.where, locations: list(same.where.locations).slice(0, 1) }, elsewhere: true });
+      Object.assign(same, got, { where: { ...got.where, locations: list(same.where.locations).slice(0, 1) } });
       continue;
     }
     const more = live(same) && (on.every((x) => answersAt.has(x)) || BY_LINE.has(got.check));

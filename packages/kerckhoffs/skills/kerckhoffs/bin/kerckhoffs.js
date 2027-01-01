@@ -43,6 +43,8 @@ import { atStake } from '../lib/stake.js';
 import { ownComputer } from '../lib/own-computer.js';
 import { unused } from '../lib/unused.js';
 import { gathered } from '../lib/gathered.js';
+import { LARGEST } from '../lib/flow.js';
+import { readJs } from '../lib/routes.js';
 import { gather } from '../lib/app/notes.js';
 import { aside, takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
@@ -130,7 +132,7 @@ const LEFT_LISTED = 5000;
 // `measured: false` leaves out lib/turned-down.js, so a test sees what a check
 // read and not how often it was right.
 
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true, reading = null, apart = false } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true, reading = null, apart = false, places = false } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -159,7 +161,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   let followed = false;
   try {
     read = walk(root).length;
-    runChecks(root, { only, modules, findings, incomplete, run, started });
+    const asRead = places ? { places: [], gaps: [] } : null;
+    runChecks(root, { only, modules, findings, incomplete, run, started, asRead });
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
@@ -167,8 +170,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     const apart = [];
     const table = routeTable(root, [], known, lost, apart);
     atEach(findings, known);
+    if (asRead) { atEach(asRead.places, known); run.asRead = asRead; }
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(r.behind ? { behind: r.behind } : {}) });
+    // Said by checks, and here none of them ran.
+    if (apart) for (const file of new Set(table.filter((r) => !r.app).map((r) => r.file))) if (readJs(root, file, [])?.text.length > LARGEST) incomplete.push(`${file}: too large to follow, so what its routes answer with was not judged`);
     followed = apps(root).used.length > 0;
     const all = apps(root).routes;
     for (const why of ['time the run was given', 'memory there is']) {
@@ -420,7 +426,7 @@ async function readDatabase(root, raw, target, { brief, only, resolver }) {
 
 // Each check gets the root and the scan's start time (rules that compare
 // with the time, such as Firebase's test mode, are judged at that moment).
-function runChecks(root, { only, modules, findings, incomplete, run, started }) {
+function runChecks(root, { only, modules, findings, incomplete, run, started, asRead }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
     try {
@@ -431,9 +437,15 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
       });
     } catch (e) {
       if (e instanceof NoRoom) letGo();
-      incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
+      const why = `${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`;
+      incomplete.push(why);
+      asRead?.gaps.push(why);
       continue;
     }
+    // What is seen live is joined place by place, and that may be done elsewhere: before reports are made one, or lowered.
+    if (asRead) asRead.places.push(...r.findings.map(({ check, severity, where, detection }) => ({ check, severity, where, detection })));
+    // A copy has no history, so what was not read of it is missing nothing there.
+    if (asRead && !namesOf(c).includes('secret-in-history')) asRead.gaps.push(...(r.incomplete ?? []));
     const found = together(r.findings);
     findings.push(...(only ? found.filter((f) => only.includes(f.check)) : found));
     run.checks[namesOf(c).join('+')] = r.run;
@@ -545,6 +557,8 @@ if (process.argv[1] && invoked()) {
   if (hasLive && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
   const copy = given.has('--in-copy') ? given.get('--in-copy') ?? '' : null;
   const requestsOnly = given.has('--requests-only');
+  const places = given.has('--places');
+  if (places && (hasLive || copy !== null || given.has('--live-db'))) usage('--places is for a run that sends nothing');
   if (requestsOnly && (copy === null || given.has('--live-db'))) usage('--requests-only needs --in-copy, and goes with no --live-db');
   const liveDb = given.has('--live-db');
   if (liveDb && !process.env[LIVE_DB_VAR]) usage(`--live-db needs ${LIVE_DB_VAR} set to the postgres:// URL of the owner's database on this machine`);
@@ -557,7 +571,7 @@ if (process.argv[1] && invoked()) {
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
-  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy, requestsOnly }) : scan(dir); } catch (e) { internal(e, 'the scan'); }
+  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy, requestsOnly }) : scan(dir, { places }); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   // Piped into head: it closes early, and the report is already on disk.
   process.stdout.on('error', (e) => (e.code === 'EPIPE' ? process.exit(exitCode(r)) : internal(e, 'writing the output')));

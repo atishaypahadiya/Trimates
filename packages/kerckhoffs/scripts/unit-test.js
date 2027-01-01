@@ -991,7 +991,29 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const url = `http://127.0.0.1:${app.address().port}`;
     const whole = await scanLive(dir, url, { env: {}, measured: false });
     const apart = await scanLive(dir, url, { env: {}, measured: false, requestsOnly: true });
+    // What a check says that it could not read is said where none runs as well.
+    const big = join(UNIT, 'live-apart-big');
+    mkdirSync(big, { recursive: true });
+    writeFileSync(join(big, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(big, 'server.js'), `const express = require('express');\nconst app = express();\napp.get('/herons', (req, res) => { res.json({ a: 1 }); });\napp.listen(3000);\n//${'x'.repeat(1_600_000)}\n`);
+    const torn = join(UNIT, 'live-apart-torn');
+    mkdirSync(torn, { recursive: true });
+    writeFileSync(join(torn, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(torn, 'server.js'), "const express = require('express');\nconst app = express();\napp.get('/herons', (req, res) => { res.json({ a: 1 }); });\nconst s = `never closed ${;\napp.listen(3000);\n");
+    for (const [what, at] of [['too large to follow', big], ['that cannot be read', torn]]) {
+      const [all, asked] = [await scanLive(at, url, { env: {} }), await scanLive(at, url, { env: {}, requestsOnly: true })];
+      ok(`live: requests only: a route file ${what} makes the report partial, as a whole run does`, all.status === 'partial' && asked.status === 'partial' && /server\.js: /.test(asked.reason) && asked.reason === all.reason, `${all.reason}\n--\n${asked.reason}`);
+    }
     await new Promise((down) => app.close(down));
+    // Alike faults are one report, and each of its places is still written by itself, as it was before.
+    const alike = join(UNIT, 'places');
+    mkdirSync(alike, { recursive: true });
+    writeFileSync(join(alike, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(alike, 'server.js'), `const express = require('express');\nconst app = express();\n${['a', 'b', 'c'].map((p) => `app.get('/${p}', async (req, res) => { try { res.json(await db.${p}()); } catch (err) { res.status(500).json({ error: err.message }); } });`).join('\n')}\napp.listen(3000);\n`);
+    const [plain, placed] = [scanned(alike), scanned(alike, { places: true })];
+    const { asRead, ...rest } = placed.kerckhoffs;
+    ok('--places: each place of one report is written by itself, with none of its words', plain.findings.filter((f) => f.check === 'error-detail').length === 1 && asRead.places.filter((p) => p.check === 'error-detail').map((p) => p.where.locations[0].line).join() === '3,4,5' && !JSON.stringify(asRead).includes('err.message'), JSON.stringify(asRead).slice(0, 400));
+    ok('--places: the rest of the report is as it is without it', plain.kerckhoffs.asRead === undefined && JSON.stringify(placed.findings) === JSON.stringify(plain.findings) && Object.keys(rest).join() === Object.keys(plain.kerckhoffs).join());
     const own = scanned(dir, { measured: false }).findings;
     mergeLive(own, structuredClone(apart.findings), new Map(Object.entries(apart.kerckhoffs.live.answersAt).map(([at, lines]) => [at, new Set(lines)])));
     const told = (f) => f.map((x) => [x.check, x.severity, x.detection.join('+'), x.message, JSON.stringify(x.where)].join(' ')).sort().join('\n');

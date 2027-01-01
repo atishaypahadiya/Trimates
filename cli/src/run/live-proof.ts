@@ -20,7 +20,7 @@ export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthentic
 
 // cut: the report names an endpoint that could not be read or kept, so routes is not every one.
 // place: rule, file and line as the Mac's run writes them, to find the same finding by; finding is what is shown.
-type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[]; cut?: true; elsewhere?: true };
+type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[]; cut?: true };
 
 // The report came out of a VM that ran someone else's code: its free text is cut short before any pattern runs on
 // it, and loses what is not printable before it is hidden, so a secret split by an invisible character is whole
@@ -42,7 +42,7 @@ function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   if (!finding || !detection?.length) return undefined;
   const eps = record(record(v).where).endpoints;
   const routes = Array.isArray(eps) ? eps.slice(0, MAX_ENDPOINTS).flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' && (record(e).route as string).length <= MAX_ROUTE ? [`${clean(record(e).method as string, text, 20)} ${clean(record(e).route as string, text)}`] : [])) : [];
-  return { finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}), ...(record(v).elsewhere === true ? { elsewhere: true as const } : {}) };
+  return { finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}) };
 }
 
 const onlyLive = (e: Entry) => e.detection.every((d) => d === 'live');
@@ -278,8 +278,10 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       levelOf.set(h, own.finding.severity);
       return { state: 'proved' };
     }
-    const live = entries.filter((e) => onlyLive(e) && !e.elsewhere && e.finding.rule === h.rule);
-    if (!own.routes.length && live.length) {
+    const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
+    // A header is the whole app's, whatever line of it lacks one. Any other report is of its own place, and what was seen
+    // on a route that is not known to lead there may come from another.
+    if (!own.routes.length && live.length && ROUTE_FREE.has(h.rule)) {
       // Seen live or not, it is one finding: what keeps this one from being proved holds for them too.
       const same = () => live.forEach((e) => confirming.add(e));
       const front = SET_IN_FRONT.exec(h.message)?.[1];
@@ -292,6 +294,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       return { state: 'proved' };
     }
     if (BY_LINE.has(h.rule)) return { state: 'couldnt-test', reason: onRedirect(h, read) };
+    if (!own.routes.length && live.length) return { state: 'couldnt-test', reason: `Trimates saw this on ${live.flatMap((e) => e.routes)[0] ?? 'the running app'}, and the report doesn't say that it comes from this place` };
     if (own.routes.length) return { state: 'couldnt-test', reason: onRoute(h.rule, own.routes, read) };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule} that needs no route or signed-in caller` };
