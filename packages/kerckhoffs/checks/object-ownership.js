@@ -25,6 +25,7 @@
 // names the caller for something else is left to a person. lib/routes.js says
 // which routes are not read.
 
+import { comesFrom } from '../lib/lets-through.js';
 import { notReadFindings, untoldFindings } from '../lib/route-frameworks.js';
 import { projectOf } from '../lib/refs.js';
 import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } from '../lib/routes.js';
@@ -1249,7 +1250,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares what it reaches at ${access.file}:${access.line} with the signed-in caller: if it belongs to one user, any other who changes the id reaches it. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
+      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares what it reaches at ${access.file}:${access.line} with the signed-in caller: if it belongs to one user, any other who changes the id reaches it. Scope the query to the caller (where id is $1 and ${column ?? 'owner_id'} is $2, with the caller's id from the session) and answer 404 when nothing matches.`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-01'],
@@ -1348,7 +1349,7 @@ export function run(root) {
         const owner = source(ctx.text, tokens, ...beside.owner).replace(/\s+/g, ' ');
         const sentBy = source(ctx.text, tokens, ...beside.caller).replace(/\s+/g, ' ');
         const more = tokens.slice(beside.cond[0], beside.cond[1] + 1).some((t) => isPunct(t, '&&')) ? ', with more asked in the same condition' : '';
-        f.message = `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${ctx.file}:${read.line}). At line ${beside.line} a request is turned away where \`${owner}\` is not \`${sentBy}\`${more}. See that this is the owner of what is reached at line ${access.line}.${change <= to && change < beside.at ? ` ${tokens[change].value}() at line ${tokens[change].line} runs before that: see that it changes nothing.` : ''}`;
+        f.message = `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${ctx.file}:${read.line}). At line ${beside.line} a request is turned away where \`${owner}\` is not \`${sentBy}\`${more}. ${comesFrom(root, ctx.file, beside.line, /^[\w$]+/.exec(owner)?.[0]).trimStart().replace(/(?<=.)$/, ' ')}See that this is the owner of what is reached at line ${access.line}.${change <= to && change < beside.at ? ` ${tokens[change].value}() at line ${tokens[change].line} runs before that: see that it changes nothing.` : ''}`;
         f.kerckhoffs.fix.note = `Where \`${owner}\` is the owner of another record than the one reached, compare the owner of that one too. Otherwise nothing is to be changed.`;
         byHand(f, `which record \`${owner}\` (line ${beside.line}) is the owner of was not followed`);
       } else if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);

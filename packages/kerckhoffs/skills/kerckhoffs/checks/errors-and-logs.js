@@ -1278,7 +1278,7 @@ function debugConfig(root, push, gaps) {
         const [name] = Object.entries(pkg.scripts ?? {}).find(([k, v]) => k !== 'start' && /prod/i.test(k) && !/build|test|lint|migrat|deploy|install/i.test(k) && typeof v === 'string' && !DEV_START.test(v)) ?? [];
         if (!name) return null;
         const runs = new RegExp(`\\b(?:npm|yarn|pnpm|bun)["',\\s]+(?:run["',\\s]+)?${name.replace(/[^\w-]/g, '\\$&')}(?![\\w:-])`);
-        const by = files.filter((f) => posix.dirname(f) === dir && /^Dockerfile$/.test(posix.basename(f))).flatMap((f) => saidLast(read(f).split('\n')).filter((i) => runs.test(read(f).split('\n')[i])).map((i) => `${f}:${i + 1}`))[0];
+        const by = files.filter((f) => posix.dirname(f) === dir && /^Dockerfile$/.test(posix.basename(f))).flatMap((f) => saidLast(read(f).split('\n')).flatMap((i) => { const ls = read(f).split('\n'); let k = i; while (/\\\s*$/.test(ls[k] ?? '') && !runs.test(ls[k])) k++; return runs.test(ls[k] ?? '') ? [`${f}:${k + 1}`] : []; }))[0];
         return { name, line: lineOf(new RegExp(`"${name.replace(/[^\w-]/g, '\\$&')}"\\s*:`)), by };
       })();
       if (/^vite\s+preview\b/.test(start ?? '')) proved({ check: 'debug-mode', file, line: lineOf(/"start"\s*:/) }, 'vite preview serves what was built, and is not the development server', { file, line: lineOf(/"start"\s*:/) });

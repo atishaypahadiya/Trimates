@@ -40,7 +40,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { leftOpen, openParts, quoted } from '../lib/open-part.js';
 import { proved } from '../lib/quiet.js';
-import { conditionsAt, HIDDEN, piecesOf } from '../lib/lets-through.js';
+import { conditionsAt, HIDDEN, keptIn, piecesOf } from '../lib/lets-through.js';
 import { CHANGED, Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { keepReason, settle } from '../lib/reasons.js';
@@ -317,9 +317,14 @@ function piecesSaid(flow, { n, at }) {
 const ABOUT = { away: /origin|host|protocol|startsWith|includes|has\(/, link: /protocol|https?:|startsWith/ };
 function asksOf(flow, kind, at, deep = true) {
   if (!ABOUT[kind]) return '';
-  const { asks, calls } = conditionsAt(flow.root, at.file, at.line);
+  const { asks, calls, past } = conditionsAt(flow.root, at.file, at.line);
   const asked = asks.filter((c) => ABOUT[kind].test(c.about ?? c.said)).slice(0, 3);
-  if (asked.length) return ` and asks ${asked.map((c) => (c.hidden ? `something at line ${c.line} (${HIDDEN})` : `\`${c.said}\` (line ${c.line})`)).join(', ')}`;
+  const does = { refuses: 'refuses where', gives: 'gives it back only where', asks: 'asks' };
+  if (asked.length) {
+    const held = asked.filter((c) => c.does === 'gives').slice(0, 1);
+    const open = past(held.length ? held : asked.filter((c) => c.does === 'refuses')).slice(0, 3);
+    return ` and ${asked.map((c, i) => `${i && asked[i - 1].does === c.does ? '' : `${does[c.does]} `}${c.hidden ? `something at line ${c.line} (${HIDDEN})` : `\`${c.said}\` (line ${c.line})`}`).join(', ')}${open.length && asked.some((c) => c.does !== 'asks') ? `, but also comes to an end without that at line ${open.join(' and ')}` : ''}`;
+  }
   // One step further, where the function hands the address on to another one.
   if (deep) for (const n of calls) { const to = writtenWhere(flow, at.file, n); const more = to && asksOf(flow, kind, to, false); if (more) return `, which calls ${n}() at ${to.file}:${to.line}, and that one${more.replace(/^ and/, '')}`; }
   return '';
@@ -350,7 +355,9 @@ function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the
   // Every word that was seen put there is the code's own: that is more than not knowing where it comes from.
   const handed = open.length < starts.length && open.every((x) => x.what === CHANGED);
   const written = handed ? starts.find((x) => x.what !== CHANGED && x.line) : null;
-  const why = handed ? `every value that was seen put into ${part} is written in the code or made by it${written ? ` (at ${says(written)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
+  const kept_ = written && keptIn(flow.root, written.file, written.line);
+  const why = kept_ ? `every value that was seen put into ${part} ${kept_.settings ? 'comes from the settings the app is started with, or is written in the code' : 'is written in the code or made by it'} (at ${says(written)}), and it is kept in ${kept_.name}, a private field of ${kept_.of} that nothing in that class writes to again`
+    : handed ? `every value that was seen put into ${part} is written in the code or made by it${written ? ` (at ${says(written)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
     : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${see === 'html' && ESCAPES.test(/^it is what ([\w$]+)\(\) gives/.exec(s.what)?.[1] ?? '') ? s.what.replace('it is', 'one piece of it is') : s.what}${lookNext(flow, see, s, part)}`
       : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed${see === 'html' ? lookNext(flow, see, s, part) : see === 'link' || see === 'away' ? heldByName(flow, part) : ''}`;
   return { level: 'hand', checked: s.checked, why: s.checked ? why : why + met };

@@ -9,6 +9,7 @@
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
 import { alike } from '../lib/alike.js';
+import { comesFrom, conditionsAt, holdsOwn, keptIn, sizedBy, switchedBy } from '../lib/lets-through.js';
 import { holdsOrigin } from '../lib/origin-pattern.js';
 import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -1052,7 +1053,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     };
     const [none, bare, lax, mixed] = [await visit(['sid=1; SameSite=None; Secure']), await visit(['sid=1']), await visit(['sid=1; SameSite=Lax', 'seen=1; SameSite=strict']), await visit(['sid=1; SameSite=Lax', 'theme=dark'])];
     ok('live: a route another site can reach with the cookie is found, with SameSite=None and with none', none.found === 1 && bare.found === 1, JSON.stringify([none, bare]));
-    ok('live: a cookie a browser keeps back is not sent for it, and the route is said to be skipped and why', lax.found === 0 && !lax.came.length && lax.at?.outcome === 'skipped' && /SameSite=Lax or Strict/.test(lax.at.reason), JSON.stringify(lax));
+    ok('live: a cookie a browser keeps back is not sent for it, and the route is said to be skipped and why', lax.found === 0 && !lax.came.length && lax.at?.outcome === 'skipped' && /SameSite Lax or Strict/.test(lax.at.reason), JSON.stringify(lax));
     ok('live: of several cookies only those a browser would add are sent', mixed.found === 0 && mixed.came.length > 0 && mixed.came.every((c) => c === 'theme=dark') && mixed.at?.outcome === 'not-seen', JSON.stringify(mixed));
   }
   {
@@ -1589,7 +1590,7 @@ const saysOf = (name, check, files, expected, wording = null) => {
     ['a session library whose SameSite is not set', laxly('session', "import session from 'express-session';\napp.use(session({ secret: process.env.SECRET }));\n"), false],
     ['a cookie for every subdomain', laxly('session', '', "{ sameSite: 'lax', httpOnly: true, secure: true, domain: '.app.example' }"), false],
     ['a subdomain for each customer', laxly('session', "app.use((req, res, next) => { req.tenant = req.hostname.split('.')[0]; next(); });\n"), false],
-  ]) ok(`cors-origin: a Lax cookie holds other sites back, ${what}`, /SameSite=Lax/.test(whyHeld(files)) === held, whyHeld(files));
+  ]) ok(`cors-origin: a Lax cookie holds other sites back, ${what}`, /SameSite Lax/.test(whyHeld(files)) === held, whyHeld(files));
   const branch = (test) => whole(`  const origin = ${test} ? req.headers.origin : '';\n${SENT}`, ': string[]');
   saysOf('the Origin where there is one', 'cors-origin', branch('req.headers.origin'), '');
   saysOf('the Origin where something else is so', 'cors-origin', branch('req.query.open'), 'hand src/serve.ts:4');
@@ -1608,6 +1609,7 @@ const saysOf = (name, check, files, expected, wording = null) => {
   for (const given of ['slip, quantity', 'await c.req.json()', 'slip, c']) reads(`the refusal that may be about the number too (${given})`, 'input-bounds', elsewhere(given), /answers 400 before that: whether that is for a number/);
   const page = (body) => ({ 'package.json': '{"name":"a"}', 'public/a.html': `<html><body><div id="x"></div><script>\nconst esc = (s) => String(s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');\nfunction row(d) {\n${body}\n}\nfetch('/reeds').then((r) => r.json()).then((d) => { document.getElementById('x').innerHTML = row(d); });\n</script></body></html>\n` });
   reads('that every piece goes through the escape', 'html-sink', page('  let s = `<b>${esc(d.name)}</b>`;\n  if (d.more) s += `<i>${esc(d.more)}</i>`;\n  return s;'), /all 2 pieces that row\(\) puts in go through such a function: see/);
+  reads('the pieces of a builder that stands in the same function', 'html-sink', page('  const one = (m) => `<li>${esc(m.a)}${m.b}</li>`;\n  return `<ul>${esc(d.name)}${d.all.map(one).join("")}</ul>`;'), /these do not: `m\.b` \(line 4\)/, /all \d|map\(one\)/);
   reads('the one piece that does not', 'html-sink', page('  let s = `<b>${esc(d.name)}</b>`;\n  s += `<i>${d.more}</i>`;\n  return s;'), /of 2 pieces that row\(\) puts in, 1 goes through such a function, and these do not: `d\.more` \(line 5\)/, /all 2/);
   for (const [how, body] of [['added to a string', "  return '<b>' + esc(d.name) + d.more + '</b>';"], ['added by s = s + x', "  let s = '<b>' + esc(d.name);\n  s = s + d.more;\n  return s;"], ['put in a list', "  const s = ['<b>' + esc(d.name)];\n  s.push(d.more);\n  return s.join('');"], ['held in a name first', '  const t = d.more;\n  return `<b>${esc(d.name)}${t}</b>`;'], ['handed to another function with the list', "  const s = [`<b>${esc(d.name)}</b>`];\n  fill(s, d.more);\n  return s.join('');"], ['made by another function', '  const s = `<b>${esc(d.name)}</b>`;\n  return wrap(s, d.more);']]) reads(`no more than was read of a piece ${how}`, 'html-sink', page(body), /and these do not: /, /all \d pieces|the one piece/);
   reads('that the pieces of a list all go through it', 'html-sink', page("  const s = ['<b>' + esc(d.name)];\n  s.push(esc(d.more));\n  return s.join('');"), /all 2 pieces that row\(\) puts in go through/);
@@ -1615,8 +1617,8 @@ const saysOf = (name, check, files, expected, wording = null) => {
   const done = (srv) => ({ 'package.json': '{"name":"a","dependencies":{"react":"19.0.0","@tanstack/react-query":"5.0.0"}}', 'client/Done.tsx': "import { useQuery } from '@tanstack/react-query';\nexport function Done() {\n  const { data } = useQuery({ queryKey: ['x'], queryFn: load });\n  const go = () => { window.location.href = data.successUrl; };\n  return <button onClick={go}>On</button>;\n}\n", 'server/buy.ts': srv });
   reads('the function that by its name looks at the address', 'unsafe-url-scheme', done("export function assertAllowedSuccessUrl(url) {\n  if (!url) throw new Error('no');\n}\n"), /by its name assertAllowedSuccessUrl\(\) at server\/buy\.ts:1 looks at it: see whether everything that is stored there goes through that/);
   const askedBy = (test) => done(`export function assertAllowedSuccessUrl(url) {\n  const u = new URL(url);\n  if (${test}) throw new Error('no');\n}\n`);
-  reads('what it asks, with two addresses in it', 'unsafe-url-scheme', askedBy("u.protocol !== 'https:' && u.protocol !== 'http:'"), /looks at it and asks `u\.protocol !== 'https:' && u\.protocol !== 'http:'` \(line 3\)/, /looks like a key/);
-  reads('that a part is not shown where it looks like a key', 'unsafe-url-scheme', askedBy("u.protocol !== 'https:' || u.hash !== 'k9Lm2QxTr7Vw4Zp1'"), /asks something at line 3 \(a part of the line isn't shown, because it looks like a key\)/, /k9Lm2/);
+  reads('what it asks, with two addresses in it', 'unsafe-url-scheme', askedBy("u.protocol !== 'https:' && u.protocol !== 'http:'"), /looks at it and refuses where `u\.protocol !== 'https:' && u\.protocol !== 'http:'` \(line 3\)/, /looks like a key/);
+  reads('that a part is not shown where it looks like a key', 'unsafe-url-scheme', askedBy("u.protocol !== 'https:' || u.hash !== 'k9Lm2QxTr7Vw4Zp1'"), /refuses where something at line 3 \(a part of the line isn't shown, because it looks like a key\)/, /k9Lm2/);
   reads('nothing of a function that is not named for a check', 'unsafe-url-scheme', done('export function makeSuccessUrl(x) { return x; }\n'), /what the server puts there was not followed\./, /by its name/);
   const pays = (call) => lamps(`app.post('/orders/:id/paid', async (c) => {\n  ${call}\n  await db.query("update orders set status = 'paid' where id = $1", [c.req.param('id')])\n  return c.json({ ok: true })\n})\n`);
   const through = (call) => { const files = pays(call); return { ...files, 'src/index.ts': `import { gateway } from '@lamps/gateway'\n${files['src/index.ts']}` }; };
@@ -4456,6 +4458,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(D, 'a watcher', starts('nodemon src/a.js'), /^info .*the start script starts the app under a watcher.*A watcher is made for the developer/, /stack traces|source to the browser|in development mode \(/);
   const two = (more, image = '') => ({ 'package.json': `{"name":"told","private":true,\n"scripts":{\n"start":"nodemon src/a.js",\n${more}\n}}`, ...(image ? { Dockerfile: image } : {}) });
   tells(D, 'the script that is for production, and the image that runs it', two('"startprod":"node dist/a.js"', 'FROM node:24\nCMD ["npm", "run", "startprod"]\n'), /The script startprod \(line 4\) is by its name the one for production, and Dockerfile:2 runs it: see that/, /Start the production build/);
+  tells(D, 'the same where the image runs it on a later line of one command', two('"startprod":"node dist/a.js"', 'FROM node:24\nCMD migrate && \\\n    yarn startprod && \\\n    yarn logs\n'), /and Dockerfile:3 runs it: see that/);
+  tells(D, 'no image where the line that runs it is a comment after the command', two('"startprod":"node dist/a.js"', 'FROM node:24\nCMD node a.js\n# yarn startprod\n'), /the one for production: see that/, /runs it/);
   tells(D, 'the script that is for production where no image runs it', two('"start:prod":"node dist/a.js"', 'FROM node:24\nCMD ["npm", "start"]\n'), /The script start:prod \(line 4\) is by its name the one for production: see that/);
   tells(D, 'a build for production, which starts nothing', two('"build:prod":"tsc"'), /Start the production build/, /by its name/);
   tells(D, 'a script named for production that runs the watcher too', two('"prod":"nodemon src/a.js"'), /Start the production build/, /by its name/);
@@ -4603,6 +4607,108 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const { hiding } = await import('../lib/made-up.js');
   ok('a value that the file\'s own name gives stops no finding', !hiding('ducklake', 'docker-compose.ducklake.yml', 'DB_PASSWORD').length && !hiding('postgres').length);
   ok('any other value is kept out of a finding', hiding('Tr0ub4dor', 'docker-compose.yml', 'DB_PASSWORD').length === 1);
+}
+
+// What a function's conditions do, and which ways out go by them: one that is asked only sometimes, or caught on the
+// spot, holds nothing.
+{
+  const dir = join(UNIT, 'asks');
+  mkdirSync(dir, { recursive: true });
+  const said = (label, got, want) => { if (got !== want) failed++; console.log(`${got === want ? 'PASS' : 'FAIL'}  ${label}${got === want ? '' : `  (${got}, not ${want})`}`); };
+  for (const [i, [label, body, want]] of [
+    ['a throw refuses', 'if (o.bad) throw new Error();\nreturn raw;', 'refuses past -'],
+    ['a refusal inside another condition is not always asked', 'if (o.strict) { if (o.bad) throw new Error(); }\nreturn raw;', 'asks,asks past 3'],
+    ['a throw that is caught on the spot refuses nothing', 'try { if (o.bad) throw new Error(); } catch {}\nreturn raw;', 'asks past 3'],
+    ['a way out before the refusal is named', 'if (o.skip) return raw;\nif (o.bad) return null;\nreturn raw;', 'asks,refuses past 2'],
+    ['an assertion that is left early says so', 'if (o.ok) return;\nif (o.bad) throw new Error();', 'asks,refuses past 2'],
+    ['a predicate that says no refuses nobody', 'if (o.safe) return false;\nreturn true;', 'asks past 2,3'],
+    ['a refusal in a loop may ask nobody', 'for (const a of o.all) if (a.bad) throw new Error();\nreturn raw;', 'asks past 3'],
+    ['the one way out asks', 'return o.ok ? raw : null;', 'gives past -'],
+    ['another way out that does not ask is named', 'if (o.odd) return raw;\nreturn o.ok ? raw : null;', 'asks,gives past 2'],
+  ].entries()) {
+    writeFileSync(join(dir, `c${i}.ts`), `export function f(raw, o) {\n${body}\n}\n`);
+    const r = conditionsAt(dir, `c${i}.ts`, 1);
+    said(label, `${r.asks.map((a) => a.does)} past ${r.past(r.asks.filter((a) => a.does !== 'asks')).join() || '-'}`, want);
+  }
+  for (const [i, [label, files, want]] of [
+    ['a switch is said with what sets it, and what that is', ["const loop = host === name;\nrun({ inner: loop });"], '2 loop <host === name>'],
+    ['a switch is followed through another name', ['ask(cfg.within);', 'export function ask(inner) {}', 'export const cfg = { within: Boolean(stand) };'], '1 Boolean(stand)'],
+    ['a switch handed on by shorthand', ['const inner = Boolean(env.IN);\nrun({ inner });'], '1 Boolean(env.IN)'],
+    ['a switch that is on by default', ['export function ask(inner = true) {}'], '1 true'],
+    ['one that is off, or only handed on, sets nothing', ['run({ inner: false });\ngo({ inner: opts.inner });\ngo({ inner: opts.inner ?? false });\ngo({ inner: opts.inner === true });\ngo({ ...(opts.inner ? { inner: true } : {}) });'], ''],
+    ['one that is on where it was off is said', ['go({ ...(!opts.inner ? { inner: true } : {}) });\ngo({ inner: opts.inner ?? true });\ngo({ ...(opts.inner ? {} : { inner: true }) });'], '1 true; 2 opts.inner ?? true; 3 true'],
+  ].entries()) {
+    const names = files.map((text, k) => { writeFileSync(join(dir, `s${i}-${k}.ts`), text); return `s${i}-${k}.ts`; });
+    said(label, switchedBy(dir, names, 'inner').map((x) => `${x.line} ${x.said}${x.is ? ` <${x.is[1]}>` : ''}`).join('; '), want);
+  }
+  for (const [i, [label, body, want]] of [
+    ['where a name comes from is followed through its consts', 'const props = propsOf(c.executionCtx);\nconst who = props.id;', ' `who` is `props.id` (line 3), and `props` is `propsOf(c.executionCtx)` (line 2).'],
+    ['one that the request brings is said to be', "const who = c.req.header('x-who');", " `who` is `c.req.header('x-who')` (line 2), which the request itself brings."],
+    ['the same behind a name', 'const all = req.headers;\nconst who = all.id;', ' `who` is `all.id` (line 3), and `all` is `req.headers` (line 2), which the request itself brings.'],
+    ['one that is looked up with what the request brings is not said to be brought', 'const who = await sessionOf(req.headers.cookie);', ' `who` is `sessionOf(req.headers.cookie)` (line 2).'],
+    ['nor is one that is asked about beside it', "const who = c.req.header('x-who') && known(id);", " `who` is `c.req.header('x-who') && known(id)` (line 2)."],
+    ['what the function that gives it gives back is said', 'const who = ownerOf(c);', ' `who` is `ownerOf(c)` (line 2); ownerOf() at near.ts:1 gives back `c.executionCtx.props`.'],
+    ['one that is written twice is not said', "let who = own();\nwho = c.req.query('who');", ''],
+    ['one that looks like a key is not shown', "const who = same('k9Lm2QxTr7Vw4Zp1');", ''],
+    ['the query that fills it is said', "const sql = 'select owner from boats where id = $1';\nconst who = await db.query(sql, [id]);", ' `who` is `db.query(sql, [id])` (line 3), and `sql` is `select owner from boats where id = $1`.'],
+  ].entries()) {
+    writeFileSync(join(dir, 'near.ts'), 'export function ownerOf(c) { return c.executionCtx.props; }\n');
+    writeFileSync(join(dir, `f${i}.ts`), `import { ownerOf } from './near.js';export async function f(c, req, id) {\n${body}\n}\n`);
+    said(label, comesFrom(dir, `f${i}.ts`, 1 + body.split('\n').length, 'who'), want);
+  }
+  // A number that a helper turns away by its size, and a helper that only looks as if it did.
+  const TURNS = "export function price(list) { for (const x of list) one(x); }\nfunction one(x) { return count(x.quantity); }\nfunction count(v) {\n  if (v < 1 || v > 99) throw new Error('no');\n  return v;\n}\n";
+  for (const [i, [label, helper, route, want]] of [
+    ['a size that is asked two calls on is named with its line', TURNS, "app.post('/a', (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n});", 'price 3 4 v < 1 || v > 99'],
+    ['the same where the route is given its handler by name', TURNS, "const make = (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n};\napp.post('/a', guard, make);", 'price 3 4 v < 1 || v > 99'],
+    ['one that is only written down is not', TURNS.replace("throw new Error('no')", "console.log('no')"), "app.post('/a', (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n});", 'null'],
+    ['one of another number is not', TURNS.replace('x.quantity', 'x.weight'), "app.post('/a', (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n});", 'null'],
+    ['one that another route calls is not', TURNS, "app.post('/b', (q) => price(q.list));\napp.post('/a', (q) => {\n  return put(q.quantity);\n});", 'null'],
+    ['one that is called after the use is not', TURNS, "app.post('/a', (q) => {\n  put(q.quantity);\n  return price(q.list);\n});", 'null'],
+    ['one that is asked only sometimes is not', TURNS.replace('  if (v < 1', '  if (STRICT) if (v < 1'), "app.post('/a', (q) => {\n  const all = price(q.list);\n  return put(q.quantity);\n});", 'null'],
+  ].entries()) {
+    writeFileSync(join(dir, `z${i}h.ts`), helper);
+    const text = `import { price } from './z${i}h.js';\n${route}\n`;
+    writeFileSync(join(dir, `z${i}.ts`), text);
+    const got = sizedBy(dir, `z${i}.ts`, text.split('\n').findIndex((l) => l.includes('put(')) + 1, 'quantity');
+    said(label, got ? `${got.by} ${got.calledAt} ${got.line} ${got.said}` : 'null', want);
+  }
+  for (const [i, [label, body, want]] of [
+    ['a private field that is filled once and only read by key is named', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }', 'set of Box, settings'],
+    ['  filled with what the code says, it is no setting', 'private readonly set: Settings;\nconstructor() { this.set = clean({ env: 1 }); }\nget(k) { return this.set[k]; }', 'set of Box'],
+    ['one that is written again is not', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }\nput(k, v) { this.set[k] = v; }', 'null'],
+    ['one that is handed out whole is not', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nall() { return this.set; }', 'null'],
+    ['one that others can reach is not', 'readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }', 'null'],
+    ['one whose object is handed on whole is not', 'private readonly set: Settings;\nconstructor() { this.set = clean(process.env); }\nget(k) { return this.set[k]; }\ngo() { fill(this); }', 'null'],
+  ].entries()) {
+    writeFileSync(join(dir, `k${i}.ts`), `export class Box {\n${body}\n}\n`);
+    const got = keptIn(dir, `k${i}.ts`, 3);
+    said(label, got ? `${got.name} of ${got.of}${got.settings ? ', settings' : ''}` : 'null', want);
+  }
+  // Nothing outside of the project is opened, and nothing that a terminal acts on is shown.
+  {
+    const out = join(UNIT, 'asks-outside.ts');
+    writeFileSync(out, 'export function ownerOf(c) { return c.outside; }\n');
+    rmSync(join(dir, 'link.ts'), { force: true });
+    symlinkSync(out, join(dir, 'link.ts'));
+    writeFileSync(join(dir, 'l.ts'), "import { ownerOf } from './link.js';\nexport function f(c) {\nconst who = ownerOf(c);\n}\n");
+    said('an import that leads out of the project is not opened', comesFrom(dir, 'l.ts', 4, 'who'), ' `who` is `ownerOf(c)` (line 3).');
+    let nth = 0;
+    const shown = (code) => { writeFileSync(join(dir, `e${++nth}.ts`), `export function f(c, db) {\n${code}\n}\n`); return comesFrom(dir, `e${nth}.ts`, 4, 'who'); };
+    said('an escape in the text of a query is not shown', String(/\u001b/.test(shown("const sql = 'select \\x1b[2J from boats';\nconst who = db.query(sql);"))), 'false');
+    for (const code of [0x1b, 0x202e, 0x9b, 0x2066]) said(`a character that changes what a terminal shows is not shown (${code.toString(16)})`, String(shown(`const who = c.find('${String.fromCharCode(code)}a');`).includes(String.fromCharCode(code))), 'false');
+    said('a query that looks like it holds a key is not shown', String(/k9Lm2/.test(shown("const sql = 'select a from b where c = k9Lm2QxTr7Vw4Zp1';\nconst who = db.query(sql);"))), 'false');
+  }
+  for (const [i, [label, body, all]] of [
+    ['a helper that catches everything itself is said to', "try { await db.put(x); } catch (e) { console.error('no', e); }", true],
+    ['one that throws on is not', 'try { await db.put(x); } catch (e) { throw e; }', false],
+    ['one that asks the database again in its catch is not', 'try { await db.put(x); } catch (e) { await db.log(e); }', false],
+    ['one with a call before its try is not', 'open(x);\ntry { await db.put(x); } catch (e) {}', false],
+    ['one that hands a promise back unwaited is not', 'try { return db.put(x); } catch (e) {}', false],
+  ].entries()) {
+    writeFileSync(join(dir, `h${i}.ts`), `export async function take${i}(x) {\ntry { one(x); } catch {}\nawait keep(x);\n}\nasync function keep(x) {\n${body}\n}\n`);
+    said(label, String(/waits for keep\(\) at line 3, which catches all that goes wrong in it itself \(line 5\)/.test(holdsOwn(dir, [`h${i}.ts`], `take${i}`))), String(all));
+  }
 }
 
 rmSync(UNIT, { recursive: true, force: true });

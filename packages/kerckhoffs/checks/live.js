@@ -433,7 +433,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (credential && target.protocol === 'https:' && !c.attrs.secure) missing.push('Secure');
       const ss = String(c.attrs.samesite ?? '').toLowerCase();
       if (!ss) missing.push('SameSite');
-      else if (ss === 'none' && !c.attrs.secure) missing.push('Secure with SameSite=None');
+      else if (ss === 'none' && !c.attrs.secure) missing.push('Secure with SameSite None');
       if (!missing.length) continue;
       const error = missing.some((m) => m === 'HttpOnly' || m === 'Secure');
       add('cookie-flags', { key: name, severity: error ? 'error' : 'warning', endpoints: [{ method: r.method, route: r.path }], requests: [r],
@@ -530,7 +530,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (res.status === 200 && res.text.includes(String(id))) {
         add('object-ownership', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [ofB, res],
           message: `GET ${r.path}: test account a, asking for a record account b owns (one GET ${list} lists for b), gets it with 200. The route loads by the id in the path without checking the record belongs to the caller.`,
-          note: 'Load the record with the caller in the query (where id = $1 and user_id = $2), or compare its owner with the caller and answer 404.' });
+          note: 'Load the record with the caller in the query (where id is $1 and user_id is $2), or compare its owner with the caller and answer 404.' });
       }
     });
     if (routes.some((x) => x.signedIn && x.method !== 'GET' && x.path.includes(':'))) notes.push('live object-ownership: write routes are not replayed across accounts (they would change account b\'s records); the static half judges them');
@@ -629,7 +629,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (short) { notes.push(`live csrf: ${r.method} ${r.path}: ${short}`); return; }
       add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
         message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
-        note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite=Lax.' });
+        note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite Lax.' });
     });
   });
 
