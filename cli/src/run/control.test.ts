@@ -636,6 +636,10 @@ describe('who wrote a design edit', () => {
     expect(measuredSaid({ ...on, by: 'Ada' })).toContain(writtenSaid('Ada'));
     expect(measuredSaid(on)).not.toContain('Written by');
     expect(measuredOf({ ...on, by: 'Ada 5.5 (high)' })).toEqual({ ...on, by: 'Ada 5.5 (high)' });
+    const did = { file: 'site.css', line: 2, from: 'a', to: '' };
+    expect(measuredOf({ ...on, by: 'Ada', did })).toEqual({ ...on, by: 'Ada', did });
+    for (const no of [7, { ...did, line: 0 }, { ...did, from: 'a'.repeat(161) }, { ...did, to: 'a\nb' }, { ...did, from: '' }]) expect(measuredOf({ ...on, by: 'Ada', did: no })).toEqual({ ...on, by: 'Ada' });
+    expect(measuredSaid({ ...on, by: 'Ada', did })).toBe(measuredSaid({ ...on, by: 'Ada' }));
     for (const by of ['@ada', 'a\nb', '[x](http://x.example)', '', 7, 'a'.repeat(61)]) expect(measuredOf({ ...on, by }), String(by)).toBeUndefined();
     expect(writerOf('@ada')).toBe('the model of this run');
   });

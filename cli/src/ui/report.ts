@@ -88,14 +88,19 @@ function editsSaid(edits: ToldEdit[], expanded: boolean): string {
     : `The edit is for ${places(edits)}. Ctrl+O shows it.`;
 }
 
+const didSaid = ({ file, line, from, to }: ToldEdit) => `In ${printable(file)}:${line}, ${!from ? `“${printable(to)}” was added` : !to ? `“${printable(from)}” was taken out` : `“${printable(from)}” became “${printable(to)}”`}.`;
+
 // What a design finding asks for, each part a paragraph of its own once opened: nothing of it goes in by itself.
 function designSaid(f: ProvedFinding, expanded: boolean): string[] {
   const { change, edits: ready, choice, offered, rest, unready } = f.design!;
   const tried = f.fix?.state === 'fixed' || Boolean(f.fix?.attempts);
   const lines = (edits: ToldEdit[]) => (expanded ? edits.flatMap((e) => [...linesOf(e.from).map((l) => `- ${l}`), ...linesOf(e.to).map((l) => `+ ${l}`)]) : []);
   const until = (s: string) => `${printable(s)}${/[.!?]$/.test(s) ? '' : '.'}`;
+  // What the point asked for is done: what was done is said in its place, or nothing.
+  const written = f.fix?.state === 'fixed' && f.fix.checked?.measured?.by ? f.fix.checked.measured : undefined;
   return [
-    ...(change ? [until(change)] : []),
+    ...(written?.did ? [didSaid(written.did)] : []),
+    ...(change && !written ? [until(change)] : []),
     ...(ready ? [editsSaid(ready, expanded), ...lines(ready)] : []),
     ...(offered ? [`Your choice, since ${until(choice ?? '')} ${editsSaid(offered, expanded)}`, ...lines(offered)] : []),
     ...(rest ? [`Left without an edit: ${until(rest)}`] : []),

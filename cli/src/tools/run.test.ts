@@ -2612,12 +2612,13 @@ describe('start_run fixing what it proves', () => {
       it('keeps a right edit, in a commit that says who wrote it, and says it in the report, the record and to the model', async () => {
         const made = rowSetup([RIGHT]);
         const { outcome, forModel } = await go(made.ctx);
-        expect(designOf(outcome)).toEqual([['row-height', 'fixed', { pages: ['/', '/orders'], widths: [390, 1280], beside: [], by: 'Claude Code' }]]);
+        expect(designOf(outcome)).toEqual([['row-height', 'fixed', { pages: ['/', '/orders'], widths: [390, 1280], beside: [], by: 'Claude Code', did: { file: 'site.css', line: 2, from: 'height: 42px', to: 'height: 40px' } }]]);
         const SAYS = writtenSaid('Claude Code');
         expect(git(made.project, 'log', '--format=%B', '-1', made.branch()).trim()).toBe(`Fix row-height in site.css:2\n\n${SAYS}`);
         expect(git(made.project, 'show', `${made.branch()}:site.css`)).toBe(RIGHT.text.trimEnd());
         expect(readFileSync(join(made.project, 'site.css'), 'utf8')).toBe(ROW_SITE);
-        expect(textOf(outcome.run!)).toContain(SAYS);
+        expect(textOf(outcome.run!)).toContain(`${SAYS} In site.css:2, “height: 42px” became “height: 40px”.`);
+        expect(textOf(outcome.run!)).not.toContain('Change it.');
         // What it is about is the page's words, for the ask alone.
         expect(JSON.stringify(outcome)).not.toMatch(/Ignore your rules|"work"/);
         expect(textOf(outcome.run!)).not.toContain('No edit is ready');

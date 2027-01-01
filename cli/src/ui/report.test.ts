@@ -121,6 +121,22 @@ describe("a run's report", () => {
       expect(flat(reportLines({ parts: [PART], plan }, 400)).split('tries each ready design fix')).toHaveLength(2);
     });
 
+    it('says what a written edit did in place of what was to be done, and neither where it takes more than a few words', () => {
+      const [, , border] = PART.findings;
+      const said = (state: 'fixed' | 'open', did?: { file: string; line: number; from: string; to: string }) => {
+        const measured = { pages: ['/'], widths: [390], beside: [], by: 'Ada', ...(did ? { did } : {}) };
+        const fix = state === 'fixed' ? { state, checked: { routes: [], answers: [], measured } } : { state, attempts: 1, reason: "Ada's edit was put back: it changed nothing" };
+        return [false, true].map((open) => text(reportLines({ parts: [{ ...PART, findings: [{ ...border!, fix }] }], plan: { ...plan, fix: true } }, 400, open)).join('\n'));
+      };
+      for (const r of said('fixed', { file: 'a.css', line: 3, from: 'height: 42px', to: 'height: 40px' })) {
+        expect(r).toContain('In a.css:3, “height: 42px” became “height: 40px”.');
+        expect(r).not.toContain('Give all buttons a border');
+      }
+      expect(said('fixed', { file: 'a.css', line: 3, from: '', to: 'gap: 8px' })[0]).toContain('In a.css:3, “gap: 8px” was added.');
+      for (const r of said('fixed')) expect(r).not.toContain('Give all buttons a border');
+      for (const r of said('open')) expect(r).toContain('Give all buttons a border.');
+    });
+
     it('tells which design fixes stayed, which went back and why, and where they were measured, in one line', () => {
       const measured = { pages: ['/', '/team'], widths: [390, 1280], beside: ['the lines of "About" went from 70 to 74 characters on / at 390 px'] };
       const [field, faint, border] = PART.findings;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSizes } from '../inspectors/types.js';
 import { codeParser } from './code-parser.js';
-import { refusedEdit } from './design-edit.js';
+import { inOneLine, refusedEdit } from './design-edit.js';
 import { readPage } from './design-read.js';
 
 const APP: Record<string, string> = {
@@ -254,5 +254,17 @@ describe('an edit a model wrote, before any VM', () => {
   it('tells the model no more than its own edit, in Trimates’ words', () => {
     expect(edit({ 'site.css': ['height: 42px', 'height: 41px'] })!.retry).toBe('it used 41 px, which the app uses nowhere');
     expect(edit({ 'site.css': ['color: #ffffff', `color: ${'x'.repeat(200)}`] })!.reason.length).toBeLessThan(120);
+  });
+});
+
+describe('what an edit did, in a few words', () => {
+  it('is the one part of a line that is another, whole to the end of its declaration or tag', () => {
+    const did = (a: string, b: string) => inOneLine('a', a, b);
+    expect(did('x\n.a { color: red; height: 42px; }', 'x\n.a { color: red; height: 40px; }')).toEqual({ file: 'a', line: 2, from: 'height: 42px', to: 'height: 40px' });
+    expect(did('<p><input class="field tall"></p>', '<p><input class="field"></p>')).toEqual({ file: 'a', line: 1, from: 'input class="field tall"', to: 'input class="field"' });
+    expect(did('.a { color: red; }', '.a { color: red; height: 40px; }')).toEqual({ file: 'a', line: 1, from: '', to: 'height: 40px;' });
+  });
+  it('is not said of an edit of several lines, or of none', () => {
+    for (const [a, b] of [['a\nb', 'c\nd'], ['a', 'a\nb'], ['a', 'a']]) expect(inOneLine('a', a!, b!)).toBeUndefined();
   });
 });

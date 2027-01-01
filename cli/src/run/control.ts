@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Finding, RoutesFollowed } from '../inspectors/types.js';
+import type { Finding, RoutesFollowed, ToldEdit } from '../inspectors/types.js';
 import { type Inspector } from '../ui/theme.js';
 import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
@@ -576,17 +576,26 @@ export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
 export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; measured?: MeasuredOn };
 // by: whose model wrote the edit, when Trimates did not.
+// did: what that edit changed, where it is short enough to say; the code's words, so only the person is told.
 // part: the edit is for some of its point only. It is kept here so that no text made from it can leave that out.
-export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[]; part?: true; by?: string };
+export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[]; part?: true; by?: string; did?: ToldEdit };
+// As much of an edit as is said in the line of its point.
+export const DID_MOST = 160;
+export const didOf = (v: unknown): ToldEdit | undefined => {
+  const d = (v ?? {}) as Partial<ToldEdit>;
+  const text = (s: unknown, most: number): s is string => typeof s === 'string' && s.length <= most && !/[\p{C}\p{Zl}\p{Zp}]/u.test(s);
+  return text(d.file, 400) && d.file && Number.isInteger(d.line) && d.line! > 0 && text(d.from, DID_MOST) && text(d.to, DID_MOST) && d.from.length + d.to.length <= DID_MOST && (d.from || d.to) ? { file: d.file, line: d.line!, from: d.from, to: d.to } : undefined;
+};
 // As a record kept it, or nothing: read in part it would call more measured, or less changed, than was.
 export function measuredOf(v: unknown): MeasuredOn | undefined {
   const m = (v ?? {}) as Partial<MeasuredOn>;
   const words = (x: unknown, most: number): x is string[] => Array.isArray(x) && x.length <= most && x.every((s) => typeof s === 'string' && /^[^\p{C}\p{Zl}\p{Zp}]{1,600}$/u.test(s));
   if (!words(m.pages, 20) || !m.pages.length || !words(m.beside, 41)) return undefined;
   if (!Array.isArray(m.widths) || !m.widths.length || m.widths.length > 10 || !m.widths.every((w) => Number.isInteger(w) && w > 0 && w < 10_000)) return undefined;
+  const did = didOf(m.did);
   if (m.part !== undefined && m.part !== true) return undefined;
   if (m.by !== undefined && !(typeof m.by === 'string' && WRITER.test(m.by))) return undefined;
-  return { pages: m.pages, widths: m.widths, beside: m.beside, ...(m.part ? { part: true } : {}), ...(m.by ? { by: m.by } : {}) };
+  return { pages: m.pages, widths: m.widths, beside: m.beside, ...(m.part ? { part: true } : {}), ...(m.by ? { by: m.by } : {}), ...(m.by && did ? { did } : {}) };
 }
 // It goes into commits and pull requests, so a name that could be more than a name there is not said.
 const WRITER = /^[\p{L}\p{N}][\p{L}\p{N} ._+()-]{0,59}$/u;

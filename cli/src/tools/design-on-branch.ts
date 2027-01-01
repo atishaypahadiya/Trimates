@@ -1,9 +1,9 @@
 import { ITTEN_LOOK, LOOK_SECONDS } from '../inspectors/itten.js';
-import { type Finding, type InspectorResult, type Located } from '../inspectors/types.js';
+import { type Finding, type InspectorResult, type Located, type ToldEdit } from '../inspectors/types.js';
 import { changesOf, commitMessage, readyOf } from '../run/change.js';
 import { commitFiles } from '../run/commit-files.js';
-import { type Baselines, type BranchProof, type Checked, compareControl, comparedSet, type Left, type ComparedSummary, leftToCheck, readChanges, routeChanges, summaryOf, writerOf, writtenSaid } from '../run/control.js';
-import { refusedEdit } from '../run/design-edit.js';
+import { type Baselines, type BranchProof, type Checked, compareControl, comparedSet, didOf, type Left, type ComparedSummary, leftToCheck, readChanges, routeChanges, summaryOf, writerOf, writtenSaid } from '../run/control.js';
+import { inOneLine, refusedEdit } from '../run/design-edit.js';
 import { designLoop, type DesignChange, type Measured, MODEL_TRIES, type Wrote } from '../run/design-fix.js';
 import { type Looks, mendsPart } from '../run/design-looks.js';
 import { designPrompt } from '../run/design-prompt.js';
@@ -105,6 +105,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   };
 
   const commits = new Map<DesignChange, string>();
+  const did = new Map<Finding, ToldEdit>();
   const write = async (found: Finding, retry?: string): Promise<Wrote> => {
     const { fixing, project } = o.open!;
     const failed = (reason: string, more: Partial<Extract<Wrote, { reason: string }>> = {}): Wrote => ({ reason, retry: 'it ended before an edit was written', ...more });
@@ -136,6 +137,9 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
     if (no) return { ...no, wrote: true };
     const change: DesignChange = { name: found.rule, findings: [found] };
     commits.set(change, made.commit);
+    const [only, ...others] = changed.files;
+    const line = only && !others.length ? inOneLine(only.slice(top.length), was.read(only) ?? '', now.read(only) ?? '') : undefined;
+    if (line) did.set(found, { ...line, from: o.hide(line.from), to: o.hide(line.to) });
     return { change };
   };
 
@@ -183,7 +187,8 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   const name = o.open && o.open.fixing.name;
   for (const f of o.open?.findings ?? []) {
     const out = r.points.get(f)!;
-    if (out.kept) fixes.set(f, { state: 'fixed', checked: out.settled ? checked : { ...checked, measured: { ...checked.measured!, by: writerOf(name!) } } });
+    const said = didOf(did.get(f));
+    if (out.kept) fixes.set(f, { state: 'fixed', checked: out.settled ? checked : { ...checked, measured: { ...checked.measured!, by: writerOf(name!), ...(said ? { did: said } : {}) } } });
     else fixes.set(f, { state: 'open', attempts: out.tries, reason: !out.tries ? out.reason : !out.wrote ? `${name} wrote no edit for it: ${out.reason}` : out.tries > 1 ? `${name} tried twice, and its last edit was put back: ${out.reason}` : `${name}'s edit was put back: ${out.reason}` });
   }
   const model = [...r.points.values()].some((p) => p.kept && !p.settled);

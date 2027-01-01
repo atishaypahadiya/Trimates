@@ -1,4 +1,4 @@
-import type { AppSizes, OpenWork } from '../inspectors/types.js';
+import type { AppSizes, OpenWork, ToldEdit } from '../inspectors/types.js';
 import { oneLine, secretByAnySpelling } from '../tools/paths.js';
 import { codeParser } from './code-parser.js';
 import { classMoved, type Page, readPage, readStyle, samePage, type Style } from './design-read.js';
@@ -107,6 +107,23 @@ const UNREAD = (file: string) => `it changed ${said(file)} in a way Trimates cou
 const KNOWN_MOST = 400_000;
 const said = (s: string) => oneLine(s).slice(0, 60);
 const refused = (reason: string): Refused => ({ reason, retry: reason.replace('your app', 'the app') });
+
+// What an edit did, where it is one change in one line: the part that is another, out to the ends of its declaration or tag.
+export function inOneLine(file: string, before: string, after: string): ToldEdit | undefined {
+  const [a, b] = [before.split('\n'), after.split('\n')];
+  const other = a.flatMap((l, i) => (l === b[i] ? [] : [i]));
+  if (a.length !== b.length || other.length !== 1) return undefined;
+  const at = other[0]!;
+  const [from, to] = [a[at]!, b[at]!];
+  const ends = /[;{}<>]/;
+  let [start, last] = [0, 0];
+  while (start < Math.min(from.length, to.length) && from[start] === to[start]) start++;
+  while (last < Math.min(from.length, to.length) - start && from.at(-1 - last) === to.at(-1 - last)) last++;
+  while (start > 0 && !ends.test(from[start - 1]!)) start--;
+  while (last > 0 && !ends.test(from.at(-last)!)) last--;
+  const part = (s: string) => s.slice(start, s.length - last).trim();
+  return { file, line: at + 1, from: part(from), to: part(to) };
+}
 
 // Whether any edit could join this point's labels to their fields: that is checked in JSX alone, and the point is gone
 // only when every label is joined. A label whose place is not known can be in any JSX with a label.
