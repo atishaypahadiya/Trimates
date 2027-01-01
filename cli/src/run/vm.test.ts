@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { findLimactl, kerckhoffsTool, LAUNCHER, runInVm, vmUnavailable } from './vm.js';
 
@@ -50,6 +50,15 @@ describe('running a copy in the VM', () => {
   it('says a dependency downloads a file as it installs, when the VM\'s proxy refused it', async () => {
     const r = await failing(['guest: install', 'binary: Downloading https://github.com/x/y/releases/a.tar.gz', 'binary: tunneling socket could not be established, statusCode=407', 'error: install script from "picture" exited with 1']);
     expect(r).toMatchObject({ error: expect.stringContaining('a dependency downloads a file from github.com as it installs, which the install in the VM does not reach'), printed: 'error: install script from "picture" exited with 1' });
+  });
+
+  // As npm and pnpm print it when the VM's proxy refuses the registry itself.
+  it('says an install asked for a port the VM does not let out to, whichever tool and protocol', async () => {
+    const said = (port: number) => expect.stringContaining(`it takes packages from an address on port ${port}, and the VM lets an install out to ports 80 and 443 alone; use a registry on one of those`);
+    expect(await failing(['guest: install', 'npm error code E407', 'npm error 407 Proxy Authentication Required - GET https://npm.example.com:8443/ms'])).toMatchObject({ error: said(8443) });
+    expect(await failing(['guest: install', 'npm error code E407', 'npm error 407 Proxy Authentication Required - GET http://npm.example.com:4873/ms/-/ms-2.1.3.tgz'])).toMatchObject({ error: said(4873) });
+    expect(await failing(['guest: install', ' ERR_PNPM_FETCH_407  GET https://npm.example.com:8443/ms: Proxy Authentication Required - 407'])).toMatchObject({ error: said(8443) });
+    expect((await failing(['guest: install', 'npm error 407 Proxy Authentication Required - GET https://npm.example.com:443/ms'])) as object).not.toMatchObject({ error: expect.stringContaining('on port') });
   });
 
   it('reads the step that failed and not one before it, and shows its last lines when it says nothing Trimates knows', async () => {
@@ -142,6 +151,9 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo '{"appStarted":true}' > "$out/run.json"`)).toEqual({ error: 'the VM wrote a run.json Trimates does not know' });
     expect(await run(`echo 'not json' > "$out/run.json"`)).toEqual({ error: 'the VM wrote no readable run.json' });
     expect(await run('exit 3')).toMatchObject({ stage: 'wall' });
+    // Said by the launcher in words for a person, and only by it: a stage of the VM that ends with the same number is not it.
+    expect(await run("echo 'launch: creating trimates-x (2 CPUs, 4 GiB)' >&2; echo 'launch: the wall on this Mac: the VM could reach this Mac, so nothing of the project went in' >&2; exit 4")).toMatchObject({ stage: 'wall', error: 'the VM could reach this Mac, so nothing of the project went in' });
+    expect(await run("echo 'launch: provision' >&2; exit 4")).toMatchObject({ stage: 'provision' });
   });
 
   it('says what was in the way when the machine was not free, and where a failed run stopped', async () => {
@@ -263,7 +275,7 @@ esac
     const out = join(root, `out-${n++}`);
     mkdirSync(join(root, 'tool', 'bin'), { recursive: true });
     writeFileSync(join(out + '-recipe.json'), '{}');
-    const said = spawnSync('/bin/bash', [LAUNCHER, '--bundle', join(repo, 'b.bundle'), '--recipe', `${out}-recipe.json`, '--tool', join(root, 'tool'), '--out', out], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, LIMA_HOME: '/tmp/lima', VMRUN_MIN_FREE_GIB: '0', VMRUN_WAIT_S: '1' }, encoding: 'utf8' });
+    const said = spawnSync('/bin/bash', [LAUNCHER, '--bundle', join(repo, 'b.bundle'), '--recipe', `${out}-recipe.json`, '--tool', join(root, 'tool'), '--out', out], { env: { PATH: `${bin}:/usr/bin:/bin:${dirname(process.execPath)}`, HOME: root, LIMA_HOME: '/tmp/lima', VMRUN_MIN_FREE_GIB: '0', VMRUN_WAIT_S: '1' }, encoding: 'utf8' });
     expect(said.status).toBe(1);
     expect(said.stderr).toContain('launch: Lima did not make the VM: the vz driver needs macOS 13 or later\n');
     expect(await run('echo "launch: Lima did not make the VM: the vz driver needs macOS 13 or later" >&2; exit 1')).toEqual({ error: 'the VM run failed (exit 1): Lima did not make the VM: the vz driver needs macOS 13 or later' });
