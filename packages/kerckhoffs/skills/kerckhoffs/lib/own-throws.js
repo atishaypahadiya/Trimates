@@ -265,5 +265,8 @@ export function runsThere(own, file, line, name) {
   const deep = isMember(on) && bare(on.object).type !== 'ThisExpression';
   while (isMember(on) || isCall(on)) on = bare(isMember(on) ? on.object : on.callee);
   const i = on.type === 'Identifier' ? importOf(it.program, on.name) : null;
+  // store.fill(), where store is brought in from a file of the project's that holds one fill() and no other.
+  const at = !deep && i && isMember(callee) && bare(callee.object) === on ? own.fileOf(file, i.from) : null;
+  if (at && (own.index().fns.get(name) ?? []).filter((q) => q.file === at && !q.cls).length === 1) return true;
   return deep || i && !/^[.@~#]\.?\//.test(i.from) ? false : null;
 }
