@@ -62,6 +62,39 @@ export const limits = (reach) => somewhere(reach, turnsAway)
   || reach.packages.some((c) => LIMITERS.test(c.spec))
   || reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => COUNTS.test(c.name) && !/^(?:is|has)\w*Error$|Error$/.test(c.name) || c.chain.length > 1 && SPENDS.test(c.name) && c.chain.slice(0, -1).some((n) => /limit|throttle/i.test(n ?? ''))));
 
+// Where a piece of code counts and turns away: the 429 it answers, or the call that asks a limiter.
+function countsAt(reach) {
+  for (const body of reach.bodies) { const all = tokensOf(body); const k = all.findIndex((t, i) => turnsAway(t, i, all)); if (k >= 0) return { at: { file: body.ctx.file, line: all[k].line }, answers: true }; }
+  const p = reach.packages.find((c) => LIMITERS.test(c.spec));
+  if (p) return { at: { file: p.ctx.file, line: p.ctx.tokens[p.at]?.line }, name: p.name };
+  for (const { ctx, range } of reach.bodies) { const c = callsIn(ctx.tokens, ...range).find((q) => limits({ bodies: [], packages: [{ spec: '', ...q }] }) || COUNTS.test(q.name) && !/Error$/.test(q.name) || q.chain.length > 1 && SPENDS.test(q.name) && q.chain.slice(0, -1).some((n) => /limit|throttle/i.test(n ?? ''))); if (c) return { at: { file: ctx.file, line: ctx.tokens[c.at].line }, name: c.chain.filter(Boolean).join('.') }; }
+  return null;
+}
+// What counts tries on the way to a route, by the name and the line it is put
+// there with, and where it answers 429: { name, at, answers }, or null.
+export function limitSeen(follow, { r, ctx, home, uses }) {
+  let got = null;
+  const look = (on, range) => {
+    if (got) return;
+    const layer = follow.layer(on, range);
+    if (!limits(layer)) return;
+    const found = countsAt(layer);
+    const [a, b] = range;
+    const names = [];
+    for (let k = a; k <= b && on.tokens[k].type === 'name'; k += 2) { names.push(on.tokens[k].value); if (!dot(on.tokens[k + 1])) break; }
+    got = { name: names.join('.') || found?.name || 'a limiter', at: { file: on.file, line: on.tokens[a].line }, answers: found?.answers ? found.at : null };
+  };
+  if (!r.kind) {
+    for (const range of layerRangesOn(home, r)) look(home, range);
+    for (const range of layerRangesBefore(home, r, uses)) look(home, range);
+    follow.outside(home.file, (layer, on, range) => { look(on, range); return false; });
+  }
+  if (got) return got;
+  const own = follow.reach(ctx, [r.handler.from, r.handler.to]);
+  const found = limits(own) ? countsAt(own) : null;
+  return found && { name: found.name ?? 'a count', at: found.at, answers: null, inside: true };
+}
+
 const TRIES = /^(?:compare(?:Sync)?|sign_?in\w*|sign_?up\w*|log_?in\w*|authenticate\w*|register\w*|create\w*(?:User|Account)\w*|verify(?:\w*(?:Password|Otp|Totp|Code|Token|Credentials?|Hash))?|(?:check|validate)\w*(?:Password|Credentials?|Otp|Code)|send\w*|hash(?:Sync)?)$/i;
 // Whether what a route counts comes before what a script would repeat, up to
 // token at or up to the first try of a password or a code: true, false where
@@ -277,6 +310,12 @@ export function before(ctx, from, w) {
   return { ifs, calls };
 }
 
+// const [kind, outcome] = ...: the last name of a list that is taken apart.
+function inList(tokens, from, k) {
+  let q = k;
+  while (q > from && !isPunct(tokens[q], '[')) { if (opens(tokens[q]) || closes(tokens[q])) return false; q--; }
+  return isName(tokens[q - 1], ['const', 'let', 'var']);
+}
 // The code whose value a name holds at token i: const x = ..., x = ...,
 // const { x } = ..., const { user: x } = ....
 export function boundTo(ctx, from, i, name) {
@@ -285,7 +324,7 @@ export function boundTo(ctx, from, i, name) {
     if (!isName(tokens[k], name) || dot(tokens[k - 1])) continue;
     let eq = -1;
     if (isPunct(tokens[k + 1], '=')) eq = k + 1;
-    else if (isPunct(tokens[k + 1], ':') && isName(tokens[k - 1], ['const', 'let', 'var'])) { let q = k + 2; while (q < i && !isPunct(tokens[q], '=') && !isPunct(tokens[q], ';')) q++; if (isPunct(tokens[q], '=')) eq = q; } else if (isPunct(tokens[k + 1], ',') || isPunct(tokens[k + 1], '}')) {
+    else if (isPunct(tokens[k + 1], ':') && isName(tokens[k - 1], ['const', 'let', 'var'])) { let q = k + 2; while (q < i && !isPunct(tokens[q], '=') && !isPunct(tokens[q], ';')) q++; if (isPunct(tokens[q], '=')) eq = q; } else if (isPunct(tokens[k + 1], ',') || isPunct(tokens[k + 1], '}') || isPunct(tokens[k + 1], ']') && inList(tokens, from, k)) {
       let d = 0;
       let q = k;
       for (; q < i; q++) { if (opens(tokens[q])) d++; else if (closes(tokens[q]) && --d < 0) break; }
@@ -653,16 +692,16 @@ export const notBuilt = (follow, ctx, r) => r.kind === 'action' && ACTIONS.test(
   && textsOf(follow, projectOf(follow.root, ctx.file) ?? '.').some(({ file, text }) => ACTIONS.test(text) && follow.imported(file));
 
 // The middleware written on a route, one layer each.
-export function layersOn(follow, ctx, r) {
-  const { tokens } = ctx;
+function layerRangesOn({ tokens }, r) {
   if (r.kind || !r.args && !isPunct(tokens[r.call + 3], '(')) return [];
-  const args = r.args ?? parts(tokens, r.call + 3, closing(tokens, r.call + 3)).slice(1);
-  return args.slice(0, -1).map((range) => follow.layer(ctx, range));
+  return (r.args ?? parts(tokens, r.call + 3, closing(tokens, r.call + 3)).slice(1)).slice(0, -1);
 }
+export const layersOn = (follow, ctx, r) => layerRangesOn(ctx, r).map((range) => follow.layer(ctx, range));
 // The layers that app.use put before a route in its own file.
-export function layersBefore(follow, ctx, r, uses) {
-  return uses.filter((u) => u.call < r.call && (u.path === null || (r.within ?? r.path) === u.path || (r.within ?? r.path).startsWith(u.path.endsWith('/') ? u.path : `${u.path}/`)) && isName(ctx.tokens[r.call], ctx.tokens[u.call].value)).flatMap((u) => { const args = parts(ctx.tokens, u.call + 3, closing(ctx.tokens, u.call + 3)); return (u.path === null ? args : args.slice(1)).map((range) => follow.layer(ctx, range)); });
+function layerRangesBefore({ tokens }, r, uses) {
+  return uses.filter((u) => u.call < r.call && (u.path === null || (r.within ?? r.path) === u.path || (r.within ?? r.path).startsWith(u.path.endsWith('/') ? u.path : `${u.path}/`)) && isName(tokens[r.call], tokens[u.call].value)).flatMap((u) => { const args = parts(tokens, u.call + 3, closing(tokens, u.call + 3)); return u.path === null ? args : args.slice(1); });
 }
+export const layersBefore = (follow, ctx, r, uses) => layerRangesBefore(ctx, r, uses).map((range) => follow.layer(ctx, range));
 
 // app.use('/api/auth', authRouter): the routes that sign people in, and no
 // check of who is signed in.
@@ -698,6 +737,28 @@ function besideBody(all, req) {
 const A_SECRET = /pass|pwd|pin$|otp|code|secret|credential|answer|assertion|token|key|proof|signature/i;
 // Whether all that is read of a body was seen, and none of it is a secret.
 export const sentNoSecret = (body) => { const all = [...body.fields.values(), ...body.direct].map((f) => f.field); return all.length > 0 && !body.wholes.size && !body.through.size && !all.some((f) => A_SECRET.test(f) || LONG.test(f)); };
+// The names of all that a handler reads of a body, also by way of a name that
+// holds the whole of it; null beside them where the whole is handed on.
+export function namesRead({ tokens }, [from, to], body) {
+  const out = [...body.fields.values(), ...body.direct].map((f) => f.field);
+  const all = flat(tokens, from, to);
+  const whole = new Set([...body.wholes.keys(), ...body.through.keys()]);
+  all.forEach((t, k) => {
+    if (t.type !== 'name' || !whole.has(t.value) || dot(all[k - 1]) || isPunct(all[k + 1], '=') || isPunct(all[k + 1], ':')) return;
+    if (dot(all[k + 1]) && all[k + 2]?.type === 'name') { out.push(all[k + 2].value); return; }
+    // const { email, code } = body
+    if (isPunct(all[k - 1], '=') && isPunct(all[k - 2], '}')) { for (let q = k - 3; q >= 0 && !isPunct(all[q], '{'); q--) if (all[q].type === 'name' && !isPunct(all[q - 1], ':') && !isPunct(all[q - 1], '=')) out.push(all[q].value); return; }
+    out.push(null);
+  });
+  return out;
+}
+// Whether the code of a route shows that it signs somebody in: it is sent a
+// secret, it checks or makes one, or it hands out a session.
+export function signsSomebodyIn(reach, names) {
+  if (names.some((n) => n !== null && (A_SECRET.test(n) || LONG.test(n))) || opensSession(reach)) return true;
+  if (reach.packages.some((c) => /^(?:bcrypt(?:js)?|@node-rs\/(?:bcrypt|argon2)|argon2|jsonwebtoken|jose|passport|otplib|speakeasy|oslo|@oslojs\/.*|@simplewebauthn\/.*|openid-client)$/.test(c.spec) && !/^decode/.test(c.name))) return true;
+  return reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => /^(?:sign_?in|log_?in|authenticate|sign_?jwt|signAsync|(?:create|issue|mint|rotate|renew|refresh|revoke)_?(?:access|refresh|auth|user|login|id|bearer|jwt)_?(?:tokens?|sessions?)|(?:verify|check|compare)_?(?:password|credentials?|otp|totp|code|refresh_?token))\w*$/i.test(c.name)));
+}
 // What a route takes that a script could try over and over: 'nothing',
 // 'long' where all it takes is a token that is made and not chosen, or
 // 'something'. fields: the names of what it reads, or null where it hands on

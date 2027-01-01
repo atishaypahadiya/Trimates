@@ -76,6 +76,9 @@ import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand as leftToPerson } from '../lib/by-hand.js';
+import { PLAIN } from '../lib/plain.js';
+import { refusedBefore, refusedIn } from '../lib/refusal.js';
+import { keepReason } from '../lib/reasons.js';
 import { follower } from '../lib/follow.js';
 import { expressRoutes } from '../lib/handlers.js';
 import { sentNames } from '../lib/standing.js';
@@ -470,7 +473,8 @@ export function run(root) {
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
       extension: extension(locations, note),
-    }));
+    }), r.socket ? null : PLAIN['csrf/opened']);
+    keepReason(said, r.socket ? PLAIN.csrf : PLAIN['csrf/opened']);
     findings.push(said);
     return said;
   };
@@ -487,15 +491,19 @@ export function run(root) {
       : !named ? `${tries}, and whether the browser adds the cookie turns on the cookie's SameSite.`
       : cookie.site.startsWith('says') ? `Every SameSite the code sets is ${named} (${at}), and a browser does not add such a cookie to a form on another site. That the cookie that knows the user is one of them was not settled.`
       : `The cookie is SameSite=${named} (${at}), so a browser does not add it to a form on another site, and still does on another subdomain of this one.`;
+    const refusedBy = open.map((r) => [r, r.trace ? refusedBefore(r.trace, Infinity, [403, 415]) : r.ctx && refusedIn(follow, r.ctx, [r.handler.from, r.handler.to], [403, 415])]);
+    // Of all of them, or the others have none.
+    const turned = refusedBy.every(([, q]) => q) ? refusedBy[0][1].says.replace(/ before that$/, '') + (open.length > 1 ? ` on ${open[0].method} ${open[0].path}` : '') : null;
     // The code itself lets the cookie go along: nothing is left in doubt.
     const said = weigh(open[0].framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, file, certain ? 'sent from any site' : 'unguarded'),
-      message: `${file}: the app knows its users by a cookie, and ${seen ? `whether ${these} ${open.length === 1 ? 'refuses' : 'refuse'} what another site sends was not settled` : `no check that a request comes from the app's own pages was found in front of ${these}`}: ${listed}. ${sent} Refuse a request whose Sec-Fetch-Site is present and not same-origin (or whose Origin is not yours), or ask for a header or a token of your own, before the routes.`,
+      message: `${file}: the app knows its users by a cookie, and ${seen ? `whether ${these} ${open.length === 1 ? 'refuses' : 'refuse'} what another site sends was not settled` : turned ? `something turns requests away from ${these}, and whether that is for what another site sends was not judged` : `no check that a request comes from the app's own pages was found in front of ${these}`}: ${listed}.${turned && !seen ? ` ${turned}.` : ''} ${sent} Refuse a request whose Sec-Fetch-Site is present and not same-origin (or whose Origin is not yours), or ask for a header or a token of your own, before the routes.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
-    }), certain ? false : doubt);
+    }), certain ? false : doubt ?? (named ? null : PLAIN[cookie ? 'csrf/sent' : 'csrf']));
+    if (!cookie) keepReason(said, PLAIN.csrf);
     findings.push(held ? leftToPerson(said, held) : said);
   };
   const files = jsFiles(root);
