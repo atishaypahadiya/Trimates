@@ -46,7 +46,9 @@ cookie-flags.js	subject	maxAge === 0
 cookie-flags.js	subject	t.type !== 'name'
 cookie-flags.js	subject	!isPunct(tokens[i + 1], '(')
 cookie-flags.js	subject	close < 0
-cookie-flags.js	elsewhere	dotted && ['cookie', 'setCookie'].includes(t.value) && args.length >= 2
+cookie-flags.js	elsewhere	dotted && ['cookie', 'setCookie'].includes(t.value) && args.length >= 2 && args.length < 5
+cookie-flags.js	subject	!text.includes(name)
+cookie-flags.js	subject	!isName(tokens[i], name)
 cookie-flags.js	subject	tokens[i - 2].type === 'name' && !isPunct(tokens[i - 3], '.') && !isPunct(tokens[i - 3], '?.') && isMap(i - 2)
 cookie-flags.js	subject	dotted && t.value === 'set' && (isName(tokens[i - 2], ['cookies', 'cookieStore', 'jar', ...stores]) || callsCookies(i - 2))
 cookie-flags.js	subject	t.value === 'serialize' && args.length >= 2 && ((dotted && cookiePkg.has(tokens[i - 2]?.value)) || (!dotted && serializeNamed))

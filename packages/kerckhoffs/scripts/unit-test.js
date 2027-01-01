@@ -1462,7 +1462,11 @@ const saidOf = (() => {
   };
 })();
 const whyOf = (check, files) => saidOf(check, files, (f) => f.kerckhoffs?.byHand?.why ?? '');
-const saysOf = (name, check, files, expected) => { const got = saidOf(check, files); ok(`${check}: ${name}`, got === expected, got || 'nothing'); };
+const saysOf = (name, check, files, expected, wording = null) => {
+  const got = saidOf(check, files);
+  const text = wording ? saidOf(check, files, (f) => f.message) : '';
+  ok(`${check}: ${name}`, got === expected && (!wording || wording.test(text)), got !== expected ? got || 'nothing' : text);
+};
 {
   const pkg = { 'package.json': '{"name":"x"}' };
   const page = '<!doctype html><html><head><title>x</title></head><body><script src="/a.js"></script></body></html>';
@@ -1487,6 +1491,14 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('the same on the answer is', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token);\n}\n"), 'problem src/login.js:2');
   saysOf('only the prefix is missing', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'hand src/login.js:2');
   saysOf('HttpOnly is missing too', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'problem src/login.js:2');
+  const cookieFrom = (options, more) => ({ 'package.json': '{"name":"x"}', 'src/login.ts': `import { base, kept } from './cookie-options';\nexport function login(req, res, given) {\n  res.cookie('theme', 'dark', ${options});\n}\n`, 'src/cookie-options.ts': more });
+  const LAXLY = "export const base = (long) => ({ path: '/', sameSite: 'lax', maxAge: long });\nexport const kept = { path: '/', sameSite: 'strict' };\n";
+  for (const from of ['base(9)', 'kept', '{ ...base(9), httpOnly: true }']) {
+    saysOf(`cookie options from another file, ${from}, that set SameSite`, 'cookie-flags', cookieFrom(from, LAXLY), '');
+    saysOf(`the same, ${from}, that do not`, 'cookie-flags', cookieFrom(from, LAXLY.replace(/, sameSite: '\w+'/g, '')), 'problem src/login.ts:3');
+  }
+  saysOf('cookie options that are handed over are said not to have been followed, and nothing else', 'cookie-flags', cookieFrom('given', LAXLY), 'hand src/login.ts:3', /with given, and what that holds was not followed: see that it gives SameSite\./);
+  saysOf('the same spread beside others', 'cookie-flags', cookieFrom('{ ...given, httpOnly: true }', LAXLY), 'hand src/login.ts:3', /names no SameSite itself: see whether what it spreads/);
   saysOf('a Map of this scope is no cookie jar', 'cookie-flags', app("export function keep() {\n  const cookies = new Map();\n  cookies.set('session', 'v');\n}\n"), '');
   saysOf('a Map of another function by the same name', 'cookie-flags', app("function keep() {\n  const cookieStore = new Map();\n  return cookieStore;\n}\nexport async function login() {\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:6');
   saysOf('the cookies of an answer, beside a Map of that name', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response.cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');

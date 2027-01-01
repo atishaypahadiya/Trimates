@@ -1258,9 +1258,10 @@ a __Host- or __Secure- prefix (HDR-10) and HttpOnly (HDR-11): errors.
 Every cookie needs SameSite, and SameSite=None needs Secure (HDR-12): a
 warning when that is all that is missing. An attribute set to anything
 but a literal false (secure: process.env.NODE_ENV === 'production')
-counts as set; live mode (--live) shows what is sent. Options the code builds elsewhere (a spread, a variable not
-declared in the file as an object) leave the cookie unjudged, with a
-note. A cookie being cleared (maxAge: 0, clearCookie) is not judged, nor
+counts as set; live mode (--live) shows what is sent. Options built
+elsewhere are followed to the object or the function that gives them; where
+that was not done, the text says so, and the cookie is to be checked by
+hand. A cookie being cleared (maxAge: 0, clearCookie) is not judged, nor
 one put on a request that is passed on, in a map or in a client's own jar:
 no browser gets it. What @fastify/cookie is registered with as parseOptions
 holds for every cookie of its project. A session cookie with all of Secure,
