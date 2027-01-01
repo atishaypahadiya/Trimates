@@ -793,6 +793,13 @@ export async function probe(root, { target, live = null, env = process.env, only
   // proxy stands. In a copy the same is asked again from the machine's other address: plainly until the count falls or
   // the limit is met, once under a made-up address, and once plainly. seen: the header is believed from there too;
   // own: it is not; unknown: with why.
+  // Made-up addresses from the ranges kept for documents, each given once: a limit that several routes share has not
+  // counted one before.
+  const documents = (function* () { for (const net of ['203.0.113', '192.0.2', '198.51.100']) for (let i = 100; i < 250; i++) yield `${net}.${i}`; })();
+  const madeUp = () => { const { value } = documents.next(); if (!value) throw new Error('no made-up address is left'); return value; };
+  // A proxy adds the address it was asked from at the end of the list, and an app that trusts so many proxies counts from
+  // there. What it takes is then the caller's own only where the caller reaches it past them.
+  const PROXIES = '198.51.100.21, 198.51.100.22, 198.51.100.23';
   const besides = async (r, n, policy, from) => {
     const asked = [];
     const body = { email: `kerckhoffs-probe-beside-${n}@example.invalid`, username: `kerckhoffs-probe-beside-${n}`, password: 'kerckhoffs-probe-wrong-password' };
@@ -803,27 +810,39 @@ export async function probe(root, { target, live = null, env = process.env, only
       asked.push({ ...res, ...(header ? { header: `X-Forwarded-For: ${header}` } : {}) });
       return { status: res.status, h, no: refusal(res.status, h), left: (p) => h.counters[p]?.remaining ?? null };
     };
-    const made = `203.0.113.${100 + n}`;
     const end = (says, why) => ({ from: says, ...(why ? { why } : {}), asked });
-    const works = () => (isPrivate(besideLoopback(interfaces) ?? '') ? end('unknown', 'it works from another address of this machine too, but that is a private one, and the app may believe those alone') : end('seen'));
+    const FROM_THE_END = "it takes an address counted from the end of the list. That is right behind as many proxies of your own as it counts, and a caller who reaches the app without them can still write it";
+    // most: the attempts after which the limit has refused there, where no count is told.
+    const works = async (most) => {
+      if (isPrivate(besideLoopback(interfaces) ?? '')) return end('unknown', 'it works from another address of this machine too, but that is a private one, and the app may believe those alone');
+      let least = null;
+      for (let k = 0; k < (most ?? 3); k++) {
+        const now = await post(`${madeUp()}, ${PROXIES}`);
+        const left = most === undefined ? now.left(policy) : null;
+        if (now.no || (least !== null && left !== null && left < least)) return end('unknown', FROM_THE_END);
+        if (noAnswer(now.status) || now.status >= 500 || (most === undefined && left === null)) return end('unknown', 'with more than one address in the header its answer did not say which it takes');
+        least = left;
+      }
+      return end('seen');
+    };
     try {
       let had = null;
       for (let k = 0; k < ROUNDS * (BURST + 1); k++) {
         const now = await post();
         if (now.no) {
           if (!k) return end('unknown', 'the first attempt from there was refused already, by a limit that was used up before it');
-          const spoofed = await post(made);
+          const spoofed = await post(madeUp());
           // A limit for all callers together refuses there too, and that is not the header's doing. Where the trick is known to work, it tells the two apart.
-          if (spoofed.no) return (await post(`203.0.113.${150 + n}`, false)).no ? end('unknown', "something other than the caller's address may have refused it there, such as a limit for all callers together") : end('own');
+          if (spoofed.no) return (await post(madeUp(), false)).no ? end('unknown', "something other than the caller's address may have refused it there, such as a limit for all callers together") : end('own');
           if (noAnswer(spoofed.status)) return end('unknown', `it answered ${spoofed.status} there`);
-          return (await post()).no ? works() : end('unknown', 'its limit there did not hold from one attempt to the next');
+          return (await post()).no ? works(k + 1) : end('unknown', 'its limit there did not hold from one attempt to the next');
         }
         if (noAnswer(now.status) || now.status >= 500) return end('unknown', `it answered ${now.status} there`);
         const was = had && policy !== null ? had.left(policy) : null;
         const is = policy !== null ? now.left(policy) : null;
         had = now;
         if (was === null || is === null || is >= was) continue;
-        const spoofed = await post(made);
+        const spoofed = await post(madeUp());
         const s = spoofed.left(policy);
         if (s !== null && (s < is || (s === is && spoofed.no))) return end('own');
         if (s === null || s <= is || spoofed.no) return end('unknown', 'its count there did not say whether the header was believed');
