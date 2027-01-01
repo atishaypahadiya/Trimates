@@ -64,7 +64,7 @@ function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
 // seen from both, or needs no second asking.
 const BESIDE = {
   own: "on the copy this worked only from the app's own machine, and from another address it did nothing",
-  unknown: "on the copy this worked from the app's own machine, and Trimates can't tell whether it works from anywhere else",
+  unknown: "on the copy this worked from the app's own machine, and Trimates can't tell whether it works for any caller",
 };
 export const besideOf = (v: unknown): keyof typeof BESIDE | undefined => {
   const b = record(record(record(v).kerckhoffs).live).beside;
