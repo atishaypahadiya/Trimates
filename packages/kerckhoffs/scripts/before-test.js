@@ -6,6 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { scan } from '../bin/kerckhoffs.js';
+import { OwnThrows, settledError } from '../lib/own-throws.js';
+import { tellThere } from '../lib/stands-there.js';
 
 let failed = 0;
 const is = (name, ok, saw = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `: ${saw}`}`); if (!ok) failed++; };
@@ -227,6 +229,125 @@ fails('a promise handed back by a condition', filled('    try { return list ? db
 fails('a call outside of the try that nobody waits for', filled('    const rows = parse(list);\n    try { await db.insert(rows); } catch (e) { console.error(e); }'), /outside of that it calls parse\(\) at line 4/, /no wait and no throw/);
 fails('a loop that waits outside of the try', filled('    for await (const x of list) {\n      try { await db.insert(x); } catch (e) { console.error(e); }\n    }'), /waits for something at line 4/, /no wait and no throw/);
 fails('only the place of a function that catches nothing', filled('    return db.insert(list);'), /\(fill\(\) is at src\/store\.ts:3\)/, /itself/);
+
+// What an error in an answer can say is settled only where everything on the way was followed to its end.
+const SETTLED = /Nothing is to be changed for it\./;
+const inAnswer = (deps, files) => reported(deps, files, 'error-detail');
+const settles = (name, got, re) => is(`${name}: the report says what it can say, and asks nothing`, got.length === 1 && re.test(got[0].message) && SETTLED.test(got[0].message) && /^Change nothing here/.test(got[0].kerckhoffs.fix.note), got[0]?.message ?? 'gone');
+const asks = (name, got, re = /was not followed/) => is(`${name}: the question stays`, got.length === 1 && !SETTLED.test(got[0].message) && re.test(got[0].message), got[0]?.message ?? 'gone');
+const store = ({ top = '', fields = 'slips = new Map();', first = '', made = 'new SlipStore()', call = 'slips.add(request.body)', more = {}, thrown = "throw new Error(`${field} is missing`);" } = {}) => inAnswer({ fastify: '5.0.0' }, {
+  'src/app.ts': `import Fastify from 'fastify';\nimport { SlipStore } from './slips.js';\n${top}const app = Fastify();\nconst slips = ${made};\napp.post('/slips', async (request, reply) => {\n  try { return reply.status(201).send({ slip: ${call} }); }\n  catch (error) { return reply.status(400).send({ error: error instanceof Error ? error.message : 'Not a slip' }); }\n});\napp.listen({ port: 3000 });\n`,
+  'src/slips.ts': `${more.imports ?? ''}const text = (value: unknown, field: string) => { if (typeof value !== 'string') ${thrown} return value.trim(); };\nexport class SlipStore {\n  ${fields}\n  add(input: any) { ${first} const slip = { name: text(input.name, 'name') }; this.slips.set(slip.name, slip); return slip; }\n}\n${more.after ?? ''}`,
+  ...more.files,
+});
+settles('a store in memory with texts of its own', store(), /add\(\) \(src\/slips\.ts:4\) uses no database and no library, as far down as it calls, and what is thrown there is written out \(src\/slips\.ts:1\)/);
+settles('a clock it is given by default', store({ fields: 'slips = new Map();\n  constructor(private now: () => Date = () => new Date()) {}', first: 'const at = this.now();' }), /uses no database/);
+asks('a clock that is handed in', store({ fields: 'slips = new Map();\n  constructor(private now: () => Date = () => new Date()) {}', first: 'const at = this.now();', top: "import { tide } from './tide.js';\n", made: 'new SlipStore(tide)', more: { files: { 'src/tide.ts': "import pg from 'pg';\nexport const tide = () => pg.now();\n" } } }));
+asks('a database that answers at once', store({ more: { imports: "import Database from 'better-sqlite3';\nconst db = new Database('a.db');\n" }, first: "db.prepare('insert into slips values (?)').run(input.name);" }));
+asks('a field that is no Map', store({ more: { imports: "import { Cache } from 'berth-cache';\n" }, fields: 'slips = new Cache();' }));
+asks('another error in its text', store({ thrown: "{ try { JSON.parse(String(value)); } catch (err) { throw new Error(`${err}`); } }" }));
+asks('a store under it that does it another way', store({ more: { after: "import pg from 'pg';\nexport class Kept extends SlipStore { add(input: any) { return pg.add(input); } }\n" } }));
+asks('a function that is handed to it', store({ call: 'slips.add(request.body, request.server.save)', first: 'save(input);', fields: 'slips = new Map();' }));
+const named = store({ top: "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n", call: 'await prisma.slip.add(request.body)' });
+asks('a call of the same name on a database', named);
+is('a call of the same name on a database: no function of the project is named for it', named.length === 1 && !/add\(\) is at/.test(named[0].message), named[0]?.message);
+
+// Where the route can be followed, such a class is quiet already; this is the report of one that could not be.
+function classed(cls, { extra = {}, sent = 'err.message' } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'before-'));
+  try {
+    const files = { 'told.ts': `import { BusyError } from './busy.js';\nexport function told(reply, err) {\n  if (err instanceof BusyError) return reply.tooManyRequests(${sent});\n}\n`, 'busy.ts': cls, ...extra };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    return settledError(new OwnThrows(dir, Object.keys(files)), { message: `told.ts:3 sends ${sent} to the client. This is not counted as a problem: this line sends it only where \`err instanceof BusyError\` holds (line 3), and what the errors that are left say was not followed (BusyError comes from './busy.js').`, where: { locations: [{ file: 'told.ts', line: 3 }] } });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const fixed = "export class BusyError extends Error { constructor(readonly wait: number) { super(wait > 9 ? 'Busy' : 'Busy for a while'); this.name = 'BusyError'; } }\n";
+const openStill = (name, got) => is(`${name}: the question stays`, got === null, got);
+is('a class whose texts are written out in it says only those', /that class of the project's own \(busy\.ts:1\) says only one of 2 texts that are written out in it$/.test(classed(fixed)), String(classed(fixed)));
+is('a class whose every maker writes its text out says only those', /says only what is written out at each place that makes one$/.test(classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError } from './busy.js';\nthrow new BusyError('Busy');\n" } })));
+openStill('a class that one maker hands a text', classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError } from './busy.js';\nexport const no = (e) => { if (e) throw new BusyError(e.message); throw new BusyError('Busy'); };\n" } }));
+openStill('a class that repeats what it is given', classed('export class BusyError extends Error { constructor(text: string) { super(text); } }\n'));
+openStill('a class with a value in its text', classed('export class BusyError extends Error { constructor(row) { super(`Busy: ${row}`); } }\n'));
+openStill('a class whose text is changed afterwards', classed("export class BusyError extends Error { constructor(text: string) { super('Busy'); this.message = text; } }\n"));
+openStill('a class with one under it', classed(`${fixed}export class Worse extends BusyError { get message() { return 'x'; } }\n`));
+openStill('two classes of that name', classed(fixed, { extra: { 'more.ts': 'export class BusyError extends Error { constructor(text) { super(text); } }\n' } }));
+openStill('a class that is made under another name', classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError as Busy, BusyError } from './busy.js';\nexport const no = (e) => { throw new Busy(e.message); };\nthrow new BusyError('Busy');\n" } }));
+openStill('its stack and not its text', classed(fixed, { sent: 'err.stack' }));
+
+const checked = ({ schema = 'z.object({ name: z.string() })', from = 'const body = await c.req.json();', on = 'await next();' } = {}) => inAnswer({ hono: '4.6.0', zod: '3.23.0' }, {
+  'src/app.ts': `import { Hono } from 'hono';\nimport { z } from 'zod';\nimport { load } from './load.js';\nconst app = new Hono();\nconst slip = ${schema};\napp.use('/slips', async (c, next) => {\n  try {\n    ${from}\n    slip.parse(body);\n    ${on}\n  } catch (err) {\n    return c.json({ err }, 400);\n  }\n});\napp.post('/slips', async (c) => c.json(await load()));\nexport default app;\n`,
+  'src/load.ts': "import pg from 'pg';\nconst db = new pg.Pool();\nexport async function load() { return (await db.query('select 1')).rows; }\n",
+});
+settles('a check of the body in front of a Hono route', checked(), /slip\.parse\(\) \(line 9\) says what a schema refuses in the request; what goes wrong behind next\(\) \(line 10\) goes to the app's error handler in Hono/);
+asks('a schema that runs code of its own', checked({ schema: 'z.object({ name: z.string() }).superRefine((v) => load(v))' }));
+asks('a schema that is laid to what a database gave', checked({ from: 'const body = await load();' }));
+is('in Hono, next() is not named as what the error may come from', checked({ from: 'const body = await load();' }).every((f) => !/come from next\(\)/.test(f.message)));
+
+// What mends one app can stop another: a fix says what to look at before it is put on.
+const noteOf = (deps, files, check) => reported(deps, files, check)[0]?.kerckhoffs.fix.note ?? 'nothing';
+const pageOf = { 'apps/web/package.json': '{"name":"web","dependencies":{"next":"15.0.0","react":"19.0.0"}}', 'apps/web/next.config.ts': "export default { async rewrites() { return [{ source: '/map', destination: '/quays' }]; } };\n", 'apps/web/src/app/page.tsx': 'export default function Page() { return <main>Berths</main>; }\n', 'apps/web/src/app/layout.tsx': 'export default function Layout({ children }) { return <html><body>{children}</body></html>; }\n' };
+const policy = noteOf({}, pageOf, 'csp-missing');
+is('a first policy is tried without blocking, and says what would stop the app', /Report-Only, which blocks nothing/.test(policy) && /Next\.js starts its pages with such scripts/.test(policy) && !/starting from: default-src 'self'/.test(policy), policy);
+const besideIt = noteOf({ hono: '4.6.0' }, { 'public/_headers': '/*\n  X-Frame-Options: DENY\n', 'public/index.html': '<html><body>Berths</body></html>\n', 'src/app.ts': "import { Hono } from 'hono';\nconst app = new Hono();\napp.use('*', async (c, next) => { await next(); c.header('Referrer-Policy', 'strict-origin-when-cross-origin'); });\napp.get('/', (c) => c.html('<p>Berths</p>'));\nexport default app;\n" }, 'referrer-policy');
+is('a header that another line sets is looked at before it is added', /^Look at src\/app\.ts:3 first: .*change nothing\. Where one does not: add Referrer-Policy/.test(besideIt), besideIt);
+const reach = noteOf({ express: '4.21.0' }, { 'server.js': "import express from 'express';\nconst app = express();\napp.get('/card', async (req, res) => { const r = await fetch(req.query.url); res.send(await r.text()); });\napp.listen(3000);\n" }, 'ssrf');
+is('an address of the app itself is not shut out by the fix for strangers', /^Where the address is meant to be a server of your own, take it from a setting and never from the request/.test(reach) && /refuse anything but https:/.test(reach), reach);
+
+// What stands at a call that no check follows is told as it is written.
+const unjudged = (body, more = {}) => reported({ hono: '4.6.0', mssql: '11.0.0' }, { 'src/app.ts': `import { Hono } from 'hono';\nimport { keep } from './keep.js';\nconst app = new Hono();\napp.post('/quays/:id', async (c) => { const b = await c.req.json(); await keep(c.req.param('id'), b); return c.json({}); });\nexport default app;\n`, 'src/keep.ts': body, ...more }, 'routes-not-judged')[0]?.message ?? 'nothing';
+const sentHere = unjudged("import sql from 'mssql';\nconst pool = new sql.ConnectionPool('x');\nexport async function keep(id, b) { await pool.request().input('id', id).input('name', b.name).query('update quays set name = @name where id = @id'); }\n");
+is('a query that is written out is shown, and not called unknown', /request\(\) of mssql \(src\/keep\.ts:3\) sends `update quays set name = @name where id = @id`, and whether that holds the row to the caller is to be read there/.test(sentHere) && !/is not known here/.test(sentHere), sentHere);
+const joined = unjudged("import sql from 'mssql';\nconst pool = new sql.ConnectionPool('x');\nexport async function keep(id, b) { await pool.request().input('id', id).query(`update ${b.table} set name = 1 where id = @id`); }\n");
+is('a query that is put together is not shown as whole', !/sends `/.test(joined), joined);
+const wiped = (more = '', body = 'if (!plain(name)) { return; }\n  await wipe(name);') => unjudged(`import { unlink } from 'node:fs/promises';\nexport const plain = (n) => /^[a-z]+$/.test(n);\nasync function wipe(path) { await unlink(path); }\nexport async function keep(id, b) {\n  const name = String(id);\n  ${body}\n}\n${more}`);
+const one = wiped();
+is('a file that is deleted is told, with what stands before the one place that does it', /unlink\(\) \(src\/keep\.ts:3\) deletes the file that `path` names.*wipe\(\) is called at src\/keep\.ts:7 alone, and not where `!plain\(name\)` holds \(line 6\)/.test(one), one);
+const two = wiped('export const later = (f) => f(wipe);\n');
+is('a function that is handed on is not said to run at one place alone', /unlink\(\) \(src\/keep\.ts:3\) deletes the file/.test(two) && !/alone/.test(two), two);
+
+// An amount: the end that is held, and the column it goes into.
+const amount = ({ put = "const { payload, error } = taken(b); if (error) return c.json({ error }, 400);", sql = 'create table dues (\n  id uuid primary key,\n  amount numeric(10,2) not null\n);\n', gate = 'body.amount !== undefined', later = '' } = {}) => reported({ hono: '4.6.0', postgres: '3.4.0' }, { 'db/001.sql': sql, 'db/002.sql': later, 'src/app.ts': `import { Hono } from 'hono';\nimport postgres from 'postgres';\nconst sql = postgres();\nconst app = new Hono();\nfunction taken(body) {\n  const payload = {};\n  if (${gate}) {\n    const amount = Number(body.amount);\n    if (Number.isNaN(amount) || amount < 0) return { error: 'not an amount' };\n    payload.amount = amount;\n  }\n  return { payload };\n}\napp.put('/dues/:id', async (c) => {\n  const b = await c.req.json();\n  ${put}\n  await sql\`\n    update dues set amount = \${payload.amount}\n    where id = \${c.req.param('id')}\n  \`;\n  return c.json({});\n});\nexport default app;\n` }, 'input-bounds')[0]?.message ?? 'nothing';
+const heldHere = amount();
+is('the end that is held is said, and the size of the column the number goes into', /taken\(\), which the route calls at line 16, refuses it where `Number\.isNaN\(amount\) \|\| amount < 0` \(src\/app\.ts:9\), but no check of a highest/.test(heldHere) && /the column amount of dues is NUMERIC\(10, 2\) \(db\/001\.sql:3\), so the database refuses 100000000 and more/.test(heldHere), heldHere);
+is('no whole number up to 99 is asked of money', !/99/.test(heldHere), heldHere);
+const beside = amount({ gate: 'body.partly' });
+is('a check that is asked only sometimes is not said to refuse', /uses amount/.test(beside) && !/refuses it where/.test(beside), beside);
+const wider = amount({ later: 'alter table dues alter column amount type numeric(20,2);\n' });
+is('the size of a column that is changed later is not told', /uses amount/.test(wider) && !/NUMERIC/.test(wider), wider);
+
+// Of a GET that writes, what it writes is named.
+const opened = (write) => reported({ fastify: '5.0.0', '@fastify/cookie': '11.0.0', '@prisma/client': '5.0.0' }, { 'src/server.ts': `import Fastify from 'fastify';\nimport cookie from '@fastify/cookie';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\nconst app = Fastify();\napp.register(cookie);\napp.get('/renew', async (req, rep) => {\n  const was = await prisma.pass.findUnique({ where: { token: req.cookies.pass } });\n  if (!was) return rep.code(401).send({});\n  ${write}\n  rep.setCookie('pass', was.next, { path: '/' });\n  return {};\n});\napp.listen({ port: 3000 });\n` }, 'csrf');
+const renewed = opened('await prisma.pass.update({ where: { id: was.id }, data: { used: true } });')[0]?.message ?? 'nothing';
+is('a GET that writes says what it writes, and the cookie it sets', /What it writes there: prisma\.pass\.update\(\) \(line 10\)\. It sets the cookie pass as well\./.test(renewed), renewed);
+const gone = opened('await prisma.pass.update({ where: { id: was.id }, data: { used: true } });\n  await prisma.crate.deleteMany({ where: { owner: was.owner } });')[0]?.message ?? 'nothing';
+is('a second write beside the first is never left out', /prisma\.pass\.update\(\) \(line 10\) and prisma\.crate\.deleteMany\(\) \(line 11\)/.test(gone), gone);
+
+// A header that one handler sets for every path, beside a _headers file of a folder without pages.
+const referrer = ({ path = "'*', ", page = {}, wrap = (t) => t } = {}) => reported({ hono: '4.6.0' }, { 'wrangler.toml': 'name = "quay"\nmain = "src/app.ts"\n[assets]\ndirectory = "./public"\n', 'public/_headers': '/styles/*\n  Cache-Control: public\n', 'public/styles/a.css': 'a{}', ...page, 'src/app.ts': `import { Hono } from 'hono';\nconst app = new Hono();\n${wrap(`app.use(${path}async (c, next) => {\n  await next();\n  c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');\n});`)}\napp.get('/', (c) => c.html('<p>hi</p>'));\nexport default app;\n` }, 'referrer-policy')[0]?.message ?? 'nothing';
+const every = referrer();
+is('a handler for every path is told, and what is left to see', /src\/app\.ts:5 sets one in what src\/app\.ts:3 runs for every path, and no page stands in the folder of public\/_headers/.test(every), every);
+for (const [name, more] of [['one part of the paths', { path: "'/admin/*', " }], ['a page in the folder', { page: { 'public/about.html': '<p>x</p>' } }], ['a handler that is put in only sometimes', { wrap: (t) => `if (process.env.STRICT) {\n${t}\n}` }]]) { const said = referrer(more); is(`not said of ${name}`, said !== 'nothing' && !/runs for every path/.test(said), said); }
+
+// A route whose router is made by a function: where that is named, and never an example or a mount first.
+const unreached = reported({ hono: '4.6.0' }, {
+  'examples/small/app.ts': "import { Hono } from 'hono';\nimport { boot } from '../../src/boot.js';\nconst tides = () => {\n  const seen = boot.inject('seen');\n  return new Hono().get('/tides', (c) => c.json({ n: seen.n }));\n};\nexport const options = { mount: [{ path: 'x', router: tides }] };\n",
+  'src/boot.ts': "import { Hono } from 'hono';\nexport const boot = { inject: (k) => globalThis[k] };\nexport function start(o) {\n  const app = new Hono();\n  for (const m of o.mount) app.route(m.path, m.router());\n  return app;\n}\n",
+  'src/hang.ts': "import { Hono } from 'hono';\nexport const hang = (o) => ({\n  path: o.path,\n  router: () => {\n    const router = new Hono();\n    router.route('/', o.inner);\n    return router;\n  },\n});\n",
+  'src/own.ts': "import { Hono } from 'hono';\nimport { boot } from './boot.js';\nconst reeds = () => {\n  const seen = boot.inject('seen');\n  return new Hono().get('/reeds', (c) => c.json({ n: seen.n }));\n};\nexport const options = { mount: [{ path: 'y', router: reeds }] };\n",
+}, 'routes-not-judged')[0]?.message ?? 'nothing';
+is('an example is never the first place to look at', /GET \/reeds/.test(unreached) && !/GET \/tides/.test(unreached), unreached);
+const handed = (after) => { const root = mkdtempSync(join(tmpdir(), 'before-')); mkdirSync(join(root, 'src')); writeFileSync(join(root, 'src/own.ts'), `import { Hono } from 'hono';\nconst reeds = () => {\n  return new Hono().get('/reeds', (c) => c.json({}));\n};\n${after}`); try { return tellThere(root, [], [{ check: 'routes-not-judged', message: 'Look first at GET /reeds (src/own.ts:3): the code that adds it was not reached; x' }])[0].message; } finally { rmSync(root, { recursive: true, force: true }); } };
+is('a router that is made by a function: the line that hands it on is named', /not reached: it stands in reeds, which line 5 of that file names/.test(handed('export const options = { mount: [{ path: "y", router: reeds }] };\n')), handed('export const options = { mount: [{ path: "y", router: reeds }] };\n'));
+for (const [name, after] of [['one that nothing names', ''], ['one that is named at two lines', 'use(reeds);\nalso(reeds);\n'], ['a field of the same name', 'use({ reeds: 1 }, x.reeds);\n']]) is(`no line is named for ${name}`, !/it stands in/.test(handed(after)), handed(after));
+
+// Where the host of a request that the server sends comes from.
+const asksOn = (url, before = '') => reported({ fastify: '5.0.0' }, { 'src/server.ts': `import Fastify from 'fastify';\nconst app = Fastify();\napp.post('/ask', async (req) => {\n  ${before}\n  const r = await fetch(${url});\n  return r.json();\n});\napp.listen({ port: 3000 });\n` }, 'ssrf')[0]?.message ?? 'nothing';
+const byHost = asksOn('`http://${host}/mcp`', "const host = req.headers.host ?? '127.0.0.1:4000';");
+is('a host from the Host header is said to come from there', /It takes the host from the host header, which whoever asks can send as they like\./.test(byHost), byHost);
+const byBody = asksOn('req.body.link');
+is('a host from a field is said to come from that field', /It takes the host from `link` of the body\./.test(byBody), byBody);
+const byTwo = asksOn('`https://${req.query.a}.${req.headers.host}/x`');
+is('of two places none is named alone', byTwo !== 'nothing' && !/It takes the host from/.test(byTwo), byTwo);
 
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');

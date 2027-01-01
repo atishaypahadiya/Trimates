@@ -466,7 +466,7 @@ export function run(root) {
   const gaps = [];
   const follow = follower(root);
   const reads = (r, at, locations) => {
-    const note = r.socket ? 'Compare the Origin header with the app\'s own before the WebSocket is opened, and refuse any other.' : 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.';
+    const note = r.socket ? 'Compare the Origin header with the app\'s own before the WebSocket is opened, and refuse any other.' : 'Where the user would mind what it writes: change the route to POST (a form or fetch from the app) and put it behind the forgery check. Where a link has to open it, as from a mail, let the GET show a page that asks for confirmation. Where it only renews the sign-in of whoever asks, or keeps a time or a count, change nothing.';
     const said = weigh(r.framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
