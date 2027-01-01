@@ -2665,6 +2665,15 @@ describe('start_run fixing what it proves', () => {
       expect(last).toMatchObject({ kind: 'offer', held: false, offer: { answer: 'taken', reason: expect.stringMatching(why) } });
     });
 
+    it('asks the routes of what it can mend before the others, since the time for counting can run out', async () => {
+      const r = listed(1, 2);
+      Object.assign(r.findings[0]!.where, { endpoints: [{ method: 'GET', route: '/other' }] });
+      delete (r.findings[0]!.erlang as { offer?: object }).offer;
+      const m = counting(ENDED, ['leave'], { erlang: { report: r, exit: 1 } });
+      await start(m.ctx, BOTH);
+      expect(m.counts[0]!.count).toMatchObject({ routes: ['GET /', 'GET /other'] });
+    });
+
     it('offers nothing, and leaves it to check by hand, where the count did not see it', async () => {
       for (const before of [rowsOf(50, 50), rowsOf(0, 0, 'x', { why: 'it asks for a sign-in (302)', first: undefined, few: undefined, many: undefined })]) {
         const m = counting(ENDED, ['take'], { before });

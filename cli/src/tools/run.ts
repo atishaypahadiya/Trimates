@@ -934,7 +934,8 @@ export const startRun: Tool = {
     };
     const countingOn = (p: Proving): Counting | undefined => {
       const mine = countables(p);
-      const asked = routesToAsk(mine, routes);
+      // What can be mended first: the list is cut at a number of routes, and the counting at its time.
+      const asked = routesToAsk([...mine.filter((f) => f.ready || f.offer), ...mine.filter((f) => !f.ready && !f.offer)], routes);
       if (!mine.length || !asked.length || !countsOn(p)) return undefined;
       const committed = commitFiles(repo!.root, repo!.head);
       const at = p.app?.dir ?? repo!.rel;
