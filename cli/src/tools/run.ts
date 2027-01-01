@@ -465,7 +465,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     if (cannot !== undefined) return;
     const { changes, why: said, may } = findings[0]!.offer!;
     const why = findings[0]!.counted ? whyOf({ rule: findings[0]!.rule, message: countedSaid(findings[0]!.counted) }, hideText) : (said ?? whyOf(findings[0]!, (s) => redact(hideText(s), ctx.env)));
-    offers.push({ findings, offer: findings[0]!.offer!, change: { kind: 'offer', held: false, mends: mendsOf(findings), before: { how, found: true, answers: statuses }, ...(may.length ? { may } : {}), offer: { changes, why, answer: 'not-asked' } } });
+    offers.push({ findings, offer: findings[0]!.offer!, change: { kind: 'offer', held: false, mends: mendsOf(findings), before: { how, found: true, answers: statuses }, ...(may.length ? { may } : {}), offer: { changes, why, answer: 'not-asked' } }, ...(control.unprobed ? { unprobed: control.unprobed } : {}) });
   };
   const testable = planned.flatMap((x, i) => ('owned' in x.plan && (!taken || taken.has(trailKey(proved[i]!))) ? [{ finding: x.finding, plan: x.plan as Plan, whole: proved[i]! }] : []));
   // What an offer must leave mended.
