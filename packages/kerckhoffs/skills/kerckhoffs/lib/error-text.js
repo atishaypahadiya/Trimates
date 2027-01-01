@@ -398,6 +398,14 @@ export class ErrorText {
     return calls ? `it is what ${called}() is handed as ${name}, and no call was seen to hand it a caught error` : null;
   }
 
+  // The same of a name that stands at a place, where it is a parameter.
+  handedOver(file, at, name) {
+    const program = this.program(file);
+    const path = program ? pathTo(program, at) : [];
+    const b = this.bound(name, path, -1);
+    return b?.how === 'param' ? this.handedIn(file, program, path, name, b.node) : null;
+  }
+
   isCaught(name, path) {
     for (let i = path.length - 1; i >= 0; i--) {
       const n = path[i];
@@ -431,7 +439,11 @@ export class ErrorText {
     const { file, program, caught, seen } = asked;
     const n = path.at(-1);
     const b = this.bound(n.name, path, from);
-    if (b?.how === 'inner' || b?.how === 'each') return caught.has(n.name) && !onlyAsked(path) ? `${n.name} is each of a list, and whether the project wrote what they say was not seen` : undefined;
+    if (b?.how === 'inner' || b?.how === 'each') {
+      if (!caught.has(n.name) || onlyAsked(path)) return undefined;
+      const by = b.how === 'inner' ? bare(path[path.lastIndexOf(b.node) - 1]?.callee)?.property?.name : 'map';
+      return /^(?:map|flatMap|filter|forEach|reduce|find|some|every)$/.test(by ?? '') ? `${n.name} is each of a list, and whether the project wrote what they say was not seen` : `${n.name} is what ${by ? `${by}()` : 'a call'} hands to the function there, and what that says was not seen`;
+    }
     if (b?.how === 'var') {
       if (seen.has(b.d)) return undefined;
       seen.add(b.d);

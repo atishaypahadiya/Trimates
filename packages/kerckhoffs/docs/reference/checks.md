@@ -1108,8 +1108,9 @@ Left to a person when the handler both turns redirects off (redirect: 'manual'
 or 'error', maxRedirects: 0, followRedirects: false) and checks the
 destination: a host allow-list (the URL's hostname, host or origin
 compared or looked up in a list) or the resolved address (a DNS lookup,
-or a private-address check such as isPrivate or ipaddr). Without
-either, an error that says which is missing.
+or a private-address check such as isPrivate or ipaddr), or where the
+request is given a lookup of the app's own. Without either, an error that
+says which is missing. An address of another kind (s3://) is none.
 
 Not read: a check in a helper the handler calls, and an agent or
 library that filters addresses for every request (request-filtering-
@@ -1446,6 +1447,8 @@ Errors and logs (ERR-01 to ERR-03). Three checks, all warnings (SHOULD):
                          a Next.js server action (its value goes to the
                          browser) counts as a response, and a TypeScript
                          cast ((e as Error).message) is read through.
+                         What is run once an answer is sent, and a React
+                         component that tells its own store, answer nobody.
   debug-mode     ERR-02  configuration that runs development mode or
                          ships source maps: a start script (package.json
                          scripts.start, a Procfile web line, a Dockerfile
@@ -1469,7 +1472,8 @@ Errors and logs (ERR-01 to ERR-03). Three checks, all warnings (SHOULD):
                          one, the whole environment, or a request's body
                          with a password in it, and not only tested
                          (x ? ... : ...). Not one that runs only in
-                         development. Left to a person: one passed through a
+                         development, nor a pass that is counted up, nor
+                         ::add-mask::. Left to a person: one passed through a
                          function named for masking (mask, redact, hash,
                          scrub, truncate), the id of a session the file does not take
                          from a sign-in, a script run by hand, the browser's
