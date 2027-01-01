@@ -36,6 +36,16 @@
       ],
       "description": "The client making the call, found by where it is imported from: for no-timeout the outbound client, for n-plus-one and per-row-writes the database client."
     },
+    "offer": {
+      "type": "object",
+      "required": ["edits", "note"],
+      "additionalProperties": false,
+      "description": "Edits that end the fault and change what the app's users see, so they are the owner's to take, beside a guided fix. note says what changes, in one line.",
+      "properties": {
+        "edits": { "type": "array", "minItems": 1, "maxItems": 40, "items": { "type": "object", "required": ["file", "line", "column", "length", "replace"], "additionalProperties": false, "description": "As an edit of fix.", "properties": { "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 }, "column": { "type": "integer", "minimum": 1 }, "length": { "type": "integer", "minimum": 0 }, "replace": { "type": "string" } } } },
+        "note": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    },
     "byHand": {
       "type": "object",
       "required": ["why"],

@@ -321,6 +321,37 @@ describe("a run's report", () => {
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [unread] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 200)).map((l) => l.trim()).join(' ')).toContain('Added a Content-Security-Policy, and not everything the app ships was checked against it. Not checked: a file over 16 MB.');
   });
 
+  it('says what rows showed, before a fix and after it', () => {
+    const size = { first: 2, few: 750, many: 2250 };
+    const counted = { of: 'rows' as const, on: ['GET /lists'], reason: 'r', who: 'nobody', routes: [{ route: 'GET /lists', ids: ['1'], grew: ['1'], number: size, rows: size, bytes: size, tables: ['lists'] }], tables: { lists: 20_000 } };
+    const list: ProvedFinding = { ...k({ rule: 'unbounded-query', file: 'a.js', line: 2, proof: { state: 'proved' } }), inspector: 'erlang', counted };
+    const shown = (f: ProvedFinding, expanded = false) => flat(reportLines({ parts: [{ inspector: 'erlang', findings: [f] }], plan: { ...PLAN, parts: [{ inspector: 'erlang' }] } }, 400, expanded));
+    expect(shown(list)).toContain('GET /lists: 750 rows, and 2,250 with more in the tables');
+    const fixed = shown({ ...list, fix: { state: 'fixed', checked: { routes: ['GET /lists'], answers: [], counted: { of: 'rows', before: { few: 750, many: 2250 }, after: { few: 200, many: 200 }, loose: true } } } });
+    expect(fixed).toContain('750 rows, and 2,250 with more in the tables. Counted again: 200 rows, and 200 with more');
+    expect(fixed).toContain('can change places');
+    expect(fixed).not.toContain('found it by reading');
+  });
+
+  it('says near the top, and once, that the security check did not finish, and beside a counted fix that security was not checked', () => {
+    const why = "the app answered, but the security check (Kerckhoffs) ran out of memory reading the project in the VM and did not finish, which is Trimates' own failure and not the app's";
+    const k1 = (app?: string) => k({ rule: 'cors-origin', severity: 'high', file: `${app ? `${app}/` : ''}a.js`, line: 2, proof: { state: 'couldnt-test', reason: why }, ...(app ? { app } : {}) });
+    const shown = (part: PartResult) => text(reportLines({ parts: [part], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 400));
+    const one = shown({ inspector: 'kerckhoffs', findings: [k1()], unproved: why, unfinished: why });
+    expect(one.slice(0, 2).join(' ')).toContain('The app answered, but the security check (Kerckhoffs) ran out of memory');
+    expect(one.join('\n').split('ran out of memory')).toHaveLength(2);
+    expect(shown({ inspector: 'kerckhoffs', findings: [k1()], unproved: why }).join('\n')).toContain('Why none was tried');
+    const two = shown({ inspector: 'kerckhoffs', findings: [k1('api'), k1('web')], unfinished: `api: ${why}; web: ${why}` });
+    expect(two[1]).toContain('api: the app answered');
+    expect(two.join('\n').split('ran out of memory')).toHaveLength(3);
+    const again = { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } };
+    const fixed = (over: object) => flat(reportLines({ parts: [{ inspector: 'erlang', findings: [{ ...k({ rule: 'unbounded-query', file: 'a.js', line: 2, proof: { state: 'proved' } }), inspector: 'erlang', fix: { state: 'fixed', checked: { routes: ['GET /lists'], answers: [], counted: again, ...over } } }] }], plan: { ...PLAN, parts: [{ inspector: 'erlang' }] } }, 400));
+    expect(fixed({ unprobed: true })).toContain('To check');
+    expect(fixed({ unprobed: true })).toContain('Not checked on the copy: security.');
+    expect(fixed({ unprobed: 'read-in-part' })).toContain('Not checked on the copy: security, and only part of the code was read again.');
+    expect(fixed({})).not.toContain('Not checked on the copy');
+  });
+
   it('lists proved findings for a run without fixes, and what is still open with why the attempts failed', () => {
     const proved = k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, proof: { state: 'proved' }, seen: ['GET /orders'] });
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [proved] }], plan: { ...PLAN, fix: false } }, 102)).slice(0, 4)).toEqual(['● Kerckhoffs · 1 problem proved', '', '  Proved', '    high  Any site can read its answers   server.js:2']);
