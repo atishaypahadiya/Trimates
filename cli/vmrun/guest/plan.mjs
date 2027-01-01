@@ -11,7 +11,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { connect } from 'node:net';
 import { pathToFileURL } from 'node:url';
-import { accounts, person, tokenIn } from './accounts.mjs';
+import { accounts, originsIn, person, tokenIn } from './accounts.mjs';
 import { asFile, fileFault, holdsOf, leaves, makeFile, multipart, ORDINARY, PAGES, runsAsPage, scriptOf, SIZE } from './files.mjs';
 import { checkForm, formOf, jar, letsIn, onForm } from './forms.mjs';
 import { isHashOf } from './hashes.mjs';
@@ -1589,7 +1589,7 @@ export async function peopleOf(url, how, input, env = {}, mail = undefined) {
     }
   }
   if (!out.A && input) {
-    const got = await accounts({ url, dir: '/srv/app', ...input });
+    const got = await accounts({ url, dir: '/srv/app', ...input, env, box: mail, origins: originsIn(url, env) });
     out.way = got.said.way;
     out.entered = got.entered;
     if (got.join) out.join = got.join;

@@ -253,13 +253,27 @@ describe("a run's report", () => {
   it('says for each of the three what it did and did not do, in the same place, and one with nothing to look at without a cross', () => {
     const plan = { ...PLAN, fix: false, parts: [{ inspector: 'kerckhoffs' as const, reads: 'the code at 1a2b3c4' }, { inspector: 'erlang' as const, reads: 'the code at 1a2b3c4' }, { inspector: 'itten' as const, reads: 'the page at http://localhost:5173/' }] };
     const proved = k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, proof: { state: 'proved' } });
-    const second = (parts: PartResult[]) => parts.map((p) => text(reportLines({ parts: [p], plan }, 120))[1]);
+    const second = (parts: PartResult[]) => parts.map((p) => text(reportLines({ parts: [p], plan }, 400))[1]);
     expect(second([{ inspector: 'kerckhoffs', findings: [proved] }, { inspector: 'erlang', findings: [] }, { inspector: 'itten', findings: [] }])).toEqual([
       '  Read the code at 1a2b3c4, and tried what it found on a running copy of the app.',
       '  Read the code at 1a2b3c4. No load was sent to the app.',
       '  Measured the page at http://localhost:5173/ on phone, tablet and desktop widths. No other page was opened.',
     ]);
     expect(second([{ inspector: 'kerckhoffs', findings: [k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2 })] }])).toEqual(['  Read the code at 1a2b3c4.']);
+    expect(second([{ inspector: 'kerckhoffs', findings: [], routesSeen: 71 }, { inspector: 'kerckhoffs', findings: [], routesSeen: 1 }, { inspector: 'kerckhoffs', findings: [], routesSeen: 0 }, ...([[62, 62, 61, 0], [487, 483, 206, 206], [9, 9, 9, 2], [4, 4, 0, 0]] as const).map(([routesSeen, of, toTheEnd, withDoubt]) => ({ inspector: 'kerckhoffs' as const, findings: [], routesSeen, routesFollowed: { of, toTheEnd, withDoubt } }))])).toEqual([
+      '  Read the code at 1a2b3c4. It saw 71 routes in the code. How far it could follow them isn’t known. There may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw 1 route in the code. How far it could follow it isn’t known. There may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw no routes in the code, so if this app answers requests, none of them was checked.',
+      '  Read the code at 1a2b3c4. It saw 62 routes in the code and followed 61 to the end. There may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw 487 routes in the code and followed 206 to the end, each with a step it couldn’t read in full. How far it could follow 4 of them isn’t known. There may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw 9 routes in the code and followed all of them to the end, 2 of those with a step it couldn’t read in full. There may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw 4 routes in the code and followed none to the end. There may be more that it can’t see.',
+    ]);
+    expect(second([[0, 2], [0, 1], [4, 1]].map(([routesSeen, routesApart]) => ({ inspector: 'kerckhoffs' as const, findings: [], routesSeen: routesSeen!, routesApart: routesApart! })))).toEqual([
+      '  Read the code at 1a2b3c4. It saw 2 routes in the code, and no address it could ask them at. There may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw 1 route in the code, and no address it could ask it at. There may be more that it can’t see.',
+      '  Read the code at 1a2b3c4. It saw 4 routes in the code. How far it could follow them isn’t known. 1 more has no address it could ask. There may be more that it can’t see.',
+    ]);
     expect(text(reportLines({ parts: [{ inspector: 'itten', findings: [], couldntTest: 'this project has no page to look at', nothing: true }], plan }, 120))[0]).toBe('● Itten · this project has no page to look at');
   });
 

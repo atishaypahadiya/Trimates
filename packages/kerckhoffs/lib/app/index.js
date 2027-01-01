@@ -24,7 +24,7 @@ import { Web, plainSpec } from './web.js';
 import { FastifyModel } from './fastify.js';
 import { HonoModel, pathOf, samplePath } from './hono.js';
 import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
-import { afresh, cut, UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
+import { afresh, rest, cut, UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
 import { authFact, maybeFact, specOf } from './known.js';
 import { covers, middlewareFor } from '../next.js';
 
@@ -53,7 +53,8 @@ export function apps(root) {
 // Files are read as strangers write them: an error of the reader's own is a
 // project it did not judge, said once for each file, never an empty one.
 function whole(root) {
-  try { return read(root); } catch (e) {
+  rest(false);
+  try { const all = read(root); rest(true); return all; } catch (e) {
     if (process.env.KERCKHOFFS_DEBUG) throw e;
     const files = mentions(root).filter((f) => !isTest(root, f.file));
     const used = FRAMEWORKS.filter((f) => files.some((o) => o.frameworks.includes(f)));
@@ -76,6 +77,14 @@ const deployed = new Map();
 const built = (file) => { const hit = file.split('/').slice(0, -1).filter((p) => OUTPUT_DIRS.has(p)); return hit.length > 0 && !(/\.[cm]?tsx?$/.test(file) && hit.every((p) => NAMED.has(p))); };
 const output = (root, file) => built(file) && built(asDeployed(root, file));
 const isTest = (root, file) => TEST.test(file) && TEST.test(asDeployed(root, file));
+
+// NestJS runs on the framework itself: its own files name the types of a request
+// and register plugins, and make no app. One that is handed an app may add routes.
+const NEST = /from\s*['"]@nestjs\//;
+const MAKES_APP = /import\s+(?!type\b)(?:\w+\b[^'";]*|\{[^}]*\b(?:fastify|Hono)\b[^}]*\}\s*)from\s*['"](?:fastify|hono)['"]|(?:require|import)\s*\(\s*['"](?:fastify|hono)['"]|\bFastify(?:Instance|Plugin)\w*/;
+const PLUGIN = /(?:from|require\s*\()\s*['"]@fastify\//;
+const ADDS = /\bfastify\s*\(|\bnew\s+Hono\b|\.\s*route\s*\(|\.\s*(?:get|post|put|patch|delete|all|head|options)\s*(?:<[^()]*>\s*)?\(\s*['"`]\//i;
+const ofNest = (text) => !MAKES_APP.test(text) && (NEST.test(text) || !PLUGIN.test(text)) || !ADDS.test(text);
 
 // Files that import one of the frameworks: [{ file, text, frameworks }].
 // A file is read whole only when its bytes hold a framework's name.
@@ -326,9 +335,11 @@ function read(root) {
   };
   // A router of another package's may read as Express too.
   for (const u of result.unread) if (!u.also) claim(u.file, u.line);
-  // A file that uses the framework and gave no route is not an empty app.
+  // A file that uses the framework and gave no route is not an empty app, but
+  // for one of NestJS's, whose routes are read at its controllers.
   for (const f of used) if (!result.routes.some((r) => r.framework === f.name) && !unread.some((u) => u.framework === f.name)) {
-    const { file } = own.find((o) => o.frameworks.includes(f));
+    const { file } = own.find((o) => o.frameworks.includes(f) && !(ofNest(o.text) && web.modules.version(o.file, '@nestjs/core').version)) ?? {};
+    if (!file) continue;
     miss(f.name, { file, line: 1, why: `it imports ${f.id}, and no route was found`, whole: true });
   }
   result.unread.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));

@@ -1,7 +1,7 @@
 import stringWidth from 'string-width';
 import type { Severity } from '../inspectors/types.js';
 import { bySeverity, faultsIn } from '../inspectors/types.js';
-import { type ComparedSummary, leftToCheck, type Left, besideSaid, refusedSaid, unsafeSaid } from '../run/control.js';
+import { type ComparedSummary, leftToCheck, type Left, besideSaid, refusedSaid, routesSaid, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -283,7 +283,7 @@ function didLine(part: PartResult, reads: string | undefined): string | undefine
   if (part.inspector === 'itten') return `Measured ${printable(reads)} on phone, tablet and desktop widths. No other page was opened.`;
   if (part.inspector === 'erlang') return `Read ${printable(reads)}. No load was sent to the app.`;
   const tried = part.findings.some((f) => f.proof.state !== 'couldnt-test' || f.fix);
-  return `Read ${printable(reads)}${tried ? ', and tried what it found on a running copy of the app' : ''}.`;
+  return `Read ${printable(reads)}${tried ? ', and tried what it found on a running copy of the app' : ''}.${part.routesSeen !== undefined ? ` ${routesSaid(part.routesSeen, part.routesFollowed, part.routesApart)}` : ''}`;
 }
 
 // Which of the two a run that fixed something it had only read can say; none when it fixed nothing of that kind.

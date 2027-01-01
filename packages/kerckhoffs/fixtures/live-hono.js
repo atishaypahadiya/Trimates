@@ -83,13 +83,20 @@ orders.get('/:id{[0-9]+}', (c) => {
 });
 orders.delete('/:id{[0-9]+}', (c) => {
   const { changes } = db.prepare('delete from orders where id = ? and user_id = ?').run(Number(c.req.param('id')), c.get('user').id);
-  return changes ? c.json({ ok: true }) : c.json({ error: 'no such order' }, 404);
+  return c.json({ deleted: changes });
 });
 app.route('/api/orders', orders);
 
 app.delete('/api/products/:id', ${V('', 'signedIn, ')}(c) => {
   const { changes } = db.prepare('delete from products where id = ?').run(Number(c.req.param('id')));
-  return changes ? c.json({ ok: true }) : c.json({ error: 'no such product' }, 404);
+  return c.json({ deleted: changes });
+});
+
+// The product is looked for before anyone is asked who they are.
+const productOf = async (c, next) => (db.prepare('select id from products where id = ?').get(Number(c.req.param('id'))) ? next() : c.json({ error: 'no such product' }, 404));
+app.delete('/api/products/:id/photo', productOf, signedIn, (c) => {
+  db.prepare('update products set photo = null where id = ?').run(Number(c.req.param('id')));
+  return c.json({ ok: true });
 });
 
 app.post('/api/products/:id/notes', signedIn, async (c) => {
@@ -122,7 +129,7 @@ const BRIEF = `${JSON.stringify({
 const at = (method, route) => ({ endpoint: { method, route } });
 const DEFECTS = [
   ['hL-01', 'object-ownership', 'GET', '/api/orders/:id{[0-9]+}', "Test account a reads account b's order by its number"],
-  ['hL-02', 'unauthenticated-write', 'DELETE', '/api/products/:id', 'A delete with no credentials looks for the product'],
+  ['hL-02', 'unauthenticated-write', 'DELETE', '/api/products/:id', 'A delete with no credentials runs, and answers as it does for a signed-in person'],
   ['hL-03', 'csrf', 'DELETE', '/api/orders/:id{[0-9]+}', 'A cross-site delete with the session cookie reaches the handler'],
   ['hL-04', 'auth-rate-limit', 'POST', '/api/login', 'Nothing limits guessing'],
   ['hL-05', 'limiter-spoofable-key', 'POST', '/api/password/forgot', 'The limiter keys on X-Forwarded-For'],

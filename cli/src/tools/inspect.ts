@@ -4,6 +4,7 @@ import { overrideVar } from '../inspectors/locate.js';
 import { readyChromium } from './chromium.js';
 import { pageAddress, refusedFolder } from '../inspectors/runner.js';
 import { bySeverity, countsText, type Finding, type InspectorAdapter, type InspectorResult } from '../inspectors/types.js';
+import { routesSaid } from '../run/control.js';
 import { failed } from './fs.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
@@ -106,7 +107,7 @@ const clip = (s: string) => (s.length > MESSAGE_CHARS ? `${s.slice(0, MESSAGE_CH
 // What the model hears: the totals, what was left out, then the most severe findings one per line, then how
 // many more.
 export function findingsForModel(name: string, where: string, r: InspectorResult, notes: string[] = []): string {
-  const head = `${name}: Trimates checked ${where}, read-only, in ${seconds(r.ms)}: ${countsText(r.counts)}.${notes.map((n) => `\n${n}`).join('')}`;
+  const head = `${name}: Trimates checked ${where}, read-only, in ${seconds(r.ms)}: ${countsText(r.counts)}.${r.routesSeen !== undefined ? ` ${routesSaid(r.routesSeen, r.routesFollowed, r.routesApart)}` : ''}${notes.map((n) => `\n${n}`).join('')}`;
   const partial = r.partial ? `\nNot everything could be checked, so silence is not a clean bill: ${r.partial}` : '';
   if (!r.findings.length) return head + partial;
   const sorted = bySeverity(r.findings);

@@ -1,22 +1,37 @@
+import { randomBytes } from 'node:crypto';
+import { madeUpValue } from './apps.js';
+import { MADE_UP } from './full-strength.js';
 import type { CommitFiles } from './commit-files.js';
 
 // The two people Trimates makes in the copy (vmrun/guest/accounts.mjs): which of the app's routes to try, and what came
 // of it.
-export type AccountsInput = { signUp: string[]; signIn: string[]; asks: string[]; seeds: string[]; betterAuth?: string[] };
+// authSignUps: sign-ups the project adds to better-auth, under where it answers. admin: the settings the app makes its first
+// administrator from, by name. makes: where such a one may make people. codes: where the app is asked to mail somebody a
+// code or a link, and where it takes what it mailed.
+export type AccountsInput = { signUp: string[]; signIn: string[]; asks: string[]; seeds: string[]; betterAuth?: string[]; authSignUps?: string[]; admin?: FirstAdmin; makes?: string[]; codes?: { ask: string[]; take: string[] } };
+export type FirstAdmin = { email: string; password: string };
 // way: how they came to be. shut: how many of the routes asked wanted a sign-in. probe: whether a brief could say to
-// Kerckhoffs how to sign in. given: the tables that hold rows of the second one's, copied from others'.
-export type AccountsMade = { people: number; shut: number; way?: 'sign-up' | 'seed'; why?: string; probe: boolean; given: string[] };
+// Kerckhoffs how to sign in. given: the tables that hold rows of the second one's, copied from others'. rights: which of
+// them is known to have rights of its own, so that what it may do says nothing of what a person may.
+export type AccountsMade = { people: number; shut: number; way?: Way; why?: string; probe: boolean; given: string[]; rights?: ('a' | 'b')[] };
+const WAYS = ['sign-up', 'seed', 'admin', 'mail'] as const;
+type Way = (typeof WAYS)[number];
 
 const UP = /(?:^|[/_-])(?:sign-?up|register|registration|create-?account)(?:$|\/email$)/i;
 const USERS = /\/(?:users?|accounts?)$/i;
 const IN = /(?:^|[/_-])(?:log-?in|sign-?in|authenticate|sessions?|auth)(?:$|\/(?:email|password|credentials|local)$)/i;
-const NOT = /admin|staff|webhook|callback|refresh|reset|forgot|google|github|facebook|apple|magic|otp|invite|[:*]/i;
+const NOT = /admin|staff|checkout|payment|billing|stripe|subscri|webhook|callback|refresh|reset|forgot|google|github|facebook|apple|magic|otp|invite|[:*]/i;
+const MAKES = /\/(?:users?|accounts?|members?)(?:\/(?:create|new|add))?$/i;
+// A code or a link for a password forgotten, for a phone or for a second step is none of these.
+const OTHER_CODE = /passw|reset|forgot|recover|phone|sms|mobile|2fa|mfa|two-?factor|totp|invit|coupon|promo|discount|webhook|oauth|callback|admin|[:*]/i;
+const ASKS_CODE = /(?:^|[/_-])(?:(?:request|send|resend|get|create|start)[/_-]?)(?:\w+[/_-])*(?:code|otp|link|email|magic)$|(?:^|\/)(?:magic(?:-?link)?|(?:login|sign-?in|auth)\/(?:code|otp|magic(?:-?link)?|email))(?:\/(?:send|request|start))?$|(?:code|otp|link)\/(?:send|request|start)$/i;
+const TAKES_CODE = /(?:^|[/_-])(?:verify|confirm|activate|validate|consume|check)(?:[/_-]?(?:\w+[/_-])*(?:code|otp|link|e?mail|token|magic|account|registration|sign-?up|login|sign-?in))?$|(?:code|otp|link|magic|e?mail)\/(?:verify|confirm|consume|check|callback)$/i;
 const SEED = /(?:^|\/)(?:seeds?\/[^/]+|[^/]*seed[^/]*)\.(?:[cm]?[jt]s|sql|json)$/i;
 const PATH = /^\/[\x21-\x7e]{0,200}$/;
 
 // routes: as Kerckhoffs lists them. files: the commit's, from the top of the repository, those under the app's folder.
-// betterAuth: from betterAuthAt.
-export function accountsFor(routes: string[], files: string[], betterAuth: string[] = []): AccountsInput | undefined {
+// more: what the project's files say (accountsIn).
+export function accountsFor(routes: string[], files: string[], more: Pick<AccountsInput, 'betterAuth' | 'authSignUps' | 'admin'> & { authMails?: boolean } = {}): AccountsInput | undefined {
   const of = (method: string) => routes.flatMap((r) => (r.startsWith(`${method} `) && PATH.test(r.slice(method.length + 1)) ? [r.slice(method.length + 1)] : []));
   const posts = of('POST').filter((p) => !NOT.test(p));
   const signIn = posts.filter((p) => IN.test(p)).slice(0, 3);
@@ -25,17 +40,24 @@ export function accountsFor(routes: string[], files: string[], betterAuth: strin
   const signUp = (named.length ? named : posts.filter((p) => USERS.test(p))).slice(0, 3);
   const asks = of('GET').filter((p) => !/[*(){}?#[\]]/.test(p)).sort((a, b) => Number(a.includes(':')) - Number(b.includes(':'))).map((p) => p.replace(/:[^/]+/g, '0')).slice(0, 40);
   const seeds = files.filter((f) => SEED.test(f) && /^[A-Za-z0-9._@/-]{1,300}$/.test(f)).slice(0, 10);
-  if (!asks.length || !(betterAuth.length || (signIn.length && (signUp.length || seeds.length)))) return undefined;
-  return { signUp, signIn, asks, seeds, ...(betterAuth.length ? { betterAuth } : {}) };
+  const { betterAuth, authSignUps, admin } = more;
+  const mail = of('POST').filter((p) => !OTHER_CODE.test(p));
+  const codes = { ask: mail.filter((p) => ASKS_CODE.test(p)).slice(0, 3), take: mail.filter((p) => TAKES_CODE.test(p) && !ASKS_CODE.test(p)).slice(0, 4) };
+  // A stranger may be given an account, and its session, by one request to where people are made.
+  const atOnce = !named.length && signUp.length;
+  if (!asks.length || !(betterAuth?.length || atOnce || codes.ask.length || (signIn.length && (signUp.length || seeds.length || admin)))) return undefined;
+  const makes = admin ? of('POST').filter((p) => MAKES.test(p) && !p.includes(':')).slice(0, 3) : [];
+  return { signUp, signIn, asks, seeds, ...(betterAuth?.length ? { betterAuth } : {}), ...(betterAuth?.length && authSignUps?.length ? { authSignUps } : {}), ...(admin ? { admin, makes } : {}), ...(codes.ask.length || codes.take.length || (betterAuth?.length && more.authMails) ? { codes } : {}) };
 }
 
+type Files = Pick<CommitFiles, 'files' | 'read' | 'load'>;
 const CODE = /\.[cm]?[jt]sx?$/;
 const NOT_APP = /(?:^|\/)(?:node_modules|tests?|__tests__|e2e)\/|\.(?:test|spec|d)\.[cm]?[jt]sx?$/;
 const MOUNT = /['"`]((?:\/[\w.-]{1,40}){0,4}\/[\w-]{0,20}auth)(?:\/[^'"`]{0,20})?['"`]/gi;
 const BASE = /\bbasePath\s*:\s*['"`]((?:\/[\w.-]{1,40}){1,5})\/?['"`]/g;
 // Where better-auth may be in an app that uses it. Words of the code, not a reading of it: the running app is asked at
 // each which one it is.
-export function betterAuthAt(files: Pick<CommitFiles, 'files' | 'read' | 'load'>): string[] {
+export function betterAuthAt(files: Files): string[] {
   const packages = files.files.filter((f) => /(?:^|\/)package\.json$/.test(f) && !NOT_APP.test(f)).slice(0, 200);
   files.load(packages);
   if (!packages.some((f) => /"better-auth"\s*:/.test(files.read(f) ?? ''))) return [];
@@ -44,6 +66,47 @@ export function betterAuthAt(files: Pick<CommitFiles, 'files' | 'read' | 'load'>
   const texts = code.map((f) => files.read(f) ?? '').filter((t) => /better-?auth|auth\.handler/i.test(t));
   const named = [BASE, MOUNT].flatMap((re) => texts.flatMap((t) => [...t.matchAll(re)].map((m) => m[1]!)));
   return [...new Set(['/api/auth', ...named, ...named.filter((p) => !p.startsWith('/api/')).map((p) => `/api${p}`)])].slice(0, 12);
+}
+
+const codeOf = (files: Files): string[] => {
+  const code = files.files.filter((f) => CODE.test(f) && !NOT_APP.test(f)).slice(0, 3000);
+  files.load(code);
+  return code.map((f) => files.read(f) ?? '');
+};
+
+const ENDPOINT = /\bcreateAuthEndpoint\s*\(\s*['"`]((?:\/[\w-]{1,40}){1,5})['"`]/g;
+export function authSignUpsIn(files: Files): string[] {
+  return [...new Set(codeOf(files).flatMap((t) => [...t.matchAll(ENDPOINT)].map((m) => m[1]!)))].filter((p) => UP.test(p) && !NOT.test(p)).slice(0, 3);
+}
+
+// The names of the two settings an app makes its first administrator from: alike but for their ends. A database's own
+// user is none.
+const ADMIN = /(?<![A-Za-z0-9_$])((?:[A-Z][A-Z0-9]*_)*(?:ADMIN|SUPER_?USER|SUPERADMIN|ROOT|OWNER)_(?:USER_)?)(E?MAIL|USER(?:NAME)?|LOGIN)(?![A-Za-z0-9_$])/g;
+const NOT_PERSON = /(?:^|_)(?:SMTP|MAILER|DB|DATABASE|PG|POSTGRES(?:QL)?|MYSQL|MARIADB|MONGO(?:DB)?|REDIS|RABBIT\w*|MINIO|S3)_/;
+export function firstAdminIn(files: Files): FirstAdmin | undefined {
+  const all = codeOf(files).join('\n');
+  const found = [...all.matchAll(ADMIN)].filter((m) => !NOT_PERSON.test(m[1]!)).sort((a, b) => Number(/MAIL/.test(b[2]!)) - Number(/MAIL/.test(a[2]!)));
+  for (const m of found) {
+    const password = ['PASSWORD', 'PASS', 'PWD'].map((w) => m[1] + w).find((n) => new RegExp(`(?<![A-Za-z0-9_$])${n}(?![A-Za-z0-9_$])`).test(all));
+    if (password) return { email: m[0], password };
+  }
+  return undefined;
+}
+
+// Whether better-auth is set to mail a code or a link: only then is the copy given what catches mail for its sake.
+const authMailsIn = (files: Files) => codeOf(files).some((t) => /\b(?:emailOTP|magicLink)\s*\(|\brequireEmailVerification\b/.test(t) && /better-auth/.test(t));
+
+export const accountsIn = (files: Files): Pick<AccountsInput, 'betterAuth' | 'authSignUps' | 'admin'> & { authMails?: boolean } => ({ betterAuth: betterAuthAt(files), authSignUps: authSignUpsIn(files), admin: firstAdminIn(files), authMails: authMailsIn(files) });
+
+// Values of Trimates' own for that administrator, in the settings of a copy. The project's own values are never used: a password in its files may open something real.
+export function withFirstAdmin<R extends { env: Record<string, string>; shapes?: Record<string, unknown> }>(recipe: R, admin: FirstAdmin | undefined): R {
+  if (!admin) return recipe;
+  // It starts as every secret made up for a copy does, by which it is known for one of those and not shown.
+  const word = `${MADE_UP}Aa1!${randomBytes(8).toString('hex')}`;
+  const { shapes, ...rest } = recipe;
+  // Else the VM would put a value of its own in place of the one that signs in.
+  const kept = Object.entries(shapes ?? {}).filter(([n]) => n !== admin.email && n !== admin.password);
+  return { ...rest, env: { ...recipe.env, [admin.email]: madeUpValue(admin.email, []), [admin.password]: word }, ...(kept.length ? { shapes: Object.fromEntries(kept) } : {}) } as R;
 }
 
 export function readAccounts(text: string, say: (s: string) => string): AccountsMade | undefined {
@@ -56,10 +119,12 @@ export function readAccounts(text: string, say: (s: string) => string): Accounts
   if (!o || typeof o !== 'object' || o.format !== 'trimates-accounts/1') return undefined;
   const count = (v: unknown, max: number) => (Number.isInteger(v) && (v as number) >= 0 ? Math.min(v as number, max) : 0);
   const people = count(o.people, 2);
+  const rights = (Array.isArray(o.rights) ? o.rights : []).filter((x): x is 'a' | 'b' => x === 'a' || x === 'b').slice(0, 2);
   return {
     people,
     shut: count(o.shut, 40),
-    ...(people && (o.way === 'sign-up' || o.way === 'seed') ? { way: o.way } : {}),
+    ...(people && WAYS.includes(o.way as Way) ? { way: o.way as Way } : {}),
+    ...(people && rights.length ? { rights } : {}),
     ...(typeof o.why === 'string' ? { why: say(o.why.slice(0, 300)) } : {}),
     probe: people === 2 && o.probe === true,
     given: Array.isArray(o.given) ? o.given.slice(0, 20).flatMap((t) => (typeof t === 'string' && /^\w{1,63}$/.test(t) ? [t] : [])) : [],
@@ -72,8 +137,8 @@ export const SIGNED_IN: ReadonlySet<string> = new Set(['object-ownership', 'mass
 export function accountsSaid(a: AccountsMade | undefined, rows: { rule: string; route: string; outcome: string }[]): string {
   if (!a) return 'nobody signed in, as Trimates found no route that signs in, so what is behind a sign-in was not tried';
   if (!a.people) return a.shut ? `nobody could sign in: ${a.why ?? 'no reason was given'}. ${a.shut} of the routes asked want a sign-in, and what is behind them was not tried` : 'no route it was asked wanted a sign-in';
-  const how = `${a.people === 2 ? 'two accounts' : 'one account'} ${a.way === 'seed' ? "from the project's seed" : "made in the copy by the app's own sign-up"}`;
-  if (!a.probe) return `signed in with ${how}, for counting rows only: ${a.people === 2 ? 'the brief for the probe cannot say how this app signs in' : 'the probe needs two'}`;
+  const how = `${a.people === 2 ? 'two accounts' : 'one account'} ${a.way === 'seed' ? "from the project's seed" : a.way === 'mail' ? 'made in the copy, by the codes or links the app mailed them, which Trimates caught in the VM' : a.way !== 'admin' ? "made in the copy by the app's own sign-up" : a.rights?.includes('a') ? 'the app makes for its first administrator, with a password Trimates made up' : 'made in the copy by its first administrator, whose password Trimates made up'}`;
+  if (!a.probe) return `signed in with ${how}, for counting rows only: ${a.people !== 2 ? 'the probe needs two' : a.rights?.length ? 'one of them has rights of its own, so what it may do is no hole' : 'the brief for the probe cannot say how this app signs in'}`;
   const tried = rows.filter((r) => SIGNED_IN.has(r.rule) && (r.outcome === 'seen' || r.outcome === 'not-seen'));
   const each = [...new Set(tried.map((r) => r.rule))].map((rule) => {
     const of = (o: string) => tried.filter((r) => r.rule === rule && r.outcome === o).map((r) => r.route);

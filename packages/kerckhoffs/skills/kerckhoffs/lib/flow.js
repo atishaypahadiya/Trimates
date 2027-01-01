@@ -279,7 +279,13 @@ export class Flow {
     if (/^Class/.test(n.type)) {
       const m = n.body.body.find((x) => keyName(x.key, x.computed) === key);
       if (m && isFn(m)) return { node: m, f: at.f };
-      return m?.value ? this.def(m.value, at.f, depth + 1) : null;
+      if (m?.value) return this.def(m.value, at.f, depth + 1);
+      // constructor(private readonly notes: NotesService): what a class is
+      // handed under its type is one of that class.
+      const kept = n.body.body.find((x) => isFn(x) && x.kind === 'constructor')?.params.map((q) => (q.type === 'TSParameterProperty' ? q.parameter : null)).find((q) => q?.name === key);
+      const type = (kept ?? m)?.typeAnnotation?.typeAnnotation;
+      const held = type?.type === 'TSTypeReference' && type.typeName.type === 'Identifier' ? this.def({ type: 'Identifier', name: type.typeName.name, top: true }, at.f, depth + 1) : null;
+      return held?.ext || /^Class/.test(held?.node?.type ?? '') ? held : null;
     }
     if (n.type === 'ObjectExpression') {
       const p = n.properties.find((x) => x.key && keyName(x.key, x.computed) === key);
@@ -1213,6 +1219,8 @@ export class Flow {
     if (ROUTE_FILE.test(f.file) && METHOD.test(fnName ?? '') && b.index === 1) return said('request', 'the path of the request');
     if (PAGE.test(f.file) && b.index === 0 && /^(?:searchParams|params)$/.test(path[0] ?? '') && this.isDefault(b.fn, f)) return said('request', "the page's address");
     if (this.isAction(b.fn, f)) return said('request', 'what the caller of a server action sends');
+    // @Query('q') q, in a controller of NestJS.
+    if (/@nestjs\//.test(f.text) && (b.fn.params[b.index]?.decorators ?? []).some((d) => /^(?:Body|Param|Query|Headers)$/.test(nameOf(bare(d.expression)?.callee ?? d.expression) ?? ''))) return said('request', 'the request');
     if (/^(?:loader|action|get\w*Props|load)$/.test(fnName ?? '') && /^(?:params|url|query|cookies)$/.test(path[0] ?? '')) return said('request', 'the request');
     if (spoken && path.length && (b.index === 0 || b.path[0] === 'request' || b.path[0] === 'req')) {
       const rest = path[0] === 'req' || path[0] === 'request' ? path.slice(1) : path;

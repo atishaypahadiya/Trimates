@@ -12,6 +12,7 @@ import { asksWho, before, behind, boundTo, byCookie, callerKnown, layersBefore, 
 import { authMiddleware, guardAt, insideCallerIf, middlewareOf } from './routes.js';
 import { handlerOf, isFn } from './rows.js';
 import { layerProves, nextOnlyAfter, strangersStopped } from './proofs.js';
+import { stagesOf } from './nest-handlers.js';
 import { closedBy } from '../checks/unauthenticated-read.js';
 
 const WRITES = /^(?:insert\w*|update\w*|upsert\w*|delete(?:One|Many|From)?|remove|destroy|create(?:Many\w*)?|save|bulkWrite|bulkCreate|findOneAnd\w+|findByIdAnd\w+|set|add|put|increment)$/;
@@ -153,6 +154,29 @@ function firstHolding(ctx, from, w, test) {
   return { file: ctx.file, line: ctx.tokens[last].line };
 }
 
+// What a NestJS route is sent that may be what lets the caller in, on any stage of its work.
+const KEY = /^(?:[\w-]*(?:token|password|secret|signature)(?:_?header)?|credential|assertion)$/i;
+const toldKey = (key) => `it is sent ${key}, and whether a wrong one is refused was not followed`;
+function sentKey(follow, home, route) {
+  for (const { r: { handler: { from, to, req } }, ctx: { tokens } } of stagesOf(follow, home, route)) {
+    for (let i = from; req && i <= to; i++) {
+      const t = tokens[i];
+      if (!['name', 'str'].includes(t.type) || !KEY.test(t.value) || !dot(tokens[i - 1]) && !isPunct(tokens[i - 1], '[')) continue;
+      if (tokens.slice(Math.max(from, i - 8), i).some((x) => isName(x, req))) return /^[A-Z_]+$/.test(t.value) ? t.value.toLowerCase().replace(/_?header$/, '').replaceAll('_', ' ') : t.value;
+    }
+  }
+  return null;
+}
+
+// Why a NestJS route that seems to ask nobody may turn some away after all, or null.
+export function mayTurnAway(follow, home, route) {
+  const guard = route.guard?.marks.find((m) => /Guard$/.test(m) && !/throttl|limit/i.test(m));
+  if (guard) return `${guard} runs before it, and whom it lets through was not followed`;
+  // The first password of an account has nothing to be wrong against.
+  const key = /set-?up|sign-?_?up|regist(?:er|ration)/i.test(route.path) ? null : sentKey(follow, home, route);
+  return key ? toldKey(key) : null;
+}
+
 // The first thing tokens a..b do with a store, past asking who is calling.
 function workOf(follow, ctx, a, b) {
   const own = usesAt(ctx, [a, b])?.at ?? null;
@@ -249,7 +273,11 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   if (!h && !r.kind && !serves(ctx, r)) return null;
   h ??= r.kind ? null : handlerByName(follow, flow, ctx, r);
   const own = h && (h.f.file === ctx.file ? ctx : follow.at(h.f.file));
+  // The guards of a NestJS route stand outside its handler, and lib/nest.js read them.
+  const guard = r.guard?.signedIn ? { says: 'checked', seen: { file: ctx.file, line: r.line } }
+    : r.guard?.behind ? { says: 'unsure', why: `${r.guard.names[0] ?? 'a guard'} runs before it, and that it turns a stranger away was not followed` } : null;
   if (!own) {
+    if (guard) return { does: [], ...guard };
     const front = guardBefore(follow, ctx, r, uses);
     return front ? { does: [], says: 'checked', seen: front } : { does: [], says: 'unsure', why: named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'the code that answers it was not found' };
   }
@@ -282,6 +310,7 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   const w = (work.find((x) => x.kind !== 'reads') ?? work.at(-1))?.at ?? to - 1;
   const answer = (more) => ({ does: [...does].sort(), ...more });
 
+  if (guard?.seen) return answer(guard);
   const wrap = runsKnown(follow, own, calls, w);
   if (wrap) return answer({ says: 'checked', seen: { file: own.file, line: own.tokens[wrap.at].line } });
   const layers = middlewareOf(r, uses);
@@ -290,6 +319,10 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   const closed = soft ? null : closedBy(follow, ctx, r, uses, h, { start: t.start, end: t.end, loc: { start: { index: t.start, line: t.line } } });
   const seen = closed === false ? placeOf(follow, own, from, w, h.fn.body.end, ctx, r, uses) : refusedAt(follow, own, from, w, to);
   if (seen) return answer({ says: 'checked', seen });
+  if (guard) return answer(guard);
+  // Something it is sent may be what lets the caller in, and the refusal another's to throw.
+  const may = r.kind === 'nest' && closed === null ? mayTurnAway(follow, ctx, r) : null;
+  if (may) return answer({ says: 'unsure', why: may });
   if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : answer({ says: 'open' });
   return answer({ says: 'unsure', why: closed || (named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'something turns callers away before it, and where was not found') });
 }
