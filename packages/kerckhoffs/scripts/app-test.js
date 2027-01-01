@@ -576,6 +576,9 @@ for (const [name, line] of [
   const mounted = at('mounted', { 'src/pots.js': router, 'src/plugin.js': plug("const app = new Hono()\napp.route('/kiln', pots)\nexport default app\n") }, ['unauthenticated-write']);
   ok('true: the same router where its mount is read is', mounted.length === 1 && !mounted[0].kerckhoffs.notJudged && /\/kiln\/pots/.test(mounted[0].message), JSON.stringify(mounted.map((f) => f.message)));
 
+  const koa = at('koa-line', { 'package.json': '{\n  "name": "shop",\n  "scripts": {\n    "koa": "node shop.js"\n  },\n  "dependencies": {\n    "koa": "2.16.0"\n  }\n}\n', 'shop.js': "import Koa from 'koa'\nnew Koa().listen(80)\n" }, ['unauthenticated-write']);
+  ok('true: the line of a package is the one that depends on it, and no script of that name', /package\.json:7 depends on koa/.test(koa[0]?.message ?? ''), JSON.stringify(koa.map((f) => f.message)));
+
   const who = "const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [c.req.header('authorization') ?? '']); if (!rows[0]) return c.json({ error: 'No' }, 401)";
   const keeps = "await db.query('INSERT INTO pots (name, owner) VALUES ($1, $2)', [(await c.req.json()).name, rows[0].user_id]); return c.json({}, 201)";
   const first = (name, before) => at(name, { 'index.js': `${P}const app = new Hono()\napp.post('/pots', async (c) => { ${before}; ${who}; ${keeps} })\nexport default app\n` }, ['unauthenticated-write']);

@@ -113,6 +113,15 @@ function unreadLanguages(root) {
   return out;
 }
 
+// A script, or the package itself, may have the name of a package it depends on.
+function dependedOn(text, name) {
+  for (const block of text.matchAll(/"(?:dev|peer|optional)?[dD]ependencies"\s*:\s*\{[^{}]*/g)) {
+    const at = block[0].indexOf(`"${name}"`);
+    if (at >= 0) return text.slice(0, block.index + at).split('\n').length;
+  }
+  return 1;
+}
+
 // [{ project, file (its package.json), line, id, name }] for each project
 // under root and each framework of NOT_READ it uses. A package.json that
 // cannot be read is skipped here; the checks that read manifests report it.
@@ -131,8 +140,7 @@ export function unreadFrameworks(root) {
     for (const f of NOT_READ) {
       const pkgName = f.packages.find((p) => deps.has(p));
       if (!pkgName || (f.when && !f.when(join(root, dir))) || f.unless?.(root, dir || '.')) continue;
-      const at = text.indexOf(`"${pkgName}"`);
-      out.push({ project: dir || '.', file, line: at < 0 ? 1 : text.slice(0, at).split('\n').length, id: f.id, name: f.name, package: pkgName, ...(f.unless ? { unseen: true } : {}) });
+      out.push({ project: dir || '.', file, line: dependedOn(text, pkgName), id: f.id, name: f.name, package: pkgName, ...(f.unless ? { unseen: true } : {}) });
     }
   }
   out.push(...unreadLanguages(root));
