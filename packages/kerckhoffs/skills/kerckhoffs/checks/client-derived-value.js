@@ -501,7 +501,7 @@ function judge(r, report, on, columnsOf, random) {
       || (e.v.name === 'fetch' ? [e.v] : chain(e.v).filter((l) => l.name === 'fetch' && l.args).map((l) => l.v ?? l)).flatMap((w) => w.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => PROVIDER.test(isStr(w) ? w.v : w.k === 'tpl' ? w.parts.filter((p) => typeof p === 'string').join(' ') : w.name ?? ''))));
     return pays;
   };
-  const kept = operations(r.trace).map((o) => ({ ...o, pays: paid(o) })).filter((o) => o.op?.write || o.pays);
+  const kept = operations(r.trace).map((o) => ({ ...o, pays: paid(o) })).filter((o) => o.op?.write || o.pays).map((o) => ({ ...o, e: atWrite(r.trace, o.e) }));
   if (!kept.length) { if (r.trace.opaque) on.unsure(r.trace.opaque); else on.safe('writes-nothing', r); }
   for (const { e, op, pays } of on.each(kept)) {
     // Every field of a body its sender signed is the sender's word.
@@ -523,7 +523,6 @@ function judge(r, report, on, columnsOf, random) {
       continue;
     }
     if (runs) { on.unsure(`${here.guessed} could not be told`); continue; }
-    if (RECORDED.test(op?.table ?? '') && found.length && !found.some((q) => OWNERS.test(q.field))) { on.unsure(`${op.table} looks like a record of what was done, and whether ${found[0].field} in it gives anybody anything could not be told`); continue; }
     // A price list is the seller's to write, where it is one.
     if (pays && /^(?:prices|products|plans)$/.test(chain(e.v).at(-2)?.name ?? '')) { on.unsure('whether only a seller writes that price list could not be told'); continue; }
     if (!found.length) { on.unsure(all[0].trust); continue; }
@@ -548,9 +547,17 @@ function judge(r, report, on, columnsOf, random) {
   if (unsure) { report(r, ...unsure); return { found: true, judged: true }; }
   return { found: false, judged: rowsWritten(r.trace).length > 0 };
 }
+const ASKS = /^(?:require|ensure|assert|authori[sz]e)[A-Z]\w*$/;
+// saved.email.subarray(0, 9): a call on what the write gave back, and the line
+// to name is the write's.
+const ON_ANSWER = /^(?:subarray|slice|substring|toString|trim|split|map|filter|find|forEach|join|replace|toLowerCase|toUpperCase|toISOString|getTime|includes|startsWith|endsWith)$/;
+const atWrite = (trace, e) => {
+  const links = chain(e.v);
+  const cut = links.findIndex((l) => l.args && ON_ANSWER.test(l.name ?? ''));
+  const own = cut > 0 && links.slice(0, cut).reverse().map((l) => dataOp(l.v)?.write && trace.events.find((q) => q.type === 'call' && q.v === l.v)).find(Boolean);
+  return own ? { ...e, file: own.file, line: own.line, column: own.column } : e;
+};
 const GUARD = /^(?:require|ensure|check|verify|assert|only|is|allow|authori[sz]e|guard)\w*(?:Admin|Owner|Staff|Manager|Role|Permission)|^(?:admin|owner|staff)(?:Only|Guard|Required)$/i;
-// A record of what was done: a role that is noted there is given to nobody.
-const RECORDED = /^(?:audit|audits|journal|(?:audit|activity|event)_?(?:logs?|entries|trail))$/i;
 const words = (list) => { const out = []; for (const v of list) find(v, (w) => { if (isStr(w)) out.push(w.v); return false; }); return out.join(' '); };
 
 const RUNS_IT = /owner|manager|seller|vendor|merchant/i;
@@ -586,7 +593,7 @@ export function run(root) {
     const tokens = readJs(root, r.file, notes)?.tokens ?? [];
     const at = tokens.findIndex((t) => t.line >= r.line);
     const end = tokens.findIndex((t, k) => k > at && (isPunct(t, '=>') || isName(t, 'function')));
-    return at < 0 || end < 0 ? null : tokens.slice(at, Math.min(end, at + 80)).find((t) => t.type === 'name' && GUARD.test(t.value))?.value ?? null;
+    return at < 0 || end < 0 ? null : tokens.slice(at, Math.min(end, at + 80)).filter((t) => t.type === 'name').map((t) => t.value).sort((a, b) => GUARD.test(b) - GUARD.test(a)).find((name) => GUARD.test(name) || ASKS.test(name)) ?? null;
   };
   const report = (r, fields, locations, doubt = null) => {
     const kinds = [...new Set(fields.map(KIND))];
@@ -596,7 +603,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} writes ${fields.join(', ')} as the request gives ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')}. ${guard ? `${guard} stands in front, and whether it lets by only those who may choose ${fields.length > 1 ? 'them' : 'it'} was not settled` : `No check that the sender may choose ${fields.length > 1 ? 'them' : 'it'} was found before that`}. Where there is none, any sender sets ${fields.length > 1 ? 'them' : 'it'} at will. ${kinds.map((k) => FROM[k]).join(' ')}`,
+      message: `${r.method} ${r.path} writes ${fields.join(', ')} as the request gives ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')}. ${guard ? `${guard} stands in front, and whether it lets by only those who may choose ${fields.length > 1 ? 'them' : 'it'} was not settled` : `No check that the sender may choose ${fields.length > 1 ? 'them' : 'it'} was found before that`}. Where nothing makes sure of that, any sender sets ${fields.length > 1 ? 'them' : 'it'} at will. ${kinds.map((k) => FROM[k]).join(' ')}`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-03'],

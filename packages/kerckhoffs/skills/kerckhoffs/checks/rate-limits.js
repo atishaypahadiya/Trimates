@@ -281,16 +281,18 @@ function pays(v) {
   if (last === 'fetch' && !(v.recv && !v.recv.glob) || last === 'proxy' && spec === 'hono/proxy' || HTTP.test(spec ?? '')) {
     const text = (w) => (isStr(w) ? w.v : w.k === 'tpl' ? w.parts.map((p) => (typeof p === 'string' ? p : '')).join('') : '');
     const texts = [];
-    // settings.pagerUrl, read from settings that were not followed: what else they hold is not asked.
+    // settings.pagerUrl, read from settings that were not followed: the paid one may be something else they hold.
+    const near = [];
     const besides = (w) => w.k === 'x' && !w.call && !w.env && !!w.recv && typeof w.name === 'string' && !w.url;
     // url.host = 'api.openai.com'
     const set = (a) => (a.url ? a.sets ?? [] : []).map((q) => con(`${/:\/\//.test(q.v) ? '' : 'https://'}${q.v}/`));
-    for (const a of links.flatMap((l) => [...(l.args ?? []).flatMap((q) => [q, ...set(q)]), ...l.v.of?.args ?? []])) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) texts.push(t); return false; }, besides);
+    for (const a of links.flatMap((l) => [...(l.args ?? []).flatMap((q) => [q, ...set(q)]), ...l.v.of?.args ?? []])) for (const [list, stop] of [[texts], [near, besides]]) find(a, (w) => { const t = text(w); if (/^(?:https?:|\/)/.test(t)) list.push(t); return false; }, stop);
+    const calls = (what, is) => (near.some((t) => is.test(t)) ? what : 'calls an address that comes from the same place as that of a paid API, and which of them it is was not followed');
     if (links.some((l) => sends(l.v)) && links.some((l) => (l.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => !!w.recv?.env && PAID_ENV.test(w.name ?? ''))))) return { name: name || 'fetch', what: 'calls a paid API' };
-    if (texts.some((t) => AI_PATH.test(t)) && !texts.some((t) => AT_HOME.test(t))) return { name: name || 'fetch', what: 'calls a paid AI API' };
+    if (texts.some((t) => AI_PATH.test(t)) && !texts.some((t) => AT_HOME.test(t))) return { name: name || 'fetch', what: calls('calls a paid AI API', AI_PATH) };
     // A code changed for a key at the same service.
     if (texts.length && texts.every((t) => !PAID_HOST.test(t) || GRANTS.test(t))) return null;
-    if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: 'calls a paid API', mail: texts.some((t) => MAIL_HOST.test(t)) };
+    if (texts.some((t) => PAID_HOST.test(t)) && !(texts.some((t) => FREE_PATH.test(t.replace(/^https?:\/\/[^/]+/, ''))) && !links.some((l) => sends(l.v)))) return { name: name || 'fetch', what: calls('calls a paid API', PAID_HOST), mail: texts.some((t) => MAIL_HOST.test(t)) };
   }
   return null;
 }
@@ -379,7 +381,7 @@ function guesses(trace) { return trace.guesses ??= asksToGuess(trace); }
 const isGuess = (f) => !!f.eq?.some((p) => typed(bareOf(p)) && CODE.test(bareOf(p).src.path.at(-1))) && f.eq.some((q) => q.k === 'x' && !q.src && !ofListed(q) && !!find(q, (w) => !!dataOp(w) || !!w.store && w.name === 'get') && !find(q, (w) => w.src?.in === 'body', opaque));
 function asksToGuess(trace) {
   // WHERE password_hash = sha256(password), WHERE pin = ?
-  if (accesses(trace).some(({ op }) => filters(op).some((v) => !!find(v, (w) => typed(w) && /^(?:pin|otp|totp|pass(?:word|wd|phrase|code)|pwd)$/i.test(w.src.path.at(-1)), (w) => opaque(w) || w.k === 'obj') || !!find(v, (w) => /^(?:digest|createHash|sha\d+|md5|hash\w*)$/i.test(w.name ?? '') && !!find(w, (q) => typed(q) && (/pass|pwd|pin/i.test(q.src.path.at(-1)) || CODE.test(q.src.path.at(-1))))) && !op.write))) return true;
+  if (accesses(trace).some(({ op }) => filters(op).some((v) => !!find(v, (w) => typed(w) && /^(?:pin|otp|totp|pass(?:word|wd|phrase|code)|pwd)$/i.test(w.src.path.at(-1)), opaque) || !!find(v, (w) => /^(?:digest|createHash|sha\d+|md5|hash\w*)$/i.test(w.name ?? '') && !!find(w, (q) => typed(q) && (/pass|pwd|pin/i.test(q.src.path.at(-1)) || CODE.test(q.src.path.at(-1))))) && !op.write))) return true;
   const inAuth = (op) => /code|otp|login|verif|challenge|user|account|member|invit/i.test(op.table ?? '');
   // redis.getdel(`login-code:${code}`)
   if (accesses(trace).some(({ op }) => !op.sql && !op.table && op.given.some((g) => /(?:code|otp|pin|verif|magic|reset)[\w-]*[:/]/i.test(shape(g) ?? '') && !!find(g, (w) => typed(w) && CODE.test(w.src.path.at(-1)), opaque)))) return true;
@@ -1050,7 +1052,7 @@ const fails = (trace, e, i) => { const sent = (v) => !!v?.k && !!find(v, (w) => 
 const toOurselves = (e) => { const m = settled(e.v.args?.[0] ?? { k: 'c' }); return !!e.caught && m.k === 'obj' && !m.spread?.length && m.props.has('to') && ['to', 'cc', 'bcc'].every((k) => !m.props.has(k) || OURS(m.props.get(k))); };
 // A count or a time that turns a caller away may be a job's tries, or how old
 // something kept is. One of tries of a caller says 429, or calls itself a limit.
-const LIMITS = /rate_?-?limit|too_?-?\s?many|throttl|quota|lock(?:ed)?[-_]?\s?out|retry-?\s?after|allowance|\b429\b|per_?(?:minute|hour|day)|max_?(?:tries|requests|per)|failed_?(?:login|attempt)|login_?attempt|\bcount\b|\bincr\b|credits?\b|balance|budget/i;
+const LIMITS = /rate_?-?limit|too_?-?\s?many|throttl|quota|lock(?:ed)?[-_]?\s?out|retry-?\s?after|allowance|\b429\b|per_?(?:minute|hour|day)|max_?(?:tries|requests|per)|failed_?(?:login|attempt)|login_?attempt|\bcount\b|\bincr\b|credits?\b|balance|budget|\+\+|\+=\s*1\b|\+ 1\b/i;
 function limitsTries(root, trace, at) {
   // Where another limiter runs as well, the 429 may be that one's.
   if (trace && refusals(trace).some((q) => q.status === 429) || !at?.file || LIMITS.test(at.file)) return true;
@@ -1063,14 +1065,24 @@ const ownMessage = (r, { name, unnamed }, at) => (unnamed
   ? `${r.method} ${r.path} asks a model at ${unnamed === 'set' ? 'an address the deployment sets' : 'a private address'} (${name}, ${at}), and neither a sign-in nor a rate limit was found before that. With neither, a script can call it in a loop: that runs up a bill where the model is paid for, and keeps the machine busy where it is the project's own. Limit it per client address, and cap how many answers are made at once.`
   : `${r.method} ${r.path} runs a model on a server of the project's own (${name}, ${at}), and neither a sign-in nor a rate limit was found before that. No bill comes for it, but each answer takes the machine while it is made: a script that calls it in a loop keeps the server busy, and nobody else gets an answer. Limit it per client address, and cap how many answers are made at once.`);
 // What a route of a sign-in can be used for, by what its path says it does.
-function authMessage(r, bare, tries = false) {
-  if (tries) return `${r.method} ${r.path} compares a password or a code it is sent with one that is kept, and no rate limit was found in front of it or in what it runs. With none, a script can try one after another as fast as the server answers. Limit attempts per account (or whatever the password opens) and per client address, and say what the limits are.`;
+// ipLimiter(), between the path and the handler, or one that was seen to run.
+const limiterBy = (root, r) => {
+  const ran = r.trace && ([...new Set(r.trace.events.flatMap((e) => [...e.facts]))].find((f) => f.is === 'limit') ?? limiterCalls(r.trace)[0]);
+  const tokens = readJs(root, r.file, [])?.tokens ?? [];
+  const at = tokens.findIndex((t) => t.line >= r.line);
+  const end = tokens.findIndex((t, k) => k > at && (isPunct(t, '=>') || isName(t, 'function')));
+  return (at < 0 || end < 0 ? null : tokens.slice(at, Math.min(end, at + 80)).find((t) => t.type === 'name' && STANDS.test(t.value) && !/body|size|payload/i.test(t.value))?.value) ?? (ran ? ran.name || 'a limiter' : null);
+};
+const STANDS = /limit(?:er|ed|s)?$|^(?:rate|ip|login|auth)\w*limit|throttl/i;
+const noLimit = (by) => (by ? `${by} runs on the way, and that it holds back whoever tries again and again was not settled` : 'no rate limit was found in front of it or in what it runs');
+function authMessage(r, bare, tries = false, by = null) {
+  if (tries) return `${r.method} ${r.path} compares a password or a code it is sent with one that is kept, and ${noLimit(by)}. With none${by ? ' that does' : ''}, a script can try one after another as fast as the server answers. Limit attempts per account (or whatever the password opens) and per client address, and say what the limits are.`;
   const name = (/^server action (\w+)/.exec(r.path)?.[1] ?? r.path).replace(/([a-z])([A-Z])/g, '$1-$2');
   const risk = bare ? 'call it' : /sign-?up|regist|create-?account|\/users?\/?$/i.test(name) ? 'make accounts, or find out which addresses have one,'
     : /forgot|recover|resend|request/i.test(name) ? 'have mails or codes sent'
       : /reset|verif|otp|code|confirm|pin\b/i.test(name) ? 'try codes'
         : /sign-?in|log-?in|passw|authenticate|sessions?\/?$/i.test(name) ? 'try passwords' : 'try whatever it asks for';
-  return `${r.method} ${r.path} is a part of signing in, and no rate limit was found in front of it or in what it runs. With none, a script can ${risk} as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`;
+  return `${r.method} ${r.path} is a part of signing in, and ${noLimit(by)}. With none${by ? ' that does' : ''}, a script can ${risk} as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`;
 }
 const OWN_FIX = 'Add a limiter to the route keyed on the client address, and hold how many requests reach the model server at one time to what the machine can do; or ask for a sign-in first and count per account.';
 const COSTLY_FIX = 'Add a limiter to the route keyed on the signed-in account (and one on the client address), such as express-rate-limit with keyGenerator: (req) => req.user.id, and a daily cap per account.';
@@ -1206,7 +1218,7 @@ export function run(root, { only = null } = {}) {
   }
   for (const [project, open] of openAuth) for (const { r, file, why, bare, tries } of open) {
     const said = push('auth-rate-limit', [file, `${r.method} ${r.path}`], project, { file, line: r.line },
-      authMessage(r, bare, tries),
+      authMessage(r, bare, tries, limiterBy(root, r)),
       "Add a limiter before the handler, keyed on the client address (express-rate-limit's default, req.ip with trust proxy set right) and a second keyed on the normalized email or account, such as 5 attempts per 15 minutes.", [{ method: 'POST', route: r.path }], [], r.framework);
     if (why) byHand(said, why);
   }

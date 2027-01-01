@@ -378,7 +378,7 @@ export function run(root) {
       const ordered = ['HDR-10', 'HDR-11', 'HDR-12'].filter((r) => rules.has(r));
       const library = c.lib === 'express-session' || c.lib === 'cookie-session' || c.lib === 'iron-session';
       const risks = [c.credential && !c.secure && 'without Secure a browser sends it over plain HTTP too, where the network can read it', c.credential && c.name !== null && !PREFIXED.test(c.name) && 'without a __Host- prefix a sibling subdomain can set one of the same name', c.credential && !c.httpOnly && 'without HttpOnly any injected script reads it', !same && 'without SameSite some browsers send it with requests from other sites'].filter(Boolean).join('; ');
-      const why = c.credential ? `${library ? `It is the cookie of ${c.lib}, which knows the user by it` : 'By its name it signs somebody in, or is a part of that'}: ${risks}.` : `${risks[0].toUpperCase()}${risks.slice(1)}.`;
+      const why = c.credential ? `${library ? `It is the cookie of ${c.lib}, which knows the user by it` : 'By its name it holds a credential, or a part of a sign-in'}: ${risks}.` : `${risks[0].toUpperCase()}${risks.slice(1)}.`;
       const named = `__Host-${c.name?.replace(/^[^A-Za-z0-9]+/, '') || 'session'}`;
       const set = [c.credential && !c.secure && 'Secure', c.credential && !c.httpOnly && 'HttpOnly', !same && (c.credential ? 'SameSite=Lax' : 'SameSite=Lax (or Strict)')].filter(Boolean);
       const fix = [set.length && `Set ${set.join(', ')}.`, c.credential && !PREFIXED.test(c.name ?? '__Host-') && `Name it ${named}, with Path=/ and no Domain.`].filter(Boolean).join(' ');

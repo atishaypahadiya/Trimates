@@ -336,7 +336,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} marks a payment done (${write.file}:${write.line}), and no confirmation of it by the payment provider was found on the way there: ${lacks}. Where nothing else confirms it, whoever may send this request has an order marked paid without paying. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
+      message: `${r.method} ${r.path} marks something as paid or done (${write.file}:${write.line}), and no confirmation of a payment by the payment provider was found on the way there: ${lacks}. Where it is something paid for and nothing else confirms that, whoever may send this request has an order marked paid without paying. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-04'],

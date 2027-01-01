@@ -37,7 +37,6 @@ client-derived-value.js	gap	!read
 client-derived-value.js	subject	!r.handler?.req
 client-derived-value.js	subject	!locals.size && !body.direct.some((d) => DERIVED.test(d.field))
 client-derived-value.js	subject	!wrong.length && !left.length
-client-derived-value.js	gap	RECORDED.test(op?.table ?? '') && found.length && !found.some((q) => OWNERS.test(q.field))
 client-only-auth.js	subject	r.method !== call.method && r.method !== 'ALL'
 client-only-auth.js	subject	!sameRoute(call.path, r.path)
 client-only-auth.js	subject	!write && !segments(r.path).some((s) => PRIVATE.test(s))

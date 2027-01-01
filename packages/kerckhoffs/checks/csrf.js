@@ -393,14 +393,18 @@ const EXPIRES = /^(?:expirationTtl|expiration|ex|px|EX|PX)$/;
 const SEEN_AT = /^["`]?(?:last_?(?:seen|used|active|activity|login|access(?:ed)?|visit(?:ed)?)\w*|updated_?at|seen_?at|(?:usage|use|request|access|view|hit)_?counts?)["`]?$/i;
 // Put off together with the time a session was last seen: it stays open while it is used.
 const ENDS_AT = /^["`]?(?:idle_?)?expir(?:y|es)(?:_?at)?["`]?$/i;
+// What only a visit is noted in: a vote and a plan have an updated_at as well.
+const VISIT = /last_?(?:seen|used|active|activity|login|access|visit)|seen_?at/i;
 const named = (list) => list.split(',').map((c) => c.split('=')[0].trim());
 const touch = (op) => {
   let cols = null;
+  let wants = SEEN_AT;
   if (op.sql) {
     const upsert = op.sql.match(/^\s*insert\s+into\s+[\w."`]+\s*\(([^)]*)\)[\s\S]*\bdo\s+update\s+set\b([\s\S]*?)(?:\bwhere\b|\breturning\b|$)/i);
+    if (upsert) wants = VISIT;
     cols = upsert ? [...named(upsert[1]).filter((c) => !/_?id["`]?$/i.test(c)), ...named(upsert[2])] : named(op.sql.match(/^\s*update\b[\s\S]*?\bset\b([\s\S]*?)(?:\bwhere\b|$)/i)?.[1] ?? '').filter(Boolean);
   } else if (/^update/i.test(op.verb ?? '')) cols = op.rows.filter((v) => v !== op.declares).flatMap((v) => (v.k === 'obj' && !v.spread.length ? [...v.props.keys()] : ['']));
-  return !!cols?.length && cols.some((c) => SEEN_AT.test(c)) && cols.every((c) => SEEN_AT.test(c) || ENDS_AT.test(c));
+  return !!cols?.length && cols.some((c) => (cols.some((q) => ENDS_AT.test(q)) ? VISIT : wants).test(c)) && cols.every((c) => SEEN_AT.test(c) || ENDS_AT.test(c));
 };
 // INSERT ... WHERE NOT EXISTS, or ON CONFLICT DO NOTHING, with nothing in it of
 // the request or of who sends it: whoever comes first makes the same row.

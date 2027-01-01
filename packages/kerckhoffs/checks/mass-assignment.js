@@ -239,7 +239,7 @@ function judge(r, on, push) {
   }
 }
 
-const routeMessage = (r, what, call, at) => `${r.method} ${r.path} passes ${what} to ${call} (${at}), and no list of the fields it may hold was found before that. Where each field is written as a column of its own, a request can add status, role, a price or another user's id. List the fields this action may set and read only those; set the rest on the server.`;
+const routeMessage = (r, what, call, at) => `${r.method} ${r.path} passes ${what} to ${call} (${at}), and nothing that takes the fields out that are not its own was found before that. Where each field is written as a column of its own, a request can add status, role, a price or another user's id. List the fields this action may set and read only those; set the rest on the server.`;
 
 // A NestJS method hands what it was sent to a service of the project, and
 // that writes it or does not: followed by its parameter, from call to call.

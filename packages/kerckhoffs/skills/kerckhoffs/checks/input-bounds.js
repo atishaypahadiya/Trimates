@@ -32,8 +32,7 @@ import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
-import { decode, perFile } from '../lib/isolate.js';
-import { walk } from '../lib/env.js';
+import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { dataOp, judgeApps, opaque, operations, place, find } from '../lib/app/judge.js';
 import { namedBy, takers } from '../lib/app/hosts.js';
@@ -612,23 +611,6 @@ function survey(root) {
   return { loose, seen };
 }
 
-// credits String?, in a song's row: where the one place a schema.prisma of the
-// project names it says so, or each of them does.
-function keptAsText(root, file, field) {
-  const project = projectOf(root, file);
-  let found = null;
-  for (const at of walk(root, (n) => n.endsWith('.prisma'))) {
-    if (projectOf(root, at) !== project) continue;
-    for (const [i, line] of decode(readFileSync(join(root, at))).split('\n').entries()) {
-      const type = line.match(/^\s*(\w+)\s+(\w+)/);
-      if (type?.[1] !== field) continue;
-      if (type[2] !== 'String') return null;
-      found ??= { file: at, line: i + 1 };
-    }
-  }
-  return found;
-}
-
 export function run(root) {
   let written = null;
   const findings = [];
@@ -640,7 +622,7 @@ export function run(root) {
     check: CHECK,
     severity: 'error',
     fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-    message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${use.file}:${use.line}), and no check of ${sides.lower ? 'a highest' : sides.upper ? 'a lowest' : 'both a lowest and a highest'} value was found before that. ${sides.lower ? 'Where none is made, a huge one such as 1000000 gets through, and can inflate what it goes into.' : sides.upper ? 'Where none is made, a negative one such as -3 gets through, and can lower a total or a balance.' : 'A negative one that gets through can lower a total or a balance, and a huge one can inflate it.'} Check type and range on the server before use (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
+    message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${use.file}:${use.line}), and no check of ${sides.lower ? 'a highest' : sides.upper ? 'a lowest' : 'both a lowest and a highest'} value was found before that. ${sides.lower ? 'Where none is made, a huge one such as 1000000 gets through, and can inflate what it goes into.' : sides.upper ? 'Where none is made, a negative one such as -3 gets through, and can lower a total or a balance.' : 'Where it is a number that is counted with, a negative one that gets through can lower a total or a balance, and a huge one can inflate it.'} Check type and range on the server before use (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
     floor: 'security',
     detection: ['static'],
     rules: ['INP-01'],
@@ -716,7 +698,6 @@ export function run(root) {
         const occ = occurrences(tokens, from, to, req, v);
         const use = usedIn(tokens, from, to, occ, v);
         if (use < 0) continue;
-        if (keptAsText(root, file, v.field) && proved({ check: CHECK, file, line: tokens[use].line }, `the project's own tables keep ${v.field} as text, so it is no number`, keptAsText(root, file, v.field))) continue;
         const held = heldBetween(tokens, from, use, occ, v, new Set([req, ...body.fields.keys(), ...body.wholes?.keys() ?? []]));
         loose.push({ ...v, use, seems: !!held || boundedIn(tokens, from, to, occ, v) });
       }
