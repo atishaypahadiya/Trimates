@@ -778,7 +778,7 @@ for (const signup of [true, false]) {
   ok('injection: a redirect to the request\'s next with no check is reported', got === 'unsafe-url-scheme|server.js|1', got);
   // The fix it names, run as it is written: it must stop what a browser reads
   // as another site, let a path of this one through, and leave nothing to report.
-  const line = /(const to = typeof next .*?) res\.redirect\((.*?: '\/')\);/.exec(scan(join(OUT, IJ, 'redirect'), { only: ['unsafe-url-scheme'] }).findings[0]?.kerckhoffs.fix.note ?? '');
+  const line = /(const to = typeof next .*?) then redirect to (.*?: '\/')\./.exec(scan(join(OUT, IJ, 'redirect'), { only: ['unsafe-url-scheme'] }).findings[0]?.kerckhoffs.fix.note ?? '');
   const led = (next) => { try { return new Function('next', 'origin', `${line[1]} return ${line[2]};`)(next, 'https://shop.example'); } catch (e) { return `throws ${e.code ?? e.name}`; } };
   const out = ['//other.example', '/\\other.example', '\\\\other.example', '/\t/other.example', 'https://other.example', 'javascript:alert(1)', 'http://[', 'http://%5B', undefined, ['/a']];
   const passed = out.filter((n) => led(n) !== '/');

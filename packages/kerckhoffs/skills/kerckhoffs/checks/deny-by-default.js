@@ -38,6 +38,7 @@ import { proved } from '../lib/quiet.js';
 import { follower } from '../lib/follow.js';
 import { isRouter } from '../lib/guards.js';
 import { acts, callerFor, everyPlace } from '../lib/proofs.js';
+import { mountedFirst, servedBy } from '../lib/served.js';
 
 export const CHECK = 'deny-by-default';
 const PROTECTED_NAME = /protect|private|secure|guarded|restricted|members|authed|auth(?:enticated)?(?:Routes|Paths|Prefixes)|requiresAuth|loginRequired/i;
@@ -191,7 +192,7 @@ export function run(root) {
       fix: {
         kind: 'guided',
         locations,
-        note: 'Mount the auth middleware on every path (app.use(requireUser) before the routes, or a check that skips only a short list of public paths), so a route is closed unless it is listed as public. Then confirm each route named here is meant to be public, and add it to that list if it is.',
+        note: 'Mount the auth middleware on every path (' + mountedFirst(servedBy(root, file)) + 'a check that skips only a short list of public paths), so a route is closed unless it is listed as public. Then confirm each route named here is meant to be public, and add it to that list if it is.',
       },
     }, file),
   }), doubt));

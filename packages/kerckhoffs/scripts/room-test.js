@@ -66,14 +66,17 @@ try {
   const notes = late.findings.filter((f) => f.kerckhoffs.notJudged).map((f) => f.message).join(' ');
   is('routes that there is no time to follow are left, and the report a person reads says how many', /for 300 of the Fastify routes in this project.*this one was past the time the run was given/.test(notes), notes.slice(0, 500));
   is('so does the line that says why the report is partial', late.status === 'partial' && /300 of 300 routes were not followed to their end, since they were past the time the run was given/.test(late.reason), late.reason?.slice(0, 400));
+  is('and each is listed, as the only thing the report lacks', late.kerckhoffs.left?.only === true && late.kerckhoffs.left.routes.length === 300 && late.kerckhoffs.left.routes.every((r) => r.method && r.path), JSON.stringify(late.kerckhoffs.left)?.slice(0, 200));
   const over = await gone(95, () => scan(dir, { only: ['object-ownership', 'csrf'] }));
   is('a check that no time is left for is named, and the report is partial', over.status === 'partial' && /object-ownership: [^;]*there was no time left for it/.test(over.reason) && /csrf: [^;]*there was no time left for it/.test(over.reason), over.reason?.slice(0, 500));
+  is('the routes left are not all that the report lacks when a check is missing too', over.kerckhoffs.left?.only !== true, JSON.stringify(over.kerckhoffs.left)?.slice(0, 200));
   let n = 0;
   const midway = await gone(10, () => scan(dir, { modules: [{ CHECK: 'five', run: (root) => ({ findings: judgeApps(root, 'five', meta, 'anything', () => { if (++n === 3) giveTime(100, performance.now() - 95000); return false; }), run: {}, incomplete: [] }) }] }));
   const five = midway.findings.find((f) => f.kerckhoffs.notJudged);
   is('a check whose time ends leaves the routes it did not come to, each with why', n === 3 && five?.kerckhoffs.notJudged.routes.some((q) => q.why === 'there was no time left to judge it'), `${n} ${five?.message.slice(0, 300)}`);
   const unasked = await gone(70, () => scanLive(dir, 'http://127.0.0.1:9', { env: {}, only: ['csp-missing', 'error-detail'] }));
   is('no request is sent once the time for them is over, and the routes left are counted', /live: no time was left to ask \d+ routes?, so/.test(unasked.reason) && !/ECONNREFUSED/.test(unasked.reason) && unasked.kerckhoffs.live.requests === 0, unasked.reason?.slice(0, 500));
+  is('each route not asked is listed, and a page with them', unasked.kerckhoffs.left?.only === true && unasked.kerckhoffs.left.routes.some((r) => r.method === 'GET' && r.path === '/'), JSON.stringify(unasked.kerckhoffs.left)?.slice(0, 300));
   const cli = (...more) => spawnSync(process.execPath, [new URL('../bin/kerckhoffs.js', import.meta.url).pathname, join(dir, 'nothing-here'), '--out', join(dir, 'r.json'), ...more], { encoding: 'utf8' });
   is('--time takes whole seconds from 10', ['', '9', '-5', '10.5', '1e3', '86401'].every((t) => cli('--time', t).status === 64) && cli('--time').status === 64 && cli('--time', '10').status === 2, `${cli('--time', '10').status}`);
   // Whoever scans twice in one process has both readings in it, one after the other.
