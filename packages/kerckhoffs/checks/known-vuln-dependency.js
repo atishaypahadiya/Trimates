@@ -20,7 +20,7 @@ import { OUTPUT_DIRS } from '../lib/refs.js';
 import { readScope } from '../lib/scope.js';
 import { installing, lockedPackages } from '../lib/lockfile.js';
 import { entriesOf } from '../lib/advisories.js';
-import { word } from '../lib/shell.js';
+import { packageAt, word } from '../lib/shell.js';
 import { perFile, decode, describe } from '../lib/isolate.js';
 import { readTable } from './dependency-advisory.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -64,7 +64,7 @@ function named(advisories) {
 function fixText(name, fix, { add, over }) {
   if (!fix) return { says: 'No fix is published yet; check whether the app reaches the affected code, and watch for one.', note: `No fix is published for ${name}: check whether the app reaches the affected code, and upgrade when a fix appears.` };
   if (fix.how === 'parent') return { says: `The fix is to upgrade ${fix.name}${fix.version ? ` to ${fix.version}` : ''}, which pulls it in${fix.major ? ' (a major version: check its changelog)' : ''}.`, note: `Upgrade ${fix.name}${fix.version ? ` to ${fix.version}` : ''}, which pulls ${name} in, then commit the lockfile.` };
-  const asked = word(`${name}${fix.version ? `@^${fix.version}` : '@latest'}`);
+  const asked = packageAt(name, fix.version || null);
   const to = fix.version ? ` to ${fix.version} or later` : fix.range ? ` to a version in ${fix.range}` : '';
   return { says: `Fixed${fix.version ? ` in ${fix.version}` : ''}: upgrade${to}.`, note: `Upgrade ${name}${to} (${asked ? `${add} ${asked}` : 'with the package manager of the lockfile'}; for a transitive dependency, upgrade the package that pulls it in, or add ${over}), then commit the lockfile and rerun the audit.` };
 }
@@ -81,7 +81,7 @@ function auditOf(files) {
   }
   const named = files.slice(0, 3).map(word);
   if (named.every(Boolean)) return { run: `osv-scanner ${named.map((f) => `--lockfile ${f}`).join(' ')} --format json > osv.json${files.length > 3 ? ', with a --lockfile for each of the others too,' : ''}`, writes: ['osv.json'] };
-  return { run: 'osv-scanner over the lockfiles, with its answer as JSON in a file osv.json (a folder here has a character in its name that no command should carry, so none is written out),', writes: ['osv.json'] };
+  return { run: 'osv-scanner over the lockfiles, with its answer as JSON in a file osv.json (a folder here has a character in its name that a shell may act on, so no command is written out),', writes: ['osv.json'] };
 }
 
 export function run(root) {

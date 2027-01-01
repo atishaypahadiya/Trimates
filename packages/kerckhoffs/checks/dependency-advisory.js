@@ -17,7 +17,7 @@
 
 import { readFileSync } from 'node:fs';
 import { lockfilesOf } from './known-vuln-dependency.js';
-import { word } from '../lib/shell.js';
+import { packageAt } from '../lib/shell.js';
 import { installing } from '../lib/lockfile.js';
 import { satisfies, compareVersions, isVersion } from '../lib/semver.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -80,9 +80,10 @@ function words(row, p, how, clear, table, { add, over }) {
       note: `GitHub lists no fixed version of ${p.name} above ${p.version}: see ${row.source} for what to do until one is published.`,
     };
   }
+  const asked = packageAt(p.name, clear ?? first);
   return {
     says: `${named}, rated ${row.severity} by GitHub, covers it. Fixed in ${first}: ${to}. ${dated}`,
-    note: `Upgrade ${p.name} to ${clear ?? first} or later (${add} ${word(`${p.name}@^${clear ?? first}`)}; for a transitive dependency, upgrade the package that pulls it in, or add ${over}), then commit the lockfile.`,
+    note: `Upgrade ${p.name} to ${clear ?? first} or later (${asked ? `${add} ${asked}` : 'with the package manager of the lockfile'}; for a transitive dependency, upgrade the package that pulls it in, or add ${over}), then commit the lockfile.`,
   };
 }
 
