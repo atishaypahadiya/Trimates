@@ -779,8 +779,13 @@ const HARMS = [
 const SHOWS_PLACE = /stack|cause/;
 function sayLeak(push, at, verb, leak, doubt = null, said = `${verb} ${leak} to the client`) {
   const stack = SHOWS_PLACE.test(leak);
+  // A class is named as one of those the project has: this answer may be for others. Its text is not in a field such as kind.
+  const some = typeof doubt === 'string' && /^some (\S+) in this project (repeats a library's text, .*)$/.exec(doubt);
+  const field = /\.(\w+)$/.exec(leak)?.[1];
+  if (some) doubt = field && !SENT.has(field) ? `what ${leak} says was not seen` : `an error of the project (${some[1]}, for one) ${some[2]}`;
   push('error-detail', at.file, place(at), {
-    seen: `${at.file}:${at.line} ${said}.`,
+    // What was caught in another file is known to get here by some way, not by this one.
+    seen: `${at.file}:${at.line} ${said.replace(/ an answer with (.+ in it \(caught at )(?!line )/, ' an answer that may have $1')}.`,
     fault: `${at.file}:${at.line} ${said}. Error text can name the query, the table, the file and the framework, and a stack trace shows the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
     open: stack ? UNFOLLOWED[1] : UNFOLLOWED[0],
     harm: stack ? STACK_SHOWN : HARMS.find(([re]) => re.test(doubt ?? ''))[1],
@@ -930,7 +935,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     const leak = leakIn(args, names, !!quiet);
     if (!leak && !quiet && leakIn(args, names, false, true) && proved({ check: 'error-detail', file, line: t.line }, 'the error is thrown on or let go inside what is sent, which holds nothing of it', { file, line: t.line })) continue;
     if (leak && packed?.(t)) { left ??= t; continue; }
-    if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak), span: [tokens[i + 1].start, tokens[close].start] }); continue; }
+    if (leak) { found.push({ t, leak, by: makerOf(args, leak), verb: 'sends', told, at: placeOf(args, leak), span: [tokens[i + 1].start, tokens[close].start] }); continue; }
     const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !isListed(quiet, a.start, a.value) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));
     if (as && packed?.(t)) left ??= t; else if (as) found.push({ t, leak: `${as.err ?? 'err'}.${as.field ?? 'message'}`, said: heldIn(as), verb: 'sends', told, at: as.at });
     const part = !quiet && standsFor(args, t.start);
@@ -970,7 +975,7 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     }
   }
   const hook = !quiet && pageHook(tokens);
-  for (const { t, leak, verb, told = 'caller', at = t.start, span, carried = false, said: shown = undefined } of found) {
+  for (const { t, leak, verb, told = 'caller', at = t.start, span, carried = false, by = null, said: shown = undefined } of found) {
     // Followed as an answer of a route, which says more than its words do.
     if (followed?.has(t.line)) continue;
     const on = tokens.indexOf(t) - 2;
@@ -1003,11 +1008,19 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       doubt = said ?? (/(?:^|\/)(?:scripts|tools)\//.test(file) && onlyHere(tokens) ? 'a script starts this server for this machine alone, so whoever reads it may be who runs it' : null);
     }
     if (verb === 'sends' && !quiet && inWindow(tokens, tokens.indexOf(t))) doubt ??= 'it goes from a window of a desktop app to the app it belongs to, and no caller reads it';
+    if (by && quiet) doubt ??= `what ${by}() gives back was not seen`;
     if (carried) doubt ??= carried === 'answer' ? 'it is read from what another server answered, and what that one writes there was not followed' : 'it is taken out of what the error carries, and whether that is made to be read by anyone was not followed';
     if (inPage) doubt ??= 'the file holds a part of a page, and whether what it gives this to hands it on to a caller was not followed';
-    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown ?? (inPage ? `gives ${leak} to ${tokens[on].value}.${t.value}()` : undefined));
+    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown ?? (by ? `sends the client what ${by}() makes of ${leak}` : inPage ? `gives ${leak} to ${tokens[on].value}.${t.value}()` : undefined));
   }
   return left;
+}
+
+// The function of the project that alone is handed the error in what is sent: { error: saveText(err) }.
+function makerOf(args, name) {
+  const at = args.flatMap((t, i) => (isName(t, name) && !isPunct(args[i - 1], '.') && !isPunct(args[i + 1], ':') ? [i] : []));
+  const by = at.map((i) => (isPunct(args[i - 1], '(') && isPunct(args[i + 1], ')') && args[i - 2]?.type === 'name' && !isPunct(args[i - 3], '.') && !isName(args[i - 3], 'new') ? args[i - 2].value : null));
+  return by.length && by.every((n) => n && n === by[0]) && !/^(?:String|Error|inspect|serializeError|structuredClone)$/.test(by[0]) ? by[0] : null;
 }
 
 // Whether the block around token i is the one taken when a check refused name.
