@@ -1542,6 +1542,20 @@ const saysOf = (name, check, files, expected, wording = null) => {
   const pays = (call) => lamps(`app.post('/orders/:id/paid', async (c) => {\n  ${call}\n  await db.query("update orders set status = 'paid' where id = $1", [c.req.param('id')])\n  return c.json({ ok: true })\n})\n`);
   reads('that no payment was looked up', 'flow-order', pays(''), /no lookup of the payment/);
   reads('that the payment is taken, where it is, and its answer not looked at', 'flow-order', pays("await fetch(`https://api.pay.example/v2/checkout/orders/${c.req.query('token')}/capture`, { method: 'POST' })"), /looks like a call to take the payment, and no test of what it answers was seen/, /no lookup of the payment/);
+  const shop = (body, more = '') => ({ 'package.json': '{"name":"shop","dependencies":{"express":"5","stripe":"*","knex":"*"}}', 'src/shop.js': `const express = require('express')\nconst db = require('./db')\n${more}const router = express.Router()\nrouter.post('/checkout/order', async (req, res) => {\n${body}\n  res.json({ ok: true })\n})\nmodule.exports = router\n`, 'src/db.js': "module.exports = require('knex')({})\n" });
+  const gift = (test, write) => shop(`  const { gift, id } = req.body\n  const order = await db('orders').where({ id }).first()\n  if (${test}) {\n    ${write}\n  }`);
+  for (const [what, files, expected, text] of [
+    ['a new row for an amount of 0', gift('gift === 0', "await db('orders').insert({ amount: gift, status: 'paid' })"), ''],
+    ['the same where the 0 is only one of two ways', gift('gift === 0 || order.free', "await db('orders').insert({ amount: gift, status: 'paid' })"), 'problem src/shop.js:4'],
+    ['a new row for another amount than the one that is 0', gift('gift === 0', "await db('orders').insert({ amount: order.total, status: 'paid' })"), 'problem src/shop.js:4'],
+    ['an order that was there, where the request says 0', gift('gift === 0', "await db('orders').where({ id }).update({ status: 'paid' })"), 'problem src/shop.js:4'],
+    ['an order that was there, whose own total is 0', gift('order.total === 0', "await db('orders').where({ id }).update({ status: 'paid' })"), 'hand src/shop.js:4', /only where total is 0/],
+  ]) saysOf(`paid, ${what}`, 'flow-order', files, expected, text);
+  const told = (check, from = 'req.body') => shop(`  ${check}\n  let event\n  event = ${from}\n  const [kind, outcome] = event.type.split('.')\n  if (kind !== 'payment_intent') return res.status(400).end()\n  await db('orders').where({ intent: event.data.object.id }).update({ status: outcome })`, "const stripe = require('stripe')(process.env.STRIPE_KEY)\n");
+  saysOf('the state of a payment as an unsigned event says it', 'flow-order', told(''), 'problem src/shop.js:5', /sets the state of a payment to what the body of the request says \(src\/shop\.js:11\)/);
+  saysOf('the same with its check commented out', 'flow-order', told("// stripe.webhooks.constructEvent(req.rawBody, req.headers['stripe-signature'], process.env.STRIPE_SECRET)"), 'problem src/shop.js:5');
+  saysOf('the same of an event whose signature was checked', 'flow-order', told('', "stripe.webhooks.constructEvent(req.rawBody, req.headers['stripe-signature'], process.env.STRIPE_SECRET)"), '');
+  saysOf('a state the body names where nothing is a payment', 'flow-order', { ...told(''), 'src/shop.js': told('')['src/shop.js'].replace("'payment_intent'", "'lamp'") }, '');
   const signs = (path) => lamps(`app.post('${path}', async (c) => {\n  const { password } = await c.req.json()\n  const { rows } = await db.query('select * from lamps where id = $1', [c.req.param('id') ?? 1])\n  if (!(await compare(password, rows[0].password_hash))) return c.json({ error: 'no' }, 401)\n  return c.json({ ok: true })\n})\n`);
   reads('what a sign-in can be used for', 'auth-rate-limit', signs('/login'), /POST \/login is a part of signing in, and no rate limit was found .* a script can try passwords/);
   reads('of another route only that it compares a password', 'auth-rate-limit', signs('/lamps/:id'), /POST \/lamps\/:id compares a password or a code/, /signing in/);

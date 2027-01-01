@@ -277,6 +277,12 @@ export function before(ctx, from, w) {
   return { ifs, calls };
 }
 
+// const [kind, outcome] = ...: the last name of a list that is taken apart.
+function inList(tokens, from, k) {
+  let q = k;
+  while (q > from && !isPunct(tokens[q], '[')) { if (opens(tokens[q]) || closes(tokens[q])) return false; q--; }
+  return isName(tokens[q - 1], ['const', 'let', 'var']);
+}
 // The code whose value a name holds at token i: const x = ..., x = ...,
 // const { x } = ..., const { user: x } = ....
 export function boundTo(ctx, from, i, name) {
@@ -285,7 +291,7 @@ export function boundTo(ctx, from, i, name) {
     if (!isName(tokens[k], name) || dot(tokens[k - 1])) continue;
     let eq = -1;
     if (isPunct(tokens[k + 1], '=')) eq = k + 1;
-    else if (isPunct(tokens[k + 1], ':') && isName(tokens[k - 1], ['const', 'let', 'var'])) { let q = k + 2; while (q < i && !isPunct(tokens[q], '=') && !isPunct(tokens[q], ';')) q++; if (isPunct(tokens[q], '=')) eq = q; } else if (isPunct(tokens[k + 1], ',') || isPunct(tokens[k + 1], '}')) {
+    else if (isPunct(tokens[k + 1], ':') && isName(tokens[k - 1], ['const', 'let', 'var'])) { let q = k + 2; while (q < i && !isPunct(tokens[q], '=') && !isPunct(tokens[q], ';')) q++; if (isPunct(tokens[q], '=')) eq = q; } else if (isPunct(tokens[k + 1], ',') || isPunct(tokens[k + 1], '}') || isPunct(tokens[k + 1], ']') && inList(tokens, from, k)) {
       let d = 0;
       let q = k;
       for (; q < i; q++) { if (opens(tokens[q])) d++; else if (closes(tokens[q]) && --d < 0) break; }

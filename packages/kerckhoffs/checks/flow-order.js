@@ -41,8 +41,9 @@ import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
-import { follower } from '../lib/follow.js';
-import { onlyPicks, restrictedTo } from '../lib/guards.js';
+import { callsIn, follower } from '../lib/follow.js';
+import { behind, boundTo, holding, onlyPicks, restrictedTo } from '../lib/guards.js';
+import { bodyIn } from '../lib/body.js';
 import { Quiet } from '../lib/quiet.js';
 import { adminFor, everyPlace, bestOf, programFor, paidFor } from '../lib/proofs.js';
 
@@ -69,6 +70,7 @@ const PAYMENT_RECEIVER = /^(?:sessions|paymentIntents|charges|payments|orders|in
 const VERIFY_RECEIVER = /^(?:webhooks?|signature|svix|wh)$/i;
 const SIGNED = /signature|webhook|verify/i;
 const ADMIN = /admin|staff|role/i;
+const ASKS_SIGNED = /signature|constructEvent|verify\w*(?:webhook|event)|validateEvent|createHmac|timingSafeEqual/i;
 
 // status: 'ACTIVE' is a payment's only of what is paid for by the month.
 const LASTING = /subscri|member(?:ship)?|plan|licen[cs]e|billing|premium/i;
@@ -85,6 +87,77 @@ function doneWrites(ctx, from, to) {
       if (STATE_KEY.test(t.value) && v?.type === 'str' && DONE.test(v.value) && !onlyPicks(ctx, from, i)) out.push(i);
       if (FLAG_KEY.test(t.value) && isName(v, 'true') && !onlyPicks(ctx, from, i)) out.push(i);
     }
+  }
+  return out;
+}
+
+const opens = (t) => ['(', '[', '{'].some((p) => isPunct(t, p));
+const closes = (t) => [')', ']', '}'].some((p) => isPunct(t, p));
+// The call whose argument token i stands in, as the index of its name, or -1.
+function callAround(tokens, from, i) {
+  for (let k = i - 1, depth = 0; k > from; k--) {
+    if (closes(tokens[k])) depth++;
+    else if (opens(tokens[k]) && depth-- === 0) { if (isPunct(tokens[k], '(')) return tokens[k - 1]?.type === 'name' ? k - 1 : -1; depth = 0; }
+  }
+  return -1;
+}
+// if (donation === 0) { insert({ amount: donation, status: 'paid' }) }: a new
+// row that itself says nothing is owed. { proof } there, and only a sign where
+// the amount that is 0 is not the one the row is given, and is not the request's.
+function nothingDue(ctx, r, from, w) {
+  const { tokens } = ctx;
+  for (const { at, cond: [a, b] } of holding(ctx, from, w)) {
+    if (tokens.slice(a, b + 1).some((t) => isPunct(t, '||') || isPunct(t, '?') || isPunct(t, '!'))) continue;
+    for (let k = a + 1; k < b; k++) {
+      if (!isPunct(tokens[k], '===') || tokens[k + 1]?.value !== '0' || tokens[k + 1].type !== 'num' || tokens[k - 1]?.type !== 'name') continue;
+      const name = tokens[k - 1].value;
+      const own = !isPunct(tokens[k - 2], '.') && !isPunct(tokens[k - 2], '?.');
+      const place = { file: ctx.file, line: tokens[at].line };
+      const call = callAround(tokens, from, w);
+      const end = call < 0 ? -1 : closing(tokens, call + 1);
+      const given = own && end > 0 && /^(?:insert|create|add)(?:One|AndFetch|Graph)?$/.test(tokens[call].value) && !tokens.slice(call, end).some((t) => isPunct(t, '...'))
+        && tokens.slice(call, end).some((t, i, all) => t.type === 'name' && AMOUNT.test(t.value) && isPunct(all[i + 1], ':') && isName(all[i + 2], name) && (isPunct(all[i + 3], ',') || isPunct(all[i + 3], '}')));
+      if (given && !tokens.slice(b, w).some((t, i, all) => isName(t, name) && isPunct(all[i + 1], '='))) return { proof: true, at: place, says: `the row it puts in has an amount of 0 (${name}), so nothing is owed for it` };
+      if (AMOUNT.test(name) && !fromRequest(ctx, r, from, at, k - 1)) return { proof: false, at: place, says: `it runs only where ${name} is 0, and that this is all that is owed for it was not followed` };
+    }
+  }
+  return null;
+}
+const AMOUNT = /^(?:\w*_)?(?:amount|total|price|due|cost|sum|balance|subtotal)(?:_?(?:due|cents|in_?cents|total))?$|(?:Amount|Total|Price|Due|Cost)(?:Cents|InCents)?$/;
+// Whether the value at token k is what the request says: req.body.x, or a name
+// bound to it. A row looked up by what it says is not.
+function fromRequest(ctx, r, from, at, k) {
+  const { tokens } = ctx;
+  const body = bodyIn(tokens, from, r.handler.to, r.handler.req);
+  const held = new Set([...body.fields.keys(), ...body.wholes.keys(), ...body.through.keys()]);
+  let a = k;
+  while (isPunct(tokens[a - 1], '.') || isPunct(tokens[a - 1], '?.')) a -= 2;
+  // let event; event = req.body: bound further up, and by more than one step.
+  const starts = (x, before, depth) => {
+    while (isName(tokens[x], ['await', 'String', 'Number', 'parseInt', 'parseFloat']) || isPunct(tokens[x], '(')) x++;
+    if (tokens[x]?.type !== 'name' || depth > 4) return false;
+    if (held.has(tokens[x].value) || isName(tokens[x], r.handler.req ?? 'req') && isName(tokens[x + 2], 'body')) return true;
+    const init = boundTo(ctx, from, before, tokens[x].value);
+    return !!init && init[0] < before && starts(init[0], init[0], depth + 1);
+  };
+  return starts(a, at, 0);
+}
+// What a payment provider calls its events and its records.
+const EVENT = /^(?:payment_intent|checkout\.session|charge|invoice|PAYMENT)(?:[._][\w.]+)?$/;
+const WRITES = /^(?:update\w*|patch\w*|set|insert\w*|create\w*|save|upsert\w*|findOneAndUpdate|findByIdAndUpdate)$/;
+// The writes of a state that the body itself names, in a route that takes the
+// events of a payment provider: patch({ status: outcome }).
+function sentStates(ctx, r, from, to) {
+  const { tokens } = ctx;
+  if (!tokens.slice(from, to + 1).some((t) => t.type === 'str' && EVENT.test(t.value))) return [];
+  const out = [];
+  for (let i = from; i <= to; i++) {
+    if (!STATE_KEY.test(tokens[i].value ?? '') || !['name', 'str'].includes(tokens[i].type) || !isPunct(tokens[i + 1], ':') || isPunct(tokens[i - 1], '?') || tokens[i + 2]?.type !== 'name') continue;
+    let k = i + 2;
+    while (isPunct(tokens[k + 1], '.') && tokens[k + 2]?.type === 'name') k += 2;
+    if (!isPunct(tokens[k + 1], ',') && !isPunct(tokens[k + 1], '}') || onlyPicks(ctx, from, i)) continue;
+    const call = callAround(tokens, from, i);
+    if (call > 0 && WRITES.test(tokens[call].value) && isPunct(tokens[call - 1], '.') && fromRequest(ctx, r, from, i, k)) out.push(i);
   }
   return out;
 }
@@ -330,13 +403,13 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   const follow = follower(root);
-  const report = (r, write, locations, lacks = 'no verified webhook event, no lookup of the payment') => {
+  const report = (r, write, locations, lacks = 'no verified webhook event, no lookup of the payment', message = null) => {
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} marks something as paid or done (${write.file}:${write.line}), and no confirmation of a payment by the payment provider was found on the way there: ${lacks}. Where it is something paid for and nothing else confirms that, whoever may send this request has an order marked paid without paying. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
+      message: message ?? `${r.method} ${r.path} marks something as paid or done (${write.file}:${write.line}), and no confirmation of a payment by the payment provider was found on the way there: ${lacks}. Where it is something paid for and nothing else confirms that, whoever may send this request has an order marked paid without paying. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-04'],
@@ -366,19 +439,22 @@ export function run(root) {
       const word = (i) => (tokens[i].type === 'name' || tokens[i].type === 'str' && isPunct(tokens[i + 1], ':') ? tokens[i + 2].value : tokens[i].value.match(DONE_SQL)?.[0].match(/'(\w+)'/)?.[1] ?? 'paid').toLowerCase();
       const all = doneWrites(ctx, from, to).filter((i) => word(i) !== 'active' || LASTING.test(around(i)) || SALE.test(around(i)));
       const sold = all.find((i) => ['paid', 'true'].includes(word(i)) || SALE.test(around(i)) || LASTING.test(around(i)));
-      const w = sold ?? all[0] ?? -1;
+      const told = sentStates(ctx, r, from, to);
+      const w = sold ?? all[0] ?? told[0] ?? -1;
       if (w < 0) continue;
       const who = restrictedTo(follow, ctx, from, w);
       judged++;
       const quiet = new Quiet({ check: 'flow-order', file, line: r.line, route: `${r.method} ${r.path}` });
-      if (quiet.weigh(everyPlace(ctx, all, (k) => bestOf(adminFor(follow, { r, ctx, home: ctx, uses }, k, named || who === 'admin'), programFor(follow, ctx, from, k), paidFor(follow, ctx, from, k))))) continue;
+      if (quiet.weigh(everyPlace(ctx, all.length ? all : told, (k) => bestOf(nothingDue(ctx, r, from, k), adminFor(follow, { r, ctx, home: ctx, uses }, k, named || who === 'admin'), programFor(follow, ctx, from, k), paidFor(follow, ctx, from, k))))) continue;
       quiet.sign(mw.some((m) => m.name && SIGNED.test(m.name)), 'a layer in front of it is named like a check of the sender\'s signature, and that it refuses a wrong one was not followed');
       quiet.sign(confirmed(tokens, from, to), 'the payment provider seems to be asked first, and that an unpaid order is refused was not followed');
       const route = { file, line: r.line };
       const write = { file, line: tokens[w].line };
       const locations = write.line === route.line ? [route] : [route, write];
-      report({ method: r.method, path: r.path, file }, write, locations);
-      if (sold === undefined) byHand(findings.at(-1), 'what it marks as done is not named like something that is paid for, and whether it is could not be told');
+      const state = !all.length;
+      if (state) quiet.sign(behind(follow, ctx, r, uses, (l) => [...l.packages, ...l.lost].some((c) => ASKS_SIGNED.test(c.name)) || l.bodies.some((b) => callsIn(b.ctx.tokens, ...b.range).some((c) => ASKS_SIGNED.test(c.name)))), 'a layer in front of it is named like a check of the sender\'s signature, and that it refuses a wrong one was not followed');
+      report({ method: r.method, path: r.path, file }, write, locations, undefined, state ? `${r.method} ${r.path} sets the state of a payment to what the body of the request says (${write.file}:${write.line}), and no check of the payment provider's signature was found before that. The event in that body can then be written by anyone: whoever sends one that says a payment succeeded has it marked so without paying. Check the provider's signature over the raw body first, and take the state from the event that the check gives back.` : null);
+      if (sold === undefined && !state) byHand(findings.at(-1), 'what it marks as done is not named like something that is paid for, and whether it is could not be told');
       else if (who) byHand(findings.at(-1), 'it asks for a permission first, and whether those who are given it may mark a payment by hand could not be told');
       quiet.tell(findings.at(-1));
     }
