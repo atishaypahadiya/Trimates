@@ -247,6 +247,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   // A run of some checks answers for those: each says what it left. Where only
   // Express and Next.js are read, so does every other run.
   const noted = only || !followed ? findings : gather(findings);
+  // One made here of what several checks left is at a place of its own, which none of them gave.
+  if (run.asRead) run.asRead.places.push(...noted.filter((f) => !findings.includes(f)).map(placeOf));
   if (measured && noted !== findings) { enter(root, scope.exclude, scope.word, asked); try { tellThere(root, jsFiles(root), noted); } finally { leave(); } }
   if (measured) { enter(root, scope.exclude, scope.word, asked); try { sayDone(root, noted); } finally { leave(); } }
   // What a probe saw is proved place by place.
@@ -432,6 +434,7 @@ async function readDatabase(root, raw, target, { brief, only, resolver }) {
 
 // Each check gets the root and the scan's start time (rules that compare
 // with the time, such as Firebase's test mode, are judged at that moment).
+const placeOf = ({ check, severity, where, detection }) => ({ check, severity, where, detection });
 function runChecks(root, { only, modules, findings, incomplete, run, started, asRead, apart }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
@@ -449,7 +452,7 @@ function runChecks(root, { only, modules, findings, incomplete, run, started, as
       continue;
     }
     // What is seen live is joined place by place, and that may be done elsewhere: before reports are made one, or lowered.
-    if (asRead) asRead.places.push(...r.findings.map(({ check, severity, where, detection }) => ({ check, severity, where, detection })));
+    if (asRead) asRead.places.push(...r.findings.map(placeOf));
     // A copy has no history, so what was not read of it is missing nothing there.
     if (asRead && !namesOf(c).includes('secret-in-history')) asRead.gaps.push(...(r.incomplete ?? []));
     // What is seen live is joined place by place, so those under one doubt are made one after that.
