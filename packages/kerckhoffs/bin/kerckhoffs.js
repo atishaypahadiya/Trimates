@@ -180,14 +180,16 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     incomplete.push(...left.said);
     const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
     let partly = short.length;
+    const inPart = short.map((why) => ({ why, at: [] }));
     // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
     if (apps(root).judged) {
-      const { places, notes } = apps(root).short();
+      const { places, notes, inPart: all } = apps(root).short();
+      inPart.push(...all);
       run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes)];
       partly += places;
       short.push(...notes);
     }
-    if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
+    if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; run.scope.inPart = inPart; }
     if (live) run.memory = memory();
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
     if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
