@@ -832,6 +832,27 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     await new Promise((down) => app.close(down));
   }
   {
+    // Signed in, the route writes whatever it is sent, so it is asked as nobody: a broken body is often answered
+    // before anybody asks who sent it.
+    const dir = join(UNIT, 'live-as-nobody');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28","pg":"8.11.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import { Hono } from 'hono';\nimport { getCookie } from 'hono/cookie';\nimport pg from 'pg';\nconst db = new pg.Pool();\nconst app = new Hono();\napp.use('/reeds', async (c, next) => { const { rows } = await db.query('select id from sessions where token = $1', [getCookie(c, 'sid') ?? '']); if (!rows[0]) return c.json({ error: 'sign in' }, 401); c.set('user', rows[0]); await next(); });\napp.post('/reeds', async (c) => { await db.query('insert into tries default values'); const b = await c.req.json(); return c.json({ b }); });\nexport default app;\n");
+    const ask = async (stack) => {
+      const came = [];
+      const app = createServer((q, r) => { if (q.method === 'POST') came.push(q.headers.cookie ?? ''); r.writeHead(q.method === 'POST' ? stack ? 500 : 401 : 404, { 'content-type': 'text/plain' }); r.end(q.method === 'POST' && stack ? 'SyntaxError: bad\n    at parse (/srv/app/server.js:7:9)\n    at run (/srv/app/server.js:8:1)' : 'no'); });
+      await new Promise((up) => app.listen(0, '127.0.0.1', up));
+      const pack = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
+      const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['error-detail'], copy: true, env: { KERCKHOFFS_LIVE_A_SESSION: pack({ cookie: 'sid=of-a' }), KERCKHOFFS_LIVE_B_SESSION: pack({ cookie: 'sid=of-b' }) } });
+      await new Promise((down) => app.close(down));
+      return { came, found: p.findings.length, at: p.probed.find((x) => x.route === '/reeds') };
+    };
+    const leaks = await ask(true);
+    ok('live: a route that writes for who is signed in is asked as nobody, and what it tells is found', leaks.came.join() === '' && leaks.came.length === 1 && leaks.found === 1, JSON.stringify(leaks));
+    const shut = await ask(false);
+    ok('live: turned away as nobody, it is said that nothing behind the sign-in was asked', shut.found === 0 && shut.at?.outcome === 'unclear' && /only as nobody/.test(shut.at.reason ?? ''), JSON.stringify(shut));
+  }
+  {
     // Two projects with routes under one directory: which the target
     // serves is unknown, so no route is probed (a 404 from the other
     // project's route would read as a finding).

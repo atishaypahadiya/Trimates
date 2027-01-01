@@ -480,9 +480,13 @@ export async function probe(root, { target, live = null, env = process.env, only
   if (wants('error-detail')) await tryRun('error-detail', async () => {
     for (const r of routes) await each(`error-detail ${r.method} ${r.path}`, async () => {
       let res = null;
-      const as = r.signedIn && signed('a') ? 'a' : null;
+      const what = r.method === 'GET' ? 'id' : 'json';
+      const known = r.signedIn && signed('a');
+      // What writes for somebody signed in may be harmless for nobody, and a broken request is often answered before anybody asks.
+      const asNobody = known && !!r.app && !!r.may(what, true) && !r.may(what, false);
+      const as = known && !asNobody ? 'a' : null;
       if (['POST', 'PUT', 'PATCH'].includes(r.method)) { if (may('error-detail', r, 'json', as)) res = await send({ method: r.method, path: askedAt(r), body: '{"kerckhoffs":', raw: true, as }); } else if (r.method === 'GET' && r.path.includes(':') && may('error-detail', r, 'id', as)) res = await send({ path: askedAt(r), as });
-      if (res) ran('error-detail', r.method, r.path);
+      if (res) { if (asNobody && [401, 403].includes(res.status)) ran('error-detail', r.method, r.path, 'unclear', `it was asked only as nobody, who is turned away with ${res.status}: for somebody signed in ${r.may(what, true)}`); else ran('error-detail', r.method, r.path); }
       if (!res || res.status < 400) return;
       const text = textOf(res);
       const shows = hasStack(text) ? 'a stack trace' : DRIVER.test(text) ? 'the database driver\'s error text' : null;
