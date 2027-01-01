@@ -63,12 +63,13 @@ export async function run() {
     is('two looks at a page that stands still are alike', before.looks[0], before.looks[1]);
     const at = (r, page, width = 1280) => r.looks[0].seen.find((p) => p.page === page && p.width === width);
     is('each page at each width', before.looks[0].seen.map((p) => [p.page, p.width, p.landed, p.status]), [['/', 390, '/', 200], ['/', 1280, '/', 200], ['/more', 390, '/more', 200], ['/more', 1280, '/more', 200]]);
+    const seen = ({ tag, classes, words }) => ({ tag, classes, words });
     const checks = (p) => [...new Set(p.faults.map((f) => `${f.check} ${f.who.words}`))].sort();
     is('nothing wrong before', checks(at(before, '/more')), []);
     is('what is wrong after', checks(at(after, '/more')), ['cut Invoices of the year', 'scroll ', 'small x', 'sticks-out A long way']);
-    is('the faint text', at(after, '/').faults.filter((f) => f.check === 'faint').map((f) => [f.who, f.by > 1 && f.by < 2]), [[{ tag: 'p', classes: 'faint', words: 'A word about it' }, true]]);
+    is('the faint text', at(after, '/').faults.filter((f) => f.check === 'faint').map((f) => [seen(f.who), f.by > 1 && f.by < 2]), [[{ tag: 'p', classes: 'faint', words: 'A word about it' }, true]]);
     const row = (r) => at(r, '/').rows.find((x) => x.a.words === 'Save');
-    is('the row, level and then not', [row(before).by, row(after).by, row(after).b], [0, 1, { tag: 'button', classes: 'tall', words: 'Language' }]);
+    is('the row, level and then not', [row(before).by, row(after).by, seen(row(after).b)], [0, 1, { tag: 'button', classes: 'tall', words: 'Language' }]);
     const focus = (r) => at(r, '/').controls.find((c) => c.who.words === 'Cancel')?.focus;
     is('the focus', [focus(before), focus(after)], [true, false]);
     const line = at(before, '/').lines.find((l) => l.who.words.startsWith('Each event'));
@@ -97,7 +98,7 @@ export async function run() {
     is('a button that lost its box', [all, left].map((p) => p.controls.map((c) => c.boxed)), [[true], [false]]);
     const [opened] = (await looks(servers[0].url, { paths: ['/open'], src: dir, only: ['site.css'], quiet: true })).looks;
     const [open] = opened.found.filter((f) => f.check === 'row-height');
-    is('a field is known by what it sends too, and nothing else is', [...new Set(opened.seen.flatMap((p) => p.controls.map((c) => `${c.who.words} ${c.who.field}`)))].sort(), ['Name text|title', 'Save undefined']);
+    is('a field is known by what it sends too, and nothing else is', [...new Set(opened.seen.flatMap((p) => p.controls.map((c) => `${c.who.words} ${c.who.field} ${c.who.named} ${c.who.place.split('|')[1]}`)))].sort(), ['Name text|title true ', 'Save undefined undefined save']);
     is('what an open point is about', [...(open?.own ?? [])].sort(), ['Name', 'Save']);
 
     const shut = await app(false, true);

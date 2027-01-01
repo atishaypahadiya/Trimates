@@ -82,6 +82,20 @@ describe('what is worse', () => {
     expect(compare(beside(field('email', 'email'), 0), beside(field('Your address', 'email'), 3)).worse).toHaveLength(1);
   });
 
+  it('is no control that only got a name, other capitals or the right tag', () => {
+    const at = (w: Who, o: Partial<SeenPage['controls'][number]> = {}) => look({ controls: [{ who: w, w: 40, h: 40, focus: true, ...o }], faults: [{ check: 'small', who: w, by: 4 }] });
+    const icon: Who = { tag: 'button', classes: 'x', words: '', place: '#top > button|' };
+    const menu = { ...icon, words: 'Menu', named: true as const };
+    expect(compare(at(icon), at(menu)).worse).toEqual([]);
+    expect(compare(at(icon), at(menu, { focus: false })).worse).toHaveLength(1);
+    expect(compare(at({ ...icon, words: 'SAVE', place: '#top > button|save' }), at({ ...icon, words: 'Save', place: '#top > button|save' })).worse).toEqual([]);
+    expect(compare(at(who('Save', 'x', 'div')), at(who('Save', 'x', 'button'))).worse).toEqual([]);
+    // Another thing in its place, and another name in place of the one it had.
+    expect(compare(at({ ...icon, words: 'Save', place: '#top > button|save' }), at({ ...icon, words: 'Delete', place: '#top > button|delete' })).worse).toContain('"Save" no longer shows on / at 1280 px');
+    expect(compare(at(menu), at({ ...menu, words: 'Close' })).worse).toContain('"Menu" no longer shows on / at 1280 px');
+    expect(compare(at(icon), at({ ...icon, place: '#end > a|' })).worse).toEqual([]);
+  });
+
   it('is a control that is gone, or takes no focus any more', () => {
     const had = look({ controls: [control('Save'), control('Cancel')] });
     expect(compare(had, look({ controls: [control('Save')] })).worse).toEqual(['"Cancel" no longer shows on / at 1280 px']);

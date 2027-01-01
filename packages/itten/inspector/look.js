@@ -30,7 +30,7 @@ function inPage(sels) {
   // Two in one page may send the same: they are paired one by one.
   const field = (el) => { const name = el.matches('input, select, textarea') && el.getAttribute('name'); return name ? { field: say(`${el.type}|${name}`) } : {}; };
   const known = {};
-  for (const s of sels) { const el = document.querySelector(s); if (el) known[s] = { who: { ...who(el), ...field(el) }, focus: el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') }; }
+  for (const s of sels) { const el = document.querySelector(s); if (el) known[s] = { who: { ...who(el), ...field(el), place: `${s}|${say(el.innerText).toLowerCase()}`, ...(el.getAttribute('aria-label') ? { named: true } : {}) }, focus: el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') }; }
 
   const blocks = new Map(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), range = document.createRange();
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {

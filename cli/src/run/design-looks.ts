@@ -4,8 +4,9 @@ import type { Finding } from '../inspectors/types.js';
 // (packages/itten/inspector/look.js). What the two looks at one copy do not share is the page's own unrest.
 
 // What an element is known by. Its place in the page is left out, since an edit may move it.
-// field: the kind and name a field sends its value under, since a label put on it changes its words.
-export type Who = { tag: string; classes: string; words: string; field?: string };
+// What it is known by when an edit rightly changed that. field: the kind and name a field sends its value under. place: where
+// it stands and the words in it, in small letters. named: its words are a label of its own, which no reader sees.
+export type Who = { tag: string; classes: string; words: string; field?: string; place?: string; named?: true };
 export const FAULTS = ['cut', 'sticks-out', 'overlap', 'scroll', 'faint', 'edge', 'small'] as const;
 // by: how far past its floor it is; 0 where the fault has no measure.
 export type Fault = { check: (typeof FAULTS)[number]; who: Who; by: number };
@@ -64,23 +65,26 @@ const exact = (w: Who) => JSON.stringify([w.tag, w.words, w.classes]);
 // An edit often changes the classes of the very element it mends.
 const loose = (w: Who) => JSON.stringify([w.tag, w.words]);
 const sent = (w: Who) => (w.field === undefined ? undefined : JSON.stringify([w.tag, w.field]));
+const worded = (w: Who) => w.words || undefined;
+// One that had a label of its own and has another now may be another thing.
+const placed = (w: Who, had: boolean) => (had && w.named ? undefined : w.place);
 
 type Known = { who: Who; by: number };
 function paired<A extends Known, B extends Known>(as: A[], bs: B[]): { pairs: [A, B][]; onlyA: A[]; onlyB: B[] } {
   const pairs: [A, B][] = [];
   let [onlyA, onlyB] = [[...as], [...bs]];
-  for (const key of [exact, loose, sent]) {
+  for (const key of [exact, loose, sent, worded, placed] as ((w: Who, had: boolean) => string | undefined)[]) {
     const waiting = new Map<string, B[]>();
     const nameless: B[] = [];
     for (const b of [...onlyB].sort((x, y) => x.by - y.by)) {
-      const k = key(b.who);
+      const k = key(b.who, false);
       const same = k === undefined ? nameless : waiting.get(k);
       if (same) same.push(b);
       else waiting.set(k!, [b]);
     }
     const left: A[] = [];
     for (const a of [...onlyA].sort((x, y) => x.by - y.by)) {
-      const k = key(a.who);
+      const k = key(a.who, true);
       const b = k === undefined ? undefined : waiting.get(k)?.shift();
       if (b) pairs.push([a, b]);
       else left.push(a);
