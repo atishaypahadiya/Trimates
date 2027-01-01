@@ -327,11 +327,12 @@ export function judge(pages, code = null) {
   const bordered = (a, b) => a !== b && same(a) === same(b);
   if (pairs.length) {
     const ordered = pairs.sort((a, b) => a.bare - b.bare), high = ordered.flatMap((p) => p.hs.filter(([h]) => h > p.bare).flatMap(([, xs]) => xs)), low = ordered.flatMap((p) => p.hs.filter(([h]) => h === p.bare).flatMap(([, xs]) => xs));
+    // The edit goes to those without an outline, so each of them is named, and named first.
     const m = mainCause(low.length ? low : high, 'height', (c) => c.why?.height);
     const gaps = [...new Set(ordered.flatMap((p) => p.hs.filter(([h]) => h > p.bare).map(([h]) => Math.round((h - p.bare) * 10) / 10)))];
     say('button-border', 62, { head: `Your outlined buttons stand ${gaps.length === 1 ? `${gaps[0]} px` : 'a little'} taller than the rest.`, count: high.length, pages: pagesOf(plain.filter((c) => high.some((h) => one(h) === one(c)))), elements: elements(high), cause: m.cause, shown: { kind: 'page', what: 'height', value: ordered[0].hs.at(-1)[0], scale: [ordered[0].hs[0][0]] },
       message: `Buttons with an outline are higher than the same buttons without one: ${and(ordered.map((p) => p.hs.map(([h]) => h).sort((x, y) => x - y).join(' and ')))} px. Their padding is the same and the outline comes on top, so ${plural(ordered.length, 'size')} ${ordered.length === 1 ? 'shows' : 'show'} as ${ordered.reduce((n, p) => n + p.hs.length, 0)}. For example ${quoted(low.map((c) => c.text), 1)} beside ${quoted(high.map((c) => c.text), 1)}.`,
-      change: 'Give the buttons without an outline a transparent one of the same width.', spots: high.map((c) => spot(c)), fix: code && (gaps.length === 1 ? outlines(tools, low, high, gaps[0] / 2) : { none: 'their outlines are not of one width', open: 'work' }) });
+      change: 'Give the buttons without an outline a transparent one of the same width.', spots: [...uniq(plain.filter((c) => low.some((l) => one(l) === one(c))), (c) => `${place(c)}|${c.sel}`), ...high].map((c) => spot(c)), fix: code && (gaps.length === 1 ? outlines(tools, low, high, gaps[0] / 2) : { none: 'their outlines are not of one width', open: 'work' }) });
   }
   const rowsOf = (width) => pages.filter((p) => p.facts && (!width || p.width === width)).flatMap((p) => p.facts.rows.map((r) => ({ page: p.path, a: p.facts.controls[r.a], b: p.facts.controls[r.b] })));
   const measured = sizes(buttons.map((c) => ({ size: same(c.h), c })));

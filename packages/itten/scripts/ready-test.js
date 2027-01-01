@@ -181,6 +181,15 @@ const CASES = {
   },
 };
 
+// An edit for outlined buttons goes to those without an outline, so each of those has to be named.
+CASES['the spots of outlined buttons'] = () => {
+  const btn = (text, classes, line) => control('button', el('button', classes), { text, h: line ? 42 : 40, border: [line, line, line, line], padding: [10, 8, 10, 8], why: { height: cls('py', '10px', 'padding-top') } });
+  const files = { 'home.html': '<button class="py start">Start</button>\n<button class="py line">Sign in</button>\n<button class="py end">Join</button>\n', 'login.html': '<button class="py send">Send</button>\n<button class="py key">Key</button>\n' };
+  const { f } = bring(files, [page('/', { controls: [btn('Start', 'py start', 0), btn('Sign in', 'py line', 1), btn('Join', 'py end', 0)] }), page('/login', { controls: [btn('Send', 'py send', 0), btn('Key', 'py key', 1)] })])('button-border');
+  const named = (f?.spots ?? []).map((s) => `${s.words} ${s.h} ${s.file}:${s.line}`);
+  return ['Start 40 home.html:1', 'Join 40 home.html:3', 'Send 40 login.html:1', 'Sign in 42 home.html:2', 'Key 42 login.html:2'].map((w, i) => [named[i] === w, `${w} is not number ${i + 1}: ${named.join(', ')}`]);
+};
+
 export async function run() {
   const fails = [];
   try {

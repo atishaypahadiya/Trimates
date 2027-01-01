@@ -248,6 +248,12 @@ describe('asking a model for the points without an edit', () => {
     expect(m.log).toEqual(['put none', 'put none', 'ask b', 'put b', 'vm', 'put none', 'ask b', 'put b', 'vm', 'put b']);
   });
 
+  it('keeps why an edit went back when the next try brings none', async () => {
+    const both = async (second: Try) => (await model(['b'], { b: [{ still: true }, second] }).run()).r.points.values().next().value;
+    expect(await both({ reason: 'it changed nothing', retry: 'nothing changed' })).toEqual({ kept: false, tries: 1, wrote: true, reason: 'what it was made for was still there with it in. Asked again, it wrote no other: it changed nothing' });
+    expect(await both({ reason: 'the usage limit is reached', retry: '', stop: true })).toMatchObject({ reason: expect.stringMatching(/^what it was made for was still there.*the usage limit is reached$/) });
+  });
+
   it('takes the same point of another cause for one that is still there', async () => {
     expect((await model(['b'], { b: [{ moved: true }, { moved: true }] }).run()).said).toEqual({ b: '2: what it was made for was still there with it in' });
   });

@@ -144,7 +144,10 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
       break;
     }
     if (!('change' in wrote)) {
+      // An edit that was measured and went back says more than the try after it that brought none.
+      const first = points.get(f);
       not(wrote.reason, wrote.last || wrote.stop ? undefined : wrote.retry, wrote.wrote === true);
+      if (!wrote.wrote && first && !first.kept && first.wrote) points.set(f, { ...first, reason: `${first.reason}. Asked again, it wrote no other: ${wrote.reason}` });
       if (!wrote.stop) continue;
       untried(asked, wrote.reason);
       break;
