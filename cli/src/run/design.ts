@@ -52,7 +52,7 @@ export function bothLooks(app: InspectorResult, close: InspectorResult): Inspect
 export function editsThatFit(result: InspectorResult, read: (file: string) => string | undefined, here: (file: string) => string | undefined, safe: (text: string) => boolean): InspectorResult {
   const fits = (edits: ReadyEdit[] | undefined) =>
     edits?.every((e) => {
-      if (!('file' in e) || !e.was?.lines || !safe(e.was.lines)) return false;
+      if (!('file' in e) || e.was?.lines === undefined || !safe(e.was.lines)) return false;
       const now = here(e.file);
       return now !== undefined && placeNow(now, e) !== undefined;
     });

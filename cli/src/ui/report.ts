@@ -77,19 +77,21 @@ function sectionOf(f: ProvedFinding): Section {
 // Said whole beside the finding while it is this short; more of it waits for Ctrl+O, and is never cut.
 const EDIT_WIDTH = 160;
 
+const linesOf = (text: string) => (text.trim() ? text.replace(/\n$/, '').split('\n').map((l) => printable(l)) : []);
 const places = (edits: ToldEdit[]) => listed(edits.map((e) => `${printable(e.file)}:${e.line}`));
 function editsSaid(edits: ToldEdit[], expanded: boolean): string {
   const [one] = edits;
   if (expanded) return `The edit is for ${places(edits)}:`;
-  return edits.length === 1 && !/\n/.test(one!.from + one!.to) && one!.from.trim().length + one!.to.trim().length <= EDIT_WIDTH
-    ? `In ${places(edits)}, “${printable(one!.from.trim())}” becomes “${printable(one!.to.trim())}”.`
+  const [from, to] = [one!.from.trim(), one!.to.trim()];
+  return edits.length === 1 && !/\n/.test(from + to) && from.length + to.length <= EDIT_WIDTH
+    ? `In ${places(edits)}, ${from ? `“${printable(from)}” becomes “${printable(to)}”` : `add “${printable(to)}”`}.`
     : `The edit is for ${places(edits)}. Ctrl+O shows it.`;
 }
 
 // What a design finding asks for, each part a paragraph of its own once opened: nothing of it goes in by itself.
 function designSaid(f: ProvedFinding, expanded: boolean): string[] {
   const { change, edits: ready, choice, offered, rest, unready } = f.design!;
-  const lines = (edits: ToldEdit[]) => (expanded ? edits.flatMap((e) => [...e.from.split('\n').map((l) => `- ${printable(l.trim())}`), ...e.to.split('\n').map((l) => `+ ${printable(l.trim())}`)]) : []);
+  const lines = (edits: ToldEdit[]) => (expanded ? edits.flatMap((e) => [...linesOf(e.from).map((l) => `- ${l}`), ...linesOf(e.to).map((l) => `+ ${l}`)]) : []);
   const until = (s: string) => `${printable(s)}${/[.!?]$/.test(s) ? '' : '.'}`;
   return [
     ...(change ? [until(change)] : []),
@@ -196,7 +198,7 @@ function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean, 
     if (files.length === 1 || (files.length <= NAMED_FILES && stringWidth(named) <= NAMED_WIDTH)) r.place = named;
     else {
       const dir = commonDir(files);
-      r.place = `${s(r.findings.length, 'place')} in ${files.length} files${dir ? ` in ${printable(dir)}` : ''}`;
+      r.place = r.findings.every((f) => f.closer) ? s(r.findings.length, 'place') : `${s(r.findings.length, 'place')} in ${files.length} files${dir ? ` in ${printable(dir)}` : ''}`;
       r.placeIsPath = false;
     }
   }

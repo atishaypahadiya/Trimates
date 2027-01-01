@@ -29,6 +29,13 @@ describe('the edits of a design finding', () => {
     expect(moved.pages!.dropped).toBeUndefined();
   });
 
+  it('are kept where they add a line to the end of a file, until that file is another', () => {
+    const add = result([f('field-text-phone', { ready: [edit({ line: 3, column: 1, length: 0, replace: '.b { top: 0; }\n' })] })], { pages: PAGES });
+    const same = editsThatFit(add, files({ 'site.css': CSS }), files({ 'site.css': CSS }), any);
+    expect(toldEdits(same.findings[0]!.ready!)).toEqual([{ file: 'site.css', line: 3, from: '', to: '.b { top: 0; }\n' }]);
+    expect(editsThatFit(add, files({ 'site.css': CSS }), files({ 'site.css': `${CSS}.c {}\n` }), any).pages!.dropped).toBe(1);
+  });
+
   it('are dropped beside a secret, and one may go while the other of the same finding stays', () => {
     const both = result([f('faint-text', { ready: [edit()], offer: { changes: 'it sets 2 places', may: [], edits: [edit({ line: 9 })] } })], { pages: PAGES });
     const got = editsThatFit(both, files({ 'site.css': CSS }), files({ 'site.css': CSS }), any);

@@ -187,9 +187,10 @@ function stateOf(rec: RunRecord): string {
   return isLive(rec) ? 'is still running, so this can change' : `ended without finishing in its ${rec.phase} phase; ${carry}`;
 }
 
+const linesOf = (text: string) => (text.trim() ? text.replace(/\n$/, '').split('\n').map(shown) : []);
 // The person is shown the edits; the model hears where they stand, since none is for a model to put in.
 function designLines(d: NonNullable<RecordFinding['design']>, whole: boolean): string[] {
-  const edits = (list: ToldEdit[]) => [`${list.map((e) => `${e.file}:${e.line}`).join(', ')}${whole ? '' : ' (the user sees the edit itself)'}.`, ...(whole ? list.flatMap((e) => [...e.from.split('\n').map((l) => `  - ${shown(l.trim())}`), ...e.to.split('\n').map((l) => `  + ${shown(l.trim())}`)]) : [])];
+  const edits = (list: ToldEdit[]) => [`${list.map((e) => `${e.file}:${e.line}`).join(', ')}${whole ? '' : ' (the user sees the edit itself)'}.`, ...(whole ? list.flatMap((e) => [...linesOf(e.from).map((l) => `  - ${l}`), ...linesOf(e.to).map((l) => `  + ${l}`)]) : [])];
   const under = (lead: string, list: ToldEdit[] | undefined) => (list ? (([at, ...rest]) => [`${lead}${at}`, ...rest])(edits(list)) : []);
   return [`- What to change: ${d.change}`, ...under('- Its edit is for ', d.edits), ...under(`- The user's choice, since ${d.choice}: an edit for `, d.offered), ...(d.rest ? [`- Left without an edit: ${d.rest}.`] : []), ...(d.unready ? [`- No edit is ready: ${d.unready}.`] : []), ...(d.edits || d.offered ? [`- ${NOT_PUT_IN}`] : [])];
 }

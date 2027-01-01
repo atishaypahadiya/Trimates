@@ -2395,6 +2395,22 @@ describe('start_run fixing what it proves', () => {
     expect(git(made.project, 'branch', '--list', 'trimates/*')).toBe('');
   });
 
+  it('puts in, asks about, counts and sends to a model no design edit, its own or one a check handed over', async () => {
+    const edits = [{ file: 'api/pay.js', line: 1, column: 1, length: 5, replace: 'get' }];
+    const design = { schema: 'finding/1', specialist: 'itten', check: 'faint-text', severity: 'warning', fingerprint: 'f', message: 'Faint.', measured: [], floor: null, detection: ['rendered'], where: { locations: [{ file: 'api/pay.js', line: 1 }] }, itten: { head: 'Faint.', pages: ['/'], change: 'Darken it.', fix: { kind: 'auto', edits }, offer: { edits, note: 'it sets 2 places' } } };
+    const pages = { report: { ...ittenReport([]), findings: [design], pages: { read: ['/'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } }, exit: 1 };
+    const made = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { itten: { pages } });
+    writeHanded(join(made.home, '.trimates'), 'abcdefgh', { commit: made.head, repo: made.project, rel: '', findings: [{ inspector: 'itten', rule: 'faint-text', severity: 'medium', file: 'api/pay.js', line: 1, message: 'Faint.', ready: edits, offer: { changes: 'it sets 2 places', may: [], edits } }] }, (t) => t, {});
+    const { outcome, forModel } = await start(made.ctx, { inspectors: ['kerckhoffs', 'itten'], fix: true, handed: 'abcdefgh', url: 'http://localhost:5173/' });
+    expect(made.asked).toHaveLength(1);
+    expect(Object.fromEntries(made.asked[0]!.facts!)['Asks later']).toBeUndefined();
+    expect(outcome.run!.parts.map((p) => p.findings.map((f) => [f.rule, f.fix?.state, f.design?.edits?.length]))).toEqual([expect.arrayContaining([['csp-missing', 'fixed', undefined]]), [['faint-text', undefined, 1]]]);
+    expect(JSON.stringify(made.fakes.calls())).not.toMatch(/faint|Darken/i);
+    const branch = git(made.project, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/trimates');
+    expect(git(made.project, 'show', `${branch}:api/pay.js`)).toBe("fetch('https://pay.example')");
+    expect(forModel).not.toMatch(/faint-text[^\n]*fixed/);
+  });
+
   it('takes up what a check handed over: the edits first, and what it found that this run did not as not proved', async () => {
     const { ctx, home, project, head, fakes, asked } = fixSetup({ fixes: {} });
     const found = [
