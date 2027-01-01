@@ -2363,6 +2363,33 @@ describe('start_run fixing what it proves', () => {
     expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', rec.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'part-read' });
   });
 
+  describe('on a clone without its old commits', () => {
+    const SHALLOW = 'the commits before the oldest in this shallow clone were never fetched, so a key committed in them was not looked for: in CI, use actions/checkout with fetch-depth: 0';
+    const without = (short: string[]) => {
+      const r = structuredClone(STATIC) as unknown as { kerckhoffs: Record<string, unknown> };
+      return { ...r, kerckhoffs: { ...r.kerckhoffs, scope: { partly: short.length, short } } };
+    };
+    const run = async (after: string[]) => {
+      const s = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { erlang: MENDS, kerckhoffs: { report: without([SHALLOW]), exit: 1, then: { file: 'api/pay.js', has: 'AbortSignal', report: without(after) } } });
+      const { outcome, forModel } = await start(s.ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
+      return { ...s, forModel, outcome, fix: outcome.run!.parts.find((x) => x.inspector === 'erlang')!.findings[0]!.fix! };
+    };
+    const SAID = "these parts were not read, before the fix or after it: Kerckhoffs: the old commits weren't there.";
+    it('keeps the fix of what was only read, and says what was not', async () => {
+      const r = await run([SHALLOW]);
+      expect(r.fix).toMatchObject({ state: 'fixed', checked: { read: 'erlang', notRead: ["Kerckhoffs: the old commits weren't there"] } });
+      expect(r.forModel).toContain(SAID);
+      const kept = join(r.home, '.trimates', 'runs', r.outcome.run!.plan.id);
+      expect(JSON.parse(readFileSync(join(kept, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'part-read' });
+      expect(readFileSync(join(kept, 'record.json'), 'utf8')).toContain("the old commits weren't there");
+    });
+    it('keeps no fix that makes another trade read less', async () => {
+      const r = await run([SHALLOW, 'this loop was followed for one round only: api/pay.js:3']);
+      expect(r.fix.state).toBe('open');
+      expect(git(r.project, 'show', `${r.outcome.run!.plan.parts[0]!.branch!}:api/pay.js`)).not.toContain('AbortSignal');
+    });
+  });
+
   it.each([
     ['the route it is on answered before the fix', [{ method: 'GET', route: '/' }], 'fixed'],
     ['one of its routes was never asked', [{ method: 'GET', route: '/' }, { method: 'GET', route: '/orders' }], 'open'],

@@ -289,6 +289,13 @@ describe('the changes of a run', () => {
     const onOne = { ...read, fix: { ...read.fix, checked: { ...read.fix.checked, onOne: true as const } } };
     writeRecord(home, base({ findings: [onOne] }), {});
     expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]).toEqual(onOne);
+    const notRead = (v: unknown) => {
+      const at = temp();
+      writeRecord(at, base({ findings: [{ ...read, fix: { ...read.fix, checked: { ...read.fix.checked, notRead: v as string[] } } }] }), {});
+      return (readRecord(at, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.notRead;
+    };
+    expect(notRead(["Kerckhoffs: the old commits weren't there"])).toEqual(["Kerckhoffs: the old commits weren't there"]);
+    expect(notRead(7)).toEqual(['what was left out could not be read back']);
   });
 });
 

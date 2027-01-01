@@ -574,7 +574,8 @@ export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
 // read: the finding was made by reading and never proved; the inspector named no longer reports it, and no more is known.
 // measured: a design edit's, the pages and widths it was measured on and what changed there beside it.
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; measured?: MeasuredOn };
+// notRead: what no inspector read, before the fix or after it, of a fix that only reading judged.
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; measured?: MeasuredOn; notRead?: string[] };
 // by: whose model wrote the edit, when Trimates did not.
 // did: what that edit changed, where it is short enough to say; the code's words, so only the person is told.
 // part: the edit is for some of its point only. It is kept here so that no text made from it can leave that out.
@@ -649,7 +650,10 @@ export const besideSaid = (c: Checked | undefined): string => (c?.besides?.lengt
 // Only what is written while the old code is asked ends the comparison: what it writes before it listens looks like a seed.
 export const ON_ONE = 'its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference';
 export const onOneSaid = (c: Checked | undefined): string => (c?.onOne ? ` I${ON_ONE.slice(1)}.` : '');
-export const stillToCheck = (c: Checked | undefined): string => `${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
+// A list that does not read back still says that something was left out.
+export const notReadOf = (lines: string[]): string[] => (lines.length ? lines : ['what was left out could not be read back']);
+export const notReadSaid = (c: Checked | undefined): string => (c?.notRead ? ` It was checked by reading the code only, and these parts were not read, before the fix or after it: ${c.notRead.join('; ')}.` : '');
+export const stillToCheck = (c: Checked | undefined): string => `${notReadSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
 export const besidesOf = (plan: Pick<Plan, 'may'>, changes: Changes | undefined): Beside[] =>
   (plan.may ?? []).filter((b) => {
     const c = changes?.[b.route];

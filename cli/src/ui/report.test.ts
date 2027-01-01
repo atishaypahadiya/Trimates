@@ -662,6 +662,7 @@ describe('what was fixed on a reading of the code', () => {
     const of = (checked: object) => flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', ...checked } })], plan: PLAN }, 102));
     expect(of({ onOne: true })).toContain(`the app answers as before; ${LIMIT}`);
     expect(of({ onOne: true })).toContain('Fixed, found by reading');
+    expect(of({ notRead: ["Kerckhoffs: the old commits weren't there"] })).toContain("It was checked by reading the code only, and these parts were not read, before the fix or after it: Kerckhoffs: the old commits weren't there.");
     expect(of({ onOne: true, own: { passed: 0, unchecked: ['npm test (it failed before the fix too)'] } })).toContain(`the app answers as before; ${LIMIT}.`);
     expect(of({})).not.toContain('one database');
   });

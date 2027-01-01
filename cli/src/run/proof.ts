@@ -24,6 +24,7 @@ export function partResult(inspector: Inspector, result: InspectorResult): PartR
   const couldntTest = cutShort(inspector, result);
   if (couldntTest) part.couldntTest = couldntTest;
   if (result.partial) part.partial = result.partial;
+  if (result.notRead) part.notRead = result.notRead;
   if (result.routesSeen !== undefined) part.routesSeen = result.routesSeen;
   if (result.routesFollowed) part.routesFollowed = result.routesFollowed;
   if (result.routesApart) part.routesApart = result.routesApart;

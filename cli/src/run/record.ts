@@ -4,7 +4,7 @@ import { type DesignSaid, placesOf, SEVERITIES, type Severity, type ToldEdit } f
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
-import { type Baselines, type Beside, type Checked, isBeside, KEY, type Left, LOOSE, MAX_ENDPOINTS, measuredOf, readBaselines, USE_LINE } from './control.js';
+import { type Baselines, type Beside, type Checked, isBeside, KEY, type Left, LOOSE, MAX_ENDPOINTS, measuredOf, notReadOf, readBaselines, USE_LINE } from './control.js';
 import { type CheckResult, MAX_CHECKS } from './project-checks.js';
 import { MAX_SAID } from './offers.js';
 import { noLongerInDoubt, type SeenLive } from './live-proof.js';
@@ -198,7 +198,7 @@ function checkedOf(v: unknown): Checked | undefined {
   const measured = measuredOf(c.measured);
   if (c.measured !== undefined && !measured) return undefined;
   const besides = Array.isArray(c.besides) ? c.besides.filter(isBeside).map(({ route, part }) => ({ route, part })) : [];
-  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(measured ? { measured } : {}) };
+  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(measured ? { measured } : {}), ...(c.notRead !== undefined ? { notRead: notReadOf(words(c.notRead, 10)) } : {}) };
 }
 function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {
   const c = obj(v);

@@ -3,7 +3,7 @@ import { PAGES_MOST } from '../inspectors/itten.js';
 import type { PagesRead, Severity, ToldEdit } from '../inspectors/types.js';
 import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { notPutIn } from '../run/design.js';
-import { type ComparedSummary, leftToCheck, type Left, besideSaid, measuredAt, ON_ONE, placesSaid, refusedSaid, routesSaid, unsafeSaid, writtenSaid } from '../run/control.js';
+import { type ComparedSummary, leftToCheck, type Left, besideSaid, notReadSaid, measuredAt, ON_ONE, placesSaid, refusedSaid, routesSaid, unsafeSaid, writtenSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -134,7 +134,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     return `${by ? ` ${printable(writtenSaid(by))}` : ''}${places && placesSaid(places) ? ` ${placesSaid(places)}` : ''}${edit}${own?.passed ? ` The project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it.` : ''}${ownSaid(own, expanded)}`.trim() || undefined;
   }
   const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `Trimates found it by reading the code and no longer finds it there; the app answers as before${f.fix.checked.onOne ? `; ${ON_ONE}` : ''}` : undefined;
-  if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}`;
+  if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}${f.fix.checked?.notRead ? `.${printable(notReadSaid(f.fix.checked))}` : ''}`;
   if (section === 'Fixed' && f.fix?.state === 'fixed') {
     const answers = f.fix.checked?.answers ?? [];
     const dev = f.proof.state === 'proved' && f.proof.dev ? '; it was seen only on the dev server' : '';

@@ -2,7 +2,7 @@ import { apartOf, followedOf, routeCount, routesOf } from '../run/control.js';
 import { setApart } from '../run/offers.js';
 import { takeReady } from './ready.js';
 import { FINDING_LINE, findingsFromOutput, readReport } from './report.js';
-import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type NotRun, type Parsed, type RunOutput } from './types.js';
+import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type NotRun, type Parsed, type RunOutput, type Unread } from './types.js';
 
 // Kerckhoffs 0.6.0, read at its v0.6.0 commit (2a45809) in packages/kerckhoffs (bin/kerckhoffs.js and
 // docs/CONTRACT.md) and run on its fixtures, 2026-12-18. Not on npm (the package is private): the program is
@@ -164,7 +164,9 @@ const SEE_OUTPUT = "what it printed is with the run's output on the user's scree
 
 // What Kerckhoffs read only in part (its report's kerckhoffs.scope.partly and .short, from 493e9c89), as one
 // note: something there may have been missed, so the screen says so beside the findings.
-function partlyRead(json: string | undefined): string | undefined {
+const OLD_COMMITS = /^the commits before the oldest in this shallow clone were never fetched\b[^]*$/;
+const plainly = (s: string) => s.replace(OLD_COMMITS, "the old commits weren't there, so a key committed in them was not looked for; git fetch --unshallow fetches them");
+function partlyRead(json: string | undefined): { said: string; each?: Unread[] } | undefined {
   let scope: Record<string, unknown> | undefined;
   try {
     const k = (JSON.parse(json ?? 'null') as { kerckhoffs?: { scope?: unknown } } | null)?.kerckhoffs?.scope;
@@ -176,9 +178,20 @@ function partlyRead(json: string | undefined): string | undefined {
   const short = (Array.isArray(scope?.short) ? scope?.short : []).filter((s): s is string => typeof s === 'string' && s.trim() !== '');
   const counted = typeof n === 'number' && Number.isInteger(n) && n > 0;
   if (!counted && !short.length) return undefined;
-  const said = short.slice(0, 5).map((s) => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300));
+  const said = short.slice(0, 5).map((s) => plainly(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300));
   const more = short.length > 5 ? `; and ${short.length - 5} more` : '';
-  return `${counted ? `${n} place${n === 1 ? ' was' : 's were'} ` : ''}read in part${said.length ? `: ${said.join('; ')}${more}` : ''}`;
+  const each = short.map((s): Unread | undefined => {
+    if (OLD_COMMITS.test(s)) return { by: 'kerckhoffs', why: "the old commits weren't there", files: [] };
+    const m = /^([^]+): ([^]+)$/.exec(s);
+    const files = m?.[2]!.split(', ') ?? [];
+    return m && files.every((f) => /\.\w+(?::\d+)?$/.test(f) && !/^and \d+ more$/.test(f)) ? { by: 'kerckhoffs', why: m[1]!, files } : undefined;
+  });
+  const places = each.reduce((sum, u) => sum + (u ? Math.max(1, u.files.length) : 0), 0);
+  return {
+    said: `${counted ? `${n} place${n === 1 ? ' was' : 's were'} ` : ''}read in part${said.length ? `: ${said.join('; ')}${more}` : ''}`,
+    // Kerckhoffs names the first few places of a reason and counts the rest.
+    ...(counted && places === n && each.every((u) => u !== undefined) ? { each: each as Unread[] } : {}),
+  };
 }
 
 export function parseKerckhoffs(run: RunOutput): Parsed {
@@ -216,13 +229,15 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
   const routesApart = apartOf(run.report);
   const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   const partly = partlyRead(run.report);
-  if (partly) notes.push(partly);
+  const whole = !notes.length;
+  if (partly) notes.push(partly.said);
   return {
     // The exit code and the report agree on a well-formed run; where they do not, the more cautious wins.
     status: failing || code === 1 ? 'findings' : 'pass',
     counts: countOf(report.findings),
     findings: report.findings,
     ...(notes.length ? { partial: notes.join('; ') } : {}),
+    ...(whole && partly?.each ? { notRead: partly.each } : {}),
     ...(located.length ? { located } : {}),
     ...(routes.length ? { routes } : {}),
     ...(routesSeen !== undefined ? { routesSeen } : {}),
