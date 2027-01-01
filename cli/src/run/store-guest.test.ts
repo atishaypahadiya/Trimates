@@ -21,6 +21,20 @@ const call = async (method: string, path: string, body?: string, headers?: Recor
 
 // What the clients themselves do with it was tried with minio 8 and @aws-sdk/client-s3 3.
 describe('the stand-in for a file store', () => {
+  it('counts what may change a file, and no reading, for whoever asks what was written', async () => {
+    const writes = async () => Number((await fetch(`${at}/`)).headers.get('x-trimates-writes'));
+    const before = await writes();
+    await call('PUT', '/counted');
+    await call('PUT', '/counted/a.txt', 'one');
+    expect(await writes()).toBe(before + 2);
+    await call('GET', '/counted/a.txt');
+    await call('HEAD', '/counted');
+    expect(await writes()).toBe(before + 2);
+    await call('DELETE', '/counted/a.txt');
+    await call('DELETE', '/counted');
+    expect(await writes()).toBe(before + 4);
+  });
+
   it('keeps what it is given, and says what is not there', async () => {
     expect((await call('HEAD', '/pics'))[0]).toBe(404);
     expect((await call('PUT', '/pics'))[0]).toBe(200);

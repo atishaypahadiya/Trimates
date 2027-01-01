@@ -15,7 +15,7 @@ import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
-import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
+import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
 import { pageFor, type ProjectFiles } from '../run/dev-server.js';
@@ -145,7 +145,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const runs = `${before.join(', then ')}${vm.besides}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [vm.otherWays ? `TRIMATES.md gets how ${several ? 'each app that starts was' : 'the app was'} started, if that is new` : saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
-  const costs = [proving && howLong, offers && `up to ${MAX_ASKED} more VMs, one for each offer you take`, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
+  const costs = [proving && howLong, unproved && 'usually about a minute more, and a few for a large app, in a VM where a fix must not change an answer, since the app is started there as it was before, too', offers && `up to ${MAX_ASKED} more VMs, one for each offer you take`, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
   const decision = await ctx.permit!.ask({
     title: fixing ? `Start a run that fixes what it proves${unproved ? ', and load problems it only reads in the code' : ''}` : 'Start a report-only run',
     facts: [
@@ -384,9 +384,9 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       }
       return { path: file };
     },
-    async reprove() {
+    async reprove(onOne) {
       // Hidden first with the values read before any fix, since a fix can move the lines the reports point at.
-      const copy = await tryCopy(proving, wt, folder, rel, trying ? `offer-${trying.n}` : `reproof-${++copies}`, ctx, located, compareControl(compared, baselines!, control.salt, [...testable, ...standing].flatMap((x) => x.plan.owned)), hideText);
+      const copy = await tryCopy(proving, wt, folder, rel, trying ? `offer-${trying.n}` : `reproof-${++copies}`, ctx, located, compareControl(compared, baselines!, control.salt, [...testable, ...standing].flatMap((x) => x.plan.owned)), hideText, undefined, { sha: base, routes: onOne.filter((r) => compared.targets.includes(r)) });
       if ('error' in copy) return copy;
       // The probe not seeing a finding on a copy that lacked what it needs proves no fix, as on the proving copy.
       if (copy.lacking) return { error: `the copy with the fix answered, but ${copy.lacking}, so not seeing a finding there proves nothing` };
@@ -587,7 +587,7 @@ function fixesForModel(fixing: Fixing, by: { model: boolean; edits: boolean }, d
   const read = done.find((p) => p.inspector === 'erlang')?.findings.filter((f) => f.fix) ?? [];
   if (!tried.length && !read.length) return ["Nothing was fixed: the VM proved none of the security findings (Kerckhoffs), so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
   const openSaid = (f: ProvedFinding) => (f.fix?.state !== 'open' ? '' : f.fix.attempts ? `still open after ${f.fix.attempts} ${f.fix.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix.reason}` : `still open: ${f.fix.reason}`);
-  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
+  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${onOneSaid(c)}${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
   const all = [...tried, ...read];
   return [
     [

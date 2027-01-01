@@ -695,6 +695,9 @@ function besideBody(all, req) {
   });
   return out;
 }
+const A_SECRET = /pass|pwd|pin$|otp|code|secret|credential|answer|assertion|token|key|proof|signature/i;
+// Whether all that is read of a body was seen, and none of it is a secret.
+export const sentNoSecret = (body) => { const all = [...body.fields.values(), ...body.direct].map((f) => f.field); return all.length > 0 && !body.wholes.size && !body.through.size && !all.some((f) => A_SECRET.test(f) || LONG.test(f)); };
 // What a route takes that a script could try over and over: 'nothing',
 // 'long' where all it takes is a token that is made and not chosen, or
 // 'something'. fields: the names of what it reads, or null where it hands on

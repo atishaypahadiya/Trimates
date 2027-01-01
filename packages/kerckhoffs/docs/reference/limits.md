@@ -29,6 +29,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `MAX` | `1048576` (`1024 * 1024`) |  |
 
+## lib/fetched-address.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `STEPS` | `12` |  |
+
 ## lib/firebase-eval.js
 
 | Constant | Value | Comment in the source |

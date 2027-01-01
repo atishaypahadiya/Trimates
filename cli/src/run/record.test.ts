@@ -269,6 +269,9 @@ describe('the changes of a run', () => {
     const read = { inspector: 'erlang' as const, rule: 'no-timeout', severity: 'medium' as const, file: 'api/pay.js', line: 1, message: 'm', proof: { state: 'couldnt-test' as const, reason: 'r' }, fix: { state: 'fixed' as const, attempts: 0, checked: { routes: [], answers: [], read: 'erlang' as const } } };
     writeRecord(home, base({ findings: [read] }), {});
     expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]).toEqual(read);
+    const onOne = { ...read, fix: { ...read.fix, checked: { ...read.fix.checked, onOne: true as const } } };
+    writeRecord(home, base({ findings: [onOne] }), {});
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]).toEqual(onOne);
   });
 });
 

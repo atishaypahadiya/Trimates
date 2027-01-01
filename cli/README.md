@@ -34,6 +34,10 @@ Trimates works out how each app starts and saves it in your project's `TRIMATES.
 
 Ask in words, such as "fix them", and Trimates fixes what it proved, and the load problems it only found by reading but has edits for, on a branch and never in your folder. It keeps a fix only when it no longer finds the problem and your app still works in a fresh VM, as far as it can check.
 
+## Fixes for load
+
+A fix that should only make your app faster is kept when the app still gives the same answers. Trimates can miss a difference in an answer that your app works out while it starts and stores in its database.
+
 ## Locks
 
 A fix that holds can leave a lock in `trimates.lock.json`: what was mended, and in which file. `trimates check` reads the code against those locks without starting your app: it exits 0 when they hold, 1 when a mistake is back and 2 when it could not tell.

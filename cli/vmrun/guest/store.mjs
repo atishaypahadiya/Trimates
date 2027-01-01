@@ -30,6 +30,7 @@ export function store() {
   const buckets = new Map();
   const uploads = new Map();
   let held = 0;
+  let writes = 0;
   const fail = (res, status, code, head) => {
     const body = `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${code}</Message></Error>`;
     res.writeHead(status, { 'content-type': 'application/xml', 'content-length': Buffer.byteLength(body) });
@@ -60,7 +61,8 @@ export function store() {
     const name = byHost ?? parts.shift();
     const key = parts.join('/');
     const m = req.method;
-    if (!name) return m === 'GET' ? say(res, `<ListAllMyBucketsResult ${NS}><Owner><ID>trimates</ID></Owner><Buckets>${[...buckets].map(([n, b]) => `<Bucket><Name>${xml(n)}</Name><CreationDate>${b.made.toISOString()}</CreationDate></Bucket>`).join('')}</Buckets></ListAllMyBucketsResult>`) : fail(res, 405, 'MethodNotAllowed');
+    if (m !== 'GET' && m !== 'HEAD') writes++;
+    if (!name) return m === 'GET' ? say(res, `<ListAllMyBucketsResult ${NS}><Owner><ID>trimates</ID></Owner><Buckets>${[...buckets].map(([n, b]) => `<Bucket><Name>${xml(n)}</Name><CreationDate>${b.made.toISOString()}</CreationDate></Bucket>`).join('')}</Buckets></ListAllMyBucketsResult>`, { 'x-trimates-writes': String(writes) }) : fail(res, 405, 'MethodNotAllowed');
     const bucket = buckets.get(name);
     if (!key && m === 'PUT' && ![...q.keys()].some((k) => k !== 'x-id')) {
       if (bucket) return fail(res, 409, 'BucketAlreadyOwnedByYou');

@@ -361,7 +361,7 @@ sign-in-unproven.js	subject	!r.handler
 sign-in-unproven.js	subject	!read2.some((x) => WHO.test(x))
 sign-in-unproven.js	subject	!handsBack(tokens, from, to)
 sign-in-unproven.js	subject	!makesSession(reach)
-sign-in-unproven.js	subject	!looked
+sign-in-unproven.js	subject	!looked && made === null
 ssrf.js	subject	t.type !== 'name'
 ssrf.js	subject	!isPunct(tokens[i + 1], '(')
 ssrf.js	subject	!name

@@ -265,6 +265,57 @@ export function readChanges(json: string | undefined): Changes | undefined {
   return out;
 }
 
+// What the code of before the fix and the code with it answered on one database (vmrun/guest/carry.mjs), or why both were
+// not asked there. ran: the old code started on that database all the same, and may have kept an answer there. An account made on the old code and asked for again on the new one has its place beside answers.
+export type Carried = { ready: true; answers: Record<string, { status: [number, number]; values: 'same' | 'other'; rows?: number }> } | { ready: false; needs: string; ran: boolean };
+const NOT_CARRIED: Record<string, string> = {
+  nothing: 'the fix changes no file',
+  'no-commit': 'the code of before the fix was not in the copy',
+  settings: 'the fix changes a settings file',
+  manifest: 'the fix changes a package.json, a lock file or what else decides the install',
+  schema: 'the fix changes a schema, a migration or a seed',
+  link: 'the fix changes a link or a submodule',
+  'kept-answers': 'the app uses Redis, which could give an answer of the old code again',
+  writes: 'asking it writes',
+  unread: 'nothing told whether asking it writes',
+  left: 'the old code left files in a temporary folder that could not be taken away',
+  outside: "its build can write outside the project's folder",
+  'install-builds': "its install runs a script of the project's own, which can build the code",
+  time: 'the VM had too little time left for it',
+  room: 'the VM had too little disk left for it',
+  build: 'the app did not build both with the fix and without it',
+  start: 'the code of before the fix did not start there',
+  asked: 'the route could not be asked there',
+  'not-its-code': 'the files that ran were not those of the two commits',
+  'own-code': 'the app writes to a file that the fix changes',
+  'not-carried-over': 'what the old code wrote could not be put beside the new',
+  'still-running': 'the old code did not stop',
+  port: 'the app answered on another port after the fix',
+  'other-settings': 'the app needed other settings after the fix',
+  failed: 'a step of its own failed',
+};
+export function readCarried(json: string | undefined): Carried | undefined {
+  let r: Record<string, unknown>;
+  try {
+    r = record(JSON.parse(json ?? ''));
+  } catch {
+    return undefined;
+  }
+  if (r.format !== 'trimates-control/1' || r.mode !== 'compare' || r.carried === undefined) return undefined;
+  const c = record(r.carried);
+  const ran = c.ran !== false;
+  if (c.ready !== true) return { ready: false, ran, needs: typeof c.needs === 'string' && Object.hasOwn(NOT_CARRIED, c.needs) ? NOT_CARRIED[c.needs]! : 'the VM did not say why in words Trimates knows' };
+  // Whose code stood there before each start. The same twice would always give the same answers.
+  if (!Array.isArray(c.code) || c.code.length !== 2 || c.code[0] !== 'old' || c.code[1] !== 'new') return { ready: false, ran, needs: NOT_CARRIED['not-its-code']! };
+  const answers: Extract<Carried, { ready: true }>['answers'] = {};
+  for (const [key, v] of Object.entries(record(c.answers)).slice(0, 100)) {
+    const a = record(v);
+    if (!KEY.test(key) || !Array.isArray(a.status) || a.status.length !== 2 || !a.status.every(status) || !Array.isArray(a.changed) || (a.values !== 'same' && a.values !== 'other')) continue;
+    answers[key] = { status: a.status as [number, number], values: a.changed.length ? 'other' : a.values, ...(count(a.rows) ? { rows: a.rows as number } : {}) };
+  }
+  return { ready: true, answers };
+}
+
 // How many of the pages' own scripts and stylesheets one comparison checked, how many had already failed before
 // the fix, and how many it never checked. The VM writes it only once it asked every route.
 export type FileCounts = { checked: number; before: number; unchecked: number };
@@ -521,8 +572,8 @@ export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; 
 // when Trimates found no test script or CI step of the project's own to run.
 export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
 // read: the finding was made by reading and never proved; the inspector named no longer reports it, and no more is known.
-// besides: what else the fix altered, as it was declared to.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[] };
+// besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true };
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
 // boolean, which reads as a yes when what is left to check is dropped on the way.
@@ -545,7 +596,10 @@ export function refusedSaid(c: Checked | undefined): string {
 const PART_SAID = (b: Beside) => `the ${SAID[b.part]} of ${b.route}`;
 export const besideList = (list: Beside[]) => list.slice(0, 10).map(PART_SAID).join(', ');
 export const besideSaid = (c: Checked | undefined): string => (c?.besides?.length ? ` As it was meant to, it also changed ${besideList(c.besides)}: check that before you merge.` : '');
-export const stillToCheck = (c: Checked | undefined): string => `${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
+// Only what is written while the old code is asked ends the comparison: what it writes before it listens looks like a seed.
+export const ON_ONE = 'its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference';
+export const onOneSaid = (c: Checked | undefined): string => (c?.onOne ? ` I${ON_ONE.slice(1)}.` : '');
+export const stillToCheck = (c: Checked | undefined): string => `${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
 export const besidesOf = (plan: Pick<Plan, 'may'>, changes: Changes | undefined): Beside[] =>
   (plan.may ?? []).filter((b) => {
     const c = changes?.[b.route];
