@@ -527,8 +527,8 @@ export function run(root) {
       const own = follower(root).own(at, text, tokens);
       quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');
       // dns.lookup is what Node asks anyway, and refuses nothing.
-      const nodes = /\blookup\b[^;]*\bfrom\s*['"](?:node:)?dns|\blookup\b[^;=]*=\s*require\(['"](?:node:)?dns/.test(text);
-      const lookup = !nodes && calls.every((c) => opts(c).some((t, k, o) => isName(t, 'lookup') && (isPunct(o[k + 1], ',') || isPunct(o[k + 1], ':') && o[k + 2]?.type === 'name' && !isName(o[k + 2], ['dns', 'dnsPromises', 'undefined', 'null']))));
+      const nodes = tokens.some((t) => t.type === 'str' && /^(?:node:)?dns(?:\/promises)?$/.test(t.value));
+      const lookup = calls.every((c) => opts(c).some((t, k, o) => isName(t, 'lookup') && (isPunct(o[k + 1], ',') && !nodes || isPunct(o[k + 1], ':') && o[k + 2]?.type === 'name' && !isName(o[k + 2], ['dns', 'dnsPromises', 'undefined', 'null', ...(nodes ? ['lookup'] : [])]))));
       quiet.sign(lookup, 'the addresses it may connect to are chosen by a function of its own (lookup), and what that refuses was not followed');
       const missing = [lookup ? OWN_LOOKUP : !hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? FOLLOWED : null].filter(Boolean);
       const c = calls[0];

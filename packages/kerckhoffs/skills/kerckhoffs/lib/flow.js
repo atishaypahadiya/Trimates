@@ -1430,8 +1430,9 @@ export class Flow {
       return this.start('unknown', n, f, path, 'it comes with an event');
     }
     if (i > 0 && /^(?:get|post|put|patch|delete|all|use|route|register)$/.test(name) && b.index <= 1 && REQUEST_FIELD.test(path[0] ?? '')) return this.start('request', n, f, path, 'the request');
-    // c.env.BASE_URL of Hono: what the one who runs the server set for it. c.env.incoming is the request.
-    if (/^(?:get|post|put|patch|delete|all|use|onError|notFound)$/.test(name) && b.index <= 1 && path[0] === 'env' && /^[A-Z][A-Z0-9_]*$/.test(path[1] ?? '')) return this.start('own', n, f, path, 'a setting of the server');
+    // c.env.BASE_URL of Hono: what the one who runs the server set for it. c.env.incoming is the request, and what
+    // c.env.LINKS.get() gives was put in a store by somebody.
+    if (/^(?:get|post|put|patch|delete|all|use|onError|notFound)$/.test(name) && b.index <= 1 && path[0] === 'env' && /^[A-Z][A-Z0-9_]*$/.test(path[1] ?? '')) return path.length === 2 ? this.start('own', n, f, path, 'a setting of the server') : this.start('stored', n, f, path, `what ${path[1]} of the server gives`);
     return this.start('unknown', n, f, path, `it is handed over by ${name ? `${name}()` : 'a call'}`);
   }
 
@@ -1517,7 +1518,7 @@ export class Flow {
     if (/^(?:format|formatRange|of|select)$/.test(name) && on && this.formats(on, f)) return this.start('fixed', n, f);
     // The address of a picture that a canvas drew, and of a file the page made.
     if (!d && on && (name === 'toDataURL' && !this.declares(name) || name === 'createObjectURL' && keyName(on.property ?? {}, on.computed) === 'URL' && this.builtin(bare(on.object), f, /^(?:window|self|globalThis)$/))) return this.start('fixed', n, f);
-    if (name === 'getItem' && /(?:^|\.)(?:local|session)Storage$/.test(f.text.slice(on?.start ?? 0, on?.end ?? 0))) return this.start('unknown', n, f, path, KEPT);
+    if (name === 'getItem' && /(?:^|\.)(?:local|session)Storage$/.test(f.text.slice(Math.max(on?.start ?? 0, (on?.end ?? 0) - 16), on?.end ?? 0))) return this.start('unknown', n, f, path, KEPT);
     if (MADE.test(name) && (MAKERS.test(d?.ext ?? '') || on && (this.builtin(on, f, /^(?:crypto|URL)$/) || name === 'digest' && this.hashes(on, f)))) return this.start('fixed', n, f);
     if (name === 'useLocation' && path[0] === 'state') return this.start('unknown', n, f, path, 'it is what this app gave the page as it went there');
     if (/^(?:useSearchParams|useParams|useLocation|useRoute|headers|cookies|getQuery|getRouterParams?|readBody)$/.test(name)) return this.start('request', n, f, path, "the page's address");

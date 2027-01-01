@@ -751,8 +751,8 @@ function whence(leak, at, e, found, t) {
   const node = adds ? null : e.node;
   const line = program && node ? text.slice(node.start, node.end) : '';
   const field = /\.([\w$]+)$/.exec(leak.text)?.[1];
-  const shown = field && new RegExp(`[\\w$]*(?:err|error|^e|\\be|ex|reason|cause)\\)?[?!]?\\.${field}\\b`, 'i').exec(line)?.[0];
-  if (!line && !adds || shown || !field && new RegExp(`\\b${leak.text.replace(/\$/g, '\\$')}\\b`).test(line)) return shown && !/^Error/.test(shown) ? ((name) => ({ leak: name, doubt: typeof leak.doubt === 'string' ? leak.doubt.replaceAll(leak.text, name) : leak.doubt }))(shown.replace(/[)?!]/g, '')) : {};
+  const shown = field && new RegExp(`(?<![\\w$])[\\w$]{0,40}(?:err|error|^e|\\be|ex|reason|cause)\\)?[?!]?\\.${field}\\b`, 'i').exec(line)?.[0];
+  if (!line && !adds || shown || !field && new RegExp(`\\b${leak.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`).test(line)) return shown && !/^Error/.test(shown) ? ((name) => ({ leak: name, doubt: typeof leak.doubt === 'string' ? leak.doubt.replaceAll(leak.text, name) : leak.doubt }))(shown.replace(/[)?!]/g, '')) : {};
   const err = leak.of;
   const caught = err?.file && err.line && failing(found.ev.files.get(err.file)?.program ?? { type: 'Program' }, offset(found.ev.files.get(err.file)?.text ?? '', err)) ? ` (caught at ${err.file === at.file ? `line ${err.line}` : `${err.file}:${err.line}`})` : '';
   const what = field ? `the ${field} of an error` : caught ? 'an error' : leak.text;
@@ -826,7 +826,12 @@ function withoutCallback(args) {
     if (depth === 0 && isPunct(args[i], ',')) {
       const n = isName(args[i + 1], 'async') ? i + 2 : i + 1;
       const close = isPunct(args[n], '(') ? closing(args, n) : -1;
-      if (isName(args[n], 'function') || args[n]?.type === 'name' && isPunct(args[n + 1], '=>') || close > 0 && isPunct(args[close + 1], '=>')) { const from = args.findIndex((a, k) => k > n && isPunct(a, '{') && !(close > 0 && k < close)); const arrow = args.findIndex((a, k) => k > n && isPunct(a, '=>')); if (from > 0 && (isName(args[n], 'function') || arrow === from - 1) && !args.slice(from).some((a, k, all) => isName(a, 'return') && !isPunct(all[k + 1], ';') && !isPunct(all[k + 1], '}'))) return args.slice(0, i); }
+      if (isName(args[n], 'function') || args[n]?.type === 'name' && isPunct(args[n + 1], '=>') || close > 0 && isPunct(args[close + 1], '=>')) {
+        const from = args.findIndex((a, k) => k > Math.max(n, close) && isPunct(a, '{'));
+        const body = from > 0 && (isName(args[n], 'function') || isPunct(args[from - 1], '=>')) ? closing(args, from) : -1;
+        const gives = body > 0 && args.slice(from, body).some((a, k, all) => isName(a, 'return') && !isPunct(all[k + 1], ';') && k + 1 < all.length && !isPunct(all[k + 1], '}'));
+        if (body > 0 && !gives) return [...args.slice(0, i), ...withoutCallback(args.slice(body + 1))];
+      }
     }
     if (['(', '[', '{'].some((x) => isPunct(args[i], x))) depth++;
     else if ([')', ']', '}'].some((x) => isPunct(args[i], x))) depth--;
@@ -1094,7 +1099,8 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
           // let pass = 0: a count of what went well, unless another pass stands in the same file.
           const number = last === 'pass' && chain.length === 1 && tokens.find((y, q) => isName(y, 'pass') && (isPunct(tokens[q + 1], '=') && tokens[q + 2]?.type === 'num' || isPunct(tokens[q + 1], '++')));
           // ::add-mask:: tells the runner of a build to take the value out of its log.
-          const hidden = typeof arg[0]?.value === 'string' && arg[0].value.startsWith('::add-mask::') && !arg.some((y) => isPunct(y, ',')) ? arg[0] : null;
+          // Only the one value right after it, and no second line.
+          const hidden = end === arg.length - 1 && (arg[0]?.type === 'tpl' ? arg[0].value === '::add-mask::${}' && k === 1 : arg[0]?.type === 'str' && arg[0].value === '::add-mask::' && k === 2 && isPunct(arg[1], '+')) ? arg[0] : null;
           if (hidden && proved({ check: 'secret-in-log', file, line: t.line }, 'the line is a command to the build runner, which hides the value from then on', { file, line: hidden.line })) { k = end; continue; }
           // Beside a count of the others, pass is a count too.
           const counted = last === 'pass' && arg.some((y) => y.type === 'name' && /^(?:fail|total|count)/i.test(y.value));
