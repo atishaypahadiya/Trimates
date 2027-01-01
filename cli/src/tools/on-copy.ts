@@ -35,6 +35,8 @@ import { failed } from './fs.js';
 import { asData, oneLine } from './paths.js';
 import type { Prover, ToolContext } from './types.js';
 import { BUN_PINNED, MONGO_PINNED } from '../run/node-major.js';
+import { asWritten } from '../run/written.js';
+import type { WritesInput, Written } from '../run/writes.js';
 import { type AccountsInput, type AccountsMade, readAccounts, withFirstAdmin } from '../run/accounts.js';
 import { type Counted, type CountInput, readCount } from '../run/count.js';
 import { needsMail, recipeForPlans } from '../run/mail.js';
@@ -207,15 +209,16 @@ export function projectHider(folder: string, located: Located[], report: string)
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { added?: string[]; unnamed?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; seen?: Seen; checks?: (CheckResult | undefined)[] };
+type Copy = { added?: string[]; unnamed?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; writes?: Written; seen?: Seen; checks?: (CheckResult | undefined)[] };
 // rest: what a VM whose security check wrote no report did give, its report empty. Only who asks for it has it: to all others the copy failed.
 type NoCopy = { error: string; ask?: string; rest?: Copy };
 // What a VM also counts on its own database, and the people it makes to ask as; without a count they are for the probe.
-export type Counting = { count?: CountInput; people?: AccountsInput };
+// writes: the routes to send requests that write, which a run that fixes never asks for: no later copy repeats them yet.
+export type Counting = { count?: CountInput; people?: AccountsInput; writes?: WritesInput };
 export const countsOn = (proving: Proving) => proving.recipe?.services?.includes('postgres') === true;
-function inCopy(recipe: AppRecipe, { count, people }: Counting = {}) {
-  const own = recipe.services?.includes('postgres') && (count?.routes.length || people);
-  return { ...(own ? { mark: randomBytes(16).toString('hex') } : {}), ...(own && count?.routes.length ? { count } : {}), ...(people ? { accounts: people } : {}) };
+function inCopy(recipe: AppRecipe, { count, people, writes }: Counting = {}) {
+  const own = recipe.services?.includes('postgres') && (count?.routes.length || people || writes?.routes.length);
+  return { ...(own ? { mark: randomBytes(16).toString('hex') } : {}), ...(own && count?.routes.length ? { count } : {}), ...(people ? { accounts: people } : {}), ...(own && writes?.routes.length ? { writes } : {}) };
 }
 // first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
 export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, plans?: PlansInput, carry?: VmRequest['carry'], counting?: Counting): Promise<Copy | NoCopy> {
@@ -310,7 +313,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   // the values the live report holds too, and quoted as data wherever it is said.
   const short = r.start?.alone ? r.start.needs?.at(-1) : r.start?.needs?.[0];
   const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, report, ctx.env)(first(short))).replaceAll('"', "'").slice(0, NEED_SHOWN)}")` : undefined;
-  const copy: Copy = { ...(r.start?.added ? { added: r.start.added } : {}), ...(r.unnamed ? { unnamed: r.unnamed } : {}), report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.count ? { count: r.count } : {}), ...(r.accounts ? { accounts: r.accounts } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
+  const copy: Copy = { ...(r.start?.added ? { added: r.start.added } : {}), ...(r.unnamed ? { unnamed: r.unnamed } : {}), report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.count ? { count: r.count } : {}), ...(r.accounts ? { accounts: r.accounts } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.writes ? { writes: r.writes } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
   return r.report ? copy : { error: noReportSaid(r), rest: copy };
 }
 
@@ -545,6 +548,15 @@ function strengthOf(findings: ProvedFinding[], own: Finding[], report: string, h
   return atFullStrength(findings, (i) => where[i]?.where ?? findings[i]!.seen ?? [], held).map((f, i) => (f.proof.state === 'couldnt-test' && findings[i]!.proof.state === 'proved' && i < own.length ? { ...own[i]!, inspector: f.inspector, proof: f.proof } : f.proof.state === 'proved' && unset ? { ...f, proof: { ...f.proof, unset: true as const } } : f));
 }
 
+// Weighed like all else that a copy shows: a setting that was made up may be what let the request through.
+function withWrites(findings: ProvedFinding[], writes: Written | undefined, held: Held, unset: boolean): ProvedFinding[] {
+  return asWritten(findings, writes).map((f, i) => {
+    if (!f.wrote || f === findings[i]) return f;
+    const w = atFullStrength([f], () => f.seen ?? [], held)[0]!;
+    return w.proof.state !== 'proved' ? { ...findings[i]!, proof: w.proof } : unset ? { ...w, proof: { ...w.proof, unset: true } } : w;
+  });
+}
+
 // What went to a person only for settings that can be turned, asked of the copy again with them the other way.
 type Again = { proving: Proving; wt: RunWorktree; folder: string; rel: string; ctx: ToolContext; located: Located[]; text: (s: string) => string };
 async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exclude<Copy, { error: string }>, held: Held, o: Again): Promise<ProvedFinding[]> {
@@ -609,7 +621,7 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   const held = heldOf(copy, proving, wt, proving.app?.dir ?? rel);
   const first = strengthOf(proved.findings, own, copy.report, held, proving.unset === true, text);
   const full = copy.lacking ? first : await againOn(first, proved.findings, copy, held, { proving, wt, folder, rel, ctx, located, text });
-  const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : full;
+  const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : withWrites(full, copy.writes, held, proving.unset === true);
   const partial = [part.partial, proved.partial, lacks].filter(Boolean).join('; ');
   return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, probe: { ...probeRows(copy.report, text, copy.exit), scope, held }, ...gave };
 }

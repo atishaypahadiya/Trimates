@@ -164,9 +164,13 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('does not rule out a finding on a route, which depends on what was probed and as whom', () => {
-    expect(states(proveLive(report([{ check: 'nosniff', detection: ['static'], endpoints: GET }]), 0))).toEqual([
-      "nosniff couldnt-test: it is on GET /orders/:id, and the live report does not say that route was probed without gaps",
-    ]);
+    const on = (over: object = {}) => states(proveLive(report([{ check: 'nosniff', detection: ['static'], endpoints: GET }], over), 0));
+    const row = (over: object) => ({ live: { target: 'x', requests: 1, notes: [], probed: [{ check: 'nosniff', method: 'GET', route: '/orders/:id', outcome: 'not-seen', ...over }] } });
+    expect(on()).toEqual(['nosniff couldnt-test: the live report does not say which checks ran']);
+    expect(on(row({}))).toEqual(['nosniff couldnt-test: the live probe asked GET /orders/:id and did not see it, which does not rule it out']);
+    expect(on(row({ route: '/a' }))).toEqual(['nosniff couldnt-test: the live probe did not ask GET /orders/:id for this']);
+    expect(on(row({ outcome: 'skipped', reason: 'it writes at a.js:7' }))).toEqual(['nosniff couldnt-test: the live probe did not judge it on GET /orders/:id: it writes at a.js:7']);
+    expect(on(row({ outcome: 'seen' }))).toEqual(['nosniff couldnt-test: the live probe saw the like on GET /orders/:id, and its report does not say that it is this one']);
   });
 
   it('does not rule out a check the live probe has no probe for', () => {

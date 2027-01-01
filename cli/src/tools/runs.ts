@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { READ_AGAIN_SAID, stillToCheck } from '../run/control.js';
 import { countedSaid } from '../run/count-again.js';
+import { wroteSaid } from '../run/written.js';
 import { allRecords, isLive, readRecord, type RecordFinding, RUN_ID, type RunRecord } from '../run/record.js';
 import type { Hunk } from '../ui/blocks.js';
 import { printable } from '../ui/printable.js';
@@ -202,6 +203,8 @@ function explained(rec: RunRecord, f: RecordFinding, moved: boolean, whole = fal
     f.proof.state === 'proved'
       ? f.counted
         ? `proved. ${countedSaid(f.counted)}.`
+        : f.wrote?.length
+        ? `proved. ${wroteSaid(f.wrote)}.`
         : f.seen?.where?.length
         ? `proved. Trimates probed the running copy in the VM and saw it on ${f.seen.where.join(', ')} (routes as the VM's report gave them).`
         : 'proved. Trimates probed the running copy in the VM and saw it.'

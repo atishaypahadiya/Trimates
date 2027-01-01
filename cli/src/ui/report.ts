@@ -5,6 +5,7 @@ import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { NOT_PUT_IN } from '../run/design.js';
 import { type ComparedSummary, leftToCheck, type Left, besideSaid, ON_ONE, refusedSaid, routesSaid, unprobedSaid, unsafeSaid } from '../run/control.js';
 import { againSaid, countedSaid } from '../run/count-again.js';
+import { wroteSaid } from '../run/written.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -339,6 +340,7 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
 function evidenceOf(f: ProvedFinding): string | undefined {
   const parts: string[] = [];
   if (f.proof.state === 'proved' && f.counted) parts.push(`Trimates asked ${listed(f.counted.on)} on the running copy, and again with more rows in its tables`);
+  else if (f.proof.state === 'proved' && f.wrote?.length) parts.push(`${printable(wroteSaid(f.wrote))}, seen in its database`);
   else if (f.proof.state === 'proved') parts.push(f.seen?.length ? `Trimates saw it live on ${listed(f.seen)}` : 'Trimates saw it on the running copy of the app');
   if (f.proof.state === 'not-reproducible') parts.push('Trimates probed the running copy of the app and did not see it');
   if (f.fix?.state === 'fixed' && f.fix.checked && !f.fix.checked.read) {

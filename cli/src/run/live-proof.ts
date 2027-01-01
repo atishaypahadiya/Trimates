@@ -165,6 +165,21 @@ function notRun(rule: string, live: Live): string | undefined {
   return unsure && `the live probe did not judge ${rule} on ${unsure.route}${unsure.reason ? `: ${unsure.reason}` : ''}`;
 }
 
+// Why a finding on routes of its own stays open: what came of each, the first that was not judged before the rest.
+function onRoute(rule: string, routes: string[], live: Live): string {
+  const gap = gapOf(live, routes);
+  if (gap) return gap;
+  if (!live.probed) return 'the live report does not say which checks ran';
+  if (!LIVE.has(rule)) return `Trimates has no live probe for ${rule}`;
+  for (const route of routes) {
+    const row = live.probed.find((p) => p.check === rule && p.route === route);
+    if (!row) return `the live probe did not ask ${route} for this`;
+    if (row.outcome === 'seen') return `the live probe saw the like on ${route}, and its report does not say that it is this one`;
+    if (row.outcome !== 'not-seen') return `the live probe did not judge it on ${route}${row.reason ? `: ${row.reason}` : ''}`;
+  }
+  return `the live probe asked ${routes[0]} and did not see it, which does not rule it out`;
+}
+
 // Why a finding cannot be judged by what the started app sent: it is in another app, or which app was started is
 // not known. A live finding is the started app's by being seen there.
 export function otherApp(h: Pick<Finding, 'file'>, scope: AppScope): string | undefined {
@@ -232,7 +247,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       levelOf.set(h, live.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
       return { state: 'proved' };
     }
-    if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and the live report does not say that route was probed without gaps` };
+    if (own.routes.length) return { state: 'couldnt-test', reason: onRoute(h.rule, own.routes, read) };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule} that needs no route or signed-in caller` };
     const gap = gapFor(h.rule, read) ?? notRun(h.rule, read) ?? unasked(h);

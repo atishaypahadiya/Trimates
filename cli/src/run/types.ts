@@ -1,3 +1,4 @@
+import type { WriteSeen } from './writes.js';
 import type { UnreadCode } from './unread-code.js';
 import type { Checked } from './control.js';
 import type { CountProof } from './count-again.js';
@@ -25,7 +26,8 @@ export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; 
 // app: the folder of the app the finding is in, from the top of the repository, set only when a run proved more
 // than one app.
 // counted: what proved it, where rows did: what a fix for it is counted against.
-export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[]; app?: string; counted?: CountProof };
+// wrote: the same for a request that wrote in the copy, without the values it carried.
+export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[]; app?: string; counted?: CountProof; wrote?: WriteSeen[] };
 
 // A report-only run makes no branch: each part says instead what it reads, the folder or the page.
 export type RunPart = { inspector: Inspector; branch?: string; reads?: string };

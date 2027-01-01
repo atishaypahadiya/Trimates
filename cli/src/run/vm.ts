@@ -28,7 +28,8 @@ export const ACCOUNTS_MINUTES = 3;
 const ACCOUNTS_MS = ACCOUNTS_MINUTES * 60_000;
 export const COUNT_MINUTES = 10;
 const COUNT_MS = COUNT_MINUTES * 60_000;
-const WRITES_MS = 5 * 60_000;
+export const WRITES_MINUTES = 5;
+const WRITES_MS = WRITES_MINUTES * 60_000;
 const KILL_GRACE_MS = 30_000;
 const MAX_JSON = 5 * 1024 * 1024;
 

@@ -1,0 +1,45 @@
+import { noLongerInDoubt } from './live-proof.js';
+import type { ProvedFinding } from './types.js';
+import { routesToWrite, type WriteSeen, type Written } from './writes.js';
+
+// What requests that wrote in the copy say of a report. Only a row that was somebody's and that a stranger changed or
+// took away shows the hole: a form may be open on purpose, and two people may share a row, so those go to the person
+// with what was seen.
+
+const WHO = { 'unauthenticated-write': 'a stranger', 'object-ownership': 'another person' } as const;
+const whoFor = (rule: string) => (Object.hasOwn(WHO, rule) ? WHO[rule as keyof typeof WHO] : undefined);
+const ID_LAST = /^\S+ (\/.*)\/:[^/]+\/?$/;
+
+// The routes of those reports, with what makes the rows they name.
+export function toWriteFor(findings: Pick<ProvedFinding, 'rule' | 'routes'>[], routes: string[]): string[] {
+  const own = routesToWrite(findings.flatMap((f) => (whoFor(f.rule) ? (f.routes ?? []) : [])));
+  const makers = own.flatMap((r) => { const at = ID_LAST.exec(r)?.[1]; return at ? routes.filter((x) => x === `POST ${at}`) : []; });
+  return routesToWrite([...own, ...makers]);
+}
+
+const AS = { 'a stranger': 'somebody not signed in', 'another person': 'a second person' } as const;
+const didSaid = (s: WriteSeen) => `${s.route} from ${AS[s.as]} ${s.did} a row${s.table ? ` of ${s.table}` : ''}${s.did === 'made' ? '' : s.as === 'a stranger' ? ' that another person had made' : ' that the first had made'}`;
+export const wroteSaid = (seen: WriteSeen[]) => `In the copy, ${seen.map(didSaid).join(', and ')}`;
+
+function whyNot(routes: string[], as: WriteSeen['as'], w: Written): string | undefined {
+  if (w.why) return w.why;
+  for (const route of routes) {
+    const s = w.sent.find((x) => x.route === route && x.as === as) ?? w.sent.find((x) => x.route === route && !x.as);
+    if (!s?.why) continue;
+    return `in the copy, ${s.refused ? `${route} turned away ${AS[as]}` : s.as ? `what ${route} does for ${AS[as]} was not seen` : `${route} was not tried`}: ${s.why}`;
+  }
+  return undefined;
+}
+
+export function asWritten(findings: ProvedFinding[], w: Written | undefined): ProvedFinding[] {
+  if (!w) return findings;
+  return findings.map((f) => {
+    const as = whoFor(f.rule);
+    if (!as || f.proof.state !== 'couldnt-test' || !f.routes?.length) return f;
+    const seen = w.seen.filter((s) => s.as === as && f.routes!.includes(s.route));
+    const shown = as === 'a stranger' ? seen.filter((s) => s.did !== 'made') : [];
+    if (shown.length) return { ...noLongerInDoubt(f, 'high'), inspector: f.inspector, proof: { state: 'proved' as const }, seen: [...new Set(shown.map((s) => s.route))], wrote: shown };
+    const reason = seen.length ? `in the copy, ${didSaid(seen[0]!)}, and only you know whether ${as === 'a stranger' ? 'it is meant to be open' : 'people share these'}` : whyNot(f.routes, as, w);
+    return reason ? { ...f, proof: { state: 'couldnt-test' as const, reason } } : f;
+  });
+}

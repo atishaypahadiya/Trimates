@@ -2932,6 +2932,51 @@ describe('start_run fixing what it proves', () => {
     });
   });
 
+  describe('with a route that writes and asks nobody who they are', () => {
+    const PUT = 'PUT /reeds/:id';
+    const HAND = { schema: 'finding/1', specialist: 'kerckhoffs', check: 'unauthenticated-write', severity: 'info', message: 'Check by hand: nothing in the code asks who calls this. This is not counted as a problem: a proxy may ask.', detection: ['static'], where: { locations: [{ file: 'server.js', line: 1 }], endpoints: [{ method: 'PUT', route: '/reeds/:id' }] }, kerckhoffs: { byHand: { why: 'a proxy may ask' } } };
+    const withWrite = (text: string) => {
+      const r = JSON.parse(text) as { findings: object[]; kerckhoffs?: object };
+      return JSON.stringify({ ...r, findings: [...r.findings, HAND], kerckhoffs: { ...r.kerckhoffs, routes: [{ method: 'PUT', path: '/reeds/:id' }, { method: 'POST', path: '/reeds' }, { method: 'POST', path: '/gulls' }] } });
+    };
+    const PG = { 'package.json': JSON.stringify({ name: 'shop', scripts: { start: 'node server.js' }, dependencies: { pg: '^8' } }), 'package-lock.json': '{}', 'server.js': 'process.env.DATABASE_URL\n' };
+    const writing = (files: Record<string, string> = PG) => {
+      const made = fixSetup(CSP_FIX, { files, kerckhoffs: { report: JSON.parse(withWrite(JSON.stringify(STATIC))) as object, exit: 1 } });
+      const run = made.ctx.inspectors!.prover!.run;
+      const asked: { writes: unknown; mark: unknown }[] = [];
+      made.ctx.inspectors!.prover!.run = async (r) => {
+        const out = await run(r);
+        asked.push({ writes: r.writes, mark: r.mark });
+        return 'error' in out ? out : { ...out, report: withWrite(out.report!), ...(r.writes ? { writes: { seen: [{ route: PUT, as: 'a stranger', did: 'changed', table: 'public.reeds', fields: ['name'] }], sent: [] } } : {}) };
+      };
+      return { ...made, asked };
+    };
+    const open = (o: Awaited<ReturnType<typeof start>>['outcome']) => o.run!.parts[0]!.findings.find((f) => f.rule === 'unauthenticated-write')!;
+
+    it('sends it in a run that only reports, with what makes its rows, and keeps what was seen in the record', async () => {
+      const m = writing();
+      const facts: [string, string][] = [];
+      const ask = m.ctx.permit!.ask;
+      m.ctx.permit = { ...m.ctx.permit!, ask: async (r) => (facts.push(...((r as { facts?: [string, string][] }).facts ?? [])), ask(r)) };
+      const { outcome } = await start(m.ctx, { inspectors: ['kerckhoffs'] });
+      expect(m.asked).toEqual([{ writes: { routes: [PUT, 'POST /reeds'] }, mark: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
+      expect(open(outcome)).toMatchObject({ severity: 'high', proof: { state: 'proved' }, seen: [PUT], wrote: [{ did: 'changed', table: 'public.reeds' }] });
+      expect(recordIn(m.home, outcome.run!.plan.id).findings.find((f) => f.rule === 'unauthenticated-write')).toMatchObject({ wrote: [{ route: PUT, as: 'a stranger', did: 'changed' }] });
+      expect(facts.find(([k]) => k === 'Sends')?.[1]).toBe('in the copy only, requests that write, with made-up values; it deletes only rows it made there');
+    });
+
+    it('sends nothing that writes in a run that fixes, nor to an app without a database of the copy’s own', async () => {
+      const fixing = writing();
+      await start(fixing.ctx, { inspectors: ['kerckhoffs'], fix: true });
+      expect(fixing.asked.length).toBeGreaterThan(0);
+      expect(fixing.asked.every((a) => a.writes === undefined)).toBe(true);
+      const without = writing({ 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n' });
+      const { outcome } = await start(without.ctx, { inspectors: ['kerckhoffs'] });
+      expect(without.asked).toEqual([{ writes: undefined, mark: undefined }]);
+      expect(open(outcome).proof.state).toBe('couldnt-test');
+    });
+  });
+
   // Handed over by a check: an offer for what the VM proves.
   const TITLE_MAY = [{ route: 'GET /', part: 'title' as const }];
   const handOffer = (made: ReturnType<typeof fixSetup>, over: object = {}, text = HEADER_SET) => {

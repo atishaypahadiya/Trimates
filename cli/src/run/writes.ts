@@ -22,6 +22,14 @@ const isDid = (v: unknown): v is Did => v === 'made' || v === 'changed' || v ===
 const isField = (v: unknown): v is string => str(v) && FIELD.test(v);
 const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 
+// say: hides and escapes, for one that a machine which ran the project's code wrote, or a record somebody may have edited.
+export function writeSeenOf(v: unknown, say: (s: string) => string): WriteSeen | undefined {
+  const p = obj(v);
+  const fields = p?.fields;
+  if (!p || !route(p.route) || !isAs(p.as) || !isDid(p.did) || (p.table !== undefined && !str(p.table)) || !Array.isArray(fields) || fields.length > 50 || !fields.every(isField)) return undefined;
+  return { route: p.route, as: p.as, did: p.did, ...(str(p.table) ? { table: say(p.table) } : {}), fields: fields.map(say) };
+}
+
 // Written by a machine that ran the project's code, so only what has the expected form is taken. say: hides and escapes.
 export function readWrites(text: string, say: (s: string) => string): Written | undefined {
   let o: Record<string, unknown> | undefined;
@@ -38,9 +46,8 @@ export function readWrites(text: string, say: (s: string) => string): Written | 
     ...(route(after) ? { stopped: after } : {}),
     seen: list(o.seen, 2 * MAX_ROUTES).flatMap((v): WriteSeen[] => {
       const p = obj(v);
-      const fields = obj(p?.request)?.fields;
-      if (!p || !route(p.route) || !isAs(p.as) || !isDid(p.did) || (p.table !== undefined && !str(p.table)) || !Array.isArray(fields) || fields.length > 50 || !fields.every(isField)) return [];
-      return [{ route: p.route, as: p.as, did: p.did, ...(str(p.table) ? { table: say(p.table) } : {}), fields: fields.map(say) }];
+      const seen = p && writeSeenOf({ ...p, fields: obj(p.request)?.fields }, say);
+      return seen ? [seen] : [];
     }),
     sent: list(o.sent, 3 * MAX_ROUTES).flatMap((v): Written['sent'] => {
       const s = obj(v);

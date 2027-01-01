@@ -17,6 +17,7 @@ import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { accountsFor, accountsIn, readAccounts } from '../run/accounts.js';
 import { countable, readCount, routesToAsk, waitsForQueries } from '../run/count.js';
+import { toWriteFor } from '../run/written.js';
 import { countAgain, countedSaid, type CountProof, countProof, whoIn } from '../run/count-again.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
 import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, stillToCheck, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
@@ -39,7 +40,7 @@ import { type SavedRecipe, saveRecipes } from '../run/recipe-saved.js';
 import { saveStartCommand, saveStartCommands } from '../run/recipe.js';
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
 import { FIX_PHASES, type LivePart, type PartResult, type Phase, PHASES, type ProvedFinding, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
-import { ACCOUNTS_MINUTES, COUNT_MINUTES, RUN_MINUTES } from '../run/vm.js';
+import { ACCOUNTS_MINUTES, WRITES_MINUTES, COUNT_MINUTES, RUN_MINUTES } from '../run/vm.js';
 import { browserFolder, CHECKS_BUDGET_S, checksKey, judgeChecks, projectChecks } from '../run/project-checks.js';
 import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
 import { redact } from '../sandbox/launch.js';
@@ -137,7 +138,8 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   // The time a VM is stopped at, as runInVm works it out: a run that fixes gives one more for the project's checks, when it has any.
   const checked = fixing !== undefined && provings.some((p) => p.checked);
   const rows = parts.some((p) => !p.cannot && p.inspector === 'erlang') && provings.some(countsOn);
-  const limit = RUN_MINUTES + (checked ? CHECKS_BUDGET_S / 60 : 0) + (rows ? COUNT_MINUTES + ACCOUNTS_MINUTES : 0);
+  const writing = fixing === undefined && parts.some((p) => !p.cannot && p.inspector === 'kerckhoffs') && provings.some(countsOn);
+  const limit = RUN_MINUTES + (checked ? CHECKS_BUDGET_S / 60 : 0) + (rows ? COUNT_MINUTES : 0) + (rows || writing ? ACCOUNTS_MINUTES : 0) + (writing ? WRITES_MINUTES : 0);
   const vm = vmSaid(provings, limit);
   // Measured on this Mac, or said not to be known: a guessed time would read as a promise.
   const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
@@ -166,6 +168,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
       ['Runs', runs],
       ...(unproved ? [['Not proved', 'Trimates may also fix load problems it finds only by reading your code, without seeing them happen. It marks each one'] as [string, string]] : []),
       ...(offers ? [['Asks later', 'about each change to what your users see or can do; this yes takes none'] as [string, string]] : []),
+      ...(writing ? [['Sends', `in the copy only, requests that write, with made-up values; it deletes only rows it made there`] as [string, string]] : []),
       ['Changes', changed.length ? `${changed.join(', and ')}; nothing else in your folder` : 'nothing in your folder'],
       ['Costs', costs.length > 1 ? `${costs.slice(0, -1).join(', ')}, and ${costs.at(-1)}` : (costs[0] ?? 'nothing but time')],
       ...(fixing?.instead ? [['Instead', `${fixing.instead}, your /agent choice, is turned off in this version of Trimates, so ${fixing.name} writes the fixes; your choice is kept`] as [string, string]] : []),
@@ -936,15 +939,22 @@ export const startRun: Tool = {
       const all = erlang && !erlang.couldntTest ? erlang.findings.filter(countable) : [];
       return p && provings.length > 1 ? (shareOut(all, provings, repo!.rel, skipped).groups.get(p.app!.dir) ?? []) : all;
     };
+    const writables = (p: Proving): ProvedFinding[] => {
+      const all = results.get('kerckhoffs')?.findings ?? [];
+      return provings.length > 1 ? (shareOut(all, provings, repo!.rel, skipped).groups.get(p.app!.dir) ?? []) : all;
+    };
     const countingOn = (p: Proving): Counting | undefined => {
       const mine = countables(p);
       // What can be mended first: the list is cut at a number of routes, and the counting at its time.
       const asked = routesToAsk([...mine.filter((f) => f.ready || f.offer), ...mine.filter((f) => !f.ready && !f.offer)], routes);
-      if (!mine.length || !asked.length || !countsOn(p)) return undefined;
+      const count = mine.length && asked.length ? { routes: asked, ...(mine.some(waitsForQueries) ? { slow: true as const } : {}) } : undefined;
+      // A fix is judged on copies that send no such request again, so a run that fixes takes nothing for shown by one.
+      const writes = fixing ? [] : toWriteFor(writables(p), routes);
+      if ((!count && !writes.length) || !countsOn(p)) return undefined;
       const committed = commitFiles(repo!.root, repo!.head);
       const at = p.app?.dir ?? repo!.rel;
       const people = committed && accountsFor(routes, committed.files.filter((f) => !at || f.startsWith(`${at}/`)), accountsIn(committed));
-      return { count: { routes: asked, ...(mine.some(waitsForQueries) ? { slow: true as const } : {}) }, ...(people ? { people } : {}) };
+      return { ...(count ? { count } : {}), ...(people ? { people } : {}), ...(writes.length ? { writes: { routes: writes } } : {}) };
     };
     // Rows showed it, so it is no longer one to check by hand. What they did not show stays as it was.
     const countedAs = (counts: [ProvedFinding, CountProof][]) => {
