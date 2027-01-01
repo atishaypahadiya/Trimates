@@ -145,26 +145,30 @@ ${[...changed.keys()].map((c) => [c, t.columns.find((x) => x.name === c).seq]).f
 
 const seenBy = (db) => new Map(rowsOf(db, `select s.queryid::text as id, s.query, s.calls, s.rows from pg_stat_statements s join pg_database d on d.oid = s.dbid join pg_roles r on r.oid = s.userid where d.datname = ${text(new URL(db.url).pathname.slice(1))} and r.rolname = current_user`, { on: db.stats }).map((s) => [s.id, s]));
 
-function get(base, path, headers = {}, ms = REQUEST_MS) {
+export function get(base, path, headers = {}, ms = REQUEST_MS) {
   return new Promise((done) => {
     const url = new URL(path, base);
-    const req = request(url, { method: 'GET', agent: false, timeout: ms, headers: { 'user-agent': 'trimates', accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers } }, (res) => {
+    // A stream of events starts its answer and never ends it, and may send something often enough to look alive.
+    const late = setTimeout(() => { done({ status: 0, bytes: 0, type: '', encoded: false, to: '', open: begun }); req.destroy(); }, ms);
+    let begun = false;
+    const req = request(url, { method: 'GET', agent: false, headers: { 'user-agent': 'trimates', accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers } }, (res) => {
       let bytes = 0;
-      const answer = () => done({ status: res.statusCode ?? 0, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? '') });
+      begun = true;
+      const answer = () => { clearTimeout(late); done({ status: res.statusCode ?? 0, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? '') }); };
       res.on('data', (d) => { bytes += d.length; if (bytes > MAX_BODY) res.destroy(); });
       res.on('end', answer);
       res.on('error', answer);
       res.on('close', answer);
     });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => done({ status: 0, bytes: 0, type: '', encoded: false, to: '' }));
+    req.on('error', () => { clearTimeout(late); done({ status: 0, bytes: 0, type: '', encoded: false, to: '' }); });
     req.end();
   });
 }
 
 // signIn: an answer that says to sign in first, which no request here can. To somebody signed in, a 403 says something
 // else: most often that it is for people with more rights.
-export function refusal({ status, to }, signedIn = false) {
+export function refusal({ status, to, open }, signedIn = false) {
+  if (open) return { endless: true, why: 'it began an answer and did not end it' };
   if (status >= 200 && status < 300) return undefined;
   if (status === 403 && signedIn) return { rights: true, why: 'it turned away the person made here, who was signed in (403)' };
   if (status === 401 || status === 403 || (status >= 300 && status < 400 && /(?:log|sign)[-_]?in|auth/i.test(to))) return { signIn: true, why: `it asks for a sign-in (${status})` };
@@ -338,7 +342,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
       }
       delete c.rights;
       silent = c.silent ? silent + 1 : 0;
-      if (c.silent) { delete c.silent; if (!best) Object.assign(one, c); break; }
+      if (c.silent || c.endless) { delete c.silent; delete c.endless; if (!best) Object.assign(one, c); break; }
       if (!c.asked) { if (!best) Object.assign(one, c); if (c.signIn && !session) break; continue; }
       const total = c.asked.reduce((n, s) => n + s.rows, 0);
       if (!best || total > best.total) best = { at, c, total };

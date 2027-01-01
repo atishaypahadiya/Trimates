@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { give } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { askedBy, claim, count, endsLoose, fill, readsIn, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
+import { askedBy, claim, count, endsLoose, fill, get, readsIn, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
 const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
@@ -43,6 +43,27 @@ describe('the claim on a database', () => {
 });
 
 describe('what an answer and a plan say', () => {
+  it('ends a request at its time, also where the answer keeps sending and never ends', async () => {
+    const app = createServer((q, s) => {
+      if (q.url === '/quick') return void s.end('ok');
+      if (q.url === '/hangs') return;
+      s.writeHead(200, { 'content-type': 'text/event-stream' }).write(': here\n\n');
+      const beat = setInterval(() => s.write(': here\n\n'), 50);
+      s.on('close', () => clearInterval(beat));
+    });
+    await new Promise<void>((up) => app.listen(0, '127.0.0.1', up));
+    const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    try {
+      const [quick, hangs, stream] = await Promise.all(['/quick', '/hangs', '/stream'].map((path) => get(at, path, {}, 400)));
+      expect(refusal(quick)).toBeUndefined();
+      expect(refusal(hangs)).toEqual({ silent: true, why: 'it did not answer' });
+      expect(refusal(stream)).toEqual({ endless: true, why: 'it began an answer and did not end it' });
+    } finally {
+      app.closeAllConnections();
+      await new Promise((down) => app.close(down));
+    }
+  });
+
   it('tells a sign-in from any other refusal', () => {
     expect(refusal({ status: 200, to: '' })).toBeUndefined();
     for (const r of [{ status: 401, to: '' }, { status: 403, to: '' }, { status: 302, to: '/login?next=/x' }, { status: 307, to: 'https://x/sign-in' }]) expect(refusal(r)).toMatchObject({ signIn: true });
@@ -150,6 +171,11 @@ insert into halls select id, 'x' from owners;`);
       if (parts[0] === 'private') return void s.writeHead(401).end();
       if (parts[0] === 'hangs') return;
       if (parts[0] === 'whole' && parts[1] === 'office' && q.headers.cookie !== 'sid=admin') return void s.writeHead(q.headers.cookie ? 403 : 401).end();
+      if (parts[0] === 'stream') {
+        s.writeHead(200, { 'content-type': 'text/event-stream' }).write(': here\n\n');
+        const beat = setInterval(() => s.write(': here\n\n'), 100);
+        return void s.on('close', () => clearInterval(beat));
+      }
       const one = answers[parts[0] === 'owners' ? 'mine' : parts[0]!];
       if (!one) return void s.writeHead(404).end();
       const text = one(parts[1] ?? '');
@@ -265,9 +291,11 @@ insert into halls select id, 'x' from owners;`);
     expect(r.routes.map((x: { why?: string }) => x.why)).toEqual([undefined, 'it did not answer', 'it did not answer', 'it did not answer', 'the app had stopped answering']);
     expect(r.routes[0].many).toBeDefined();
     expect(kept[0]!.routes).toMatchObject([{ route: 'GET /capped', why: 'the time for it ran out' }]);
+    const streams = await count({ ...ask, routes: ['GET /stream/1', 'GET /stream/2', 'GET /stream/3', 'GET /capped'] });
+    expect(streams.routes.map((x: { why?: string }) => x.why)).toEqual([...Array(3).fill('it began an answer and did not end it'), undefined]);
     // One that hangs says nothing of the next.
     expect((await count({ ...ask, routes: ['GET /hangs/1', 'GET /summed'] })).routes[1].why).toBeUndefined();
-    expect((await count({ ...ask, budget: 0, routes: ['GET /capped'] })).routes[0].why).toBe('the time for it ran out');
+    expect((await count({ ...ask, budget: -1, routes: ['GET /capped'] })).routes[0].why).toBe('the time for it ran out');
   });
 
   it('asks as an administrator only what turned an ordinary person away, and says so', async () => {
