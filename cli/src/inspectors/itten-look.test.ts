@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { fakeItten, ittenReport } from '../test/fake-inspectors.js';
-import { besideInspect, ITTEN_LOOK } from './itten.js';
+import { besideInspect, ITTEN, ITTEN_LOOK } from './itten.js';
 import { inspect } from './runner.js';
 
 const WHO = { tag: 'p', classes: 'faint', words: 'A word' };
@@ -47,4 +47,18 @@ describe('the two looks at a copy', () => {
     expect(JSON.stringify([call!.argv, r])).not.toContain('f0f0');
     expect(besideInspect(fake.program, 'pages.js')).toBeUndefined();
   });
+});
+
+describe('a look whose page eats memory', () => {
+  it('is ended with all it started over its limit, and says so', async () => {
+    const at = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-memory-')));
+    writeFileSync(join(at, 'hog.js'), "if (process.argv.includes('child')) { globalThis.held = Buffer.alloc(300 * 1024 * 1024, 1); setInterval(() => {}, 1e6); } else { require('child_process').spawn(process.execPath, [__filename, 'child'], { stdio: 'ignore' }); setInterval(() => {}, 1e6); }");
+    const hog = { ...ITTEN_LOOK, entry: 'hog.js', memoryBytes: 200 * 1024 * 1024, timeoutMs: 15_000 };
+    const r = await inspect({ adapter: hog, path: join(at, 'hog.js'), target: at, url: 'http://127.0.0.1:4173/', env: { PATH: process.env.PATH, HOME: root }, home: root, trimatesHome: join(root, 'state') }).done;
+    expect(r).toMatchObject({ status: 'error', ended: 'memory', error: expect.stringMatching(/used more than 200 MB of memory and was stopped\.$/) });
+    expect(r.ms).toBeLessThan(10_000);
+    expect(ITTEN_LOOK.memoryBytes).toBe(2 * 1024 ** 3);
+    expect(ITTEN.memoryBytes).toBeUndefined();
+    rmSync(at, { recursive: true, force: true });
+  }, 30_000);
 });

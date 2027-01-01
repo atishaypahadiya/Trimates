@@ -12,6 +12,7 @@ function cutShort(inspector: Inspector, result: InspectorResult): string | undef
   if (said) return said;
   const name = capital(INSPECTORS[inspector].check);
   if (result.ended === 'stopped') return `${name} was stopped before it finished.`;
+  if (result.ended === 'memory') return `${name} used too much memory and was stopped before it finished.`;
   if (result.ended === 'timedOut') return `${name} ran out of time before it finished.`;
   return `${name} did not finish, so nothing it found can be relied on.`;
 }

@@ -84,6 +84,7 @@ export const ITTEN_LOOK: InspectorAdapter = {
   entry: 'inspector/look.js',
   envFor: (scratch, send) => ({ ...ITTEN.envFor!(scratch), ...(send ? { ITTEN_SEND: `${send.name}: ${send.value}` } : {}) }),
   timeoutMs: LOOK_SECONDS * 1000,
+  memoryBytes: 2 * 1024 ** 3,
   args: ({ out, target, url, also, files }) => [url ?? '', '--out', dirname(out), ...(files ? ['--src', target, '--files', files] : []), ...(also ?? []).flatMap((p) => ['--also', p])],
   parse: parseLook,
 };

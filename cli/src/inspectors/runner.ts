@@ -309,6 +309,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
     hold,
     fence,
     timeoutMs: limit,
+    ...(adapter.memoryBytes ? { memoryBytes: adapter.memoryBytes } : {}),
     ...(request.signal ? { signal: request.signal } : {}),
     // One that reads example env files has its lines held until the files are known not to have changed.
     ...(request.onLine && !adapter.readsEnvExamples && !hold ? { onLine: request.onLine } : {}),
@@ -325,6 +326,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
     const raw = shown([], hideValues);
     if (r.error) return failed(`${capital(theCheck(adapter))} could not be run: ${r.error}`, r.ms, raw);
     if (r.stopped) return { ...failed(`${capital(theCheck(adapter))} was stopped after ${(r.ms / 1000).toFixed(1)}s, before it finished.`, r.ms, raw), ended: 'stopped' };
+    if (r.overMemory) return { ...failed(`${capital(theCheck(adapter))} used more than ${adapter.memoryBytes! >= 1024 ** 3 ? `${adapter.memoryBytes! / 1024 ** 3} GB` : `${Math.round(adapter.memoryBytes! / 1024 ** 2)} MB`} of memory and was stopped.`, r.ms, raw), ended: 'memory' };
     if (r.timedOut) return { ...failed(`${capital(theCheck(adapter))} did not finish within ${Math.round(limit / 1000)}s and was stopped.`, r.ms, raw), ended: 'timedOut' };
     let parsed: Parsed;
     try {

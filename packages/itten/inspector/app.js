@@ -514,6 +514,8 @@ export async function app(urls, o = {}) {
   const say = o.quiet ? () => {} : (m) => process.stderr.write(`${m}\n`);
   if (out) mkdirSync(out, { recursive: true });
   const { chromium } = await import('playwright');
+  // Without Chromium's own sandbox, as Playwright starts it: inside the fence Trimates puts around this, a page under both
+  // crashes as it opens, since macOS lets no program in one sandbox make another. The fence is what holds then.
   const browser = await chromium.launch({ channel: 'chromium' }).catch(() => chromium.launch());
   const pages = [], missed = [];
   try {

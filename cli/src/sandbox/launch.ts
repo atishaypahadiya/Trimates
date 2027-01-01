@@ -27,25 +27,25 @@ export function cleanLine(raw: string): string {
   return line.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 }
 
-// Each process under root, found through ps: pid and process group.
-function tree(root: number): { pid: number; pgid: number }[] {
+// Each process under root, found through ps: pid, process group and the memory it holds.
+function tree(root: number): { pid: number; pgid: number; bytes: number }[] {
   // Asked while Trimates is being stopped too, where no signal can end a ps that never answers.
-  const r = spawnSync(PS, ['-A', '-o', 'pid=,ppid=,pgid='], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' });
+  const r = spawnSync(PS, ['-A', '-o', 'pid=,ppid=,pgid=,rss='], { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' });
   if (r.status !== 0) return [];
   const rows = r.stdout
     .split('\n')
     .map((l) => l.trim().split(/\s+/).map(Number))
-    .filter((v) => v.length === 3 && v.every(Number.isFinite)) as [number, number, number][];
-  const out: { pid: number; pgid: number }[] = [];
+    .filter((v) => v.length === 4 && v.every(Number.isFinite)) as [number, number, number, number][];
+  const out: ReturnType<typeof tree> = [];
   const seen = new Set([root]);
   const rootRow = rows.find(([pid]) => pid === root);
-  if (rootRow) out.push({ pid: root, pgid: rootRow[2] });
+  if (rootRow) out.push({ pid: root, pgid: rootRow[2], bytes: rootRow[3] * 1024 });
   for (let grew = true; grew; ) {
     grew = false;
-    for (const [pid, ppid, pgid] of rows)
+    for (const [pid, ppid, pgid, kb] of rows)
       if (seen.has(ppid) && !seen.has(pid)) {
         seen.add(pid);
-        out.push({ pid, pgid });
+        out.push({ pid, pgid, bytes: kb * 1024 });
         grew = true;
       }
   }
@@ -138,13 +138,15 @@ export type LaunchSpec = {
   stdin?: string;
   fence?: Fence;
   timeoutMs: number;
+  // More than this held by it and all under it together, seen once a second, ends them all at once.
+  memoryBytes?: number;
   signal?: AbortSignal;
   onLine?: (line: string) => void;
   // Runs once the program and all it started are gone, whatever way it ended.
   cleanup?: () => void;
 };
 
-export type LaunchResult = { lines: string[]; dropped: number; code: number | null; timedOut: boolean; stopped: boolean; ms: number; error?: string };
+export type LaunchResult = { lines: string[]; dropped: number; code: number | null; timedOut: boolean; stopped: boolean; overMemory?: boolean; ms: number; error?: string };
 
 export type Launched = { pid: number | undefined; done: Promise<LaunchResult>; stop: () => void };
 
@@ -199,13 +201,21 @@ export function launch(spec: LaunchSpec): Launched {
   const groups = new Set<number>();
   const root = child.pid;
   const track = () => {
-    if (!root) return;
+    if (!root) return 0;
+    let held = 0;
     for (const p of tree(root)) {
       pids.add(p.pid);
       groups.add(p.pgid);
+      held += p.bytes;
     }
+    return held;
   };
-  const tracker = setInterval(track, TRACK_MS);
+  let overMemory = false;
+  const tracker = setInterval(() => {
+    if (track() <= (spec.memoryBytes ?? Infinity)) return;
+    overMemory = true;
+    killAll('SIGKILL');
+  }, TRACK_MS);
   tracker.unref();
   const killAll = (sig: NodeJS.Signals) => {
     track();
@@ -249,7 +259,7 @@ export function launch(spec: LaunchSpec): Launched {
       killAll('SIGKILL');
       running.delete(entry);
       cleanup();
-      resolve({ lines, dropped, code, timedOut, stopped, ms: Date.now() - startedAt, ...(error ? { error: error.message } : {}) });
+      resolve({ lines, dropped, code, timedOut, stopped, ...(overMemory ? { overMemory } : {}), ms: Date.now() - startedAt, ...(error ? { error: error.message } : {}) });
     };
     child.on('error', (error) => finish(null, error));
     child.on('close', (code) => finish(code));
