@@ -3452,7 +3452,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const C = 'secret-fallback';
   const of = (line, more = {}) => ({ 'src/config.js': `${line}\n`, ...more });
   const jwt = "export const secret = process.env.JWT_SECRET || 'made-in-dev';";
-  for (const [name, value] of [['JWT_EXPIRES_IN', '7d'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45'], ['JWT_REFRESH', '30 days']]) says(C, `${name} is about a secret and is none`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
+  for (const [name, value] of [['JWT_EXPIRES_IN', '7d'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45']]) says(C, `${name} is about a secret and is none`, of(`export const x = process.env.${name} || '${value}';`), 'nothing');
+  says(C, 'a length of time under the name of a secret', of("export const x = process.env.JWT_REFRESH || '30 days';"), 'by hand');
   says(C, 'a secret of digits is one', of("export const x = process.env.JWT_SECRET || '123456';"), 'problem');
   says(C, 'a check above it that stops production', of(`if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) throw new Error('unset');\n${jwt}`), 'nothing');
   says(C, 'a check that only warns stops nothing', of(`if (!process.env.JWT_SECRET) console.warn('unset');\n${jwt}`), 'problem');
@@ -3913,6 +3914,19 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(D, 'a watcher', starts('nodemon src/a.js'), /^info .*A watcher is made for the developer/, /stack traces|source to the browser/);
   tells(D, 'an API in development', starts('NODE_ENV=development node src/a.js'), /^warning .*Libraries that look at NODE_ENV/, /source to the browser/);
   tells(D, 'a site in development', starts('next dev', '{"next":"16.0.0"}'), /^warning .*shows stack traces and source to the browser/);
+
+  tells('secret-fallback', "words where another company's key goes", { 'src/a.js': "export const key = process.env.DEEPGRAM_API_KEY ?? 'your-deepgram-key-here';\n" }, /^info .*a call to that company's API fails at its first use/, /is the secret/);
+  tells('secret-fallback', 'a secret that signs', { 'src/a.js': "export const key = process.env.JWT_SECRET ?? 'made-in-dev';\n" }, /the app runs with that literal, and anyone who reads the source has it/);
+  const L = 'lockfile-missing';
+  const needs = (kind, spec, dir = '') => ({ [`${dir}package.json`]: `{"name":"told","private":true,"scripts":{"start":"node a.js"},"${kind}":{"left":"${spec}"}}` });
+  tells(L, 'a range', needs('dependencies', '^1.2.0'), /newest versions that package\.json allows, so production can run/);
+  tells(L, 'exact versions of tools alone', needs('devDependencies', '1.2.0'), /names exact versions.*a build or a check can run/, /production can/);
+  tells(L, 'a folder taken over from elsewhere', needs('devDependencies', '1.2.0', 'vendor/style/'), /^info Check by hand: .*a folder of code taken over from elsewhere/);
+  tells(L, 'a folder taken over that runs', needs('dependencies', '1.2.0', 'vendor/style/'), /production can run/, /Check by hand/);
+  tells('missing-package', 'a name that the lockfile does not have', { ...needs('dependencies', '^1.2.0'), 'package-lock.json': lock({ '': {} }) }, /package-lock\.json does not record it: the lockfile was not written again after the name was added, or/, /never resolved/);
+  const tables = (rls) => ({ 'supabase/migrations/20260101000000_a.sql': `create table public.meals (id uuid primary key);\n${rls}` });
+  tells('brief-missing', 'a brief that is not there', tables('alter table public.meals enable row level security;\n'), /there is no kerckhoffs\.brief\.json that says who may reach it/, /brief\.json does not say|row-level security is off/);
+  tells('brief-missing', 'a table with no row-level security', tables(''), /Its row-level security is off/);
 
   const S = 'secret-in-repo';
   const compose = (ports, more = '') => ({ 'compose.yaml': `services:\n  db:\n    image: postgres:17\n    environment:\n      POSTGRES_PASSWORD: postgres\n${ports}${more}` });
