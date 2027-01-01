@@ -125,6 +125,18 @@ says('one that skips it', 'auth-rate-limit', 'look', `@SkipThrottle() @UseGuards
 
 says('one that lets by as many as anybody tries', 'auth-rate-limit', 'look', `@Throttle({ default: { limit: 1_000_000, ttl: 60_000 } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 says('one whose limit names a throttler the module has not', 'auth-rate-limit', 'look', `@Throttle({ default: { limit: 5, ttl: 60_000 } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('{ ttl: 60_000, limit: 10 }', "{ name: 'short', ttl: 60_000, limit: 1_000_000 }") });
+const SET = { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: Number(process.env.LIMIT)') };
+const told = (label, wanted, not, method, more = {}) => {
+  const text = app(method, LOGIN, { ...SET, ...more }).filter((f) => f.check === 'auth-rate-limit').map((f) => f.message).join('\n');
+  const ok = wanted.test(text) && !not?.test(text);
+  n++;
+  if (!ok) failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  auth-rate-limit: says ${label}${ok ? '' : `  (${text || 'nothing'})`}`);
+};
+const BY = "@Throttle({ default: { getTracker: ({ user }) => { return user.id; }, limit: MOST, ttl: LONG } })";
+told('the numbers of the route and whom it counts by', /@Throttle at line \d+ gives the route `limit: MOST` and `ttl: LONG`, counted by `user\.id`\)/, /not seen to read/, `${BY} @UseGuards(ThrottlerGuard) ${AT}`);
+told('nothing of numbers where the route has none', /ThrottlerGuard/, /@Throttle at/, `@UseGuards(ThrottlerGuard) ${AT}`);
+told('what can turn the limit off', /; skipIf at src\/app\.module\.ts:\d+ can turn it off/, null, `${BY} @UseGuards(ThrottlerGuard) ${AT}`, { 'src/app.module.ts': SET['src/app.module.ts'].replace('ThrottlerModule.forRoot([', 'ThrottlerModule.forRoot({ skipIf: () => OFF, throttlers: [').replace(/(limit: Number\(process\.env\.LIMIT\) \})\]\)/, '$1] })') });
 says('one held to less than the rest', 'auth-rate-limit', null, `@Throttle({ default: { limit: 5, ttl: minutes(1) } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);
 says('a throttler whose numbers are a setting', 'auth-rate-limit', 'look', `@UseGuards(ThrottlerGuard) ${AT}`, LOGIN, { 'src/app.module.ts': BASE['src/app.module.ts'].replace('limit: 10', 'limit: Number(process.env.LIMIT)') });
 

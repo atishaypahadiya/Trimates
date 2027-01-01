@@ -40,7 +40,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { leftOpen, openParts, quoted } from '../lib/open-part.js';
 import { proved } from '../lib/quiet.js';
-import { conditionsAt } from '../lib/lets-through.js';
+import { conditionsAt, piecesOf } from '../lib/lets-through.js';
 import { CHANGED, Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { keepReason, settle } from '../lib/reasons.js';
@@ -289,7 +289,29 @@ function lookNext(flow, kind, s, part) {
   const said = names.map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).filter((q) => q.at);
   const guard = kind === 'html' && !names.some((n) => ESCAPES.test(n)) ? [...new Set((flow.text(s.file) ?? '').match(/\b[a-z]\w*(?=\()/g) ?? [])].filter((n) => ESCAPES.test(n)).map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).find((q) => q.at) : null;
   const list = [...said.slice(0, 2), ...(guard ? [guard] : [])].map(({ n, at }) => `${n}() is at ${at.file}:${at.line}${asksOf(flow, kind, at)}`);
-  return list.length ? ` (${list.join(', ')}: ${SEE[kind] ?? 'see what it lets through'})` : '';
+  const pieces = kind === 'html' && guard ? said.map((q) => piecesSaid(flow, q)).find(Boolean) ?? '' : '';
+  return list.length ? ` (${list.join(', ')}${pieces}: ${SEE[kind] ?? 'see what it lets through'})` : '';
+}
+// assertAllowedReturnUrl() for data.returnUrl: a function that by its name looks at this field is the place to open.
+function heldByName(flow, part) {
+  const field = /[.?]([A-Za-z_$][\w$]{5,})`?$/.exec(part)?.[1];
+  if (!field || /^(?:\w*href|address|website|location|redirect)$/i.test(field)) return '';
+  const word = new RegExp(`\\b(?:assert|check|ensure|validate|valid|verify|allow|allowed|isAllowed|isSafe|isValid|safe|sanitize|require)\\w*${field.replace(/\$/g, '\\$')}\\b`, 'i');
+  const names = [...new Set(flow.files.flatMap((f) => (flow.text(f) ?? '').match(new RegExp(word, 'gi')) ?? []))];
+  const at = names.length === 1 ? flow.files.map((f) => ((flow.text(f) ?? '').includes(names[0]) ? writtenWhere(flow, f, names[0]) : null)).find(Boolean) : null;
+  return at ? ` (by its name ${names[0]}() at ${at.file}:${at.line} looks at it${asksOf(flow, 'link', at)}: see whether everything that is stored there goes through that)` : '';
+}
+// Which pieces a function puts into markup without an escape by name. Whether the escape does its work stays the question.
+function piecesSaid(flow, { n, at }) {
+  const f = flow.open(at.file);
+  let fn = null;
+  const find = (q) => { if (!fn && /^(?:Arrow)?Function|Method$/.test(q.type) && q.body && q.loc.start.line === at.line) fn = q; if (!fn) for (const c of children(q)) find(c); };
+  if (f) find(f.program);
+  const got = fn && piecesOf(fn, f.text, ESCAPES);
+  if (!got) return '';
+  const { all, loose } = got;
+  if (!loose.length) return `; ${all === 1 ? `the one piece that ${n}() puts in goes` : `all ${all} pieces that ${n}() puts in go`} through such a function`;
+  return `; of ${all} pieces that ${n}() puts in, ${loose.length === all ? 'none goes' : `${all - loose.length} ${all - loose.length === 1 ? 'goes' : 'go'}`} through such a function, and these do not: ${loose.slice(0, 4).map((q) => `${q.said === 'a longer piece' ? q.said : `\`${q.said}\``} (line ${q.line})`).join(', ')}${loose.length > 4 ? ` and ${loose.length - 4} more` : ''}`;
 }
 // What a function asks of an address, quoted from it: whether that is enough stays the question.
 const ABOUT = { away: /origin|host|protocol|startsWith|includes|has\(/, link: /protocol|https?:|startsWith/ };
@@ -329,7 +351,7 @@ function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the
   const handed = open.length < starts.length && open.every((x) => x.what === CHANGED);
   const why = handed ? `every value that was seen put into ${part} is written in the code or made by it${named && !/ or kept elsewhere/.test(named.what) ? ` (${named.what}, ${says(named)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
     : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${s.what}${lookNext(flow, see, s, part)}`
-      : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed`;
+      : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed${see === 'html' ? lookNext(flow, see, s, part) : see === 'link' || see === 'away' ? heldByName(flow, part) : ''}`;
   return { level: 'hand', checked: s.checked, why: s.checked ? why : why + met };
 }
 

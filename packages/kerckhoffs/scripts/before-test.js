@@ -217,5 +217,12 @@ is('of two apps with the same route, the one with no check is named', /in the on
 const kept = both("side.use('*', async (c, next) => { if (!(await same(c.req.header('X-Key')))) return c.json({}, 401); await next(); });\n");
 is('where both have a check, nothing is said of two apps', !/more than one app/.test(kept?.message ?? ''), kept?.message);
 
+// What the function that may throw catches itself is told, and what still gets out of it beside.
+const filled = (body) => ({ 'package.json': '{"name":"a","type":"module","dependencies":{"hono":"4.6.0"}}', 'src/a.ts': "import { Hono } from 'hono';\nimport { store } from './store';\nconst app = new Hono();\napp.post('/reeds', async (c) => {\n  try {\n    return c.json(await store.fill(await c.req.json()));\n  } catch (error) {\n    return c.json({ error: error.message }, 500);\n  }\n});\nexport default app;\n", 'src/store.ts': `import { db } from './db';\nexport const filled = {\n  async fill(list) {\n${body}\n  },\n};\n` });
+const fails = (label, files, re, not = null) => { const text = reported({ hono: '4.6.0' }, files, 'error-detail')[0]?.message ?? 'nothing'; is(`error-detail: says ${label}`, re.test(text) && !not?.test(text), text); };
+fails('what the function catches itself, and what still throws out of it', filled('    try {\n      await db.insert(list);\n    } catch (e) { console.error(e); }\n    return await db.all();'), /fill\(\) is at src\/store\.ts:3, and catches what goes wrong in lines 4 to 6 itself; outside of that it waits for all\(\) at line 7\)/);
+fails('that a catch throws on', filled('    try { await db.insert(list); } catch (e) { await db.note(e); throw e; }'), /itself; outside of that it waits for note\(\) at line 4, throws at line 4\)/);
+fails('only the place of a function that catches nothing', filled('    return db.insert(list);'), /\(fill\(\) is at src\/store\.ts:3\)/, /itself/);
+
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');

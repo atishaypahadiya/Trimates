@@ -54,6 +54,63 @@ export function letsThrough(root, file, line) {
   return { cond, on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, fields: test ? fieldsOf(fn, test, at) : null, set: test ? setBy(it, test) : null, ends: !at || endsThere(at, way) };
 }
 
+// Where a function of this name stands, what it catches itself and what can still throw out of it, as a clause
+// of a sentence. Empty where two could be meant.
+const nameOf = (n) => { const c = bare(n.callee); return c.type === 'Identifier' ? c.name : /MemberExpression$/.test(c.type) && !c.computed ? c.property.name : null; };
+export function holdsOwn(root, files, name) {
+  const found = [];
+  for (const file of files) {
+    const it = read(root, file);
+    if (!it?.text.includes(name)) continue;
+    const look = (n) => {
+      const key = n.key ?? n.id;
+      const fn = isFn(n) ? n : isFn(n.init ?? n.value ?? {}) ? n.init ?? n.value : null;
+      if (fn && key?.name === name) found.push({ file, fn });
+      for (const c of children(n)) look(c);
+    };
+    look(it.program);
+  }
+  const fns = [...new Map(found.map((q) => [q.fn, q])).values()];
+  if (fns.length !== 1) return '';
+  const [{ file, fn }] = fns;
+  const caught = [];
+  const past = [];
+  const look = (n, held) => {
+    if (n !== fn && isFn(n)) return;
+    if (n.type === 'TryStatement' && n.handler) { caught.push(n); look(n.block, true); look(n.handler, held); if (n.finalizer) look(n.finalizer, held); return; }
+    if (!held && n.type === 'ThrowStatement') past.push(`throws at line ${n.loc.start.line}`);
+    if (!held && n.type === 'AwaitExpression') past.push(`waits for ${bare(n.argument).type === 'CallExpression' && nameOf(bare(n.argument)) ? `${nameOf(bare(n.argument))}()` : 'something'} at line ${n.loc.start.line}`);
+    for (const c of children(n)) look(c, held);
+  };
+  look(fn, false);
+  const at = `${name}() is at ${file}:${fn.loc.start.line}`;
+  if (!caught.length) return ` (${at})`;
+  const lines = caught.slice(0, 3).map(({ block: { loc } }) => (loc.start.line === loc.end.line ? `line ${loc.start.line}` : `lines ${loc.start.line} to ${loc.end.line}`)).join(' and ');
+  return ` (${at}, and catches what goes wrong in ${lines} itself${past.length ? `; outside of that it ${past.slice(0, 3).join(', ')}${past.length > 3 ? ` and ${past.length - 3} more` : ''}` : ', with no wait and no throw outside of that'})`;
+}
+// The pieces that a function puts into markup, and which of them go through none of the functions named as an
+// escape. null where it makes no markup.
+export function piecesOf(fn, text, escapes) {
+  let all = 0;
+  const loose = [];
+  const piece = (n) => {
+    const q = bare(n);
+    if (/Literal$/.test(q.type) && q.type !== 'TemplateLiteral') return;
+    if (q.type === 'TemplateLiteral') return q.expressions.forEach(piece);
+    if (q.type === 'ConditionalExpression') { piece(q.consequent); piece(q.alternate); return; }
+    if (q.type === 'LogicalExpression') { if (q.operator !== '&&') piece(q.left); piece(q.right); return; }
+    if (q.type === 'BinaryExpression' && q.operator === '+') { piece(q.left); piece(q.right); return; }
+    all++;
+    if (!(q.type === 'CallExpression' && escapes.test(nameOf(q) ?? ''))) loose.push({ said: short(text, q) ?? 'a longer piece', line: q.loc.start.line });
+  };
+  const look = (n) => {
+    if (n.type === 'AssignmentExpression' && n.operator === '+=') piece(n.right);
+    else if (n.type === 'TemplateLiteral' && n.quasis.some((q) => q.value.raw.includes('<'))) piece(n);
+    else for (const c of children(n)) look(c);
+  };
+  look(fn);
+  return all ? { all, loose } : null;
+}
 // The conditions in the function that starts at a line, in the order they stand, and the functions it calls.
 export function conditionsAt(root, file, line) {
   const it = read(root, file);

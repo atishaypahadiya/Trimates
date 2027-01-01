@@ -13,7 +13,7 @@ import { refusals, refusedAt } from './app/judge.js';
 import { apps } from './app/index.js';
 import { nestOf } from './nest.js';
 import { currentScan } from './scope.js';
-import { forgetRead, letsThrough } from './lets-through.js';
+import { forgetRead, holdsOwn, letsThrough } from './lets-through.js';
 
 const AWAY = [401, 403, 429];
 const HARMLESS = new Set(['cors', 'helmet', 'logger', 'secureHeaders', 'prettyJSON', 'compress', 'etag', 'timing', 'requestId']);
@@ -134,24 +134,48 @@ function answersOfGuard(follow, found) {
 }
 // @Authz('users:write') on a method of a controller: the right that its guards ask for, as it is written there.
 const MARKS = /auth|perm|role|scope|access|polic|abilit|grant/i;
-function marksOn(follow, r) {
-  const read = readJs(follow.root, r.file, []);
-  if (!read) return [];
-  const { tokens, text } = read;
+function decoratorsAt({ tokens }, r) {
   let k = tokens.findIndex((t) => t.line === r.line && isPunct(t, '@'));
   if (k < 0) return [];
   const one = (i) => (isPunct(tokens[i], '@') && tokens[i + 1]?.type === 'name' ? isPunct(tokens[i + 2], '(') ? [i, closing(tokens, i + 2)] : [i, i + 1] : null);
   const all = [];
   for (let d = one(k); d && d[1] > 0; d = one(d[1] + 1)) all.push(d);
   for (let i = k - 1; i > 0;) { let a = i; if (isPunct(tokens[i], ')')) { for (let n = 0; a > 0; a--) { if (isPunct(tokens[a], ')')) n++; else if (isPunct(tokens[a], '(') && !--n) break; } a--; } if (!isPunct(tokens[a - 1], '@')) break; all.unshift([a - 1, i]); i = a - 2; }
-  return all.filter(([a, b]) => MARKS.test(tokens[a + 1].value) && !/^Api/.test(tokens[a + 1].value) && tokens.slice(a + 3, b).some((t) => t.type === 'str') && tokens.slice(a + 3, b).every((t) => t.type === 'str' || isPunct(t, ',') || isPunct(t, '[') || isPunct(t, ']')))
+  return all;
+}
+function marksOn(follow, r) {
+  const read = readJs(follow.root, r.file, []);
+  if (!read) return [];
+  const { tokens, text } = read;
+  return decoratorsAt(read, r).filter(([a, b]) => MARKS.test(tokens[a + 1].value) && !/^Api/.test(tokens[a + 1].value) && tokens.slice(a + 3, b).some((t) => t.type === 'str') && tokens.slice(a + 3, b).every((t) => t.type === 'str' || isPunct(t, ',') || isPunct(t, '[') || isPunct(t, ']')))
     .map(([a, b]) => ({ text: shown(source(text, tokens, a, b)), line: tokens[a].line })).filter((m) => m.text && !A_KEY.test(m.text));
+}
+// The numbers @Throttle gives a route, as they are written, and whom it counts by. A guard that is not seen to be
+// Nest's own, or made from it, may never read them.
+function throttleOf(follow, r, g) {
+  const read = readJs(follow.root, r.file, []);
+  const at = read && decoratorsAt(read, r).find(([a]) => isName(read.tokens[a + 1], 'Throttle'));
+  if (!at) return '';
+  const { tokens, text } = read;
+  const value = (key) => {
+    const k = tokens.findIndex((t, i) => i > at[0] && i < at[1] && isName(t, key) && isPunct(tokens[i + 1], ':'));
+    if (k < 0) return null;
+    let end = k + 2;
+    for (let depth = 0; end < at[1]; end++) { if (['(', '[', '{'].some((p) => isPunct(tokens[end], p))) depth++; else if ([')', ']', '}'].some((p) => isPunct(tokens[end], p)) && --depth < 0 || !depth && isPunct(tokens[end], ',')) break; }
+    return source(text, tokens, k + 2, end - 1);
+  };
+  const [limit, ttl] = ['limit', 'ttl'].map((k) => { const v = value(k); return v && shown(v); });
+  if (!limit || !ttl) return '';
+  const by = /(?:\breturn\s+|=>\s*)([\w$.?!]+)\s*;?\s*\}?\s*$/.exec(value('getTracker') ?? '')?.[1];
+  const made = g.name === 'ThrottlerGuard' || (r.classes?.get(g.name) ?? []).some(({ ctx, range: [a] }) => isName(ctx.tokens[a - 1], 'ThrottlerGuard') || ctx.tokens.slice(Math.max(0, a - 8), a).some((t, i, l) => isName(t, 'extends') && isName(l[i + 1], 'ThrottlerGuard')));
+  const off = jsFiles(follow.root).flatMap((f) => { const q = readJs(follow.root, f, []); const k = q?.tokens.some((t) => isName(t, 'ThrottlerModule')) ? q.tokens.findIndex((t, i) => isName(t, 'skipIf') && (isPunct(q.tokens[i + 1], ':') || isPunct(q.tokens[i + 1], '('))) : -1; return k < 0 ? [] : [`${f}:${q.tokens[k].line}`]; })[0];
+  return ` (@Throttle at line ${tokens[at[0]].line} gives the route \`limit: ${limit}\` and \`ttl: ${ttl}\`${by ? `, counted by \`${by}\`` : ''}${made ? '' : `, and ${g.name} was not seen to read that`}${off ? `; skipIf at ${off} can turn it off` : ''})`;
 }
 // Whether one of the guards before a route reads what the route is marked with: a mark that none reads holds nobody back.
 const readsMarks = (follow, r) => (r.stands ?? []).some((g) => (r.classes?.get(g.name) ?? []).some(({ ctx, range: [a, b] }) => [...follow.reach(ctx, [a, b]).bodies, { ctx, range: [a, b] }].some((q) => q.ctx.tokens.slice(q.range[0], q.range[1] + 1).some((t) => isName(t, ['getAllAndOverride', 'getAllAndMerge', 'getMetadata', 'Reflector']) || isName(t, 'reflector')))));
 function inTokens(follow, { r, ctx, home, uses }, before) {
   const out = [];
-  if (r.kind === 'nest') for (const g of r.stands ?? []) out.push({ name: g.name, file: r.file, line: r.line, answers: g.limit ? [429] : answersOfGuard(follow, r.classes?.get(g.name)) ?? (g.is === 'caller' || g.is === 'key' ? [401] : []), guard: true });
+  if (r.kind === 'nest') for (const g of r.stands ?? []) out.push({ name: g.name, file: r.file, line: r.line, note: g.limit ? throttleOf(follow, r, g) : '', answers: g.limit ? [429] : answersOfGuard(follow, r.classes?.get(g.name)) ?? (g.is === 'caller' || g.is === 'key' ? [401] : []), guard: true });
   if (!r.kind) {
     const { tokens } = home;
     for (const u of uses.filter((q) => q.call < r.call && (q.path === null || r.path === q.path || r.path.startsWith(q.path.endsWith('/') ? q.path : `${q.path}/`)) && isName(tokens[r.call], tokens[q.call].value))) for (const range of parts(tokens, u.call + 3, callEnd(tokens, u.call + 3)).slice(u.path === null ? 0 : 1)) out.push(layerOf(follow, home, range));
@@ -222,7 +246,7 @@ export function standsBefore(root, { method, route }, places) {
 
 const WHO = new Set(['object-ownership', 'unauthenticated-write', 'unauthenticated-read', 'client-derived-value', 'mass-assignment', 'flow-order', 'route-callers']);
 const HOW_OFTEN = new Set(['auth-rate-limit', 'costly-unlimited']);
-const said = (g) => `${g.name ? `${g.guard || g.own ? g.name : g.name.replace(/^(\w[\w.]*)$/, '$1()')} (${g.file}:${g.line})` : `a middleware (${g.file}:${g.line})`}${g.answers.length ? `, which ${g.some ? 'leaves some requests out and ' : ''}can answer ${g.answers.join(' and ')}` : g.sends ? ', which can send a caller on to another page' : ''}`;
+const said = (g) => `${g.name ? `${g.guard || g.own ? g.name : g.name.replace(/^(\w[\w.]*)$/, '$1()')} (${g.file}:${g.line})` : `a middleware (${g.file}:${g.line})`}${g.answers.length ? `, which ${g.some ? 'leaves some requests out and ' : ''}can answer ${g.answers.join(' and ')}` : g.sends ? ', which can send a caller on to another page' : ''}${g.note ?? ''}`;
 const ASIDE = ' This is not counted as a problem:';
 const NO_LIMIT = / This is not counted as a problem: all that the app runs before it was read and holds no limit,.*$/;
 const MAY_STAND = 'a check of who is calling may stand in front in a way this reader does not follow';
@@ -275,6 +299,8 @@ function whatItTurnsOn(root, f) {
 export function nameGuards(root, findings) {
   forgetRead();
   for (const f of findings) if (!inTwoApps(root, f)) whatItTurnsOn(root, f);
+  // What the function that may throw does with an error itself: what gets past that is what is left to see.
+  for (const f of findings) if (f.check === 'error-detail' && f.kerckhoffs?.byHand) f.message = f.message.replace(/(the error may come from (?:[\w$]+\.)*([\w$]+)\(\) \(line \d+\).*?)(, and what it says then was not followed)/, (all, head, name, tail) => `${head}${tail}${holdsOwn(root, jsFiles(root), name)}`);
   for (const f of findings) {
     const kind = WHO.has(f.check) ? 'who' : HOW_OFTEN.has(f.check) ? 'often' : null;
     const ends = f.where.endpoints ?? [];
