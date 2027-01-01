@@ -19,6 +19,8 @@ import { fileURLToPath } from 'node:url';
 // An error whose message is Kerckhoffs's own text, safe to report: fixed
 // words and names it knows, never content read from a file.
 export class Plain extends Error {}
+// Memory ran out (lib/room.js): of a whole check, and never of one file.
+export class NoRoom extends Plain {}
 
 const HOME = fileURLToPath(new URL('..', import.meta.url));
 
@@ -78,7 +80,7 @@ export function stopped(gaps, file, e) {
 // Runs fn for one file; on an error, records the file as skipped or unread
 // and returns fallback.
 export function perFile(gaps, file, fn, fallback = undefined) {
-  try { return fn(); } catch (e) { stopped(gaps, file, e); return fallback; }
+  try { return fn(); } catch (e) { if (e instanceof NoRoom) throw e; stopped(gaps, file, e); return fallback; }
 }
 
 // A file's text, whatever its encoding; throws Binary for a file that is

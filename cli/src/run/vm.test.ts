@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { type AddressInfo, connect } from 'node:net';
@@ -146,6 +146,9 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo '{"appStarted":true}' > "$out/run.json"`)).toEqual({ error: 'the VM wrote a run.json Trimates does not know' });
     expect(await run(`echo 'not json' > "$out/run.json"`)).toEqual({ error: 'the VM wrote no readable run.json' });
     expect(await run('exit 3')).toMatchObject({ stage: 'wall' });
+    // Said by the launcher in words for a person, and only by it: a stage of the VM that ends with the same number is not it.
+    expect(await run("echo 'launch: creating trimates-x (2 CPUs, 4 GiB)' >&2; echo 'launch: the wall on this Mac: the VM could reach this Mac, so nothing of the project went in' >&2; exit 4")).toMatchObject({ stage: 'wall', error: 'the VM could reach this Mac, so nothing of the project went in' });
+    expect(await run("echo 'launch: provision' >&2; exit 4")).toMatchObject({ stage: 'provision' });
   });
 
   it('says what was in the way when the machine was not free, and where a failed run stopped', async () => {
@@ -267,7 +270,7 @@ esac
     const out = join(root, `out-${n++}`);
     mkdirSync(join(root, 'tool', 'bin'), { recursive: true });
     writeFileSync(join(out + '-recipe.json'), '{}');
-    const said = spawnSync('/bin/bash', [LAUNCHER, '--bundle', join(repo, 'b.bundle'), '--recipe', `${out}-recipe.json`, '--tool', join(root, 'tool'), '--out', out], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, LIMA_HOME: '/tmp/lima', VMRUN_MIN_FREE_GIB: '0', VMRUN_WAIT_S: '1' }, encoding: 'utf8' });
+    const said = spawnSync('/bin/bash', [LAUNCHER, '--bundle', join(repo, 'b.bundle'), '--recipe', `${out}-recipe.json`, '--tool', join(root, 'tool'), '--out', out], { env: { PATH: `${bin}:/usr/bin:/bin:${dirname(process.execPath)}`, HOME: root, LIMA_HOME: '/tmp/lima', VMRUN_MIN_FREE_GIB: '0', VMRUN_WAIT_S: '1' }, encoding: 'utf8' });
     expect(said.status).toBe(1);
     expect(said.stderr).toContain('launch: Lima did not make the VM: the vz driver needs macOS 13 or later\n');
     expect(await run('echo "launch: Lima did not make the VM: the vz driver needs macOS 13 or later" >&2; exit 1')).toEqual({ error: 'the VM run failed (exit 1): Lima did not make the VM: the vz driver needs macOS 13 or later' });

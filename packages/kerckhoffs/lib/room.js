@@ -4,13 +4,16 @@
 
 import { getHeapStatistics, setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
-import { Plain } from './isolate.js';
+import { NoRoom } from './isolate.js';
 
-export class NoRoom extends Plain {}
+export { NoRoom };
 
 // Following the routes stops first: every check after it needs room too.
 export const FOLLOWING = 0.8;
 export const CHECKING = 0.9;
+
+// In megabytes, for the report: a run that had to leave something is judged by it.
+export const memory = () => { const { heap_size_limit: limit, used_heap_size: used } = getHeapStatistics(); return { limit: Math.round(limit / 2 ** 20), used: Math.round(used / 2 ** 20) }; };
 
 const YOUNG = 96 * 2 ** 20;
 let collect = null;

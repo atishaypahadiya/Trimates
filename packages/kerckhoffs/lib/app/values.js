@@ -54,6 +54,10 @@ let resting = false;
 let fresh = [];
 export const rest = (on) => { resting = on; fresh = []; };
 export const letGo = () => { forget(); for (const a of fresh) if (a.of.about === a) a.of.about = undefined; fresh = []; };
+// One value reaches the whole project it came from, so none of an earlier one
+// may stay: with --live a project is read twice, and had room for one.
+export const startOver = () => { letGo(); afresh(); before = null; for (const clear of clears) clear(); };
+const clears = [];
 let made = 0;
 const guard = () => { if (resting && ++made % 512 === 0 && noRoom(CHECKING, forget)) throw new NoRoom('it ran out of memory'); };
 const booked = (a) => {
@@ -244,6 +248,7 @@ export const keepEither = (kind, shows, voids = false) => {
 const pairs = (f) => {
   const SIZE = 4096;
   const kept = new Array(SIZE).fill(null);
+  clears.push(() => kept.fill(null));
   return (a, b) => {
     const at = (a.n * 31 + b.n) % SIZE;
     const had = kept[at];
@@ -633,6 +638,7 @@ export function walked(stop) {
   const n = questions++;
   let walks = [];
   let held = 0;
+  clears.push(() => { walks = []; held = 0; });
   const walk = (v) => {
     const all = [];
     const before = cut.times;

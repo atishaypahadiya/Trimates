@@ -13,8 +13,9 @@
 #
 # Exit codes: 0 the run finished (run.json says whether the app started and
 # the probe ran); 75 the machine was not free; 2 bad usage; 3 the VM had host
-# mounts, forwarded ports, or a wall that did not hold; anything else is a
-# stage that failed.
+# mounts, forwarded ports, or a wall that did not hold; 4 the wall on this Mac
+# (mac-wall.sh) could not be put up or did not hold; anything else is a stage
+# that failed.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -61,13 +62,16 @@ stage() { guest /opt/vmrun/guest.sh "$1" 2>&1 | capped; return "${PIPESTATUS[0]}
 # app's own output goes to its journal, not here; install's does come here, so only this stage says it.
 said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -xE 'guest: stage (up|probe|checks)' | sed -u 's/^guest: stage /launch: /' >&2) | capped; return "${PIPESTATUS[0]}"; }
 
+. "$here/mac-wall.sh"
+
 bash "$here/shared-machine.sh" "$name"
 
 cleanup() {
   local code=$? listed
   if [[ -n ${telling:-} ]]; then kill "$telling" 2>/dev/null || true; wait "$telling" 2>/dev/null || true; fi
+  if [[ -n ${canary_pid:-} ]]; then kill "$canary_pid" 2>/dev/null || true; fi
   if [[ $keep == true ]]; then
-    say "kept $name (limactl delete -f $name when done)"
+    say "kept $name (limactl delete -f $name when done; started again by hand, it can reach this Mac)"
   # Read whole before it is searched: a grep that leaves at its match kills limactl in the middle of its list, which
   # pipefail takes for "not listed".
   elif ! listed=$(limactl list -q 2>/dev/null) || grep -qx "$name" <<<"$listed"; then
@@ -90,9 +94,10 @@ if [[ $hold == true ]]; then
 fi
 
 sed -e "s/^cpus: CPUS$/cpus: $cpus/" -e "s/MEMORYGiB/${memory}GiB/" "$here/lima.yaml" > "$out/lima.yaml"
+mac_wall "$out/lima.yaml"
 started=$(date +%s)
 say "creating $name ($cpus CPUs, $memory GiB)"
-limactl start --tty=false --name "$name" "$out/lima.yaml" >>"$log" 2>&1 || { said_lima=$(lima_said); say "Lima did not make the VM${said_lima:+: $said_lima}"; exit 1; }
+"$SANDBOX_EXEC" -f "$out/fence.sb" limactl start --tty=false --name "$name" "$out/lima.yaml" >>"$log" 2>&1 || { said_lima=$(lima_said); say "Lima did not make the VM${said_lima:+: $said_lima}"; exit 1; }
 boot_s=$(( $(date +%s) - started ))
 
 # With how many mounts were read, so a check that failed is never read as none.
@@ -111,6 +116,7 @@ listening=''
 [[ $ssh_port =~ ^[0-9]+$ ]] && grep -q ":$ssh_port\$" <<<"$listening" || { say "the host agent's ports could not be read, so nothing of the project goes in"; exit 3; }
 listening=$(grep -v ":$ssh_port\$" <<<"$listening" || true)
 [[ -z $listening ]] || { say "the VM's host agent listens on: $listening"; exit 3; }
+mac_prove "$ssh_port" "$agent"
 
 limactl shell --workdir / "$name" sudo install -d -m 0755 /opt/vmrun
 # Staged where only Lima's own user can write; root installs from there.
@@ -169,6 +175,7 @@ guest install -m 0600 /opt/vmrun/in/repo.bundle /opt/vmrun/repo.bundle
 # The staging folder is not root's, so it is gone before any project code runs.
 guest rm -rf /opt/vmrun/in
 
+mac_still
 say "install"
 stage install
 stage seal
@@ -183,6 +190,7 @@ guest install -m 0600 /opt/vmrun/in/tool.tgz /opt/vmrun/tool.tgz
 guest rm -rf /opt/vmrun/in
 stage tool
 
+mac_still
 say "run"
 said run
 

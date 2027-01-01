@@ -20,6 +20,10 @@ For a design point without a ready edit, `/run fix` asks your coding agent for o
 
 Three kinds of design fix can now be locked: field text on a phone, labels joined to their fields, and the colour of checkboxes. `trimates check` says when one is back. An older Trimates refuses a `trimates.lock.json` that holds such a lock.
 
+### The VM and your Mac
+
+Even root in the VM can no longer reach a program on your Mac. Every run checks this before your project goes in, and stops if it can't be sure.
+
 ### Starting an app
 
 An app that uses MongoDB now gets one in the VM, downloaded from MongoDB's own server and named in the question first.
