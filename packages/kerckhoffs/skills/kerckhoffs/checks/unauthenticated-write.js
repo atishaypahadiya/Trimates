@@ -233,7 +233,7 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
       if (/^(?:delete|remove|destroy|truncate|update)/i.test(op?.verb ?? '') && filters(op).some((v) => find(v, (w) => ['param', 'query'].includes(w.src?.in), (w) => !!w.call && !w.conv && !w.pure))) return on.hit({ e, link: true, doubt: 'it is a GET, and whether the change is one that only its owner should make could not be told', judged: true });
       on.unsure(`it is a GET that changes something at ${e.file}:${e.line}, and no code on the way asks who is calling: whether that is meant could not be told`); continue;
     }
-    if (r.method === 'POST' && !reads) { on.unsure(`anyone may ${/^(?:update|delete|remove|destroy|truncate|findOneAnd)/i.test(op?.verb ?? '') ? 'change a record' : 'add'} with it, at ${e.file}:${e.line}, and no code on the way asks who is calling: whether that is meant could not be told`); continue; }
+    if (r.method === 'POST' && !reads) { on.unsure(`anyone may ${/^(?:update|delete|remove|destroy|truncate|findOneAnd)/i.test(op?.verb ?? '') ? 'change a record' : /^(?:add|create|insert|push|save|upsert)/i.test(op?.verb ?? '') ? 'add' : 'change something'} with it, at ${e.file}:${e.line}, and no code on the way asks who is calling: whether that is meant could not be told`); continue; }
     // A guest's order, a like, a link shortened: something added, with the
     // session read for whoever has one and nobody refused for having none.
     if (reads && r.method === 'POST' && !auth.decoded && !trace.coded && !/^(?:update|delete|remove|destroy|truncate)/i.test(op?.verb ?? '') && !GRANTS.test(op?.table ?? '') && !refusals(trace).some((q) => [401, 403].includes(q.status))) { on.unsure(`it asks who is calling, and a caller it does not know still gets to the write at ${e.file}:${e.line}: whether that is meant could not be told`); continue; }
@@ -256,7 +256,7 @@ const UNDER_WAY = /\b(?:auth|login|sign ?in|device|magic|pairing|verification) ?
 const PROOF = /(?:token|secret|signature|ticket|nonce)$/i;
 const STANDS = 'the check at';
 const PAST = 'and a way to the write that goes past it was found';
-const NOT_SETTLED = 'and whether every way to the change goes through it was not settled';
+const NOT_SETTLED = 'and whether it keeps every stranger from the change was not settled';
 const NEVER_ASKS = 'nothing on the way to it asks who is calling';
 const OTHERS_ASK = `${NEVER_ASKS}, though other code in the project signs people in`;
 const OPENS = /^(Check by hand: )(.*?) reaches its write \((.*?)\) with no authentication: (.*?)\. Anyone, signed in or not, can make this change\. Refuse .*? make the change\./;
@@ -267,7 +267,7 @@ const leftToSee = (how, why, turns) => {
   if (MAY_ASK.test(why)) return ', and whether something on the way turns strangers away was not told. See that it does, or that the change is meant for everyone.';
   const unless = ' If it is not meant for everyone, refuse whoever is not signed in before it.';
   if (turns && !how.startsWith(STANDS)) return `. Before that, ${turns} to some requests, and whether that holds back whoever is not signed in was not told. See that it does, or that the change is meant for everyone.`;
-  if (how.startsWith(NEVER_ASKS) || how === 'nothing on the route authenticates the caller') return `, and no check of who is calling was found before it.${unless}`;
+  if (how.startsWith(NEVER_ASKS) || how === 'nothing on the route authenticates the caller') return `, and no check of who is calling was recognised before it.${unless}`;
   if (how.startsWith("the handler reads the caller's")) return `. The handler reads the caller's credentials, and a request without them was not seen to be refused before the change.${unless}`;
   if (how.startsWith(STANDS)) return `. T${how.slice(1).replace(PAST, NOT_SETTLED)}. See that nobody gets to the change without it.`;
   return how.startsWith('whether the check') ? `, and ${how}.${unless}` : null;
@@ -494,7 +494,7 @@ export function run(root) {
     const said = f.message.match(OPENS);
     const seen = said && leftToSee(said[4], f.kerckhoffs.byHand.why, turnedBy.get(f));
     const other = said && asksOf.get(f);
-    if (other) { f.message = `${said[1]}${said[2]} asks another server for a change (${said[3]}) through ${other.name} (${other.file}:${other.line}), and no check of who is calling was found before it here. See that the other server turns away whoever is not signed in, and that what is sent along says who that is.${f.message.slice(said[0].length)}`; continue; }
+    if (other) { f.message = `${said[1]}${said[2]} asks another server for a change (${said[3]}) through ${other.name} (${other.file}:${other.line}), and no check of who is calling was recognised before it here. See that the other server turns away whoever is not signed in, and that what is sent along says who that is.${f.message.slice(said[0].length)}`; continue; }
     if (seen) f.message = `${said[1]}${said[2]} changes data (${said[3]})${seen}${f.message.slice(said[0].length)}`;
     // What may stand in front was just named.
     if (seen && (turnedBy.get(f) || said[4].startsWith(STANDS))) f.message = f.message.replace(UNSURE[CHECK], 'the check that stands before it was not judged');

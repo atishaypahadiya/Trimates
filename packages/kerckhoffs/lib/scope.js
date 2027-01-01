@@ -73,6 +73,8 @@ function sinceOf(root, value) {
 let active = null;
 export const enter = (root, exclude, word = NO_WORD, asked = new Map()) => { active = { root, exclude, word, asked }; };
 export const leave = () => { active = null; };
+// Takes up a scan that was left, with all that was read for it.
+export const resume = (scan) => { active = scan; };
 // The running scan, as an object to key per-scan caches on (null outside
 // a scan): a cache keyed on it never outlives the scan that filled it.
 export const currentScan = () => active;
