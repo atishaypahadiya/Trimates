@@ -177,6 +177,11 @@ const caught = (root, method, path, copy) => {
   const r = apps(root).routes.find((x) => x.path?.includes('*') && [method, 'ALL'].includes(x.method) && covers(x.entry.path, path) !== 'no' && unsafe(x.trace, 'id', { copy }));
   return r ? `what the app answers for a path it does not have was not asked: ${r.method} ${r.path} takes every such path, and ${unsafe(r.trace, 'id', { copy })}` : null;
 };
+// The routes that one place in the code puts at two addresses, which differ by a version such as /v1, and that answer
+// from the same lines: one name for both. Null where the code was not followed that far.
+const VERSION = /\/v\d{1,3}(?=\/)/;
+const sameWork = (r) => (r.app && r.answersAt?.size ? JSON.stringify([r.method, r.path.replace(VERSION, ''), r.file, r.line, r.signedIn, [...r.answersAt].sort(), ['id', 'json'].flatMap((w) => [r.may(w, true), r.may(w, false)])]) : null);
+
 // ALL is asked as GET and as POST.
 function followed(root, copy) {
   const out = new Map();
@@ -630,8 +635,12 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   // ---- error-detail (k39, ERR-01) ----
+  // What is around a function may still change its answer under one address only, so the other is told as not asked.
   if (wants('error-detail')) await tryRun('error-detail', async () => {
+    const quiet = new Map();
     for (const r of routes) await each(`error-detail ${r.method} ${r.path}`, async () => {
+      const work = sameWork(r);
+      if (work && quiet.has(work)) { ran('error-detail', r.method, r.path, 'skipped', `it was not asked: the same function answers at ${quiet.get(work)}, which was asked and told nothing of the kind`); return; }
       let res = null;
       const what = r.method === 'GET' ? 'id' : 'json';
       const known = r.signedIn && signed('a');
@@ -640,10 +649,12 @@ export async function probe(root, { target, live = null, env = process.env, only
       const as = known && !asNobody ? 'a' : null;
       if (['POST', 'PUT', 'PATCH'].includes(r.method)) { if (may('error-detail', r, 'json', as)) res = await send({ method: r.method, path: askedAt(r), body: '{"kerckhoffs":', raw: true, as }); } else if (r.method === 'GET' && r.path.includes(':') && may('error-detail', r, 'id', as)) res = await send({ path: askedAt(r), as });
       if (res) { if (asNobody && [401, 403].includes(res.status)) ran('error-detail', r.method, r.path, 'unclear', `it was asked only as nobody, who is turned away with ${res.status}: for somebody signed in ${r.may(what, true)}`); else ran('error-detail', r.method, r.path); }
+      const judged = res && res.status !== 429 && !lacksFormToken(res) && !(asNobody && [401, 403].includes(res.status));
+      if (judged && work && res.status < 400) quiet.set(work, r.path);
       if (!res || res.status < 400) return;
       const text = textOf(res);
       const shows = hasStack(text) ? 'a stack trace' : DRIVER.test(text) ? 'the database driver\'s error text' : null;
-      if (!shows) return;
+      if (!shows) { if (judged && work) quiet.set(work, r.path); return; }
       add('error-detail', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
         message: `${res.method} ${res.path}${['POST', 'PUT', 'PATCH'].includes(r.method) ? ' with a malformed JSON body' : ' for an id that does not exist'} answers ${res.status} with ${shows} in the body, telling an attacker the code paths, files or queries behind the app.`,
         note: 'Log the error with a reference id and send the caller a generic message and that id only.' });

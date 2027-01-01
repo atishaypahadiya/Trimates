@@ -980,6 +980,24 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ]) { const got = await waitsFor(next, heard); ok(`live: ${what}`, got === want, `${got} for ${want}`); }
   }
   {
+    // One plugin at two addresses: its second is not asked for error texts, unless the first told one.
+    const dir = join(UNIT, 'live-twice');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"fastify":"5.2.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import Fastify from 'fastify';\nconst app = Fastify();\nasync function birds(f) {\n  f.get('/herons/:id', async (req, reply) => reply.code(404).send({ no: true }));\n  f.get('/loud/:id', async (req, reply) => reply.code(500).send({ no: true }));\n}\napp.register(birds, { prefix: '/api' });\napp.register(birds, { prefix: '/api/v1' });\napp.get('/api/owls/:id', async (req, reply) => reply.code(404).send({ a: 1 }));\napp.get('/api/v1/owls/:id', async (req, reply) => reply.code(404).send({ b: 1 }));\napp.listen({ port: 3000 });\n");
+    const came = [];
+    const app = createServer((q, r) => { came.push(q.url); const loud = q.url.includes('/loud/'); r.writeHead(loud ? 500 : 404, { 'content-type': 'application/json' }); r.end(JSON.stringify({ error: loud ? 'Error: no\n    at handler (/srv/app/server.js:5:12)' : 'none' })); });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['error-detail'], copy: true, env: {} });
+    await new Promise((down) => app.close(down));
+    const rows = (part) => p.probed.filter((x) => x.check === 'error-detail' && x.route.includes(part));
+    const times = (part) => came.filter((u) => u.includes(part)).length;
+    ok('live: of one function at two addresses, one is asked for error texts', times('/herons/') === 1 && rows('/herons/').map((x) => x.outcome).sort().join() === 'not-seen,skipped', `${came.join(' ')} ${JSON.stringify(rows('/herons/'))}`);
+    ok('live: and the other is told as not asked, never as not seen', rows('/herons/').some((x) => x.outcome === 'skipped' && /^it was not asked: the same function answers at \/api\//.test(x.reason)), JSON.stringify(rows('/herons/')));
+    ok('live: where the first tells an error text, the other is asked too', times('/loud/') === 2 && rows('/loud/').every((x) => x.outcome === 'seen'), JSON.stringify(rows('/loud/')));
+    ok('live: two functions at two such addresses are both asked', times('/owls/') === 2 && rows('/owls/').every((x) => x.outcome === 'not-seen'), JSON.stringify(rows('/owls/')));
+  }
+  {
     // A guard of forged requests that stands before the sign-in: its 403 says nothing of who may.
     const dir = join(UNIT, 'live-form-token');
     mkdirSync(dir, { recursive: true });
