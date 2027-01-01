@@ -83,7 +83,7 @@ describe('putting design edits in', () => {
       for (const gone of [[2], [3], [2, 3]]) {
         const { r, measured } = await run(gone);
         expect(outcomes(r)).toEqual({ a: SHUT, b: 'kept' });
-        expect([measured, r.pages]).toEqual([[['a', 'b'], ['b']], ['/']]);
+        expect([measured, r.pages, r.told]).toEqual([[['a', 'b'], ['b']], ['/'], [SHUT]]);
       }
     });
 

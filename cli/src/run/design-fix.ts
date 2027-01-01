@@ -1,5 +1,5 @@
 import type { Finding } from '../inspectors/types.js';
-import { awayBefore, awaySaid, changedElsewhere, compareLooks, type Looks, type LooksCompared, movedTo, ownWords, pointOf } from './design-looks.js';
+import { awayBefore, awayIn, awaySaid, changedElsewhere, compareLooks, type Looks, type LooksCompared, movedTo, ownWords, pointOf } from './design-looks.js';
 
 // Which ready design edits stay on the fix branch: each set is measured in a fresh VM beside the same pages without it.
 export const MAX_ROUNDS = 4;
@@ -190,6 +190,8 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
     for (const [f, o] of points) if (o.kept) points.set(f, { kept: false, tries: 1, wrote: true, reason: 'it held, and could not be put on the branch again' });
     return { outcomes, points, pages: [], widths: [], told: [], rounds };
   }
+  const [then, now] = [awayIn(...before.looks), awayIn(...kept.looks)];
+  const notSeen = [...(then.length ? [awaySaid(then, 'without it')] : []), ...(now.length ? [awaySaid(now, 'with it')] : [])];
   for (const c of kept.changes) outcomes.set(c, { kept: true });
-  return { outcomes, points, head: (last as { head: string }).head, pages: kept.compared.pages.filter((p) => !kept!.compared.blind.includes(p)), widths: kept.compared.widths, told: [...kept.compared.told, ...beside], rounds };
+  return { outcomes, points, head: (last as { head: string }).head, pages: kept.compared.pages.filter((p) => !kept!.compared.blind.includes(p)), widths: kept.compared.widths, told: [...kept.compared.told, ...beside, ...notSeen], rounds };
 }
