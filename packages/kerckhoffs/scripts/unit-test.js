@@ -3651,7 +3651,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the same, said by the function', at("function unsubscribeUrl(token) { const u = new URL('/x', base); u.searchParams.set('token', token); return u; }"), 'by hand');
   says(C, 'the same, said by the address it is set on', at("function send(token) { const u = new URL('/alerts/verify', base); u.searchParams.set('token', token); return mail(u); }"), 'by hand');
   says(C, 'a token set on any other address', at("function send(token) { const u = new URL('/auth/callback', base); u.searchParams.set('token', token); return go(u); }"), 'problem');
-  says(C, 'a key to an API on such a path', at('const u = `${site}/verify?api_key=${apiKey}`;'), 'problem');
+  says(C, 'a key to an API on such a path', at('const u = `${site}/verify?api_key=${apiKey}`;\nconst r = fetch(base, { headers: { "x-api-key": apiKey } });'), 'problem');
+  says(C, 'the same, where no header was seen to do', at('const u = `${site}/verify?api_key=${apiKey}`;'), 'by hand');
   says(C, "a record's id called session", at('fetch(`/api/chats?sessionId=${sessionId}`);'), 'by hand');
   says(C, "the visitor's own session", at('const sessionId = req.cookies.sid;\nfetch(`/api/me?sessionId=${sessionId}`);'), 'problem');
   says(C, 'the session a sign-in just made', at('const session = await signIn(email, password);\nres.redirect(`/home?session_id=${session.sessionId}`);'), 'problem');
@@ -4053,8 +4054,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     const W = 'view-bypasses-rls';
     const view = (query) => ({ 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.notes (id uuid primary key, topic_id uuid, user_id uuid, status text, hidden boolean, email text, body text);\nalter table public.notes enable row level security;\ncreate view public.shown as ${query};\n` });
     tells(W, 'totals for each group', view('select n.topic_id, (count(*))::integer as total from public.notes n group by n.topic_id'), /^error /);
-    tells(W, 'chosen rows', view("select id, body from public.notes n where ((n.status = 'published'::text) and (n.body is not null))"), /^warning .*id, body, of the rows its own where lets through/);
-    tells(W, 'chosen rows with all columns', view("select * from public.notes where status = 'published'"), /^warning .*the columns its query selects, of the rows/);
+    tells(W, 'chosen rows', view("select id, body from public.notes n where ((n.status = 'published'::text) and (n.body is not null))"), /^error .*can read every row it returns: id, body, of the rows its own where lets through\. Where that is not meant for everyone, recreate/);
+    tells(W, 'chosen rows with all columns', view("select * from public.notes where status = 'published'"), /^error .*the columns its query selects, of the rows/);
     tells(W, 'every row', view('select id, body from public.notes'), /^error /);
     tells(W, 'a where inside a part of it alone', view('select id, (select count(*) from public.notes x where x.hidden) as n from public.notes'), /^error /);
     tells(W, 'chosen rows and a union with all', view("select id, body from public.notes where status = 'published' union select id, body from public.notes"), /^error /);
@@ -4067,19 +4068,19 @@ const says = (check, name, files, want, only) => { const got = said(check, files
 
     const F = 'firebase-open-rules';
     const poems = (comment, allow = 'read', path = 'poems/{id}') => ({ 'firestore.rules': `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /${path} {\n${comment}      allow ${allow}: if true;\n    }\n  }\n}\n` });
-    tells(F, 'a read under a comment that says everyone may', poems('      // Anyone can read poems.\n'), /^warning .*The comment at firestore\.rules:5 says "Anyone can read poems\.", so it looks meant/);
+    tells(F, 'a read under a comment that says everyone may', poems('      // Anyone can read poems.\n'), /^error .*The comment at firestore\.rules:5 says "Anyone can read poems\.", and a comment holds nobody back/);
     tells(F, 'a read with no comment', poems(''), /^error /);
     tells(F, 'a read under a comment of something else', poems('      // Poems, by id.\n'), /^error /);
     tells(F, 'a read that is open for now', poems('      // Anyone can read, for now. TODO close this.\n'), /^error /);
-    for (const c of ['Anyone signed in can read.', 'Anyone can read if they are a member.', 'Only the owner. Anyone can read.', 'Anyone can read for now.']) tells(F, `a read under the comment: ${c}`, poems(`      // ${c}\n`), /^error /);
-    tells(F, 'a read under two lines of comment', poems('      // Signed in users only.\n      // Anyone can read.\n'), /^error /);
+    for (const c of ['Anyone signed in can read.', 'Anyone can read if they are a member.', 'Only the owner. Anyone can read.', 'Anyone can read for now.']) tells(F, `a read under the comment: ${c}`, poems(`      // ${c}\n`), /^error /, /The comment at/);
+    tells(F, 'a read under two lines of comment', poems('      // Signed in users only.\n      // Anyone can read.\n'), /^error /, /The comment at/);
     tells(F, 'a write under such a comment', poems('      // Anyone can read and write poems.\n', 'read, write'), /^error /);
   }
 
   const U = 'secret-in-url';
   const at = (text, more = {}) => ({ 'src/a.js': `${text}\n`, ...more });
   tells(U, 'a request that the server makes', at('export const ask = async (q) => { const r = await fetch(`https://a.example/v1?q=${q}&apikey=${process.env.MAPS_KEY}`); return r.json(); };'), /^info .*into the URL of a request.*takes a key in the address alone|^info .*take a key in the address alone/, /history|Referer/);
-  tells(U, 'the same with a secret that OAuth keeps out of addresses', at('export const ask = async (code) => { const r = await fetch(`https://a.example/token?code=${code}&client_secret=${process.env.OAUTH_SECRET}`); return r.json(); };'), /^error .*into the URL of a request/, /history|Referer/);
+  tells(U, 'the same with a secret that OAuth keeps out of addresses', at('export const ask = async (code) => { const r = await fetch(`https://a.example/token?code=${code}&client_secret=${process.env.OAUTH_SECRET}`); return r.json(); };'), /^warning .*into the URL of a request.*RFC 6749/, /history|Referer/);
   const asked = (variable) => given(`process.env.${variable}`);
   const given = (value) => at(`const API_KEY = ${value};\nexport const ask = async () => { const url = new URL('https://a.example/v1');\nurl.searchParams.set('key', API_KEY);\nreturn fetch(url); };`);
   tells(U, 'a key that the page has anyway', asked('NEXT_PUBLIC_MAPS_API_KEY'), /^info .*puts the value of API_KEY .*its variable NEXT_PUBLIC_MAPS_API_KEY has a prefix that builds it into the page/, /the secret in API_KEY/);
@@ -4093,6 +4094,21 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(U, 'a page the visitor is sent to', at("app.get('/cb', async (c) => { const { token } = await signIn(c); return c.redirect(`${site}/home?token=${token}`); });"), /^error .*line 1 sends the visitor's browser there.*history/, /Referer/);
   tells(U, 'a token made anew for one link', at("export function open(user) {\n  const token = randomBytes(24).toString('hex');\n  waiting.set(token, user.id);\n  return { url: `${site}/app/from-phone?token=${token}` };\n}"), /^info .*line 2 makes the token anew/);
   tells(U, 'a token that the file did not make', at("export function open(user) {\n  const token = user.token;\n  return { url: `${site}/app/from-phone?token=${token}` };\n}"), /^error /);
+  const keyed = (line) => at(`${line}\nexport const ask = (apiKey) => { const url = new URL(base);\nurl.searchParams.set('apikey', apiKey);\nreturn url; };`);
+  tells(U, 'a key in an address that a function gives back', keyed(''), /^info .*whether this one takes it another way cannot be read from the code/);
+  tells(U, 'the same key, which the file also sends in a header', keyed("export const other = (apiKey) => fetch(base, { headers: { 'x-api-key': apiKey } });"), /^error /);
+  tells(U, 'a key in the address of a POST', at("export const ask = (accessToken, body) => fetch(`${BASE}/v2/orders?access_token=${accessToken}`, { method: 'POST', body });"), /^info .*cannot be read from the code/);
+  tells(U, "a key in the address of the project's own server", at("export const ask = (accessToken) => fetch(`/api/orders?access_token=${accessToken}`, { method: 'POST' });"), /^error /);
+  const pass = (scheme) => at(`export const open = (token) => ({ url: \`\${${scheme}}://oauth?\${new URLSearchParams({ token })}\` });`);
+  tells(U, 'a pass in an address that begins with the scheme of an app', pass('APP_SCHEME'), /^info .*into an address that opens an app.*begins with APP_SCHEME/, /proxies write/);
+  tells(U, 'the same behind a protocol', pass('PROTOCOL'), /^error /);
+  const down = (line) => ({ 'src/Page.jsx': `export function Page() {\n  const [params] = useSearchParams();\n  ${line}\n  return fetch(\`/files?token=\${token}\`);\n}\n` });
+  tells(U, "a token that the page's own address brought", down("const token = params.get('token');"), /^info .*line 3 reads it from an address/);
+  tells(U, 'a token from elsewhere', down("const token = params.get('token') ?? session.token;"), /^error /);
+  tells(U, 'a token that a store holds', down("const token = store.get('token');"), /^error /);
+  const seen = (name) => at(`export const show = (video, token) => { const ${name} = new URL(video.path, base);\n${name}.searchParams.set('token', token);\nreturn { ${name}: ${name}.toString() }; };`);
+  tells(U, 'a token in the address of a picture', seen('thumbnailUrl'), /^info .*added to thumbnailUrl, by its name the address of a picture/);
+  tells(U, 'a token in another address', seen('homeUrl'), /^error /);
   const none = (name, files) => { const all = told(U, files); ok(`${U} tells: nothing of ${name}`, !all.length, all.map((f) => f.message).join(' | ')); };
   tells(U, 'an otpauth address in two pieces', at("const uri = `otpauth://totp/${encodeURIComponent(label)}` + `?secret=${secret}` + `&digits=6`;"), /^info .*into an address that opens an app/, /proxies write|history/);
   none('a form that is the body of a request', at("fetch(url, { method: 'POST', body: `username=a&password=${PASSWORD}` });"));
