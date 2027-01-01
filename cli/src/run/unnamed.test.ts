@@ -44,6 +44,13 @@ describe('the settings that no installed package names', () => {
     expect(left({ 'node_modules/b/README.md': NAME, 'node_modules/b/x.js': 'env.STACK_OTHER' })).toEqual([NAME]);
   });
 
+  it('are none when packages lie beside the project, but for the package managers', () => {
+    const home = (f: string) => left({}, [NAME], { home: tree({ [f]: '' }) });
+    expect(home('.global/lib/node_modules/k/x.js')).toEqual([]);
+    expect(home('.npm/_npx/1/node_modules/k/x.js')).toEqual([]);
+    expect(home('.cache/node/corepack/v1/pnpm/node_modules/x.js')).toEqual([NAME]);
+  });
+
   it('are none when something could not be read, or there was no time, or nothing is installed', () => {
     let t = 0;
     expect(left({}, [NAME], { now: () => (t += 50), ms: 10 })).toEqual([]);
@@ -59,11 +66,11 @@ describe('the settings that no installed package names', () => {
 
 describe('a proof on a copy with a setting that is not the app’s', () => {
   const finding = { rule: 'nosniff', severity: 'medium', file: 'GET /', message: 'm', inspector: 'kerckhoffs', proof: { state: 'proved' } } as ProvedFinding;
-  const judge = (files: Record<string, string | undefined>, free = [NAME], name = NAME, missing = false) => {
+  const judge = (files: Record<string, string | undefined>, free = [NAME], name = NAME, missing = false, state: 'proved' | 'not-reproducible' = 'proved') => {
     const all: Record<string, string | undefined> = { 'src/app.js': "app.get('/', h);", ...files };
     const read = { files: Object.keys(all), read: (f: string) => all[f] };
     const held = heldBack(read, [{ name, from: 'from .env.example' }], true, false, freeIn({ ...read, missing }, new Set(free)));
-    return atFullStrength([finding], () => ['GET /'], held)[0]!.proof;
+    return atFullStrength([{ ...finding, proof: { state } }], () => ['GET /'], held)[0]!.proof;
   };
 
   it('stands when neither the project nor its packages name it, and says so', () => {
@@ -74,6 +81,7 @@ describe('a proof on a copy with a setting that is not the app’s', () => {
 
   it.each<[string, Record<string, string | undefined>]>([
     ['its code names it', { 'src/other.js': `env.${NAME}` }],
+    ['a page that is code does', { 'docs/page.mdx': `{process.env.${NAME}}` }],
     ['a test does', { 'test/a.test.js': `env.${NAME}` }],
     ['a script does', { 'scripts/start.sh': `echo $${NAME}` }],
     ['a compose file gives it to the app', { 'docker/compose.yml': `environment:\n  - ${NAME}=x` }],
@@ -85,6 +93,10 @@ describe('a proof on a copy with a setting that is not the app’s', () => {
 
   it('does not when a package names it, or the VM did not say', () => {
     expect(judge({}, []).state).toBe('couldnt-test');
+  });
+
+  it('does not lift what was not seen', () => {
+    expect(judge({}, [NAME], NAME, false, 'not-reproducible').state).toBe('couldnt-test');
   });
 
   it('does not when the project keeps code somewhere else', () => {

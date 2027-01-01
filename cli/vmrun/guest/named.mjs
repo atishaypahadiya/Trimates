@@ -1,6 +1,6 @@
-// Which of these settings no installed package names: node named.mjs <folder> <names.json> <out.json>. A setting that
+// Which of these settings no installed package names: node named.mjs <folder> <home> <names as JSON>, as the app's own user. A setting that
 // nothing names had no part in what the app answered. What could not be read counts as naming all of them.
-import { lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,11 +45,36 @@ function leadsOut(link, top) {
   }
 }
 
-export function unnamed(root, names, { now = Date.now, ms = MS } = {}) {
+// The project's code owns these files and may still run: what is opened is no link and no pipe, and is measured once open.
+function textOf(at) {
+  const fd = openSync(at, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const s = fstatSync(fd);
+    return s.isFile() && s.size <= MOST_BYTES ? readFileSync(fd, 'latin1') : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Packages put beside the project, as by npm install --global or npx. Corepack keeps only package managers.
+function elsewhere(home) {
+  const dirs = [home];
+  while (dirs.length) {
+    const dir = dirs.pop();
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === 'node_modules') return true;
+      if (e.isDirectory() && e.name !== 'corepack') dirs.push(join(dir, e.name));
+    }
+  }
+  return false;
+}
+
+export function unnamed(root, names, { now = Date.now, ms = MS, home } = {}) {
   const end = now() + ms;
   let left = [...new Set(names)].filter((n) => ASKED.test(n)).map((name) => ({ name, re: mentions(name) }));
   try {
     const top = realpathSync(root) + sep;
+    if (home && existsSync(home) && elsewhere(home)) return [];
     const dirs = installed(root);
     if (!dirs?.length) return [];
     while (dirs.length && left.length) {
@@ -60,8 +85,8 @@ export function unnamed(root, names, { now = Date.now, ms = MS } = {}) {
         // A link inside leads to another package here, or to the project's own code, which is read on the Mac.
         if (e.isSymbolicLink() && leadsOut(at, top)) return [];
         if (!e.isFile() || NOT_RUN.test(e.name)) continue;
-        if (PACKED.test(e.name) || now() > end || lstatSync(at).size > MOST_BYTES) return [];
-        const text = readFileSync(at, 'latin1');
+        const text = PACKED.test(e.name) || now() > end ? undefined : textOf(at);
+        if (text === undefined) return [];
         left = left.filter(({ re }) => !re.test(text));
       }
     }
@@ -72,6 +97,6 @@ export function unnamed(root, names, { now = Date.now, ms = MS } = {}) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [, , root, names, out] = process.argv;
-  writeFileSync(out, JSON.stringify(unnamed(root, JSON.parse(readFileSync(names, 'utf8')))));
+  const [, , root, home, names] = process.argv;
+  process.stdout.write(JSON.stringify(unnamed(root, JSON.parse(names), { home })));
 }

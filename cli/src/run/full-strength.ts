@@ -282,9 +282,11 @@ export type Held = ((rule: string, routes: string[], seen: boolean) => string | 
 const BY_DEVELOPER = new Set([...ROUTE_FREE, 'error-detail', 'cookie-flags', 'auth-rate-limit', 'csrf', 'plan-page']);
 export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev = false, free: (name: string) => boolean = () => false): Held {
   const known = new Map<string, string | undefined>();
-  const ask = (name: string, routes: string[]) => {
+  // What was not seen is not ruled out for it: that would be a silence, and it has no place to say what the copy had.
+  const ask = (name: string, routes: string[], seen: boolean) => {
+    if (seen && free(name)) return undefined;
     const key = `${name}\n${[...routes].sort().join('\n')}`;
-    if (!known.has(key)) known.set(key, free(name) ? undefined : onTheWay(files, name, routes));
+    if (!known.has(key)) known.set(key, onTheWay(files, name, routes));
     return known.get(key);
   };
   const said = () => {
@@ -292,15 +294,15 @@ export function heldBack(files: Files, doubts: Doubt[], production: boolean, dev
     return on.length ? `seen on a copy with ${on.map((d) => `${d.name} ${asData(d.from)}`).join(', ')}, which neither the project's files nor its packages name` : undefined;
   };
   const names = (rule: string, routes: string[], seen: boolean) =>
-    dev && seen && BY_DEVELOPER.has(rule) ? [] : [...(!production && (BY_PACKAGE.has(rule) || ask('NODE_ENV', routes)) ? ['NODE_ENV'] : []), ...doubts.filter((d) => ask(d.name, routes)).map((d) => d.name)];
+    dev && seen && BY_DEVELOPER.has(rule) ? [] : [...(!production && (BY_PACKAGE.has(rule) || ask('NODE_ENV', routes, seen)) ? ['NODE_ENV'] : []), ...doubts.filter((d) => ask(d.name, routes, seen)).map((d) => d.name)];
   const why = (rule: string, routes: string[], seen: boolean) => {
     if (dev && seen && BY_DEVELOPER.has(rule)) return 'it was started with a developer\'s command, which may leave that out where the live app has it';
     if (!production) {
-      const why = BY_PACKAGE.has(rule) ? 'packages that answer an error say more without it' : ask('NODE_ENV', routes);
+      const why = BY_PACKAGE.has(rule) ? 'packages that answer an error say more without it' : ask('NODE_ENV', routes, seen);
       if (why) return `the copy ran without NODE_ENV=production, and ${why}`;
     }
     for (const d of doubts) {
-      const why = ask(d.name, routes);
+      const why = ask(d.name, routes, seen);
       if (why) return `its ${d.name} is ${asData(d.from)}, not from the project's production files or its code, and ${why}`;
     }
     return undefined;

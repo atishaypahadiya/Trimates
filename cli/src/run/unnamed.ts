@@ -4,7 +4,7 @@ import type { Files } from './shipped-settings.js';
 // Read by Node, its libraries or the system itself, whatever the app and its packages name.
 const BY_SYSTEM = /^(?:TZ|TZDIR|LANG|LANGUAGE|LC_\w+|LD_\w+|DYLD_\w+|NODE_\w+|NODE|UV_\w+|SSL_\w+|OPENSSL_\w+|SSLKEYLOGFILE|NPM_\w+|YARN_\w+|PNPM_\w+|COREPACK_\w+|MALLOC_\w+|GLIBC_\w+|ICU_\w+|PATH|HOME|USER|SHELL|PWD|TMP|TEMP|TMPDIR|HOSTNAME|RES_OPTIONS|LOCALDOMAIN|(?:HTTPS?|ALL|NO)_PROXY|PG\w+)$/i;
 // What holds no setting's name that anything acts on: pictures, sounds, fonts and text for people.
-const SAYS_NOTHING = /(?:\.(?:png|jpe?g|gif|webp|avif|ico|icns|svg|woff2?|ttf|otf|eot|mp[34]|webm|wav|mov|pdf|mdx?|markdown)|(?:^|\/)LICENSE[^/]*)$/i;
+const SAYS_NOTHING = /(?:\.(?:png|jpe?g|gif|webp|avif|ico|icns|svg|woff2?|ttf|otf|eot|mp[34]|webm|wav|mov|pdf|md|markdown)|(?:^|\/)LICENSE[^/]*)$/i;
 
 const mentions = (name: string): RegExp => {
   const words = name.split('_');

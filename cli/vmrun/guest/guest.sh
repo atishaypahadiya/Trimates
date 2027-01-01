@@ -918,9 +918,9 @@ run_stage() {
   # Which of the settings it was given no package names, for what the probe saw.
   echo '[]' > "$OUT/.unnamed"
   if [[ $ready == true && -s $OUT/probe.json ]]; then
-    jq --slurpfile s "$OUT/.start" '[(.env // {} | keys[]), ($s[0].added // [])[]] | unique' "$R" > "$OUT/.names"
-    timeout --kill-after=10 90 /usr/local/bin/node /opt/vmrun/named.mjs "$WORK" "$OUT/.names" "$OUT/.unnamed" || echo '[]' > "$OUT/.unnamed"
-    rm -f "$OUT/.names"
+    local asked; asked=$(jq -c --slurpfile s "$OUT/.start" '[(.env // {} | keys[]), ($s[0].added // [])[]] | unique' "$R")
+    as_app timeout --kill-after=10 90 /usr/local/bin/node /opt/vmrun/named.mjs "$WORK" "/home/$APP_USER" "$asked" > "$OUT/.unnamed" || true
+    jq -es 'length == 1 and (.[0] | type == "array")' "$OUT/.unnamed" >/dev/null 2>&1 || echo '[]' > "$OUT/.unnamed"
   fi
   systemctl stop trimates-app 2>/dev/null || true
   # They judge a fix, and an app that did not start is given none.
