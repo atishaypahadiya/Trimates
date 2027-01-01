@@ -154,6 +154,18 @@ describe('a page that means harm', () => {
   });
 });
 
+describe('a page that shows its own address', () => {
+  const shows = (port: number, words = `http://127.0.0.1:${port}/app`) => cleanLooks(twice(look({ texts: [{ who: who(words, '', 'code'), look: '' }], controls: [control(`127.0.0.1:${port}`)] })), (s) => s, port) as [Look, Look];
+  it('is the same page behind another port', () => {
+    expect(compare(shows(51915), shows(53026)).worse).toEqual([]);
+  });
+  it('is another page when any other number, or the rest of the address, has changed', () => {
+    expect(compare(shows(51915, 'Order 51916'), shows(53026, 'Order 53027')).worse).toHaveLength(1);
+    expect(compare(shows(51915), shows(53026, 'http://127.0.0.1:53026/')).worse).toHaveLength(1);
+    expect(shows(5302, 'Order 53026')[0].seen[0]!.texts![0]!.who.words).toBe('Order 53026');
+  });
+});
+
 describe('an edit that mends a part', () => {
   const finding = { rule: 'faint-text', cause: { file: 'a.css', line: 1 }, design: { head: 'h', change: 'c', pages: [], rest: '"Draft": why' } };
   const at = (places?: string[], stays?: string[], cause = 'rule|.x') => look({}, places ? [{ check: 'faint-text', cause, file: 'a.css', head: 'Faint.', pages: ['/'], places, ...(stays ? { stays } : {}) }] : []);

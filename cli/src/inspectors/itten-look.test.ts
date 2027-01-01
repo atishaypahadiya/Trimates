@@ -46,7 +46,7 @@ describe('the two looks at a copy', () => {
 
   it('runs beside inspect.js in the same fence, which opens the one port, and hides a key a page shows', async () => {
     const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
-    const shown = { ...PAGE, lines: [{ who: { ...WHO, words: key }, chars: 50 }] };
+    const shown = { ...PAGE, lines: [{ who: { ...WHO, words: key }, chars: 50 }, { who: { ...WHO, words: 'Open 127.0.0.1:4173' }, chars: 50 }] };
     const fake = fakeItten(join(root, 'itten'), { look: { lines: [`ITTEN_SEND ${'f0'.repeat(32)}`], report: { ...ittenReport([]), looks: [{ ...LOOK, seen: [shown] }, { ...LOOK, seen: [shown] }] } } });
     const folder = join(root, 'app');
     mkdirSync(folder);
@@ -55,6 +55,7 @@ describe('the two looks at a copy', () => {
     const r = await inspect({ adapter: ITTEN_LOOK, path: script, target: folder, url: 'http://127.0.0.1:4173/', send: { name: 'x-trimates-door', value: 'f0'.repeat(32) }, also: ['/'], files: ['site.css'], env: { PATH: fake.path }, home: root, trimatesHome: join(root, '.trimates') }).done;
     expect(r.looks).toHaveLength(2);
     expect(JSON.stringify(r)).not.toContain(key);
+    expect(r.looks![0].seen[0]!.lines[1]!.who.words).toBe('Open 127.0.0.1:port');
     const [call] = fake.lookCalls();
     expect(call).toMatchObject({ cwd: folder, files: ['site.css'], env: { ITTEN_SEND: `x-trimates-door: ${'f0'.repeat(32)}` } });
     // By environment only: any program on this Mac can read another's arguments.

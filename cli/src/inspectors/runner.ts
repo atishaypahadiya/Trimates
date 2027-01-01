@@ -350,7 +350,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
       findings,
       ...(judged.partial ? { partial: clean(judged.partial) } : {}),
       ...(judged.pages ? { pages: cleanPages(judged.pages, clean) } : {}),
-      ...(judged.looks ? { looks: cleanLooks(judged.looks, clean) } : {}),
+      ...(judged.looks ? { looks: cleanLooks(judged.looks, clean, page?.port) } : {}),
       ...(located?.length ? { located } : {}),
       ...(judged.error ? { error: clean(judged.error) } : {}),
       ms: r.ms,

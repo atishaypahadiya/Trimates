@@ -28,10 +28,13 @@ export type Look = { seen: SeenPage[]; found: { check: string; cause: string; fi
 export type Looks = readonly [Look, Look];
 
 // Every string in it, as the pages and the code wrote them. The same words come many times, and hiding is slow.
-export function cleanLooks(looks: Looks, clean: (text: string) => string): Looks {
+// port: the one it was looked at through, which is another for every copy, so a page that shows its address is not another page by it.
+export function cleanLooks(looks: Looks, clean: (text: string) => string, port?: number): Looks {
   const known = new Map<string, string>();
+  const own = port === undefined ? undefined : new RegExp(`(?<!\\d)${port}(?!\\d)`, 'g');
+  const portless = (s: string) => (own ? s.replace(own, 'port') : s);
   // What no reader sees goes first, since a key with such a character inside it is not known for one.
-  const once = (s: string) => known.get(s) ?? (known.set(s, clean(s.replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, ''))), known.get(s)!);
+  const once = (s: string) => known.get(s) ?? (known.set(s, portless(clean(s.replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, '')))), known.get(s)!);
   return JSON.parse(JSON.stringify(looks), (_key, v: unknown) => (typeof v === 'string' ? once(v) : v)) as Looks;
 }
 // blind: the pages where nothing could tell whether a text was lost.
