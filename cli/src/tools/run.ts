@@ -20,6 +20,7 @@ import { MAX_ROUNDS, MODEL_ROUNDS, MODEL_TRIES } from '../run/design-fix.js';
 import { notPutIn } from '../run/design.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
+import { mayJoin } from '../run/design-edit.js';
 import { pageFor, type ProjectFiles } from '../run/dev-server.js';
 import { unreadCode, unreadSaid } from '../run/unread-code.js';
 import { vmMinutes } from '../run/vm-times.js';
@@ -192,7 +193,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         ? `${vm.why}${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
         : '',
       fixing
-        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Where Trimates has its own edits for a finding, it puts those in first, without asking ${fixing.name}.${` Each fix that holds may get a lock, in its own commit: a line in ${LOCK_FILE} that says which mistake it mended and where, so that it is seen if it comes back.${tries ? ' For the locks that are requests to the app, two more VMs try them, one without the fixes and one with them.' : ''}`}${unproved ? ` Trimates may also fix load problems it finds only by reading your code, without seeing them happen, where it has its own edits for them. Such a fix is kept only if Trimates, reading the code again, no longer finds the problem and finds nothing new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, ${fixing.name} is asked to fix that problem too.` : ''}${offers ? ' After the fixes, Trimates may offer changes to what your users see or can do. It asks for each one, and tries each you take in one more VM.' : ''}${handed ? ` What check ${handed} found guides the fixes; the run proves it again itself.` : ''} Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more${several ? ` for each app` : ''}. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
+        ? `Then ${fixing.name} fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, ${fixing.agent === 'own' ? "through Trimates' own tools for reading and writing files" : 'with no shell, web or MCP'}, so it edits nothing in your folder. Where Trimates has its own edits for a finding, it puts those in first, without asking ${fixing.name}.${` Each fix that holds may get a lock, in its own commit: a line in ${LOCK_FILE} that says which mistake it mended and where, so that it is seen if it comes back.${tries ? ' For the locks that are requests to the app, two more VMs try them, one without the fixes and one with them.' : ''}`}${unproved ? ` Trimates may also fix load problems it finds only by reading your code, without seeing them happen, where it has its own edits for them. Such a fix is kept only if Trimates, reading the code again, no longer finds the problem and finds nothing new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, ${fixing.name} is asked to fix that problem too.` : ''}${offers ? ' After the fixes, Trimates may offer changes to what your users see or can do. It asks for each one, and tries each you take in one more VM.' : ''}${handed ? ` What check ${handed} found guides the fixes; the run proves it again itself.` : ''} Trimates makes each commit itself, as ${who}, and reproves the fixes in fresh VMs, up to ${MAX_VMS} more${several ? ` for each app` : ''}. A fix that does not hold is tried again, up to ${STRIKES} times, and its attempts are kept as patches in ${tidy(fixing.patches, ctx.home)}${measures ? ', except edits for design points, which are not kept' : ''}. The fixes that hold go on a new branch, ${fixing.branch}, for you to merge or not.`
         : '',
     ]
       .filter(Boolean)
@@ -914,7 +915,7 @@ export const startRun: Tool = {
     // Those without one that are work and no choice of the owner's, in Itten's order, which is the most visible first.
     const undesigned = (): ProvedFinding[] => {
       const p = lookScript ? results.get('itten') : undefined;
-      return p && !p.couldntTest ? p.findings.filter((f) => f.work && !f.ready && !f.offer && !f.design?.edits && !f.design?.offered) : [];
+      return p && !p.couldntTest ? p.findings.filter((f) => f.work && !f.ready && !f.offer && !f.design?.edits && !f.design?.offered && (f.rule !== 'label-loose' || mayJoin(f.work, committed!))) : [];
     };
     const toDesign = () => [...designed(), ...undesigned()];
     const designFixed = (fixes: Map<ProvedFinding, NonNullable<ProvedFinding['fix']>>) => {

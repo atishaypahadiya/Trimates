@@ -1,4 +1,4 @@
-import type { AppSizes } from '../inspectors/types.js';
+import type { AppSizes, OpenWork } from '../inspectors/types.js';
 import { oneLine, secretByAnySpelling } from '../tools/paths.js';
 import { codeParser } from './code-parser.js';
 import { classMoved, type Page, readPage, readStyle, samePage, type Style } from './design-read.js';
@@ -107,6 +107,12 @@ const UNREAD = (file: string) => `it changed ${said(file)} in a way Trimates cou
 const KNOWN_MOST = 400_000;
 const said = (s: string) => oneLine(s).slice(0, 60);
 const refused = (reason: string): Refused => ({ reason, retry: reason.replace('your app', 'the app') });
+
+// Whether any edit could join this point's labels to their fields: that is checked in JSX alone, and the point is gone
+// only when every label is joined. A label whose place is not known can be in any JSX with a label.
+export function mayJoin(work: OpenWork, { files, read }: { files: readonly string[]; read: (file: string) => string | undefined }): boolean {
+  return work.spots.every((s) => (s.file ? SCRIPT.test(s.file) : files.some((f) => SCRIPT.test(f) && /<label\b/i.test(read(f) ?? ''))));
+}
 
 export function refusedEdit({ changed, files, was, now, sizes, rule }: Edit): Refused | undefined {
   if (changed.length > MAX_FILES) return refused(`it changed ${changed.length} files, and ${MAX_FILES} is the most`);

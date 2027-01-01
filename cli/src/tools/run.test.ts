@@ -2566,6 +2566,8 @@ describe('start_run fixing what it proves', () => {
       expect(yes.reason.split(SAID)).toHaveLength(2);
       expect(yes.costs).toContain('up to 9 more VMs to measure design fixes');
       expect(yes.reason).toContain('For design points without a ready edit, Claude Code gets the point, the sizes and colours around it, and the code it comes from. It gets no picture, and at most 2 tries a point.');
+      expect(yes.reason).toMatch(/its attempts are kept as patches in \S+\/patches, except edits for design points, which are not kept\. The fixes that hold/);
+      expect((await ask(true, { fix: true, inspectors: ['kerckhoffs'] })).reason).toMatch(/kept as patches in \S+\/patches\. The fixes that hold/);
       for (const no of [await ask(true, {}), await ask(true, { fix: true, inspectors: ['kerckhoffs'] }), await ask(false, { fix: true })]) expect(no.reason + no.costs).not.toMatch(/127\.0\.0\.1|measure design fixes/);
     });
 
@@ -2587,10 +2589,11 @@ describe('start_run fixing what it proves', () => {
       const row = (open: string, line = 2) => finding('row-height', line, { unready: 'the same line sets a size that is fine', open, ...(open === 'work' ? { spots: SPOTS } : {}) });
       const rowPages = (findings: unknown[]) => ({ ...pages(findings), report: { ...pages(findings).report, measures: { fieldHeights: [{ value: 40, count: 6 }] } } });
       // What the pages are with the stylesheet as it stands, each text set as its rule says.
-      const rowLooks = (css: string) => {
+      const rowLooks = (css: string, loose = false) => {
         const h = Number(/\.button \{[^}]*height: (\d+)px/.exec(css)?.[1] ?? 0);
         const words = /display: none/.test(css) ? ['Invoices'] : ['Invoices', 'Save'];
         const look = { seen: ['/', '/orders'].flatMap((page) => [390, 1280].map((width) => ({ page, width, landed: page, status: 200, faults: [], controls: [], rows: [], lines: [], texts: words.map((w) => ({ who: { ...WHO, words: w }, look: 'black|16px' })) }))), found: h === 40 ? [] : [{ check: 'row-height', cause: 'rule|.row-height', file: 'site.css', head: 'h', pages: ['/'] }] };
+        if (loose) look.found.push({ check: 'label-loose', cause: 'rule|.label-loose', file: 'site.css', head: 'h', pages: ['/'] });
         return [look, look];
       };
       const rowSetup = (edits: ({ file: string; text: string } | null)[], findings = [row('work')], s: Setup = {}) => {
@@ -2599,7 +2602,7 @@ describe('start_run fixing what it proves', () => {
         made.ctx.inspectors!.runs.inspect = (r, ...rest) => {
           const css = r.adapter.entry.endsWith('look.js') ? readFileSync(join(r.target, 'site.css'), 'utf8') : undefined;
           const got = plain(r, ...rest);
-          return css === undefined ? got : { ...got, done: got.done.then((x) => ({ ...x, looks: rowLooks(css) as never })) };
+          return css === undefined ? got : { ...got, done: got.done.then((x) => ({ ...x, looks: rowLooks(css, findings.some((f) => f.check === 'label-loose')) as never })) };
         };
         return made;
       };
@@ -2646,6 +2649,22 @@ describe('start_run fixing what it proves', () => {
         const second = made.fakes.calls()[1]!;
         expect(second.argv.join(' ') + second.stdin).toContain('An earlier edit was taken back: it used #ff0000, which the app uses nowhere.');
         expect(designOf((await go(rowSetup([null, null]).ctx)).outcome)).toEqual([['row-height', 'open', 'Claude Code wrote no edit for it: it changed nothing']]);
+      });
+
+      it('asks for a label to be joined only where the check can let the edit through, and tells the point as before elsewhere', async () => {
+        const loose = (...files: (string | undefined)[]) => finding('label-loose', 1, { unready: 'its field has no name to make an id of', open: 'work', spots: files.map((file) => ({ words: 'Email', kind: 'label', page: '/', ...(file ? { file, line: 1 } : {}) })) });
+        const JSX = { ...ROW_FILES, 'Form.jsx': 'export const Form = () => <p><label>Email</label><input /></p>;\n' };
+        const asks = async (point: ReturnType<typeof loose>, files: Record<string, string>) => {
+          const made = rowSetup([null, null], [point], { files });
+          const { outcome } = await go(made.ctx);
+          return { asked: made.fakes.calls().length > 0, looked: made.looked.length, state: designOf(outcome)[0]![1], text: textOf(outcome.run!) };
+        };
+        for (const [point, files] of [[loose('cart.html'), ROW_FILES], [loose('Form.jsx', 'cart.html'), JSX], [loose(undefined), ROW_FILES]] as const) {
+          const r = await asks(point, files);
+          expect(r).toMatchObject({ asked: false, looked: 0, state: undefined });
+          expect(r.text).toContain('No edit is ready: its field has no name to make an id of');
+        }
+        for (const point of [loose('Form.jsx'), loose(undefined)]) expect(await asks(point, JSX)).toMatchObject({ asked: true, state: 'open' });
       });
 
       it('asks for no edit where the reason is the owner’s choice, nor in a run that only reports', async () => {
