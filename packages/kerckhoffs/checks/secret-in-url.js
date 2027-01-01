@@ -51,7 +51,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { ASIDE, isAside, outsideRoutes } from '../lib/aside.js';
 import { alsoInHeader, beginning, handedTo, linkOfAny, madeFresh, ofMessage, takesParams } from '../lib/address.js';
-import { onlyTests, UNDER_TEST } from '../lib/only-tests.js';
+import { MAY_BE_TEST, onlyTests, UNDER_TEST } from '../lib/only-tests.js';
 
 export const CHECK = 'secret-in-url';
 export const CODE = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|vue|svelte)$/;
@@ -407,10 +407,10 @@ function settled(q, v, tokens, text, file) {
   if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
   const web = v.name && v.plain ? webKey(tokens, i, v.name) : null;
   if (web) return { safe: 'it is the web key of a Firebase app, which is public', line: web };
-  if (MAPS.test(starts)) return { safe: "a map of Google's takes its key in the address, where every visitor can see it", line: q.at.line };
+  if (MAPS.test(starts)) return { safe: "a map of Google's takes its key in the address, and in no other way", line: q.at.line };
   // username=a&password=b, with no address before it.
   if (/^[\w.-]+=/.test(starts) && !starts.includes('?')) {
-    if (isPunct(tokens[i - 1], ':') && isName(tokens[i - 2], ['body', 'data', 'raw', 'payload'])) return { safe: 'it is written as a form and sent as the body of a request', line: q.at.line };
+    if (isPunct(tokens[i - 1], ':') && isName(tokens[i - 2], ['body', 'data']) && SENDS_BODY.test(givenTo(tokens, i - 2)?.name ?? '')) return { safe: 'it is written as a form and sent as the body of a request', line: q.at.line };
     return { why: 'it is written as a form, and whether that is sent as a body or joined to an address was not followed' };
   }
   const to = handedTo(tokens, i);
@@ -444,7 +444,7 @@ export function run(root) {
   const sources = [];
   const tested = onlyTests(root);
   let clients = null;
-  const client = () => (clients ??= takesParams(walk(root, (n) => n === 'package.json').map((f) => perFile(gaps, f, () => decode(readFileSync(join(root, f))), ''))));
+  const client = () => (clients ??= takesParams(root));
   for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
     if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
@@ -505,8 +505,8 @@ export function run(root) {
       const so = v && settled(q, v, tokens, text, file);
       if (!v || so.safe && proved({ check: CHECK, file, line: q.at.line }, so.safe, { file, line: so.line })) continue;
       const test = tested(file);
-      if (test && proved({ check: CHECK, file, line: q.at.line }, UNDER_TEST, test)) continue;
-      report(q.at, q.param, v, q.how, so, q.fragment || q.reach === 'fragment', q.reach === 'unknown');
+      if (test?.sure && proved({ check: CHECK, file, line: q.at.line }, UNDER_TEST, test)) continue;
+      report(q.at, q.param, v, q.how, test ? { ...so, sign: MAY_BE_TEST(test) } : so, q.fragment || q.reach === 'fragment', q.reach === 'unknown');
     }
   });
   const told = {};

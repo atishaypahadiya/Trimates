@@ -1,6 +1,11 @@
 // What becomes of an address that a secret is written into, and what the secret
 // is there: read from tokens (lib/js.js), in the function that writes it.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { walk } from './env.js';
+import { decode } from './isolate.js';
+import { jsFiles } from './routes.js';
 import { isName, isPunct, closing, parts } from './js.js';
 import { around } from './runs-when.js';
 
@@ -96,8 +101,7 @@ export function linkOfAny(tokens, i, name) {
   return told.includes(name) && told.some((n) => /^(?:path|pathname|route)$/i.test(n));
 }
 
-// { jsonrpc: '2.0', method: 'x', params: { ... } }, and the same without the
-// version: params of a message, and no part of an address.
+// { jsonrpc: '2.0', method: 'x', params: { ... } }: params of a message, and no part of an address.
 export function ofMessage(tokens, i) {
   let open = i - 1;
   for (let depth = 0; open >= 0; open--) {
@@ -108,7 +112,7 @@ export function ofMessage(tokens, i) {
   }
   if (!isPunct(tokens[open], '{')) return false;
   const keys = parts(tokens, open, closing(tokens, open)).map(([a]) => a);
-  return keys.some((a) => tokens[a]?.value === 'jsonrpc') || keys.some((a) => isName(tokens[a], 'method') && isPunct(tokens[a + 1], ':') && tokens[a + 2]?.type === 'str' && !VERB.test(tokens[a + 2].value));
+  return keys.some((a) => tokens[a]?.value === 'jsonrpc');
 }
 
 // Whether the same variable is sent in a header elsewhere in the file: the service takes it that way.
@@ -116,5 +120,11 @@ export function alsoInHeader(tokens, name) {
   return tokens.some((t, k) => isName(t, 'headers') && isPunct(tokens[k + 1], ':') && isPunct(tokens[k + 2], '{') && has(tokens, (x) => x?.type === 'name' && x.value === name, k + 3, closing(tokens, k + 2)));
 }
 
-// Whether a manifest names a client that writes an option called params into the address.
-export const takesParams = (manifests) => manifests.some((text) => CUSTOM.test(text));
+// Whether anything here may write an option called params into an address: a client
+// that a manifest names, or code that makes a query of one.
+const MAKES_QUERY = /URLSearchParams|searchParams|querystring|\bqs\b|stringify/;
+export function takesParams(root) {
+  const read = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return null; } };
+  return walk(root, (n) => n === 'package.json').some((f) => { const t = read(f); return t === null || CUSTOM.test(t); })
+    || jsFiles(root).some((f) => { const t = read(f); return t === null || MAKES_QUERY.test(t) && /\bparams\b/.test(t); });
+}

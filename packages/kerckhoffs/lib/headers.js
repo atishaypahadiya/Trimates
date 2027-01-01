@@ -195,20 +195,57 @@ function constant(tokens, name) {
   return isName(tokens[to + 2], 'join') && literal(tokens[to + 4]) !== null && !list.includes(null) ? list.join(literal(tokens[to + 4])) : null;
 }
 
-// app.use('*', async (c, next) => { c.header(...) }): on every answer, where
-// no condition stands over it.
-function onEvery(tokens, i) {
-  for (let k = i - 1, d = 0; k > 0; k--) {
-    if (anyOf(tokens[k], ')}]')) d++;
-    else if (anyOf(tokens[k], '({[')) {
-      if (d) { d--; continue; }
-      if (isPunct(tokens[k], '(') && isName(tokens[k - 1], 'use') && isPunct(tokens[k - 2], '.')) return ['*', '/*'].includes(literal(tokens[k + 1]));
-      if (isPunct(tokens[k], '{') && !isPunct(tokens[k - 1], '=>')) return false;
-      if (isPunct(tokens[k], '[')) return false;
-    }
+// Whether code that is reached may leave before token k, or stand under a
+// condition, in the block that opens at b. What a nested function does is its own.
+function straight(tokens, b, k) {
+  for (let j = b + 1; j < k; j++) {
+    if (isName(tokens[j], ['return', 'throw', 'if', 'switch', 'for', 'while', 'do', 'try', 'break', 'continue']) || anyOf(tokens[j], '?') || ['&&', '||', '??', '?.'].includes(tokens[j].value)) return false;
+    if (anyOf(tokens[j], '([{')) { const end = closing(tokens, j); if (end < 0 || end >= k) return false; j = end; }
   }
-  return false;
+  const before = tokens[k - 1];
+  return k - 1 === b || isPunct(before, ';') || isPunct(before, '}') || tokens[k].line > before.line && (isPunct(before, ')') || before.type === 'str' || before.type === 'name' && !isName(before, ['else', 'await']));
 }
+// The statements of an app that its server hands every request to: this file starts it, or is the entry that exports it.
+function served(tokens, app, file) {
+  const given = tokens.some((t, i) => isName(t, app) && (isPunct(tokens[i + 1], '.') && isName(tokens[i + 2], ['fetch', 'listen']) || isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], ['serve', 'handle'])));
+  const entry = /^(?:[\w-]+\/)*?(?:src\/)?(?:index|main|server|worker|app)\.[cm]?[jt]sx?$/.test(file) && !/(?:^|\/)(?:routes?|routers?|modules?|controllers?|features?|api)\//.test(file);
+  return given || entry && tokens.some((t, i) => isName(t, 'default') && isName(tokens[i - 1], 'export') && isName(tokens[i + 1], app));
+}
+// app.use('*', async (c, next) => { c.header(...) }) on the app that is served,
+// before its first route and with no way past it: the header is on every
+// answer. Anything else is on some, and is said so.
+function onEvery(tokens, i, file) {
+  let open = -1;
+  for (let k = i - 1, d = 0; k > 0 && open < 0; k--) {
+    if (anyOf(tokens[k], ')}]')) d++;
+    else if (anyOf(tokens[k], '({[') && d-- === 0) open = k;
+  }
+  // c.header( is i - 2 to i, and its statement begins at c.
+  if (open < 0 || !isPunct(tokens[open], '{') || !isPunct(tokens[open - 1], '=>') || !straight(tokens, open, i - 3)) return false;
+  let use = -1;
+  for (let k = open - 1, d = 0; k > 0 && use < 0; k--) {
+    if (anyOf(tokens[k], ')}]')) d++;
+    else if (anyOf(tokens[k], '({[') && d-- === 0) use = k;
+  }
+  if (use < 3 || !isPunct(tokens[use], '(') || !isName(tokens[use - 1], 'use') || !isPunct(tokens[use - 2], '.') || tokens[use - 3].type !== 'name') return false;
+  const args = parts(tokens, use, closing(tokens, use));
+  if (!['*', '/*'].includes(literal(tokens[use + 1])) || args.length !== 2 || args[1][1] !== closing(tokens, open)) return false;
+  const app = tokens[use - 3].value;
+  // At the top of the file, where no block is open and nothing leads past it.
+  let depth = 0;
+  for (let k = 0; k < use - 3; k++) { if (anyOf(tokens[k], '({[')) depth++; else if (anyOf(tokens[k], ')}]')) depth--; }
+  const before = tokens[use - 4];
+  if (depth || before && !(isPunct(before, ';') || isPunct(before, '}') || tokens[use - 3].line > before.line && (isPunct(before, ')') && !conditionAt(tokens, use - 4) || before.type === 'str'))) return false;
+  const routed = tokens.slice(0, use - 3).some((t, k) => isName(t, app) && isPunct(tokens[k + 1], '.') && !isName(tokens[k + 2], 'use'));
+  return !routed && served(tokens, app, file);
+}
+// if (x), with what it guards on the next line.
+function conditionAt(tokens, end) {
+  for (let k = end, d = 0; k >= 0; k--) { if (isPunct(tokens[k], ')')) d++; else if (isPunct(tokens[k], '(') && !--d) return isName(tokens[k - 1], ['if', 'for', 'while']); }
+  return true;
+}
+
+const sentValue = (tokens, i) => (isPunct(tokens[i + 3], ')') ? literal(tokens[i + 2]) ?? constant(tokens, tokens[i + 2].value) : null);
 
 // 'X-Content-Type-Options': 'nosniff' in an object, a pair or a call: named
 // with a value, wherever it is sent from.
@@ -217,8 +254,8 @@ function named(p, file, tokens, asServer) {
     const name = literal(tokens[i])?.toLowerCase();
     if (!name || !ASKED.test(name) || !HEADER_NAME.test(name)) continue;
     const reads = isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], ['get', 'has', 'delete', 'removeHeader', 'getHeader', 'toBe']);
-    if (!asServer && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'header') && isPunct(tokens[i - 3], '.') && isPunct(tokens[i + 1], ',') && onEvery(tokens, i - 1)) {
-      const value = literal(tokens[i + 2]) ?? (isPunct(tokens[i + 3], ')') ? constant(tokens, tokens[i + 2].value) : null);
+    if (!asServer && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'header') && isPunct(tokens[i - 3], '.') && isPunct(tokens[i + 1], ',') && onEvery(tokens, i - 1, file) && ((v) => v !== null && v.trim())(sentValue(tokens, i))) {
+      const value = sentValue(tokens, i);
       p.headers.push({ name, value, file, line: tokens[i].line, via: 'app.use()', scope: '' });
     } else if (!reads && (isPunct(tokens[i + 1], ':') || isPunct(tokens[i + 1], ','))) p.partly.push({ name, file, line: tokens[i].line });
   }

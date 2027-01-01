@@ -3453,6 +3453,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const of = (line, more = {}) => ({ 'src/config.js': `${line}\n`, ...more });
   const jwt = "export const secret = process.env.JWT_SECRET || 'made-in-dev';";
   for (const [name, value] of [['JWT_EXPIRES_IN', '7d'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45']]) says(C, `${name} is about a secret and is none`, of(`export const x = process.env.${name} || '${value}';`), 'nothing');
+  for (const [name, value] of [['JWT_SECRET_ID', 'k3Jx9QpL2vTz'], ['JWT_SECRET_ID', '7'], ['API_KEY_PREFIX', 'k3Jx9QpL2vTz'], ['JWT_ISSUER', 'k3Jx9QpL2vTz'], ['SECRET_IN', 'made-in-dev'], ['JWT_ALG', 'k3Jx9QpL2vTz']]) says(C, `${name} with a value that its name does not fit`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
+  for (const [name, value] of [['JWT_ISSUER', 'https://shop.example'], ['JWT_ALG', 'HS256'], ['JWT_EXPIRES_IN', '3600']]) says(C, `${name} with one that it fits`, of(`export const x = process.env.${name} || '${value}';`), 'nothing');
   says(C, 'a length of time under the name of a secret', of("export const x = process.env.JWT_REFRESH || '30 days';"), 'by hand');
   says(C, 'a secret of digits is one', of("export const x = process.env.JWT_SECRET || '123456';"), 'problem');
   says(C, 'a check above it that stops production', of(`if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) throw new Error('unset');\n${jwt}`), 'nothing');
@@ -3856,15 +3858,26 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const policy = (value) => ({ 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value }] }] }), 'login.html': '<html><form method="post" action="/login"></form></html>' });
   tells(H, "plugins kept to the site by default-src 'self'", policy("default-src 'self'; base-uri 'self'"), /^info Check by hand: .*plugins load from this site alone, by its default-src/, /from elsewhere|<base>/);
   tells(H, 'plugins from anywhere', policy("script-src 'self'; base-uri 'self'"), /^warning .*a plugin that an injection adds can load from elsewhere/, /<base>/);
-  const hono = (path, over = '') => ({ 'public/index.html': '<html><form method="post" action="/login"></form></html>', 'src/site.js': `import { Hono } from 'hono';\nconst POLICY = ["default-src 'self'", "object-src 'none'", "base-uri 'none'"].join('; ');\nconst app = new Hono();\napp.use('${path}', async (c, next) => { await next(); ${over}c.header('Content-Security-Policy', POLICY); });\n`, 'test/a.test.js': "import express from 'express';\nexpress().listen(0);\n" });
+  const hono = (path, over = '', { before = '', last = 'export default app;', file = 'src/index.js', use = 'app.use' } = {}) => ({ 'public/index.html': '<html><form method="post" action="/login"></form></html>', [file]: `import { Hono } from 'hono';\nconst POLICY = ["default-src 'self'", "object-src 'none'", "base-uri 'none'"].join('; ');\nconst app = new Hono();\n${before}${use}('${path}', async (c, next) => { await next(); ${over}c.header('Content-Security-Policy', POLICY); });\n${last}\n`, 'test/a.test.js': "import express from 'express';\nexpress().listen(0);\n" });
   const quiet = told(H, hono('*'));
   ok(`${H} tells: a policy that a middleware puts on every answer is found`, !quiet.length, quiet.map((f) => f.message).join(' | '));
-  tells(H, 'a policy put on some answers', hono('/files/*'), /a page with no Content-Security-Policy of its own\..*src\/site\.js:4 sets one/, /nothing .*sets one for it/);
-  tells(H, 'a policy put on every answer under a condition', hono('*', 'if (c.req.query(\'x\')) '), /Check by hand|^$/);
+  tells(H, 'a policy put on some answers', hono('/files/*'), /a page with no Content-Security-Policy of its own\..*src\/index\.js:4 sets one/, /nothing .*sets one for it/);
+  for (const [how, files] of [
+    ['under a condition', hono('*', "if (c.req.query('x')) ")],
+    ['behind an &&', hono('*', "c.req.query('x') && ")],
+    ['after an early return', hono('*', "if (c.req.query('x')) return; ")],
+    ['in a middleware that is added under an if', hono('*', '', { before: 'if (process.env.STRICT) ' })],
+    ['in a middleware that is added in a block', hono('*', '', { use: 'if (process.env.STRICT) { app.use', last: '}\nexport default app;' })],
+    ['in a middleware that is added behind an &&', hono('*', '', { before: 'process.env.STRICT && ' })],
+    ['in a middleware that is added after a route', hono('*', '', { before: "app.get('/', (c) => c.html(page));\n" })],
+    ['in an app that another mounts', hono('*', '', { file: 'src/routes/admin.js' })],
+  ]) tells(H, `a policy ${how} is on some answers`, files, /^info Check by hand: .*:\d+ sets one, and whether every answer gets it was not seen/);
   const node = (head) => `import { createServer } from 'node:http';\ncreateServer((req, res) => { ${head}res.end('{}'); }).listen(3000);\n`;
   const stub = { 'test/stub.test.js': node('') };
   const named = { ...stub, 'src/site.js': "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/a', (c) => { c.header('X-Content-Type-Options', 'nosniff'); return c.text('a'); });\n" };
-  ok("nosniff tells: nothing of a test's server, where the app's own code sets the header", !told('nosniff', named).length);
+  tells('nosniff', "a test's server, where the app's own code sets the header on one answer", named, /^info /);
+  const all = { ...stub, 'src/index.js': "import { Hono } from 'hono';\nconst app = new Hono();\napp.use('*', async (c, next) => { await next(); c.header('X-Content-Type-Options', 'nosniff'); });\nexport default app;\n" };
+  ok("nosniff tells: nothing of a test's server, where the app's own code sets the header on all", !told('nosniff', all).length);
   tells('nosniff', "a test's server, where no code of the app does", stub, /The server at test\/stub\.test\.js:2 sets no X-Content-Type-Options, and no other file that was read sets one/, /The project sets no/);
 
   const U = 'secret-in-url';
@@ -3876,9 +3889,12 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(U, 'a token that the file did not make', at("export function open(user) {\n  const token = user.token;\n  return { url: `${site}/app/from-phone?token=${token}` };\n}"), /^error /);
   const none = (name, files) => { const all = told(U, files); ok(`${U} tells: nothing of ${name}`, !all.length, all.map((f) => f.message).join(' | ')); };
   none('an otpauth address in two pieces', at("const uri = `otpauth://totp/${encodeURIComponent(label)}` + `?secret=${secret}` + `&digits=6`;"));
-  none('a form that is the body of a request', at('send({ body: { raw: `username=a&password=${PASSWORD}` } });'));
+  none('a form that is the body of a request', at("fetch(url, { method: 'POST', body: `username=a&password=${PASSWORD}` });"));
+  tells(U, 'a form whose use is not seen', at('const form = { body: `username=a&password=${PASSWORD}` };'), /^info .*whether that is sent as a body or joined to an address was not followed/);
   none("the key of Google's map in a page", at('script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&loading=async`;'));
-  none('the params of a message', at("agent.send({ method: 'session/prompt', params: { sessionId, prompt } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }));
+  none('the params of a message', at("agent.send({ jsonrpc: '2.0', method: 'session/prompt', params: { sessionId, prompt } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }));
+  tells(U, 'the params of a method, where a client that reads params is installed', at("bot.ask({ method: 'sendMessage', params: { token } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }), /^info .*no HTTP call was seen to take that object/);
+  tells(U, 'params, where code of the project makes a query of such an object', at('ask({ params: { token } });', { 'src/ask.js': 'export const ask = ({ params }) => fetch(`/a?${new URLSearchParams(params)}`);\n' }), /src\/a\.js:1 puts .*in an object called params/);
   none('a path parameter, where no client reads params', at('callRoute(getRoute, { params: { token } });'));
   none('a kit that only tests load', { 'kit/routes.js': "import { it } from 'vitest';\nit('a', () => fetch(`/api/me?token=${token}`));\n" });
   none('a fake that only a test imports', { 'src/testing/fake.js': 'export const ask = () => fetch(`/api/me?token=${token}`);\n', 'src/a.test.js': "import { it } from 'node:test';\nimport { ask } from './testing/fake.js';\nit('a', ask);\n" });
@@ -3897,6 +3913,16 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const fake = `export const who = (token) => ${claims}.sub;\n`;
   const run = "import { it } from 'node:test';\nimport { who } from './testing/who.js';\nit('a', () => who('a'));\n";
   ok(`${J} tells: nothing of a fake that only a test imports`, !told(J, { 'src/testing/who.js': fake, 'src/a.test.js': run }).length);
+  const handler = `import { it } from 'node:test';\nimport { GET } from './route.js';\nit('a', () => GET());\n`;
+  const get = `export function GET(req) {\n  const token = req.headers.get('authorization');\n  return Response.json(${claims});\n}\n`;
+  tells(J, 'a route that runs by its place, which only a test imports', { 'app/api/me/route.js': get, 'app/api/me/route.test.js': handler }, /^error app\/api\/me\/route\.js:3/);
+  const other = { 'src/who.js': get, 'src/who.test.js': handler.replace('./route.js', './who.js') };
+  tells(J, 'a file that a manifest starts', { ...other, 'package.json': '{"name":"told","scripts":{"start":"node src/who.js"}}' }, /^error src\/who\.js:3/);
+  tells(J, 'a file whose folder is loaded', { ...other, 'load.js': "for (const f of readdirSync('./src')) await import(`./src/${f}`);\n" }, /^error src\/who\.js:3/);
+  tells(J, 'a runner that a comment names', { 'src/who.js': `// from 'vitest'\n${get}` }, /src\/who\.js:4/);
+  tells(J, 'a runner that a string names', { 'src/who.js': `const hint = "import { it } from 'vitest'";\n${get}` }, /src\/who\.js:4/);
+  tells(J, 'a file that imports a runner, and that the app imports', { 'src/who.js': `import { it } from 'vitest';\n${get}`, 'src/start.js': "import { GET } from './who.js';\nGET();\n" }, /src\/who\.js:4/);
+  tells(J, 'a file that a test names in a comment alone', { 'src/who.js': get, 'src/b.test.js': "import { it } from 'node:test';\n// import { GET } from './who.js'\n" }, /^error src\/who\.js:3/);
   tells(J, 'the same file, which the app imports too', { 'src/testing/who.js': fake, 'src/a.test.js': run, 'src/main.js': "import { who } from './testing/who.js';\nwho(x);\n" }, /\bsrc\/testing\/who\.js:1 reads a token's claims/);
   tells(J, 'a module of a server that takes no request', { 'src/idp.js': fake }, /^info Check by hand: .*never checks the signature\. Where nothing else has checked it.*no request was seen to bring this token/, /code of the page/);
   tells(J, 'a handler that takes the token of a request', { 'src/a.js': `app.get('/me', (req, res) => {\n  const token = req.headers.authorization;\n  res.json(${claims});\n});\n` }, /^error .*anyone can sign in as anyone/);
@@ -3907,10 +3933,27 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(F, 'a count beside a name', db('', 'json', "select json_build_object('n', (select count(*) from public.meals), 'o', (select owner from public.meals limit 1))"), /^error .*can make it read the tables/, /write/);
   tells(F, 'a count for each name', db('', 'json', 'select json_object_agg(owner, n) from (select owner, count(*) as n from public.meals group by owner) x'), /^error /);
   tells(F, 'a row found by the token its caller brings', db('p_token text', 'void', 'delete from public.meals m where m.token::text = p_token'), /^info .*Its body writes to tables\..*by a token that its caller must bring/);
+  const body = (b, args = 'p_token text') => db(args, 'void', b);
+  for (const [how, files] of [
+    ['a token, beside an insert', body('delete from public.meals m where m.token::text = p_token; insert into public.meals (owner) values (p_token)')],
+    ['a token, beside a select of everything', body('update public.meals set grams = 0 where token::text = p_token; select count(owner) from public.meals')],
+    ['a token or anything', body('delete from public.meals where (token::text = p_token or true)')],
+    ['anything but the token', body('delete from public.meals where not (token::text = p_token)')],
+    ['a token in a select inside', body('delete from public.meals where id in (select id from public.meals where token::text = p_token) or true')],
+  ]) tells(F, `a row found by ${how}`, files, /^error /);
+  for (const [how, q] of [
+    ['a sum beside plain columns', "select json_build_object('n', count(*), 'o', owner) from public.meals group by owner"],
+    ['a count over a window', "select json_build_object('n', (select count(*) over () from public.meals limit 1), 'o', (select max(owner) from public.meals))"],
+    ['a count over each row', 'select count(*) over (partition by owner) from public.meals'],
+    ['a count that a list stands beside', "select json_build_object('n', (select count(*) from public.meals), 'o', (select json_agg(owner) from public.meals))"],
+    ['groups of one or more', 'select json_agg(owner) from (select owner from public.meals group by owner having count(*) > 0) x'],
+  ]) tells(F, how, db('', 'json', q), /^error /);
+  tells(F, 'the names of groups of three', db('', 'json', "select json_build_object('n', (select count(*) from public.meals), 'o', (select coalesce(json_agg(owner order by owner), '[]'::json) from (select owner from public.meals group by owner having count(*) >= 3) x))"), /^info .*answers with counts and sums/);
   tells(F, 'a row found by its number', db('p_id uuid', 'void', 'delete from public.meals m where m.id = p_id'), /^error .*can make it write to the tables/);
 
   const D = 'debug-mode';
   const starts = (start, deps = '{}') => ({ 'package.json': `{"name":"told","private":true,"scripts":{"start":"${start}"},"dependencies":${deps}}` });
+  tells(D, 'the command of a Procfile, without what else stands in its line', { 'Procfile': 'web: API_KEY=drawn-4173 npm run dev --token drawn-4173\n' }, /^warning .*runs the development command \(npm run dev\)/, /drawn-4173/);
   tells(D, 'a watcher', starts('nodemon src/a.js'), /^info .*A watcher is made for the developer/, /stack traces|source to the browser/);
   tells(D, 'an API in development', starts('NODE_ENV=development node src/a.js'), /^warning .*Libraries that look at NODE_ENV/, /source to the browser/);
   tells(D, 'a site in development', starts('next dev', '{"next":"16.0.0"}'), /^warning .*shows stack traces and source to the browser/);

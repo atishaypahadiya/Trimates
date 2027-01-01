@@ -249,7 +249,7 @@ export function run(root) {
         if (secretToken(v.name, 'x')) proved({ check: CHECK, file, line: v.line }, 'nothing is written there, or only what another variable fills in', { file, line: v.line });
         continue;
       }
-      if (/(?:DIR|PATH|FILE|FOLDER)$/.test(v.name) && /^(?:\.{0,2}\/)[\w./-]*$/.test(v.value ?? '') && secretToken(v.name, 'x')) {
+      if (/(?:DIR|PATH|FILE|FOLDER)$/.test(v.name) && /^(?:\.{0,2}\/)[\w./-]*$/.test(v.value ?? '') && readable(v.value) && secretToken(v.name, 'x')) {
         proved({ check: CHECK, file, line: v.line }, 'the value is the path of a file or a folder, and not what is in it', { file, line: v.line });
         continue;
       }

@@ -28,7 +28,7 @@ import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { ASIDE, isAside } from '../lib/aside.js';
 import { handedTo, ofMessage, takesParams } from '../lib/address.js';
-import { onlyTests, UNDER_TEST } from '../lib/only-tests.js';
+import { MAY_BE_TEST, onlyTests, UNDER_TEST } from '../lib/only-tests.js';
 import { indexOf, IN_TYPE, NO_CLIENT, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -68,7 +68,7 @@ export function run(root) {
   const gaps = [];
   const tested = onlyTests(root);
   let clients = null;
-  const client = () => (clients ??= takesParams(walk(root, (n) => n === 'package.json').map((f) => perFile(gaps, f, () => decode(readFileSync(join(root, f))), ''))));
+  const client = () => (clients ??= takesParams(root));
   for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
     if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
@@ -90,8 +90,8 @@ export function run(root) {
       const dev = onlyInDevelopment(tokens, i);
       if (dev?.proof && proved({ check: CHECK, file, line: q.at.line }, IN_DEVELOPMENT, { file, line: dev.line })) continue;
       const test = tested(file);
-      if (test && proved({ check: CHECK, file, line: q.at.line }, UNDER_TEST, test)) continue;
-      const sign = dev ? DEV_BY_NAME : flow(q.text ?? '', kind.replace(/^an? /, 'the '));
+      if (test?.sure && proved({ check: CHECK, file, line: q.at.line }, UNDER_TEST, test)) continue;
+      const sign = dev ? DEV_BY_NAME : test ? MAY_BE_TEST(test) : flow(q.text ?? '', kind.replace(/^an? /, 'the '));
       const to = handedTo(tokens, i);
       const kept = q.sent === false ? 'An HTTP client that takes such an object writes it into the address, which servers and proxies write to their logs.'
         : to?.to === 'call' ? `It is the address of a request, which the server that answers it, and any proxy on the way, may write to their logs, and the ${kind === 'an email address' ? 'email' : 'number'} with it.`

@@ -1143,7 +1143,7 @@ function debugConfig(root, push, gaps) {
     }
     if (base === 'Procfile') {
       const i = lines.findIndex((l) => /^web\s*:/.test(l) && (DEV_START.test(l.replace(/^web\s*:\s*/, '')) || /\b(?:npm|yarn|pnpm)\s+(?:run\s+)?dev\b/.test(l)));
-      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the web process runs the development command (${lines[i].replace(/^web\s*:\s*/, '').trim()}), and web is the process that a host serves the site from. Run the production build there.`, 'Point web at the production start command.', 'config');
+      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the web process runs the development command (${(lines[i].match(/\b(?:npm|yarn|pnpm)\s+(?:run\s+)?dev\b/) ?? lines[i].replace(/^web\s*:\s*/, '').match(DEV_START))[0].trim()}), and web is the process that a host serves the site from. Run the production build there.`, 'Point web at the production start command.', 'config');
       return;
     }
     if (base.startsWith('Dockerfile')) {

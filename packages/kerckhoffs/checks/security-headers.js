@@ -84,7 +84,7 @@ function setsNo(p, name, anchor) {
   return `${by}${at ? `, and ${at.file}:${at.line} sets one` : `, and no other file that was read${whole} sets one`}`;
 }
 // A test's server, where the app's own code names the header: nothing is missing.
-const ownSets = (p, name, anchor) => isTest(anchor.file) && [...valuesOf(p, name), ...p.partly.filter((h) => h.name === name)].find((h) => !isTest(h.file) && !isTool(h.file)) || null;
+const ownSets = (p, name, anchor) => isTest(anchor.file) && valuesOf(p, name).find((h) => h.value?.trim() && !partly(h, p) && !isTest(h.file) && !isTool(h.file)) || null;
 const capital = (s) => (s.startsWith('the ') ? `T${s.slice(1)}` : s);
 
 // apps/compiler/server.js in a repository with one package.json: what

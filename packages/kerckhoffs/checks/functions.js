@@ -36,6 +36,7 @@ import { read, callable } from '../lib/migrations.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { onlyTotals, rowByToken } from '../lib/definer-body.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { inCondition, isId, isP, isW, tokensOf } from '../lib/clauses.js';
@@ -176,21 +177,10 @@ function wantsSecret(f) {
   return /\bif\s+not\s+found\s+then\b|\bis\s+null\s+then\b|\binto\s+strict\b/i.test(f.body);
 }
 
-// Whether a where of its own finds the row by a token that the caller must bring.
-function wantsToken(f) {
-  const text = runs(f.body);
-  const where = text.match(/\bwhere\b[^;]*/gi) ?? [];
-  return where.length > 0 && where.every((w) => !/\bor\b/i.test(w) && (f.args ?? []).some((a) => a && /token|secret/i.test(a) && new RegExp(`\\b(?!\\w*hash)\\w*(?:token|secret)\\w*(?:\\s*::\\s*\\w+)?\\s*=\\s*${a}\\b|\\b${a}(?:\\s*::\\s*\\w+)?\\s*=\\s*(?:\\w+\\s*\\.\\s*)*(?!\\w*hash)\\w*(?:token|secret)`, 'i').test(w)));
-}
-// Whether it takes nothing, writes nothing and answers one value made of counts
-// and sums. Groups must ask how many are in them: one of a single row names it.
-function onlyTotals(f) {
-  const text = runs(f.body);
-  if (!Array.isArray(f.args) || f.args.length || WRITES.test(text) || ['setof', 'table', 'record'].includes(f.returns)) return false;
-  const reads = text.split(/\bselect\b/i).slice(1).filter((q) => /\bfrom\s+[\w"]/i.test(q));
-  return reads.length > 0 && reads.every((q) => (/\bgroup\s+by\b/i.test(q) ? /\bhaving\s+count\s*\(/i.test(q)
-    : /\b(?:count|sum|avg)\s*\(/i.test(q.split(/\bfrom\b/i)[0]) && !/\b(?:jsonb?_agg|jsonb?_object_agg|array_agg|string_agg|min|max)\s*\(/i.test(q)));
-}
+// Whether a text calls a function that the migrations make.
+const callsOne = (functions) => (text) => [...text.matchAll(/(?:\b(\w+)\s*\.\s*)?\b(\w+)\s*\(/g)].some(([, schema, name]) => functions.has(`${schema ?? 'public'}.${name}`));
+// Whether it takes nothing and answers one value made of counts and sums alone.
+const justTotals = (f) => Array.isArray(f.args) && !f.args.length && f.language === 'sql' && !['setof', 'table', 'record'].includes(f.returns) && onlyTotals(runs(f.body));
 
 // The policy that asks a function that only answers yes or no, or null.
 function askedByPolicy(f, tables) {
@@ -268,8 +258,8 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
     : f.maybeClosed ? `the do block at ${f.maybeClosed.file}:${f.maybeClosed.line} revokes rights on functions and may take them from this one`
     : through ? 'it calls a function that knows who is calling, and whether that stops anyone was not followed'
     : policy ? `it only answers yes or no, and policy ${policy} asks it, so its callers must be able to run it; what it tells about somebody else's id is for you to weigh`
-    : touches && !sign && wantsToken(f) ? 'it finds the row by a token that its caller must bring, and how hard that token is to guess and who is given it was not seen'
-    : touches && !sign && onlyTotals(f) ? 'it takes no argument, writes nothing and answers with counts and sums, and whether those are for everyone to see is for you to weigh' : null;
+    : touches && !sign && rowByToken(runs(f.body), f.args, callsOne(functions)) ? 'it finds the row by a token that its caller must bring, and how hard that token is to guess and who is given it was not seen'
+    : touches && !sign && justTotals(f) ? 'it takes no argument, writes nothing and answers with counts and sums, and whether those are for everyone to see is for you to weigh' : null;
   const does = !touches ? 'runs code that may read or write tables' : WRITES.test(runs(f.body)) ? 'writes to tables' : 'reads tables';
   const rpc = `/rest/v1/rpc/${f.name}${f.schema === 'public' ? '' : ` (with the Content-Profile: ${f.schema} header)`}`;
   const said = finding({
