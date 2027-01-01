@@ -70,3 +70,7 @@ export function errorTaken(program, at, place) {
   const by = program && takenBy(pathTo(program, at), null);
   return by?.block ? `${reasonFor(callsOf(by.block), lineOf(by.block), by.block.loc.end.line, ` of ${place.replace(/:\d+$/, '')}`)}` : `the error is taken at ${place}, and what it says was not followed`;
 }
+
+// Whether a reason is one of these, which name where to look and weaken nothing, and not one that was seen of the answer itself.
+const OWN = /^(?:the error may come from .+ in lines? \d+.*, and what it says then was not followed|it is (?:sent only|not sent) where `.+` holds \(line \d+\), and what the errors that are left say was not followed|what is handed to this function as the error was not followed|the error is taken at \S+:\d+, and what it says was not followed)$/;
+export const isWhence = (why) => OWN.test(why);
