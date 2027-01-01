@@ -129,6 +129,19 @@ describe('the other rules a count can prove', () => {
     // The time ran out after the sizes: nothing says so on the route, and another one was still asked.
     expect(again(both(), o)).toMatchObject({ state: 'unsure' });
   });
+  it('a compressed page: its files again, and no live stream that stands still because of it', () => {
+    const big = f({ rule: 'oversized-payload', about: { payload: 'uncompressed' } });
+    const made = (packed: boolean, flows?: boolean, path = '/app.js') => count(list('all', 2, 20, 20), { page: { files: [{ path, bytes: packed ? 90_000 : 300_000, text: true, packed }] }, routes: [{ route: PAGE, tables: ['public.lists'], reads: [], ...list('all', 2, 20, 20) }, { route: 'GET /live', why: 'it began an answer and did not end it', tables: [], reads: [], ...(flows === undefined ? {} : { flows }) }] });
+    const was = countProof(big, [big], made(false, true), ANN)!;
+    expect(was).toMatchObject({ on: ['GET /app.js'], streams: ['GET /live'] });
+    expect(countProofOf(JSON.parse(JSON.stringify(was)))).toEqual(was);
+    const o = { was, mended: [big], of: big };
+    expect(again(made(true, true), o)).toMatchObject({ state: 'fixed' });
+    expect(again(made(true, false), o)).toMatchObject({ state: 'still', reason: expect.stringContaining('GET /live no longer arrives') });
+    expect(again(made(true), o)).toMatchObject({ state: 'unsure' });
+    expect(again(made(false, true), o)).toMatchObject({ state: 'still' });
+    expect(again(made(true, true, '/other.js'), o)).toMatchObject({ state: 'unsure' });
+  });
   it('a missing index, and a pool with no limit: the same rows, and the judge no longer sees it', () => {
     const missing = f({ rule: 'missing-index', routes: undefined as never, about: { table: 'lists', columns: ['owner_id'] } });
     delete missing.routes;

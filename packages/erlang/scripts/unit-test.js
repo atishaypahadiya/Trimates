@@ -2044,6 +2044,14 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('no-timeout: a package of pages that serves too is not', said({ 'package.json': '{"dependencies":{"react-dom":"19.0.0","express":"5.0.0"}}', 'load.js': ask('base + id'), 'a.js': servesA }, 'no-timeout'), 'error');
   is('no-timeout: a pool of the server is a problem', said({ 'db.js': "import pg from 'pg';\nexport const pool = new pg.Pool();\n", 'a.js': servesB }, 'no-timeout'), 'error');
   is('oversized-payload: a host that compresses', said({ 'vercel.json': '{}', 'a.js': `${APP}app.get('/a', (q, r) => r.json({}));\n` }, 'oversized-payload'), 'silent');
+  const PAGES = `${APP}app.use(express.static('dist'));\n`;
+  for (const [file, text, want] of [
+    ['render.yaml', 'services:\n  - type: web\n', /^by hand: render\.yaml says that it runs on Render, whose own edge compresses/],
+    ['railway.toml', '[deploy]\n', /^by hand: railway\.toml says that it runs on Railway/],
+    ['fly.toml', '[http_service]\n  internal_port = 3000\n', /^by hand: fly\.toml says that it runs on Fly\.io/],
+    ['fly.toml', '[[services]]\n  protocol = "tcp"\n  [[services.ports]]\n    port = 5000\n', 'warning'],
+    ['Procfile', 'web: node a.js\n', 'warning'],
+  ]) is(`oversized-payload: what ${file} says of the host (${want instanceof RegExp ? 'its edge compresses' : 'nothing that compresses'})`, said({ [file]: text, 'a.js': PAGES }, 'oversized-payload'), want);
   const plain = (body, top = '') => said({ 'a.js': `${top}${APP}${body}\n` }, 'oversized-payload');
   is('oversized-payload: an app of short answers is by hand', plain("app.get('/a', (q, r) => r.json({ ok: true }));"), /^by hand: it was not seen to serve/);
   is('oversized-payload: one that serves the built pages is a problem', plain("app.use(express.static('dist'));\napp.get('/a', (q, r) => r.json({ ok: true }));"), 'warning');

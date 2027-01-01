@@ -1,6 +1,6 @@
 import type { Finding } from '../inspectors/types.js';
 import type { AccountsMade } from './accounts.js';
-import { type Counted, grewIn, judgeCount, type Route, type Statement } from './count.js';
+import { type Counted, grewIn, judgeCount, type Route, type Statement, textsOf } from './count.js';
 
 // What was counted of a finding before any fix, kept so that the same can be counted with the fix in, also by a run that
 // continues this one. grew: the queries that grew, by the number Postgres gives each; ids: every query of the route.
@@ -13,6 +13,9 @@ export type CountProof = {
   who: string;
   routes: { route: string; admin?: true; ids: string[]; grew: string[]; number: Sizes; rows: Sizes; bytes: Sizes; tables: string[] }[];
   tables: Record<string, number>;
+  // small: it holds, and costs a caller next to nothing. streams: the routes whose answer never ends and could be read.
+  small?: true;
+  streams?: string[];
 };
 const OFS = ['rows', 'calls', 'index', 'packed', 'waits'] as const;
 type Of = (typeof OFS)[number];
@@ -33,13 +36,19 @@ const sizes = (r: Route, of: (statements: Statement[], s: (typeof SIZES)[number]
 const most = (r: Route, ids: readonly string[], what: (s: Statement) => number) => sizes(r, (all) => Math.max(0, ...all.filter((s) => ids.includes(s.id)).map(what)));
 const given = (s: Statement) => s.calls * s.rows;
 
+const NONE: Sizes = { first: 0, few: 0, many: 0 };
+// A script or a style of the start page, which reads no table and is asked once.
+const fileIn = (counted: Counted, route: string) => textsOf(counted).find((t) => t.file && t.route === route);
+
 // What a count proved of a finding, or undefined: a report it did not see, or could not judge, stays what it was.
 export function countProof(f: Finding, all: Finding[], counted: Counted, who: string): CountProof | undefined {
   const said = judgeCount(f, all, counted);
   const of = OF[f.rule];
   if (said.state !== 'seen' || !of) return undefined;
-  const routes = said.on.flatMap((route) => {
+  const routes: CountProof['routes'] = said.on.flatMap((route) => {
     const r = counted.routes.find((x) => x.route === route);
+    const file = r ? undefined : fileIn(counted, route);
+    if (file) return [{ route, ids: [], grew: [], number: NONE, rows: NONE, bytes: { first: file.sent.bytes, few: file.sent.bytes, many: file.sent.bytes }, tables: [] }];
     if (!r) return [];
     const ids = idsOf(r);
     const grew = of === 'rows' || of === 'calls' ? grewIn(r, of).map(([, , id]) => id) : [];
@@ -48,7 +57,8 @@ export function countProof(f: Finding, all: Finding[], counted: Counted, who: st
   });
   if (!routes.length) return undefined;
   const tables = Object.fromEntries([...new Set(routes.flatMap((r) => r.tables))].flatMap((t) => (counted.tables[t] ? [[t, counted.tables[t]!.rows]] : [])));
-  return { of, on: said.on, reason: said.reason, who, routes, tables };
+  const streams = counted.routes.filter((r) => r.flows).map((r) => r.route);
+  return { of, on: said.on, reason: said.reason, who, routes, tables, ...(said.small ? { small: true as const } : {}), ...(of === 'packed' && streams.length ? { streams } : {}) };
 }
 
 // A fix that holds leaves nothing of this to chance: anything that could not be counted the same way is no answer.
@@ -66,6 +76,7 @@ export function countAgain(f: Finding, before: CountProof, mended: Finding[], al
   const numbers: { before: Sizes; after: Sizes; loose: boolean }[] = [];
   for (const b of before.routes) {
     const r = after.routes.find((x) => x.route === b.route);
+    if (!r && before.of === 'packed' && fileIn(after, b.route)) { numbers.push({ before: NONE, after: NONE, loose: false }); continue; }
     if (!r) return unsure(`${b.route} was not asked`);
     if (r.why || !r.first || !r.few || !r.many) return unsure(`${b.route}: ${r.why ?? 'it was not asked with more rows'}`);
     if (Boolean(r.admin) !== Boolean(b.admin)) return unsure('the copy could not be asked as the same kind of person as before');
@@ -84,6 +95,12 @@ export function countAgain(f: Finding, before: CountProof, mended: Finding[], al
     const said = judgeCount({ ...f, routes: before.on }, all, after);
     if (said.state === 'seen') return still(said.reason);
     if (said.state !== 'not-seen') return unsure(said.reason);
+    // Packed and never flushed, a live stream stands still, and the page that waits for it says nothing.
+    for (const route of before.streams ?? []) {
+      const now = after.routes.find((r) => r.route === route)?.flows;
+      if (now === false) return still(`the live answer of ${route} no longer arrives while it is open`);
+      if (now === undefined) return unsure(`the live answer of ${route} was not looked at again`);
+    }
     const untold = before.on.find((route) => !said.on.includes(route));
     if (untold) return unsure(`${untold} was not looked at again`);
   }
@@ -161,7 +178,9 @@ export function countProofOf(v: unknown): CountProof | undefined {
     const [ids, grew, read, number, rows, bytes] = [strings(r.ids), strings(r.grew), strings(r.tables), sizesOf(r.number), sizesOf(r.rows), sizesOf(r.bytes)];
     return str(r.route) && ROUTE.test(r.route) && ids && grew && read && number && rows && bytes ? { route: r.route, ...(r.admin === true ? { admin: true as const } : {}), ids, grew, number, rows, bytes, tables: read } : undefined;
   });
-  return routes.every((r) => r !== undefined) ? { of, on, reason: o.reason, who: o.who, routes, tables: Object.fromEntries(tables) as Record<string, number> } : undefined;
+  const streams = o.streams === undefined ? [] : strings(o.streams, (r) => ROUTE.test(r));
+  if (!streams) return undefined;
+  return routes.every((r) => r !== undefined) ? { of, on, reason: o.reason, who: o.who, routes, tables: Object.fromEntries(tables) as Record<string, number>, ...(o.small === true ? { small: true as const } : {}), ...(streams.length ? { streams } : {}) } : undefined;
 }
 export function countedAgainOf(v: unknown): CountedAgain | undefined {
   const o = obj(v);

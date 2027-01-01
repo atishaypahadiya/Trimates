@@ -6,13 +6,17 @@ import type { Finding } from '../inspectors/types.js';
 export type Statement = { id: string; calls: number; rows: number };
 type Numbers = { bytes: number; statements: Statement[] };
 type Read = { table: string; by: string[]; found: string[]; whole: boolean; keeps: number; rows: number };
-export type Route = { route: string; why?: string; signIn?: true; admin?: true; loose?: string[]; tables: string[]; first?: Numbers; few?: Numbers; many?: Numbers; sent?: { bytes: number; text: boolean; packed: boolean }; reads: Read[] };
+// asked: the accept-encoding the request went out with.
+export type Sent = { bytes: number; text: boolean; packed: boolean; asked?: string };
+// flows: of a route whose answer never ends, whether something of it could be read while it was still open.
+export type Route = { route: string; why?: string; signIn?: true; admin?: true; loose?: string[]; tables: string[]; first?: Numbers; few?: Numbers; many?: Numbers; sent?: Sent; flows?: boolean; reads: Read[] };
 // One request, sent while the tables it reads were held: whether a query was seen to wait, and whether it gave up.
 type Held = { route: string; held: boolean; reached: boolean; ended: boolean; seconds: number };
 // slow: also hold what one request reads, for a report of a pool whose queries may wait for ever.
 export type CountInput = { routes: string[]; slow?: true };
-export type Counted = { held?: Held; why?: string; tables: Record<string, { rows: number; why?: string }>; routes: Route[] };
-export type CountSaid = { state: 'seen' | 'not-seen' | 'not-tried'; reason: string; on: string[] };
+// page: the scripts and styles that the app's own start page loads from the app.
+export type Counted = { page?: { files: (Sent & { path: string })[] }; held?: Held; why?: string; tables: Record<string, { rows: number; why?: string }>; routes: Route[] };
+export type CountSaid = { state: 'seen' | 'not-seen' | 'not-tried'; reason: string; on: string[]; small?: true };
 
 const MAX_ROUTES = 60;
 export const COUNTS: ReadonlySet<string> = new Set(['unbounded-query', 'n-plus-one', 'missing-index', 'oversized-payload', 'no-timeout']);
@@ -26,6 +30,7 @@ export const routesToAsk = (findings: Finding[], routes: string[]) => [...new Se
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 const str = (v: unknown): v is string => typeof v === 'string' && v.length <= 300;
 const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+const sentIn = (v: unknown): Sent | undefined => ((s) => (s && num(s.bytes) ? { bytes: s.bytes, text: s.text === true, packed: s.packed === true, ...(str(s.asked) && /^[\w, ]{1,40}$/.test(s.asked) ? { asked: s.asked } : {}) } : undefined))(obj(v));
 const list = (v: unknown, max: number): unknown[] => (Array.isArray(v) ? v.slice(0, max) : []);
 
 function numbers(v: unknown): Numbers | undefined {
@@ -51,7 +56,7 @@ export function readCount(text: string, say: (s: string) => string): Counted | u
   const routes = list(o.routes, MAX_ROUTES).flatMap((v): Route[] => {
     const r = obj(v);
     if (!r || !str(r.route) || !PLAIN.test(r.route)) return [];
-    const [first, few, many, sent] = [numbers(r.first), numbers(r.few), numbers(r.many), obj(r.sent)];
+    const [first, few, many, sent] = [numbers(r.first), numbers(r.few), numbers(r.many), sentIn(r.sent)];
     return [{
       route: r.route,
       ...(str(r.why) ? { why: say(r.why) } : {}),
@@ -62,16 +67,18 @@ export function readCount(text: string, say: (s: string) => string): Counted | u
       ...(first ? { first } : {}),
       ...(few ? { few } : {}),
       ...(many ? { many } : {}),
-      ...(sent && num(sent.bytes) ? { sent: { bytes: sent.bytes, text: sent.text === true, packed: sent.packed === true } } : {}),
+      ...(sent ? { sent } : {}),
+      ...(typeof r.flows === 'boolean' ? { flows: r.flows } : {}),
       reads: list(r.reads, 100).flatMap((x): Read[] => {
         const t = obj(x);
         return t && str(t.table) && num(t.keeps) && num(t.rows) && typeof t.whole === 'boolean' ? [{ table: t.table, by: list(t.by, 100).filter(str), found: list(t.found, 100).filter(str), whole: t.whole, keeps: t.keeps, rows: t.rows }] : [];
       }),
     }];
   });
+  const files = list(obj(o.page)?.files, 30).flatMap((v) => ((x, sent) => (x && sent && str(x.path) && /^\/[\w./@~+%-]{1,200}$/.test(x.path) ? [{ path: x.path, ...sent }] : []))(obj(v), sentIn(v)));
   const h = obj(o.held);
   const held = h && str(h.route) && PLAIN.test(h.route) && num(h.seconds) ? { route: h.route, held: h.held === true, reached: h.reached === true, ended: h.ended === true, seconds: h.seconds } : undefined;
-  return { ...(held ? { held } : {}), ...(str(o.why) ? { why: say(o.why) } : {}), tables, routes };
+  return { ...(held ? { held } : {}), ...(str(o.why) ? { why: say(o.why) } : {}), tables, routes, ...(files.length ? { page: { files } } : {}) };
 }
 
 const n = (x: number) => Math.round(x).toLocaleString('en-US');
@@ -128,14 +135,31 @@ function index(f: Finding, counted: Counted): CountSaid | string {
   return at.length ? `no request showed whether ${table} needs it` : `no request that was answered looks in ${table} by ${f.about!.columns![0]}`;
 }
 
+// Ten packets, which a new connection sends before it waits for the first word back (RFC 6928): a text that fits in
+// them is there just as soon uncompressed.
+const ONE_FLIGHT = 14_600;
+export type Text = { route: string; file?: true; sent: Sent };
+export const textsOf = (counted: Counted): Text[] => [
+  ...counted.routes.flatMap((r) => (r.sent?.text ? [{ route: r.route, sent: r.sent }] : [])),
+  ...(counted.page?.files ?? []).flatMap((f) => (f.text ? [{ route: `GET ${f.path}`, file: true as const, sent: f }] : [])),
+];
+
 function packed(counted: Counted): CountSaid | string {
+  const texts = textsOf(counted);
   // Below this an app that compresses rightly leaves an answer as it is.
-  const big = counted.routes.filter((r) => r.sent?.text && (r.sent.packed || r.sent.bytes >= 4096));
-  const plain = big.filter((r) => !r.sent!.packed);
-  if (!big.length) return 'no answer was a text long enough to compress';
+  const big = texts.filter((r) => r.sent.packed || r.sent.bytes >= 4096);
+  const plain = big.filter((r) => !r.sent.packed);
+  const none = 'no answer was a text long enough to compress';
+  if (!big.length) return texts.length ? { state: 'not-tried', reason: `${none}: the longest had ${n(Math.max(...texts.map((r) => r.sent.bytes)))} bytes`, on: [], small: true } : none;
   if (!plain.length) return { state: 'not-seen', reason: 'every long text it sent was compressed', on: big.map((r) => r.route) };
   if (plain.length < big.length) return 'some of its long texts were compressed and some were not';
-  return { state: 'seen', reason: `asked for a compressed answer, it sent ${n(Math.max(...plain.map((r) => r.sent!.bytes)))} bytes of text as they are`, on: plain.map((r) => r.route) };
+  const files = plain.filter((r) => r.file);
+  const rest = plain.filter((r) => !r.file);
+  const sum = files.reduce((all, r) => all + r.sent.bytes, 0);
+  const most = Math.max(0, ...rest.map((r) => r.sent.bytes));
+  const asked = plain.every((r) => r.sent.asked) ? ` (accept-encoding: ${plain[0]!.sent.asked})` : '';
+  const said = [...(files.length ? [`the ${files.length === 1 ? 'script or style' : `${files.length} scripts and styles`} its start page loads (${n(sum)} bytes)`] : []), ...(rest.length ? [`${n(most)} bytes of text${files.length ? ` on ${rest.find((r) => r.sent.bytes === most)!.route}` : ''}`] : [])];
+  return { state: 'seen', reason: `asked for a compressed answer${asked}, it sent uncompressed: ${said.join(' and ')}`, on: plain.map((r) => r.route), ...(Math.max(sum, most) < ONE_FLIGHT ? { small: true as const } : {}) };
 }
 
 function waits(all: Finding[], counted: Counted): CountSaid | string {

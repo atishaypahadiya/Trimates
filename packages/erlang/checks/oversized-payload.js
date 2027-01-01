@@ -26,13 +26,13 @@
 // Fixes are guided: which columns the caller uses, which endpoint to batch
 // behind, and whether a proxy compresses are judgements.
 
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { excluded } from '../lib/scope.js';
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, origin, isLib, isGlobal, symbolAt, functionName, declOf, evalObject, lookup } from '../lib/resolve.js';
 import { readSources } from '../lib/sources.js';
-import { perFile } from '../lib/isolate.js';
+import { decode, perFile } from '../lib/isolate.js';
 import { proxyFiles } from '../lib/proxies.js';
 import { findHandlers } from '../lib/handlers.js';
 import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
@@ -46,10 +46,19 @@ const CALL_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', '
 const ITERATORS = new Set(['map', 'forEach', 'flatMap']);
 
 const SELECT_NOTE = 'Select the columns the response and its callers use, not every column: a list multiplies each unused column by its rows (DAT-04).';
+// @fastify/compress reaches only routes that are added once it is loaded, hence the await, and leaves an event stream as
+// it is. compression packs one like any other text, and holds its events back until something flushes them.
 const COMPRESS_NOTE = {
-  fastify: "Register @fastify/compress right after the app is made: import compress from '@fastify/compress'; app.register(compress). Leave it out only if a proxy in front of the app compresses, and then say so in that proxy's configuration (DAT-08).",
-  express: "Use the compression middleware before the routes: import compression from 'compression'; app.use(compression()). Leave it out only if a proxy in front of the app compresses (DAT-08).",
+  fastify: "Where nothing in front of the app compresses, add the package (npm install @fastify/compress), and load it before the first route and before @fastify/static: import compress from '@fastify/compress'; await app.register(compress). Without the await, routes written right after it are not compressed. It leaves live streams (text/event-stream) and answers that are compressed already as they are. Where something in front compresses, change nothing (DAT-08).",
+  express: "Where nothing in front of the app compresses, add the package (npm install compression), and use it before the routes: import compression from 'compression'; app.use(compression({ filter: (req, res) => !/^text\\/event-stream/i.test(String(res.getHeader('Content-Type'))) && compression.filter(req, res) })). The filter leaves live streams as they are: compressed, their events wait until something flushes them. Where something in front compresses, change nothing (DAT-08).",
 };
+// Hosts whose own edge compresses what an app sends, by the file that names them, as their documentation says. Heroku
+// says that it does not.
+const EDGES = [
+  { files: ['render.yaml', 'render.yml'], name: 'Render' },
+  { files: ['railway.json', 'railway.toml'], name: 'Railway' },
+  { files: ['fly.toml'], name: 'Fly.io', when: /^\s*\[http_service\]|handlers\s*=\s*\[[^\]]*["']http["']/m },
+];
 const CHATTY_NOTE = 'Fetch what the page shows for every item in one call: give the service an endpoint that takes the list (GET /items/prices?ids=1,2,3, with a cap on the ids) and look the results up by key, rather than one call per item (DAT-09).';
 
 export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
@@ -292,7 +301,13 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   // Proxies in the repository that compress.
   for (const { file, text } of proxyFiles(root, gaps)) if (/\bgzip\s+on\b/.test(text) || /^\s*encode\b/m.test(text)) stats.proxyCompresses.push(file);
   // Vercel and Netlify compress what an app of theirs answers.
-  for (const file of ['vercel.json', 'netlify.toml']) for (const dir of new Set(['', ...apps.map((a) => fileOf(a.node).split('/').slice(0, -1)).flatMap((p) => p.map((_, i) => `${p.slice(0, i + 1).join('/')}/`))])) if (existsSync(join(root, dir, file)) && !excluded(join(root, dir, file))) stats.proxyCompresses.push(`${dir}${file}`);
+  const above = [...new Set(['', ...apps.map((a) => fileOf(a.node).split('/').slice(0, -1)).flatMap((p) => p.map((_, i) => `${p.slice(0, i + 1).join('/')}/`))])];
+  const named = (file) => above.filter((dir) => existsSync(join(root, dir, file)) && !excluded(join(root, dir, file))).map((dir) => `${dir}${file}`);
+  for (const file of ['vercel.json', 'netlify.toml']) stats.proxyCompresses.push(...named(file));
+  let edge = null;
+  for (const { files: names, name, when } of EDGES) for (const file of names.flatMap(named)) perFile(gaps, file, () => {
+    if (!edge && lstatSync(join(root, file)).isFile() && lstatSync(join(root, file)).size < 100_000 && (!when || when.test(decode(readFileSync(join(root, file)))))) edge = `${file} says that it runs on ${name}, whose own edge compresses what an app sends`;
+  });
   if ([...files.values()].some((t) => /['"]onSend['"]/.test(t) && /createGzip|createBrotli|gzipSync|brotliCompress|[cC]ompress\w*Hook/.test(t))) compressed = true;
   stats.apps = apps.length;
   if (compressed || stats.proxyCompresses.length) stats.skipped.compressed += apps.length;
@@ -305,7 +320,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       const afterImports = imports.length ? sf.getLineAndCharacterOfPosition(imports.at(-1).end).line + 2 : 1;
       const afterApp = sf.getLineAndCharacterOfPosition(stmt.end).line + 2;
       findings.push({ rule: 'DAT-08', kind: 'uncompressed', node: n, reach: [], keyParts: [`${fileOf(n)}#${symbolAt(n) ?? '<module>'}`, 'uncompressed'],
-        message: `The ${app.framework === 'fastify' ? 'Fastify' : 'Express'} app made here sends its responses uncompressed: no ${app.framework === 'fastify' ? '@fastify/compress' : 'compression middleware'} is registered, and no proxy configuration in the repository compresses. Compression can cut a text response by up to 70% (MDN), so every response is sent at its full size (DAT-08).`,
+        message: `The ${app.framework === 'fastify' ? 'Fastify' : 'Express'} app made here sends its responses uncompressed: no ${app.framework === 'fastify' ? '@fastify/compress' : 'compression middleware'} is registered, and no proxy configuration in the repository compresses. Where nothing in front of it does either, every text is sent at its full size, and compression can cut one by up to 70% (MDN). A server in front, such as nginx or the host's own edge, may do it: the code does not say (DAT-08).`,
         fix: { kind: 'guided', locations: [...new Set([afterImports, lineOf(n), afterApp])].sort((a, b) => a - b).map((line) => ({ file: fileOf(n), line })), note: COMPRESS_NOTE[app.framework] } });
     }
   }
@@ -330,7 +345,8 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       where: { locations: [locationOf(f.node)], ...(endpoints.length ? { endpoints } : {}) },
       extension: { strength: 'SHOULD', payload: f.kind, ...(info ? { unresolved: true } : {}), fix: f.fix },
     });
-    if (f.kind === 'uncompressed' && !large) doubts.set(made.fingerprint, 'it was not seen to serve the files of a web app, or a list that has no end, and a short answer gains little');
+    if (f.kind === 'uncompressed' && edge) doubts.set(made.fingerprint, edge);
+    else if (f.kind === 'uncompressed' && !large) doubts.set(made.fingerprint, 'it was not seen to serve the files of a web app, or a list that has no end, and a short answer gains little');
     return made;
   });
   return { findings: out, doubts, run: stats, incomplete: gaps };
