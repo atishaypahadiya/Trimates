@@ -21,7 +21,7 @@ const CSS = (field) => `body { font: 16px/1.5 sans-serif; margin: 16px; backgrou
 .wide { width: 1400px; } .off { display: none; }`;
 const PROSE = 'Each event is sent to the endpoints you choose, in the order it came, and is tried again for a day when one of them does not answer.';
 const html = (body) => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>Events</title><link rel="stylesheet" href="/site.css"></head><body><main>${body}</main></body></html>`;
-const HIDDEN = { stays: '', gone: 'display:none', clear: 'opacity:0', away: 'position:absolute;left:-9999px', shut: 'height:0;overflow:hidden', small: 'font-size:0', none: 'color:transparent', rolled: 'height:20px;overflow:auto' };
+const HIDDEN = { stays: '', gone: 'display:none', clear: 'opacity:0', away: 'position:absolute;left:-9999px', shut: 'height:0;overflow:hidden', small: 'font-size:0', none: 'color:transparent', rolled: 'height:20px;overflow:auto', olive: 'color:#550', see: 'color:oklch(0.4 0.1 120 / 0)' };
 const pagesAt = (worse) => ({
   '/hidden': html(Object.entries(HIDDEN).map(([name, style]) => `<div style="${worse ? style : ''}"><p>Word ${name}</p></div>`).join('') + `<button class="fine" style="${worse ? 'background:none;border:0' : 'background:#eee'}">x</button>`),
   '/open': html('<div style="display:flex;gap:8px"><button style="height:36px;border:1px solid #555">Save</button><input aria-label="Name" style="height:38px;box-sizing:border-box;border:1px solid #555;font-size:16px"></div>'),
@@ -89,8 +89,8 @@ export async function run() {
     const hidden = async (i) => (await looks(servers[i].url, { paths: ['/hidden'], quiet: true })).looks[0].seen.find((p) => p.width === 1280);
     const [all, left] = [await hidden(0), await hidden(1)], words = (p) => p.texts.map((t) => t.who.words).filter((w) => /^Word/.test(w));
     is('every text a reader sees', words(all), Object.keys(HIDDEN).map((n) => `Word ${n}`));
-    is('and none that is hidden, in any way', words(left), ['Word stays', 'Word rolled']);
-    is('how a text is set', all.texts[0].look.split('|').slice(0, 2), ['rgb(0, 0, 0)', '16px']);
+    is('and none that is hidden, in any way', words(left), ['Word stays', 'Word rolled', 'Word olive']);
+    is('how a text is set', all.texts[0]?.look.split('|').slice(0, 2), ['rgb(0, 0, 0)', '16px']);
     is('a button that lost its box', [all, left].map((p) => p.controls.map((c) => c.boxed)), [[true], [false]]);
     const [open] = (await looks(servers[0].url, { paths: ['/open'], src: dir, only: ['site.css'], quiet: true })).looks[0].found.filter((f) => f.check === 'row-height');
     is('what an open point is about', [...(open?.own ?? [])].sort(), ['Name', 'Save']);

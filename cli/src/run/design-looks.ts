@@ -34,8 +34,9 @@ export function cleanLooks(looks: Looks, clean: (text: string) => string): Looks
   const once = (s: string) => known.get(s) ?? (known.set(s, clean(s.replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, ''))), known.get(s)!);
   return JSON.parse(JSON.stringify(looks), (_key, v: unknown) => (typeof v === 'string' ? once(v) : v)) as Looks;
 }
+// blind: the pages where nothing could tell whether a text was lost.
 // plain: each of worse without a word of the page, for a model that is to try again.
-export type LooksCompared = { worse: string[]; plain: string[]; told: string[]; pages: string[]; widths: number[] };
+export type LooksCompared = { worse: string[]; plain: string[]; told: string[]; pages: string[]; widths: number[]; blind: string[] };
 
 const LONG = 90;
 const SHORT = 30;
@@ -102,6 +103,10 @@ const FAULT_PLAIN: Record<Fault['check'], string> = {
   small: 'a control was smaller, and under 24 px',
 };
 
+// An empty list is as little to hold an edit against as none: a page with no text at all looks the same as one whose texts
+// were not seen.
+const holdsTexts = (p: SeenPage | undefined): p is SeenPage & { texts: NonNullable<SeenPage['texts']> } => Boolean(p?.texts?.length);
+
 const at = (looks: Looks, side: 0 | 1, p: Pick<SeenPage, 'page' | 'width'>) => looks[side].seen.find((x) => x.page === p.page && x.width === p.width);
 
 function comparePage(before: [SeenPage, SeenPage], after: [SeenPage, SeenPage], where: string): Pick<LooksCompared, 'worse' | 'plain' | 'told'> {
@@ -162,7 +167,7 @@ function comparePage(before: [SeenPage, SeenPage], after: [SeenPage, SeenPage], 
 }
 
 export function compareLooks(before: Looks, after: Looks): LooksCompared {
-  const out: LooksCompared = { worse: [], plain: [], told: [], pages: [], widths: [] };
+  const out: LooksCompared = { worse: [], plain: [], told: [], pages: [], widths: [], blind: [] };
   for (const one of before[0].seen) {
     const two = at(before, 1, one);
     if (!two || two.status !== one.status || two.landed !== one.landed) continue;
@@ -178,6 +183,7 @@ export function compareLooks(before: Looks, after: Looks): LooksCompared {
       out.plain.push(...plain);
       out.told.push(...told);
       if (!out.pages.includes(page)) out.pages.push(page);
+      if (![one, two, ...now].every(holdsTexts) && !out.blind.includes(page)) out.blind.push(page);
       if (!out.widths.includes(width)) out.widths.push(width);
     }
   }
@@ -233,7 +239,7 @@ export function changedElsewhere(before: Looks, after: Looks, own: Set<string>):
   const most = new Map<string, number>();
   for (const one of before[0].seen) {
     const sides = [one, at(before, 1, one), at(after, 0, one), at(after, 1, one)];
-    if (sides.some((p) => !p?.texts || p.controls.some((c) => c.look === undefined))) return undefined;
+    if (sides.some((p) => !holdsTexts(p) || p.controls.some((c) => c.look === undefined))) return undefined;
     const [b1, b2, a1, a2] = sides.map((p) => looksOf(p!));
     for (const [key, was] of b1!) {
       if (own.has((JSON.parse(key) as string[])[1]!)) continue;

@@ -7,6 +7,7 @@ export const MAX_ROUNDS = 4;
 export const MODEL_ROUNDS = 4;
 export const MODEL_POINTS = 4;
 export const MODEL_TRIES = 2;
+const BLIND = 'the texts of a page could not be compared';
 // More than this set otherwise beside the point is a change of the app's look, and not of one place in it.
 export const ELSEWHERE = 20;
 
@@ -66,6 +67,7 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
     const more: [string, string][] = [
       ...undone.map((c): [string, string] => [`the edit for ${c.name} no longer helped`, 'an edit that stood before it no longer helped']),
       ...(compared.pages.length || compared.worse.length ? [] : [['no page could be measured the same way twice', 'no page could be measured the same way twice'] as [string, string]]),
+      ...(compared.pages.length && compared.pages.every((p) => compared.blind.includes(p)) ? [[BLIND, BLIND] as [string, string]] : []),
     ];
     return { worse: [...others.map(([w]) => w), ...compared.worse, ...more.map(([w]) => w)], plain: [...others.map(([, p]) => p), ...compared.plain, ...more.map(([, p]) => p)], left: there(batch), compared, looks: after.looks };
   };
@@ -154,8 +156,8 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
     const { worse, plain, compared, looks } = judge(after, put.tree, stand?.changes ?? [], batch);
     const elsewhere = looks && changedElsewhere(stand?.looks ?? before.looks, looks, ownWords(f, before.looks));
     if (looks && elsewhere === undefined) {
-      worse.push('a page holds more texts than could be compared');
-      plain.push('a page holds more texts than could be compared');
+      if (!worse.includes(BLIND)) worse.push(BLIND);
+      if (!plain.includes(BLIND)) plain.push(BLIND);
     } else if (elsewhere! > ELSEWHERE) {
       worse.push(`${elsewhere} other texts and controls look different`);
       plain.push(`${elsewhere} other texts and controls changed their size, font or colour`);
@@ -180,5 +182,5 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
     return { outcomes, points, pages: [], widths: [], told: [], rounds };
   }
   for (const c of kept.changes) outcomes.set(c, { kept: true });
-  return { outcomes, points, head: (last as { head: string }).head, pages: kept.compared.pages, widths: kept.compared.widths, told: [...kept.compared.told, ...beside], rounds };
+  return { outcomes, points, head: (last as { head: string }).head, pages: kept.compared.pages.filter((p) => !kept!.compared.blind.includes(p)), widths: kept.compared.widths, told: [...kept.compared.told, ...beside], rounds };
 }

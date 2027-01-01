@@ -71,12 +71,14 @@ function inPage(sels) {
     }
     return right - left > 2 && bottom - top > 2 && right + scrollX > 0 && bottom + scrollY > 0;
   };
+  // Only a fourth number is how much of a colour shows: the last of "rgb(0, 0, 0)" is its blue.
+  const clear = (c) => parseFloat(/^rgba\(.*, ([\d.e-]+)\)$|\/ ([\d.e-]+)\)$/.exec(c)?.slice(1).find(Boolean) ?? 1) <= 0.02;
   const texts = [];
   for (const nodes of blocks.values()) for (const n of nodes) {
     if (!/[\p{L}\p{N}]/u.test(n.data)) continue;
     const el = n.parentElement, s = getComputedStyle(el);
     range.selectNodeContents(n);
-    if (through(el) <= 0.02 || /(?:, 0|\/ 0)\)$/.test(s.webkitTextFillColor) && s.backgroundClip !== 'text' || ![...range.getClientRects()].some((q) => shown(el, q))) continue;
+    if (through(el) <= 0.02 || clear(s.webkitTextFillColor) && s.backgroundClip !== 'text' || ![...range.getClientRects()].some((q) => shown(el, q))) continue;
     texts.push({ who: { ...who(el), words: say(n.data) }, look: `${s.color}|${s.fontSize}|${s.fontFamily.slice(0, 80)}` });
   }
   return { known, lines, texts, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };

@@ -2463,7 +2463,7 @@ describe('start_run fixing what it proves', () => {
     const pages = (findings: unknown[]) => ({ report: { ...ittenReport([]), findings, pages: { read: ['/', '/orders'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } }, exit: 1 });
     const WHO = { tag: 'p', classes: '', words: 'Invoices' };
     const looksAt = (found: string[], cut = false) => {
-      const look = { seen: ['/', '/orders'].flatMap((page) => [390, 1280].map((width) => ({ page, width, landed: page, status: 200, controls: [], rows: [], lines: [], faults: cut ? [{ check: 'cut', who: WHO, by: 3 }] : [] }))), found: found.map((check) => ({ check, cause: `rule|.${check}`, file: 'site.css', head: `${check}.`, pages: ['/'] })) };
+      const look = { seen: ['/', '/orders'].flatMap((page) => [390, 1280].map((width) => ({ page, width, landed: page, status: 200, controls: [], rows: [], lines: [], texts: [{ who: WHO, look: 'black|16px' }], faults: cut ? [{ check: 'cut', who: WHO, by: 3 }] : [] }))), found: found.map((check) => ({ check, cause: `rule|.${check}`, file: 'site.css', head: `${check}.`, pages: ['/'] })) };
       return { ...ittenReport([]), looks: [look, look] };
     };
     const designSetup = (findings: unknown[], look: FakeInspectorPlan, plan: FakeAgentPlan = { fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, s: Setup = {}) => {

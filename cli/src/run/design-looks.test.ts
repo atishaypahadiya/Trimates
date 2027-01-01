@@ -90,7 +90,7 @@ describe('the page’s own unrest', () => {
 
   it('leaves out a page that one look before did not get', () => {
     const none: Look = { seen: [], found: [] };
-    expect(compare([look(), none], look({ faults: [fault('cut', 'Total', 0)] }))).toEqual({ worse: [], plain: [], told: [], pages: [], widths: [] });
+    expect(compare([look(), none], look({ faults: [fault('cut', 'Total', 0)] }))).toEqual({ worse: [], plain: [], told: [], pages: [], widths: [], blind: [] });
   });
 });
 
@@ -132,7 +132,7 @@ it('tells a new finding about the whole app beside the edit, and a pair in a row
 
 it('says which pages and widths it compared', () => {
   const both: Look = { seen: [page(), page({ width: 390 }), page({ page: '/orders', landed: '/orders' })], found: [] };
-  expect(compare(both, both)).toEqual({ worse: [], plain: [], told: [], pages: ['/', '/orders'], widths: [390, 1280] });
+  expect(compare(both, both)).toEqual({ worse: [], plain: [], told: [], pages: ['/', '/orders'], widths: [390, 1280], blind: ['/', '/orders'] });
 });
 
 describe('a page that means harm', () => {
@@ -206,11 +206,19 @@ describe('what an edit takes away or changes beside its point', () => {
     expect(elsewhere(at('black|16px|sans'), at('black|18px|sans'))).toBe(30);
     expect(elsewhere(at('black|16px|sans'), at('black|18px|sans'), ['Word 1', 'Word 2'])).toBe(28);
     expect(elsewhere(at('black|16px|sans'), at('black|16px|sans'))).toBe(0);
-    const one = look({ texts: [], controls: [control('Save', 36, { look: 'a|16|36' })] });
-    expect(elsewhere(one, look({ texts: [], controls: [control('Save', 40, { look: 'a|16|40' })] }))).toBe(1);
+    const one = look({ texts: [text('Total')], controls: [control('Save', 36, { look: 'a|16|36' })] });
+    expect(elsewhere(one, look({ texts: [text('Total')], controls: [control('Save', 40, { look: 'a|16|40' })] }))).toBe(1);
   });
   it('does not say how much changed where a look could not hold the texts', () => {
     expect(elsewhere(look(many(1, 'a')), look())).toBeUndefined();
+    expect(elsewhere(look(many(0, 'a')), look(many(0, 'a')))).toBeUndefined();
+    expect(elsewhere(look(many(0, 'a')), look(many(1, 'a')))).toBeUndefined();
+  });
+  it('names a page whose list of texts is empty or not there, and still tells each text that is gone', () => {
+    const [some, none] = [look({ texts: [text('Total')] }), look({ texts: [] })];
+    expect(compare(some, some).blind).toEqual([]);
+    for (const [a, b] of [[none, none], [none, some], [look(), some], [some, look()], [some, none]] as const) expect(compare(a, b).blind).toEqual(['/']);
+    expect(compare(some, none).worse).toEqual(['"Total" no longer shows on / at 1280 px']);
   });
   it('sees the same point told of another cause', () => {
     const f = (cause: string) => ({ check: 'row-height', cause, head: 'h', pages: ['/'] });

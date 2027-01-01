@@ -6,7 +6,7 @@ import type { Look } from './design-looks.js';
 const change = (name: string): DesignChange => ({ name, findings: [{ rule: name, severity: 'medium', file: `${name}.css`, line: 1, message: 'm', cause: { file: `${name}.css`, line: 1 } } as Finding] });
 const WHO = { tag: 'p', classes: '', words: 'A word' };
 const look = (found: string[], cut: string[] = []): Look => ({
-  seen: [{ page: '/', width: 390, landed: '/', status: 200, controls: [], rows: [], lines: [], faults: cut.map((words) => ({ check: 'cut' as const, who: { ...WHO, words }, by: 0 })) }],
+  seen: [{ page: '/', width: 390, landed: '/', status: 200, controls: [], rows: [], lines: [], faults: cut.map((words) => ({ check: 'cut' as const, who: { ...WHO, words }, by: 0 })), texts: [{ who: WHO, look: 'black|16px' }] }],
   found: found.map((check) => ({ check, cause: `rule|.${check}`, file: `${check}.css`, head: `${check}.`, pages: ['/'] })),
 });
 const ALL = ['a', 'b', 'c', 'd'];
@@ -41,6 +41,22 @@ describe('putting design edits in', () => {
     expect(outcomes(r)).toEqual({ a: 'kept', b: 'kept' });
     expect(r).toMatchObject({ head: 'h-ab', pages: ['/'], widths: [390], rounds: 1 });
     expect(a.at()).toEqual(['a', 'b']);
+  });
+
+  it('puts them back where no page says its texts, and names only the pages that do as measured', async () => {
+    const edit = async (blind: string[]) => {
+      const a = app(['a']);
+      const { measure } = a.steps;
+      const on = (l: Look): Look => ({ ...l, seen: ['/', '/map'].flatMap((page) => l.seen.map((p) => ({ ...p, page, landed: page, texts: blind.includes(page) ? [] : p.texts! }))) });
+      a.steps.measure = async (before) => {
+        const m = await measure(before);
+        return 'error' in m ? m : { ...m, looks: [on(m.looks[0]), on(m.looks[1])] as const };
+      };
+      return designLoop(a.changes, a.steps);
+    };
+    const one = await edit(['/map']);
+    expect([outcomes(one), one.pages]).toEqual([{ a: 'kept' }, ['/']]);
+    expect(outcomes(await edit(['/', '/map']))).toEqual({ a: 'with it, the texts of a page could not be compared' });
   });
 
   it('halves them when something got worse, keeps the ones that hold together, and puts the other back with what it did', async () => {
@@ -120,7 +136,7 @@ describe('asking a model for the points without an edit', () => {
       const base = look(all.filter((n) => !settled.includes(n)), now.flatMap((d) => d.cut ?? []));
       const moved = on.filter((c) => did.get(c)?.moved).map((c) => ({ ...base.found.find((f) => f.check === c.name)!, cause: 'class|other' }));
       const restyled = now.reduce((n, d) => n + (d.restyled ?? 0), 0);
-      const seen = over.texts === false ? base.seen : base.seen.map((p) => ({ ...p, texts: WORDS.filter((w) => !now.some((d) => d.gone?.includes(w))).map((w, i) => text(w, i < restyled ? 'black|13px' : 'black|16px')) }));
+      const seen = over.texts === false ? base.seen.map(({ texts: _, ...p }) => p) : base.seen.map((p) => ({ ...p, texts: WORDS.filter((w) => !now.some((d) => d.gone?.includes(w))).map((w, i) => text(w, i < restyled ? 'black|13px' : 'black|16px')) }));
       const l: Look = { seen, found: [...base.found.filter((f) => !moved.some((m) => m.check === f.check)), ...moved] };
       return [l, l] as const;
     };
@@ -207,7 +223,7 @@ describe('asking a model for the points without an edit', () => {
   it('asks for nothing a ready edit has settled, and does not judge pages whose texts it was not given', async () => {
     const m = model(['b'], {}, ['a'], { settles: ['b'] });
     expect((await m.run()).said).toEqual({ b: 'settled' });
-    expect((await model(['b'], {}, [], { texts: false }).run()).said).toEqual({ b: '2: with it, a page holds more texts than could be compared' });
+    expect((await model(['b'], {}, [], { texts: false }).run()).said).toEqual({ b: '2: with it, the texts of a page could not be compared' });
   });
 
   it('keeps nothing of a model when the run is stopped, or the app broke elsewhere', async () => {
