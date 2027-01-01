@@ -24,6 +24,12 @@ function endOf(tokens, k) {
   return tokens.length - 1;
 }
 
+// The end of the value at k. What follows one in braces or quotes may be the rest of a page's markup, which no ; ends.
+function valueEnd(tokens, k) {
+  if (isPunct(tokens[k], '{')) return closing(tokens, k);
+  return tokens[k]?.type === 'str' && ['>', '/', '/>'].some((p) => isPunct(tokens[k + 1], p)) || tokens[k]?.type === 'str' && tokens[k + 1]?.type === 'name' ? k : endOf(tokens, k);
+}
+
 // Who is handed the address that token i is part of, as far as its own function
 // shows: { to: 'call', line, writes } for an HTTP request, { to: 'browser', line }
 // for a page that the visitor is sent to, or null.
@@ -35,7 +41,7 @@ export function handedTo(tokens, i) {
   const named = (t, k, all) => t?.type === 'name' && names.has(t.value) && !isPunct(all[k - 1], '.');
   for (let k = open + 1; k <= end; k++) {
     if (!isPunct(tokens[k], '=') || tokens[k - 1]?.type !== 'name') continue;
-    const stop = Math.min(endOf(tokens, k + 1), end);
+    const stop = Math.min(valueEnd(tokens, k + 1), end);
     if (!(k < i && i <= stop) && !has(tokens, named, k + 1, stop)) continue;
     if (isName(tokens[k - 1], ['href', 'location'])) return { to: 'browser', line: tokens[k].line };
     if (!isName(tokens[k + 1], 'await')) names.add(tokens[k - 1].value);
