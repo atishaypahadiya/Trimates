@@ -255,7 +255,7 @@ Itten does not wait for anything: the lock says when Itten is timing, and it is 
 
 ## Fixes
 
-The inspector changes no files, and `finding/1` has no field for a fix. Fixes come from a separate command:
+The inspector changes no files, and `finding/1` has no field for a fix. A finding of `inspector/app.js` about a whole app holds its edits in `itten.fix`, in the shapes below, for another program to apply. Fixes for one page come from a separate command:
 
 ```sh
 node <itten>/inspector/fix.js <url> --root <dir> [--system itten.system.json] [--out itten-fix] [--fast] [--no-engines] [--dry-run] [--apply fixes.json]

@@ -245,6 +245,18 @@ export function collect(opts) {
     return { left, right, top, bottom };
   };
 
+  // The layer over the page that an element is part of: a menu or a message that is fixed, or in the top layer.
+  const layer = (t) => { for (let a = t; a; a = a.parent) if (a.s.position === 'fixed' || a.el.matches?.(':popover-open, :modal')) return a; return null; };
+  // Whether an opaque layer the text is not part of lies over the middle of a line: the pixels there are the layer's.
+  const covered = (e, q) => {
+    for (const el of document.elementsFromPoint((q.left + q.right) / 2, (q.top + q.bottom) / 2)) {
+      if (el === e.el || el.contains(e.el) || e.el.contains(el)) return false;
+      const o = byEl.get(el);
+      if (o && col(o.s.backgroundColor)[3] > 0.95 && layer(o) && layer(o) !== layer(e)) return true;
+    }
+    return false;
+  };
+
   // ------------------------------------------------- spacing and type
   // These two checks only observe here. Values are judged across the whole
   // width sweep in inspect.js, so that one fluid rule (clamp, vw) is one
@@ -254,6 +266,19 @@ export function collect(opts) {
   if (want.has('spacing-scale') || opts.spacingObs) {
     const PROPS = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'row-gap', 'column-gap'];
     data.spacingObs = [];
+    data.spacingText = {};
+    // The texts a space belongs to: those in the element, or beside it.
+    const textsBy = (e) => {
+      for (const host of [e.el, e.el.parentElement]) {
+        const own = [];
+        for (const t of host ? textEntries : []) if (host.contains(t.el) && own.push([sel(t.el), r2(parseFloat(t.s.fontSize))]) === 12) break;
+        if (own.length) return own;
+      }
+      return [];
+    };
+    // The room kept for a menu or a bar that is fixed there is as wide as that bar, whatever the text does.
+    const bars = visEntries.filter((e) => /fixed|sticky/.test(e.s.position)).map((e) => e.r);
+    const clears = (p, x) => bars.some((r) => Math.abs((/left|right/.test(p) ? r.width : r.height) - x) <= 1);
     for (const e of visEntries) {
       if (!live(e, want.has('spacing-scale') ? 'spacing-scale' : 'spacing-unit')) continue;
       const flexGrid = /flex|grid/.test(e.s.display);
@@ -269,9 +294,9 @@ export function collect(opts) {
         if (!(v instanceof CSSUnitValue)) continue;
         if (v.unit !== 'px') { if (v.value !== 0) counts.relativeSpacing++; continue; }
         const x = r2(Math.abs(v.value));
-        if (x < 0.01) continue;
+        if (x < 0.01 || opts.spacingObs && clears(p, x)) continue;
         data.spacing[x] = (data.spacing[x] || 0) + 1;
-        if (data.spacingObs.length < 30000) { const k = sel(e.el); data.spacingObs.push([k, p, x]); if (!(k in data.labels)) { data.labels[k] = label(e.el); data.texts[k] = opening(e.el); } }
+        if (data.spacingObs.length < 30000) { const k = sel(e.el); data.spacingObs.push([k, p, x]); if (!(k in data.spacingText)) data.spacingText[k] = textsBy(e); if (!(k in data.labels)) { data.labels[k] = label(e.el); data.texts[k] = opening(e.el); } }
       }
     }
   }
@@ -298,7 +323,7 @@ export function collect(opts) {
   if (want.has('near-miss-edge')) {
     const items = [];
     for (const e of visEntries) {
-      if (!painted(e) || e.r.width < 4 || e.r.height < 4 || !live(e, 'near-miss-edge')) continue;
+      if (!painted(e) || e.r.width < 4 || e.r.height < 4 || !live(e, 'near-miss-edge') || !seenPart(e, e.r)) continue;
       items.push({ e, l: e.r.left, r: e.r.right, t: e.r.top, box: e.r, cx: (e.r.left + e.r.right) / 2, cy: (e.r.top + e.r.bottom) / 2 });
     }
     // Where the baseline sits in a line's box, as a fraction of the box's
@@ -536,8 +561,17 @@ export function collect(opts) {
     // computed family with the page's, whether or not they hold text yet.
     const declared = getComputedStyle(document.body).fontFamily;
     const controls = new Map();
+    // The browser's own font for a control, from one the page's rules do not reach. A family the page chose is a choice.
+    const probe = document.createElement('div');
+    probe.setAttribute('data-itten-probe', '');
+    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none';
+    const bare = {};
+    for (const tag of ['button', 'input', 'select', 'textarea']) { const c = document.createElement(tag); c.style.setProperty('all', 'revert', 'important'); probe.append(c); bare[tag] = c; }
+    document.body.append(probe);
+    for (const tag of Object.keys(bare)) bare[tag] = getComputedStyle(bare[tag]).fontFamily;
+    probe.remove();
     for (const e of visEntries) {
-      if (!/^(button|input|select|textarea)$/.test(e.tag) || e.s.fontFamily === declared || !live(e, 'font-fallback')) continue;
+      if (!/^(button|input|select|textarea)$/.test(e.tag) || e.s.fontFamily === declared || e.s.fontFamily !== bare[e.tag] || !live(e, 'font-fallback')) continue;
       const k = `${e.s.fontFamily}|${e.s.fontSize}`;
       if (!controls.has(k)) controls.set(k, []);
       controls.get(k).push(e);
@@ -573,9 +607,13 @@ export function collect(opts) {
       if (data.text.length >= 2500) break;
       if (!live(e, 'contrast')) continue;
       if (e.el.closest(':disabled, [aria-disabled="true"]')) continue;
+      // A dot or a bar between two words, kept from screen readers, is decoration (WCAG 1.4.3 leaves it out).
+      if (e.el.closest('[aria-hidden="true"]') && !/[\p{L}\p{N}]/u.test(e.el.textContent)) continue;
+      const inSight = lines(e).filter((q) => { const b = seenPart(e, q); return b && b.right - b.left > (q.right - q.left) / 2 && b.bottom - b.top > (q.bottom - q.top) / 2 && !covered(e, q); });
+      if (!inSight.length) continue;
       const clipText = /text/.test(e.s.webkitBackgroundClip || '') || /text/.test(e.s.backgroundClip || '');
       data.text.push({
-        el: E(e), lines: lines(e).slice(0, 8).map(P),
+        el: E(e), lines: inSight.slice(0, 8).map(P),
         color: col(e.s.webkitTextFillColor || e.s.color), opacity: r2(opacity(e.el)),
         size: parseFloat(e.s.fontSize), weight: parseFloat(e.s.fontWeight), clipText,
       });
@@ -621,7 +659,7 @@ export function collect(opts) {
       const clippedByAncestor = (e) => { let a = e.parent; while (a && a.el !== document.body) { if (a.s.overflowX !== 'visible') return true; a = a.parent; } return false; };
       const sticking = visEntries.filter((e) => e.el !== document.body && e.r.right > vw + 0.5 && (!e.parent || e.parent.r.right <= vw + 0.5) && !clippedByAncestor(e));
       const list = sticking.filter((e) => live(e, 'overflow'));
-      const wideText = textEntries.filter((t) => !clippedByAncestor(t) && lines(t).some((q) => q.right > vw + 0.5));
+      const wideText = textEntries.filter((t) => !clippedByAncestor(t) && lines(t).some((q) => seenPart(t, q)?.right > vw + 0.5));
       const textList = wideText.filter((t) => !wideText.some((o) => o !== t && o.el.contains(t.el)) && live(t, 'overflow'));
       if (list.length || textList.length) {
         for (const e of list.slice(0, 5)) {
@@ -692,6 +730,12 @@ export function collect(opts) {
   // -------------------------------------------------------------- overlap
   if (want.has('overlap')) {
     const B = 64, grid = new Map(), seen = new Set();
+    // A message laid over the page with a ground of its own hides what is under it: no two texts mix.
+    const passes = (a, b) => {
+      const [p, q] = [layer(a), layer(b)];
+      if (p === q) return false;
+      return [[p, a], [q, b]].some(([l, t]) => { for (let x = t; l && x; x = x === l ? null : x.parent) if (col(x.s.backgroundColor)[3] > 0.95) return true; return false; });
+    };
     for (const t of textEntries) {
       if (!live(t, 'overlap')) continue;
       const fs = parseFloat(t.s.fontSize);
@@ -711,6 +755,7 @@ export function collect(opts) {
               const pair = [sel(o.t.el), sel(t.el)].sort().join(' | ');
               if (seen.has(pair)) continue;
               seen.add(pair);
+              if (passes(o.t, t)) continue;
               report('overlap', 'error', pair, `Text overlaps other text: ${label(o.t.el)} and ${label(t.el)}.`, [o.t, t]);
             }
             cell.push(b); grid.set(k, cell);

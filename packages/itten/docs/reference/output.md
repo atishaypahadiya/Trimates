@@ -125,4 +125,38 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `render` | object |  |  |  |
 | `render.<key>.crisp` | integer | yes |  |  |
 | `render.<key>.blurred` | integer | yes |  |  |
+| `pages` | array of string |  |  | On a finding about a whole app (inspector/app.js): the paths of the pages it is on. |
+| `cause` | object |  |  | What to change, when that is not where it shows: a token, a CSS rule or a class list, the file and line that hold it when the project's folder was given, and at how many places a class list is written out. |
+| `cause.kind` | "token" or "rule" or "class" or "style" or "none" | yes |  |  |
+| `cause.name` | string |  |  |  |
+| `cause.file` | string |  |  |  |
+| `cause.line` | integer |  | minimum 1 |  |
+| `cause.places` | integer |  | minimum 1 |  |
+| `cause.share` | integer |  | minimum 1 | How many of the finding's cases this cause covers, when there are others. |
+| `cause.others` | integer |  | minimum 1 | How many other causes there are. |
+| `head` | string |  |  | On a finding about a whole app: the finding in one sentence of at most twelve words, which its message begins with. |
+| `below` | true |  |  | On a finding about a whole app: it stands below the ten that are told. |
+| `change` | string |  |  | The one change that settles a finding about a whole app, in words. |
+| `shown` | object |  |  | The value that strays and the app's own values it is held to. |
+| `shown.kind` | "page" | yes |  |  |
+| `shown.what` | string | yes |  |  |
+| `shown.value` | number | yes |  |  |
+| `shown.scale` | array of number | yes |  |  |
+| `fix` | object |  |  | On a finding about a whole app: the edits that settle it, in one shared place of the project's own source, to a value the app has already or a number a rule asks for. |
+| `fix.kind` | "auto" | yes |  |  |
+| `fix.edits` | array of object | yes | minItems 1; maxItems 40 |  |
+| `fix.edits[].file` | string | yes |  |  |
+| `fix.edits[].line` | integer | yes | minimum 1 |  |
+| `fix.edits[].column` | integer | yes | minimum 1 |  |
+| `fix.edits[].length` | integer | yes | minimum 0 |  |
+| `fix.edits[].replace` | string | yes |  |  |
+| `offer` | object |  |  | On a finding about a whole app: edits that settle it but may also change places that were fine, so they are the owner's to take. note says how many. |
+| `offer.edits` | array of object | yes | minItems 1; maxItems 40 |  |
+| `offer.edits[].file` | string | yes |  |  |
+| `offer.edits[].line` | integer | yes | minimum 1 |  |
+| `offer.edits[].column` | integer | yes | minimum 1 |  |
+| `offer.edits[].length` | integer | yes | minimum 0 |  |
+| `offer.edits[].replace` | string | yes |  |  |
+| `offer.note` | string | yes |  |  |
+| `unready` | string |  |  | On a finding about a whole app: why it brings no edit, in one clause. |
 | `broken` | array |  |  |  |

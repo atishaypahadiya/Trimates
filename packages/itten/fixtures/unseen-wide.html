@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A cut line on a page that scrolls sideways</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 1rem/1.5 Arial, sans-serif; color: #1a1a1a; background: #fff; padding: 1rem; }
+  .cut { width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .long { white-space: nowrap; }
+  .far { display: block; min-height: 44px; margin: 94rem 0; padding: 0 1rem; font: inherit; }
+  #ok-ring:focus-visible { outline: 3px solid #1a1a1a; }
+  #no-ring:focus-visible { outline: none; }
+</style>
+</head>
+<body>
+<p class="cut" id="ok-cut">https://example.com/a/very/long/address/of/a/page/that/nobody/reads/to/its/end/because/it/is/cut/short/by/its/own/box/and/goes/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/until/here</p>
+<p class="long" id="long">https://example.com/a/very/long/address/of/a/page/that/nobody/reads/to/its/end/and/that/no/box/cuts/so/the/page/moves/sideways/and/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/and/on/until/here</p>
+<button type="button" class="far" id="ok-ring">Its ring is seen</button>
+<button type="button" class="far" id="no-ring">Its ring is not there</button>
+</body>
+</html>

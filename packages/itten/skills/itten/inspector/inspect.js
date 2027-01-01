@@ -186,9 +186,9 @@ export function systemErrors(system) {
 // ------------------------------------------------------------- colour maths
 const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-const hex = (c) => '#' + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase();
-const blend = (fg, a, bg) => fg.slice(0, 3).map((v, i) => v * a + bg[i] * (1 - a));
+export const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+export const hex = (c) => '#' + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase();
+export const blend = (fg, a, bg) => fg.slice(0, 3).map((v, i) => v * a + bg[i] * (1 - a));
 
 // ------------------------------------------------------------------ helpers
 const rangeText = (ws) => {
@@ -302,13 +302,13 @@ export function refusedReport(url, reason, started = new Date()) {
 // nothing, without an error: the text that was to be hidden stays, and is
 // measured as its own background. A constructed sheet is not inline, so it
 // applies, and the page's own policy stays in force.
-const wear = (page, id, css) => page.evaluate(([i, c]) => {
+export const wear = (page, id, css) => page.evaluate(([i, c]) => {
   const s = new CSSStyleSheet();
   s.replaceSync(c);
   (window.__ittenSheets ??= new Map()).set(i, s);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
 }, [id, css]);
-const shed = (page, id) => page.evaluate((i) => {
+export const shed = (page, id) => page.evaluate((i) => {
   const s = window.__ittenSheets?.get(i);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter((x) => x !== s);
 }, id);
@@ -356,9 +356,10 @@ function indicatorArea(a, b, cssWidth) {
 }
 async function focusIssues(page) {
   const issues = [], tally = { judged: 0, meets: 0, browser: 0 };
-  const start = await page.evaluate(() => {
+  // Tab moves every box that scrolls, not only the page, and the contrast pass that follows measures what is in sight.
+  const start = await page.evaluateHandle(() => {
     document.activeElement?.blur?.();
-    return [window.scrollX, window.scrollY];
+    return { x: window.scrollX, y: window.scrollY, boxes: [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth).map((e) => [e, e.scrollLeft, e.scrollTop]) };
   });
   await wear(page, '__itten-focus', '*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }');
   const still = () => page.evaluate(() => Promise.race([
@@ -379,14 +380,16 @@ async function focusIssues(page) {
       const f = await page.evaluate(focused, FOCUS_PAD);
       if (!f || seen.has(f.element.sel)) break;
       seen.add(f.element.sel);
-      if (f.offscreen || f.typing || f.clip.width < 1 || f.clip.height < 1) continue;
+      if (f.offscreen || f.typing || f.view.width < 1 || f.view.height < 1) continue;
       // An animation that never ends (a pulse, a growing box above) moves
       // what is under the clip between the two shots, so animations are held
       // for them. The stop's own finite animations have finished by now.
       await hold(0);
-      const on = await page.screenshot({ clip: f.clip, fullPage: true });
+      // A picture of the whole page gives the page another height, and a box that scrolls inside it moves what it holds.
+      const shot = () => page.screenshot({ clip: f.view });
+      const on = await shot();
       await page.evaluate(() => document.activeElement?.blur?.());
-      const off = await page.screenshot({ clip: f.clip, fullPage: true });
+      const off = await shot();
       await hold(1);
       // Back to the element, so the next Tab goes on from it.
       await page.evaluate((sel) => { try { document.querySelector(sel)?.focus({ preventScroll: true }); } catch {} }, f.element.sel);
@@ -396,7 +399,7 @@ async function focusIssues(page) {
       // 2.4.13). 2.4.7 sets no size. A 1 px ring open or cut off on one side
       // still shows a reader where they are, so Itten fails an indicator under
       // half of a 1 px ring: a line along one edge, or none.
-      const change = indicatorArea(on, off, f.clip.width), area = Math.round(change.area), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
+      const change = indicatorArea(on, off, f.view.width), area = Math.round(change.area), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
       const thin = Math.round(2 * bw + 2 * bh - (8 - 2 * Math.PI) * r), full = Math.round(4 * bw + 4 * bh - (16 - 4 * Math.PI) * r);
       if (area < thin * FOCUS_SEEN && area + change.faint >= thin * FOCUS_SEEN) {
         const one = faint.get(f.ring) ?? { elements: [], ratios: [], whole: [] };
@@ -428,7 +431,12 @@ async function focusIssues(page) {
   } finally {
     await hold(1);
     await cdp?.detach().catch(() => {});
-    await page.evaluate(([x, y]) => { document.activeElement?.blur?.(); window.scrollTo(x, y); }, start).catch(() => {});
+    await page.evaluate(({ x, y, boxes }) => {
+      document.activeElement?.blur?.();
+      for (const [e, left, top] of boxes) if (e.scrollLeft !== left || e.scrollTop !== top) e.scrollTo({ left, top, behavior: 'instant' });
+      window.scrollTo(x, y);
+    }, start).catch(() => {});
+    await start.dispose().catch(() => {});
     await shed(page, '__itten-focus').catch(() => {});
   }
   return { issues, tally };
@@ -437,12 +445,12 @@ async function focusIssues(page) {
 // The contrast pass asks the browser for the page's own source again. A
 // service worker takes that for a request, answers it wrong, and the job was
 // dropped as one whose server had failed. A first visit has no worker either.
-const NO_WORKER = { serviceWorkers: 'block' };
+export const NO_WORKER = { serviceWorkers: 'block' };
 
 // Returns whether the network went quiet within 10 s of the load event,
 // with o.waitFor whether that selector appeared within 30 s, and whether the
 // page went still (see waitStill) at least `until` ms after the load event.
-async function load(page, url, o = {}, T = null, until = 0) {
+export async function load(page, url, o = {}, T = null, until = 0) {
   await page.goto(url, { waitUntil: 'load', timeout: 60000 });
   const networkIdle = await page.waitForLoadState('networkidle', { timeout: 10000 }).then(() => true, () => false);
   const waited = o.waitFor ? await page.waitForSelector(o.waitFor, { state: 'attached', timeout: 30000 }).then(() => true, () => false) : null;
@@ -846,6 +854,8 @@ async function pool(jobs, order, n, work) {
 // error that may pass (5xx, 408, 425, 429): nothing can be judged now, and
 // trying again may work. The run is refused and blocked; the command exits 75.
 export class Blocked extends Error {}
+// The address answered with something that is no web page, such as JSON: what is drawn then is the browser's.
+class NoPage extends Error {}
 const TEMPORARY = (status) => status >= 500 || [408, 425, 429].includes(status);
 // page.goto for the run's first load, with those failures as Blocked.
 async function firstLoad(page, url, opts) {
@@ -856,13 +866,15 @@ async function firstLoad(page, url, opts) {
     throw e;
   }
   if (res && TEMPORARY(res.status())) throw new Blocked(`the page answered HTTP ${res.status()}`);
+  const type = await page.evaluate(() => document.contentType).catch(() => null);
+  if (type && !/^(text\/html|application\/xhtml\+xml|image\/svg\+xml)$/.test(type)) throw new NoPage(`the address answered ${type}, not a web page`);
   return res;
 }
 
 export async function inspect(url, o = {}) {
   try { return await inspectRun(url, o); } catch (e) {
-    if (!(e instanceof Blocked)) throw e;
-    const report = { ...refusedReport(url, `temporarily blocked: ${e.message}; nothing was judged`), blocked: true };
+    if (!(e instanceof Blocked) && !(e instanceof NoPage)) throw e;
+    const report = e instanceof NoPage ? refusedReport(url, `${e.message}; nothing was judged`) : { ...refusedReport(url, `temporarily blocked: ${e.message}; nothing was judged`), blocked: true };
     if (o.out && !o.shard) { mkdirSync(resolve(o.out), { recursive: true }); writeFileSync(join(resolve(o.out), 'report.json'), JSON.stringify(report, null, 2)); }
     return report;
   }
@@ -1092,7 +1104,7 @@ async function inspectRun(url, o = {}) {
       const w = pass.w, last = w === keyWidths.at(-1);
       const res = await within(TO.check, 'the layout checks', () => runPass(page, pass, { recordSizes: last }, r));
       const d = res.data;
-      r.data = { textSizes: last ? d.textSizes : null, counts: res.counts, fontSizes: d.fontSizes, spacing: d.spacing, radii: d.radii, graphicFontSizes: d.graphicFontSizes, spacingObs: d.spacingObs, typeObs: d.typeObs, labels: d.labels, texts: d.texts };
+      r.data = { textSizes: last ? d.textSizes : null, counts: res.counts, fontSizes: d.fontSizes, spacing: d.spacing, radii: d.radii, graphicFontSizes: d.graphicFontSizes, spacingObs: d.spacingObs, spacingText: d.spacingText, typeObs: d.typeObs, labels: d.labels, texts: d.texts };
       await within(TO.check, 'keeping the findings', () => keep(page, r, res.issues, pass));
       const ty = await within(TO.check, 'the line checks', () => measured(page, () => page.evaluate(typography, { checks: TYPO, system, identifier: IDENTIFIER }), r));
       await within(TO.check, 'keeping the line findings', () => keep(page, r, ty.issues, pass));
@@ -1149,7 +1161,7 @@ async function inspectRun(url, o = {}) {
     async text200(page, pass, r) {
       const last = pass.w === keyWidths.at(-1);
       const res = await within(TO.check, 'the layout checks', () => runPass(page, pass, { recordSizes: last, spacingObs: true }, r));
-      r.data = { textSizes: last ? res.data.textSizes : null, spacingObs: res.data.spacingObs };
+      r.data = { textSizes: last ? res.data.textSizes : null, spacingObs: res.data.spacingObs, spacingText: res.data.spacingText };
       await within(TO.check, 'keeping the findings', () => keep(page, r, res.issues, pass));
       r.log = `  ${pass.label}: ${plural(res.issues.length, 'finding')}`;
     },
@@ -1368,7 +1380,7 @@ async function inspectRun(url, o = {}) {
     const renderedFonts = new Map();
     const drawing = [];
     const sizes = {};
-    const obs = { spacing: new Map(), spacing2: new Map(), type: new Map(), labels: new Map(), texts: new Map() };
+    const obs = { spacing: new Map(), spacing2: new Map(), grown: new Map(), sizes: new Map(), type: new Map(), labels: new Map(), texts: new Map() };
     const failed = new Map();
     const consoleErrors = [];
     const cropQueue = [];
@@ -1478,6 +1490,7 @@ async function inspectRun(url, o = {}) {
         for (const [k, v] of Object.entries(d.spacing)) distinct.spacing[k] = Math.max(distinct.spacing[k] ?? 0, v);
         for (const [k, v] of Object.entries(d.radii)) distinct.radii[k] = Math.max(distinct.radii[k] ?? 0, v);
         for (const [k, v] of Object.entries(d.graphicFontSizes)) distinct.insideGraphics[k] = Math.max(distinct.insideGraphics[k] ?? 0, v);
+        for (const [sel, texts] of Object.entries(d.spacingText)) obs.sizes.set(`${sel}|${w}`, texts);
         distinct.perWidth.push({ w, fontSizes: Object.keys(d.fontSizes).length, spacing: Object.keys(d.spacing).length });
         for (const [sel, prop, v] of d.spacingObs) { const k = sel + '|' + prop; if (!obs.spacing.has(k)) obs.spacing.set(k, new Map()); obs.spacing.get(k).set(w, v); }
         for (const [sel, ...v] of d.typeObs) { if (!obs.type.has(sel)) obs.type.set(sel, new Map()); obs.type.get(sel).set(w, v); }
@@ -1507,6 +1520,10 @@ async function inspectRun(url, o = {}) {
       const d = results[job.i]?.data;
       if (d) {
         if (d.textSizes) sizes.doubled = d.textSizes;
+        for (const [sel, texts] of Object.entries(d.spacingText)) {
+          const was = new Map(obs.sizes.get(`${sel}|${job.pass.w}`));
+          obs.grown.set(`${sel}|${job.pass.w}`, texts.some(([t, size]) => size > was.get(t) * 1.3));
+        }
         for (const [sel, prop, v] of d.spacingObs) { const k = sel + '|' + prop; if (!obs.spacing2.has(k)) obs.spacing2.set(k, new Map()); obs.spacing2.get(k).set(job.pass.w, v); }
       }
       take(job);
@@ -2044,6 +2061,8 @@ function spacingUnitFindings(obs) {
     if (!at2 || new Set(byW.values()).size >= 3) continue;
     const i = k.lastIndexOf('|'), sel = k.slice(0, i), prop = k.slice(i + 1);
     for (const [w, v] of byW) {
+      // Where the text by it keeps its size as well, nothing grows apart: text-resize tells that.
+      if (!obs.grown.get(`${sel}|${w}`)) continue;
       if (v < 2 || !at2.has(w) || Math.abs(at2.get(w) - v) >= 0.5) continue;
       let g = groups.get(v);
       if (!g) groups.set(v, (g = { sels: [], props: new Set(), ws: new Set(), n: 0 }));
@@ -2277,6 +2296,14 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
   // For typefaces: each face that draws the most of some group's glyphs, with
   // those groups' glyphs and elements.
   const drawn = new Map();
+  // A stack counts as one typeface, the one that draws most of its glyphs: what the machine
+  // puts in for a script the family has no glyphs for was not chosen.
+  const byStack = new Map();
+  for (const g of groups.values()) for (const f of g.fonts.values()) {
+    const of = byStack.get(g.rep.family) ?? new Map();
+    byStack.set(g.rep.family, of.set(f.name, (of.get(f.name) ?? 0) + f.glyphs));
+  }
+  const faceOf = new Map([...byStack].map(([k, of]) => [k, [...of].sort((a, b) => b[1] - a[1])[0][0]]));
   for (const g of groups.values()) {
     const stack = families(g.rep.family);
     const named = [];
@@ -2285,9 +2312,10 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
     const total = fonts.reduce((n, f) => n + f.glyphs, 0);
     if (!total) continue;
     const main = fonts[0];
-    if (!/emoji/i.test(main.name)) {
-      const d = drawn.get(main.name) ?? { glyphs: 0, els: [] };
-      drawn.set(main.name, d);
+    const face = faceOf.get(g.rep.family);
+    if (!/emoji/i.test(face)) {
+      const d = drawn.get(face) ?? { glyphs: 0, els: [] };
+      drawn.set(face, d);
       d.glyphs += total;
       d.els.push(...reps.filter((r) => r.group === g.rep.group).map((r) => r.el));
     }
@@ -2317,7 +2345,9 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
       }
     } else {
       const hit = named.find((f) => loose(f, main.name) || loose(f, main.ps));
-      if (!hit || (hit !== requested && !PLATFORM_UI.test(requested))) {
+      // Drawn elsewhere on the page, it is installed: these texts are in a script it has no glyphs for.
+      const here = [...groups.values()].some((o) => families(o.rep.family)[0] === requested && [...o.fonts.values()].some((f) => loose(requested, f.name) || loose(requested, f.ps)));
+      if (!here && (!hit || (hit !== requested && !PLATFORM_UI.test(requested)))) {
         push('error', 'local|' + key, `"${requested}" is neither loaded as a web font nor installed here; ${where} ${verb} in ${main.name}${hit ? `, the stack's later choice "${hit}"` : ', which the stack does not name'}.`, groupEls, n);
       }
     }
@@ -2864,7 +2894,7 @@ function cropRegion(boxes, dims, given = null) {
 }
 
 // ---------------------------------------------------------------- contrast
-const HIDE_TEXT_CSS = '*, *::before, *::after, *::marker, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; caret-color: transparent !important; }';
+export const HIDE_TEXT_CSS = '*, *::before, *::after, *::marker, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; caret-color: transparent !important; }';
 const TEXT_ONLY_CSS = 'html, body, *, *::before, *::after { background: transparent !important; border-color: transparent !important; box-shadow: none !important; outline-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } img, svg, canvas, video, picture, iframe, object, embed { visibility: hidden !important; }';
 
 // The contrast of a text against the pixels behind it, sampled over its

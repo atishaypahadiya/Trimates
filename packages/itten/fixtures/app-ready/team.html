@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team</title>
+<link rel="stylesheet" href="built.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main class="grid gap-6">
+<h1>Team</h1>
+<div class="max-w-sm"><input class="h-9 w-full rounded border border-line bg-white px-3 text-sm" type="search" aria-label="Find" placeholder="Name"></div>
+<div class="card grid gap-3">
+<div><label class="label" for="t1">Full name</label><input class="h-9 w-full rounded border border-line bg-white px-3 text-sm" id="t1"></div>
+<div><label class="label" for="t2">City</label><input class="h-9 w-full rounded border border-line bg-white px-3 text-sm" id="t2"></div>
+<div data-button="Save person" data-wide></div>
+</div>
+<div class="flex items-center gap-2"><button class="act">Archive</button><button class="act">Merge</button></div>
+<div><button class="inline-flex items-center h-[43px] rounded bg-brand px-4 text-sm text-white">Export</button></div>
+<p class="text-xs text-faint">Six people</p>
+</main>
+<script src="build.js"></script>
+</body>
+</html>
