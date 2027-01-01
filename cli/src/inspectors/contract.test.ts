@@ -82,7 +82,7 @@ describe('finding the inspectors', () => {
     expect(inspectorOf('itten')).toBe(ITTEN);
     expect(inspectorOf('erlang')).toBe(ERLANG);
     expect(inspectorOf('k6')).toBeUndefined();
-    expect(KERCKHOFFS.args({ target: '.', out: '/tmp/r.json', folder: '/tmp/shop' })).toEqual(['.', '--out', '/tmp/r.json']);
+    expect(KERCKHOFFS.args({ target: '.', out: '/tmp/r.json', folder: '/tmp/shop' })).toEqual(['.', '--places', '--out', '/tmp/r.json']);
   });
 });
 
@@ -182,7 +182,7 @@ describe('one run, end to end', () => {
     expect(r).toMatchObject({ status: 'findings', counts: { high: 2, medium: 1, info: 1 } });
     expect(r.raw).toEqual(['error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off.']);
     const call = fake.calls()[0]!;
-    expect(call.argv).toEqual(['.', '--out', call.out]);
+    expect(call.argv).toEqual(['.', '--places', '--out', call.out]);
     expect(call.cwd).toBe(project);
     expect(dirname(call.out!)).toMatch(/trimates-report-/);
     expect(existsSync(dirname(call.out!))).toBe(false);
