@@ -18,7 +18,7 @@ const raw = (f: Raw) => ({
   severity: f.severity ?? 'warning',
   message: f.message ?? `${f.check} found`,
   detection: f.detection,
-  where: f.endpoints ? { endpoints: f.endpoints } : { locations: [{ file: f.file ?? 'server.js', line: 2 }] },
+  where: { ...(f.endpoints ? { endpoints: f.endpoints } : {}), ...(f.file || !f.endpoints ? { locations: [{ file: f.file ?? 'server.js', line: 2 }] } : {}) },
 });
 const report = (findings: Raw[], over: { status?: string; reason?: string; live?: unknown } = {}) =>
   JSON.stringify({
@@ -178,11 +178,26 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(routesProved(JSON.stringify(json), out.findings, TEXT)).toEqual([['POST /verify'], ['POST /password'], ['POST /v1/password']]);
     expect(routesProved(JSON.stringify(json), [{ ...out.findings[1]!, message: 'in other words' }], TEXT)).toEqual([['POST /password', 'POST /v1/password']]);
   });
-  it('proves a report only by its own place, and tells what was seen elsewhere as a finding of its own', () => {
+  it('makes one report of a fault read at no route and seen at no line, and says that its line may not be the one', () => {
     for (const check of ['error-detail', 'cors-origin', 'cookie-flags']) {
-      const out = proveLive(report([{ check, detection: ['static'] }, { check, detection: ['live'], endpoints: GET }]), 1);
-      expect(states(out)).toEqual([`${check} couldnt-test: Trimates saw this on GET /orders/:id, and the report doesn't say that it comes from this place`, `${check} proved`]);
+      const json = report([{ check, detection: ['static'], file: 'a.js', message: 'Read.' }, { check, detection: ['live'], endpoints: GET, message: 'Seen.' }]);
+      const out = proveLive(json, 1);
+      if ('error' in out) throw new Error(out.error);
+      expect(out.findings.map((f) => [f.file, f.line, f.proof.state, f.message])).toEqual([['a.js', 2, 'proved', "Seen on GET /orders/:id: Seen. Trimates read this line for it, and can't tell whether the fault on GET /orders/:id comes from here: Read."]]);
+      expect(routesProved(json, out.findings, TEXT)).toEqual([['GET /orders/:id']]);
     }
+  });
+  it('proves no report by a sighting that may be of another, and leaves no sighting out', () => {
+    const check = 'error-detail';
+    const two = proveLive(report([{ check, detection: ['static'], file: 'a.js' }, { check, detection: ['static'], file: 'b.js' }, { check, detection: ['live'], endpoints: GET }]), 1);
+    const why = `${check} couldnt-test: Trimates saw this on GET /orders/:id, and the report doesn't say that it comes from this place`;
+    expect(states(two)).toEqual([why, why, `${check} proved`]);
+    const twice = proveLive(report([{ check, detection: ['static'], file: 'a.js' }, { check, detection: ['live'], endpoints: GET }, { check, detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }]), 1);
+    expect(states(twice)).toEqual([`${check} proved`, `${check} proved`]);
+    const same = proveLive(report([{ check, detection: ['static'], file: 'a.js' }, { check, detection: ['static'], file: 'b.js' }, { check, detection: ['live'], file: 'b.js', endpoints: GET }]), 1);
+    expect(states(same).slice(1)).toEqual([`${check} proved`]);
+  });
+  it('proves a header by any answer without it', () => {
     const header = proveLive(report([{ check: 'csp-missing', detection: ['static'] }, { check: 'csp-missing', detection: ['live'], endpoints: GET }]), 1);
     expect(states(header)).toEqual(['csp-missing proved']);
   });
