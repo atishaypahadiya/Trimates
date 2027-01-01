@@ -3996,9 +3996,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     tells(R, 'one given to a job that deploys, beside one that runs tests', flow(`${job('ship', './deploy.sh')}  check:\n    steps:\n      - run: npm test\n`), /^error /);
     tells(R, 'one given to a job that runs tests and deploys', flow(job('ship', 'npm test && ./deploy.sh')), /^error /);
 
-    const local = job('ship', 'npm test').replace('    env:\n', '    env:\n      DATABASE_URL: postgres://a:b@localhost:5432/a\n');
-    tells(R, 'one given to a job that tests against its own database and puts a report in place', flow(`${local}      - uses: a/pages-deploy-action@v4\n`), /^info .*with a database on its own machine \(line 7\)/);
-    tells(R, 'the same job against a database elsewhere', flow(`${local.replace('@localhost', '@db.shop.example.com')}      - uses: a/pages-deploy-action@v4\n`), /^error .*SIGNING_KEY|^error .*private key/);
+    tells(R, 'one given to a job that tests and puts a report on GitHub Pages', flow(`${job('ship', 'npm test')}      - name: Publish the report to GitHub Pages\n        uses: a/pages-deploy-action@v4\n`), /^info .*which runs tests/);
+    tells(R, 'one given to a job that tests, puts a report on GitHub Pages and copies the app to a server', flow(`${job('ship', 'npm test')}      - uses: a/pages-deploy-action@v4\n      - run: scp -r dist a@shop.example.com:/srv # not GitHub Pages\n`), /^error /);
     const env = (line) => ({ '.env': `${line}\n` });
     ok(`${R} tells: nothing of a JDBC address with no password`, !told(R, env('DATABASE_URL=jdbc:postgresql://db.shop.example.com:5432/shop')).length);
     tells(R, 'one with a password', env('DATABASE_URL=jdbc:postgresql://db.shop.example.com:5432/shop?user=a&password=kR7xQ2mVb9Lp'), /sets DATABASE_URL|connection string/);

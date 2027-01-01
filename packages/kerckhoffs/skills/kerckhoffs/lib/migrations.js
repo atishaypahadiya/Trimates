@@ -824,12 +824,13 @@ function createRelation(state, c, at, kind, replace) {
     if (!opts) fail(`create ${kind} ${id}: with options that cannot be read`);
     invoker = optionOn(opts, 'security_invoker');
   }
-  const reads = kind === 'foreign table' ? [] : readsOf(state, c.rest());
+  const query = kind === 'foreign table' ? [] : c.rest();
+  const reads = readsOf(state, query);
   const old = state.relations.get(id);
   if (old && !replace) return;
-  if (old) { Object.assign(old, { invoker, reads, at }); return; }
+  if (old) { Object.assign(old, { invoker, reads, query, at }); return; }
   const r = {
-    kind, schema, name, created: at, at, invoker, reads,
+    kind, schema, name, created: at, at, invoker, reads, query,
     grants: new Map(API_ROLES.concat('public').map((x) => [x, new Map()])),
     columnGrants: new Map(API_ROLES.concat('public').map((x) => [x, new Map()])),
   };

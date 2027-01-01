@@ -22,12 +22,23 @@ import { read, reachable } from '../lib/migrations.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
+import { commaSplit } from '../lib/sql.js';
 import { who } from './rls-disabled.js';
 
 export const CHECKS = ['view-bypasses-rls', 'relation-unprotectable'];
 const ROLES = ['anon', 'authenticated'];
 
 const endpoint = (r) => (r.schema === 'public' ? `/rest/v1/${r.name}` : `/rest/v1/${r.name} (with the Accept-Profile: ${r.schema} header)`);
+
+// What the query of a view says of itself: the names of the columns it gives
+// out, and whether it chooses rows. Which rows those are, and whether
+// everyone may see them, is for a person.
+function givesOut(query) {
+  const at = (w) => { let depth = 0; return query.findIndex((t) => { if (t.type === 'punct' && t.value === '(') depth++; else if (t.type === 'punct' && t.value === ')') depth--; return depth === 0 && t.type === 'word' && t.value === w; }); };
+  const from = at('from');
+  const names = from < 0 ? [] : commaSplit(query.slice(at('select') + 1, from)).map((c) => c.at(-1)?.value);
+  return { columns: names.length && names.every((n) => /^[a-z_]\w*$/i.test(n ?? '')) ? names : null, chooses: at('union') < 0 && at('where') > from };
+}
 
 export function run(root) {
   const findings = [];
@@ -71,12 +82,14 @@ export function run(root) {
         if (!guarded.length) return;
         const names = [...new Set(guarded.map((n) => `${n.schema}.${n.name}`))];
         const users = names.includes('auth.users');
+        const { columns, chooses } = givesOut(r.query);
+        const shown = `${columns ? columns.slice(0, 12).join(', ') + (columns.length > 12 ? ` and ${columns.length - 12} more` : '') : 'the columns its query selects'}${chooses ? ', of the rows its own where lets through' : ''}`;
         findings.push(finding({
           specialist: 'kerckhoffs',
           check: 'view-bypasses-rls',
           severity: 'error',
           fingerprint: fingerprint('view-bypasses-rls', p.dir || '.', id),
-          message: `${id} is a view without security_invoker, so it reads ${names.join(', ')} with its owner's rights, past ${users ? "auth's own protection" : 'their row-level security'}, and ${roles.join(' and ')} can select from it (${endpoint(r)}): ${who(p, roles)} can read every row it returns${users ? ', every user\'s email and phone among them' : ''}. ${users ? 'Do not expose auth.users through a view: keep the fields users may see in a public profiles table that a trigger fills, with its own policies.' : `Recreate it with security_invoker = true (alter view ${id} set (security_invoker = true)), so the tables' policies apply to the caller.`}`,
+          message: `${id} is a view without security_invoker, so it reads ${names.join(', ')} with its owner's rights, past ${users ? "auth's own protection" : 'their row-level security'}, and ${roles.join(' and ')} can select from it (${endpoint(r)}): ${who(p, roles)} can read every row it returns${users ? ', every user\'s email and phone among them' : `: ${shown}`}. ${users ? 'Do not expose auth.users through a view: keep the fields users may see in a public profiles table that a trigger fills, with its own policies.' : `Where that is not meant for everyone, recreate it with security_invoker = true (alter view ${id} set (security_invoker = true)), so the tables' policies apply to the caller.`}`,
           floor: 'security',
           detection: ['static'],
           rules: ['AUZ-05'],

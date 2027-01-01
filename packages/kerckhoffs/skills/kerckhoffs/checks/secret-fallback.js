@@ -49,6 +49,7 @@ const MORE = [['JWT'], ['SIGNING'], ['HMAC'], ['SALT'], ['API', 'KEY'], ['SESSIO
 const WHERE_TAILS = ['FILE', 'PATH', 'DIR', 'URL', 'URI', 'ENDPOINT', 'HOST', 'NAME'];
 // A name's last word is what it names: how long a token lasts is no token.
 const ABOUT_TAILS = ['EXPIRES', 'EXPIRE', 'EXPIRY', 'EXPIRATION', 'TTL', 'AGE', 'LIFETIME', 'DURATION', 'TIMEOUT', 'IN', 'MS', 'SECONDS', 'MINUTES', 'HOURS', 'DAYS', 'PREFIX', 'ISSUER', 'ISS', 'AUDIENCE', 'AUD', 'ALGORITHM', 'ALG', 'ALGO', 'LENGTH', 'SIZE', 'ROUNDS', 'COST', 'ITERATIONS', 'COUNT', 'LIMIT', 'VERSION', 'HEADER', 'ID', 'KID', 'TYPE', 'PROVIDER', 'STRATEGY', 'STORE', 'DOMAIN', 'REGION'];
+const TIME_TAILS = ['EXPIRES', 'EXPIRE', 'EXPIRY', 'EXPIRATION', 'TTL', 'AGE', 'LIFETIME', 'DURATION', 'TIMEOUT', 'IN'];
 const LASTS = /^\d+(?:\.\d+)?\s*(?:ms|[smhdwy]|secs?|seconds?|mins?|minutes?|hours?|hrs?|days?|weeks?|months?|years?)$/i;
 const PUBLIC_PREFIX = /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)/;
 // Words before API_KEY that name the app's own key, and not another company's.
@@ -60,9 +61,10 @@ function secretName(name) {
   const parts = name.toUpperCase().split(/_+/).filter(Boolean);
   if (WHERE_TAILS.includes(parts.at(-1)) || parts.some((p) => ['PUBLIC', 'PUBLISHABLE', 'ANON'].includes(p))) return null;
   const t = secretToken(name, 'x');
-  if (t) return /'s /.test(t) ? t : `a ${t.replace('_', ' ').toLowerCase()}`;
+  const one = (words) => `${/^[aeiou]/.test(words) ? 'an' : 'a'} ${words}`;
+  if (t) return /'s /.test(t) ? t : one(t.replace('_', ' ').toLowerCase());
   const hit = MORE.find((seq) => parts.some((_, i) => seq.every((s, j) => parts[i + j] === s)));
-  return hit ? `a ${hit.join(' ').toLowerCase()}` : null;
+  return hit ? one(hit.join(' ').toLowerCase()) : null;
 }
 
 // The environment read ending at token i - 1, scanning back from the
@@ -115,7 +117,7 @@ function reader(files, root) {
   return { all, holding: (...words) => all().filter(([, text]) => words.some((w) => text.includes(w))).flatMap(([file, text]) => { const t = read(file, text); return t ? [{ file, tokens: t, text }] : []; }) };
 }
 
-// Whether a file's schema for the environment asks for the variable and has no default for it.
+// The line where a file's schema for the environment asks for the variable and has no default for it, or false.
 function required(tokens, text, name) {
   if (!/process\.env|import\.meta\.env|runtimeEnv/.test(text) || !/\b(?:parse|safeParse|cleanEnv|createEnv|validate|assert|Check|Parse)\s*\(/.test(text)) return false;
   for (let i = 0; i < tokens.length; i++) {
@@ -129,7 +131,7 @@ function required(tokens, text, name) {
       else if (t.type === 'punct' && ')]}'.includes(t.value)) { if (!depth) break; depth--; } else if (!depth && isPunct(t, ',')) break;
       if (isName(t, ['optional', 'default', 'catch', 'nullish', 'nullable', 'prefault', 'devDefault', 'Optional'])) loose = true;
     }
-    if (!loose) return true;
+    if (!loose) return tokens[i].line;
   }
   return false;
 }
@@ -148,6 +150,9 @@ function loaded(code, file) {
   }));
 }
 
+// Each app of a workspace starts on its own: what one requires says nothing of the next.
+const partOf = (file) => file.match(/^(?:.*\/)?(?:apps|packages|services)\/[^/]+\//)?.[0] ?? '';
+
 const SEED = /(?:^|\/)(?:seeds?|seeders?)(?:\/|\.[cm]?[jt]s$)|[.-]seeds?\.[cm]?[jt]s$/;
 const ELSEWHERE = 'and whether that runs before this value is used was not followed';
 
@@ -158,6 +163,7 @@ function settled(code, file, tokens, f, root) {
   if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
   if (isTestSetup(file)) return { sign: 'by its name the file sets up a test runner, and whether anything else loads it was not followed' };
   const tail = f.name.toUpperCase().split(/_+/).at(-1);
+  if (TIME_TAILS.includes(tail) && LASTS.test(f.literal)) return { safe: 'its name says how long something lasts, and the value is a length of time', line: tokens[f.at].line };
   if (ABOUT_TAILS.includes(tail)) return { sign: 'its name says that it is about a secret (how long one lasts, what one begins with) and not one' };
   if (LASTS.test(f.literal)) return { sign: 'the value is a length of time, as of how long a secret lasts, and what the app does with it was not followed' };
   const same = around(tokens, f.at).find((b) => b.fn !== undefined);
@@ -170,7 +176,8 @@ function settled(code, file, tokens, f, root) {
     for (const r of refusals(other.tokens, f.name, f.literal)) {
       if (r.fn === null || (r.fn && code.holding(r.fn).some((c) => callsAlways(c.tokens, r.fn)))) return { why: `${other.file}:${other.tokens[r.at].line} stops the app in production when ${f.name} is not set to a value of its own, ${ELSEWHERE}` };
     }
-    if (other.file !== file && required(other.tokens, other.text, f.name)) return { why: `a schema in ${other.file} requires ${f.name}, ${ELSEWHERE}` };
+    const asks = other.file !== file && partOf(other.file) === partOf(file) && required(other.tokens, other.text, f.name);
+    if (asks) return { why: `a schema at ${other.file}:${asks} requires ${f.name}, ${ELSEWHERE}` };
     if (other.file !== file && answersWithout(other.tokens, f.name)) return { why: `${other.file} reads ${f.name} too and answers with an error when it is not set, so whether anything signed with this literal is ever accepted was not seen` };
   }
   const at = databaseNeeds(root, f.name);

@@ -216,6 +216,13 @@ export function run(root) {
   return { findings, run: { read: seen, notes }, incomplete: gaps };
 }
 
+// Where a body turns somebody away before its work, in its own words.
+function refuses(body) {
+  const ts = tokensOf(body);
+  const k = ts.findIndex((t, i) => isW(t, 'then') && (isW(ts[i + 1], 'raise') && !isW(ts[i + 2], 'notice') || isW(ts[i + 1], 'return') && isP(ts[i + 2], ';')));
+  return k < 0 ? ', and whether that stops anyone was not followed' : ` and has a condition under which it ${isW(ts[k + 1], 'raise') ? 'raises an error' : 'returns with nothing'}, and whom that turns away was not judged`;
+}
+
 // The findings a function earns, given the API roles that can call it. The
 // static run passes what the migrations say; checks/live-db.js passes what
 // the database's catalogue says, so both judge by the same rules and give
@@ -256,7 +263,7 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
   const policy = inverted ? null : askedByPolicy(f, tables);
   const why = inverted ? null : wantsSecret(f) ? 'it compares the hash of an argument with a stored one, so its caller must hold that secret; whether everything it reads or writes waits for that was not followed'
     : f.maybeClosed ? `the do block at ${f.maybeClosed.file}:${f.maybeClosed.line} revokes rights on functions and may take them from this one`
-    : through ? 'it calls a function that knows who is calling, and whether that stops anyone was not followed'
+    : through ? `it calls a function that knows who is calling${refuses(f.body)}`
     : policy ? `it only answers yes or no, and policy ${policy} asks it, so its callers must be able to run it; what it tells about somebody else's id is for you to weigh`
     : touches && !sign && rowByToken(runs(f.body), f, callsOne(functions)) ? 'it finds the row by a token that its caller must bring, and how hard that token is to guess and who is given it was not seen'
     : touches && !sign && justTotals(f) ? 'it takes no argument, writes nothing and answers with counts and sums, and whether those are for everyone to see is for you to weigh' : null;

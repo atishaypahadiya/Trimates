@@ -135,11 +135,10 @@ function inTestJob(file, lines, line) {
   while (b < lines.length && !/^ {0,2}[^\s#]/.test(lines[b])) b++;
   const job = lines.slice(Math.max(a, 0), b);
   const runs = job.findIndex((l) => /^\s*(?:-\s+)?run:.*\btests?\b/.test(l));
-  // A job may put a report in place after its tests: one whose database is its
-  // own machine's is given nothing that is used elsewhere.
-  const here = job.findIndex((l) => /@(?:localhost|127\.0\.0\.1)[:/]/.test(l));
-  if (a < 0 || runs < 0 || here < 0 && job.some((l) => /deploy|publish|release|ssh|scp|rsync/i.test(l))) return null;
-  return { why: `it is given to the job ${lines[a].trim().slice(0, -1)} of a CI workflow, which runs tests (${file}:${a + runs + 1})${here < 0 ? '' : ` with a database on its own machine (line ${a + here + 1})`}, and whether anything outside that job trusts it was not seen` };
+  // Putting a report on GitHub Pages runs nothing with the key.
+  const ships = (l) => /deploy|publish|release|ssh|scp|rsync/i.test(l) && !/^\s*(?:- )?(?:name:.*GitHub Pages\s*$|uses:\s*[\w.-]+\/[\w.-]*pages[\w.-]*@)/i.test(l);
+  if (a < 0 || runs < 0 || job.some(ships)) return null;
+  return { why: `it is given to the job ${lines[a].trim().slice(0, -1)} of a CI workflow, which runs tests (${file}:${a + runs + 1}), and whether anything outside that job trusts it was not seen` };
 }
 
 const MADE_UP_PLACE = /(?:^|\/)(?:tests?|__tests__|spec|examples?|samples?|docs?|fixtures?|mocks?|seeds?|e2e|scripts?)\/|\.(?:test|spec)\.[a-z]+$|\.mdx?$/i;

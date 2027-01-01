@@ -284,9 +284,10 @@ export function run(root) {
       const safe = harmless(tokens, d.at);
       if (safe && proved({ check: CHECK, file, line: d.line }, safe, { file, line: d.line })) continue;
       const runner = tested(file);
+      const same = d.token && vs.find((v) => v.token === d.token);
       const sign = test
         ?? (runner ? MAY_BE_TEST(runner) : null)
-        ?? (d.token && vs.some((v) => v.token === d.token) ? 'a token of the same name is verified in this file, and whether that is this one, and comes first, was not followed' : null)
+        ?? (same ? `a token of the same name is verified at ${file}:${same.line}, and whether that is this one, and comes first, was not followed` : null)
         ?? (d.token && isOwn(tokens, d.at, d.token) ? "it seems to come from this device's own storage or from the answer to a request of its own, and not from a caller" : null)
         ?? client;
       counts.decode = (counts.decode ?? 0) + 1;

@@ -122,6 +122,32 @@ function written(tokens, k) {
   }
 }
 
+// The value at token k where it is a name for a text, or a list of texts that
+// join() puts together, in the same file; otherwise as written() reads it.
+function valueAt(tokens, k) {
+  const plain = written(tokens, k);
+  if (plain !== null) return plain;
+  let from = k;
+  if (tokens[k]?.type === 'name' && [',', ')', '}'].some((e) => isPunct(tokens[k + 1], e))) {
+    const made = tokens.flatMap((t, i) => (t.type === 'name' && t.value === tokens[k].value && isPunct(tokens[i + 1], '=') ? [i] : []));
+    if (made.length !== 1 || !isName(tokens[made[0] - 1], 'const')) return null;
+    from = made[0] + 2;
+  }
+  if (!isPunct(tokens[from], '[')) {
+    let out = '';
+    for (let j = from; ; j += 2) {
+      const text = literal(tokens[j]);
+      if (text === null || from === k) return null;
+      out += text;
+      if (!isPunct(tokens[j + 1], '+')) return !tokens[j + 1] || isPunct(tokens[j + 1], ';') || tokens[j + 1].line > tokens[j].line && tokens[j + 1].type === 'name' ? out : null;
+    }
+  }
+  const close = closing(tokens, from);
+  if (close < 0 || !isPunct(tokens[close + 1], '.') || !isName(tokens[close + 2], 'join') || literal(tokens[close + 4]) === null || !isPunct(tokens[close + 5], ')')) return null;
+  const list = parts(tokens, from, close).map(([a, b]) => (a === b ? literal(tokens[a]) : null));
+  return list.includes(null) ? null : list.join(literal(tokens[close + 4]));
+}
+
 // The object that a source is written in: a rule of headers() has headers
 // beside it, one of rewrites() or redirects() a destination.
 function ruleOf(tokens, i) {
@@ -151,7 +177,7 @@ function nextConfig(p, file, tokens) {
     if (!isName(tokens[i], 'key') || !isPunct(tokens[i + 1], ':') || literal(tokens[i + 2]) === null) continue;
     const name = literal(tokens[i + 2]).toLowerCase();
     let value = null;
-    for (let k = i + 3; k < i + 8; k++) if (isName(tokens[k], 'value') && isPunct(tokens[k + 1], ':')) { value = written(tokens, k + 2); break; }
+    for (let k = i + 3; k < i + 8; k++) if (isName(tokens[k], 'value') && isPunct(tokens[k + 1], ':')) { value = valueAt(tokens, k + 2); break; }
     p.headers.push({ name, value, file, line: tokens[i].line, via: 'next.config headers()', scope: '' });
   }
   if (!moved || p.anchors.some((a) => a.file === file)) return;
@@ -210,11 +236,48 @@ function named(p, file, tokens) {
     const name = literal(tokens[i])?.toLowerCase();
     if (!name || !ASKED.test(name) || !HEADER_NAME.test(name)) continue;
     const reads = isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], ['get', 'has', 'delete', 'removeHeader', 'getHeader', 'toBe']);
-    if (!reads && (isPunct(tokens[i + 1], ':') || isPunct(tokens[i + 1], ','))) p.partly.push({ name, file, line: tokens[i].line });
+    const set = isPunct(tokens[i + 1], ']') && isPunct(tokens[i + 2], '=');
+    if (!reads && (set || isPunct(tokens[i + 1], ':') || isPunct(tokens[i + 1], ','))) p.partly.push({ name, file, line: tokens[i].line });
   }
 }
 
 const HEADER_NAME = /^(?:x-[a-z0-9-]+|content-security-policy(?:-report-only)?|strict-transport-security|referrer-policy|server|permissions-policy|cross-origin-[a-z-]+|access-control-[a-z-]+|cache-control)$/;
+
+// The policy that a framework sends with the pages it makes, in its settings:
+// kit: { csp: { directives } }, security: { csp: true }.
+const FRAMEWORK = /^(?:svelte|vite|astro|nuxt)\.config\.[cm]?[jt]s$/;
+function frameworkPolicy(p, file, tokens) {
+  const at = tokens.find((t, i) => isName(t, ['csp', 'contentSecurityPolicy']) && isPunct(tokens[i + 1], ':') && (isPunct(tokens[i + 2], '{') || isName(tokens[i + 2], 'true')));
+  if (at) p.partly.push({ name: 'content-security-policy', file, line: at.line });
+}
+
+// Where the function called at token i comes from, as far as the file's own
+// imports say: 'node:net', or null.
+function cameFrom(tokens, i) {
+  const name = isPunct(tokens[i - 1], '.') ? tokens[i - 2]?.value : tokens[i].value;
+  for (let k = 0; k < tokens.length; k++) {
+    if (tokens[k].type !== 'str') continue;
+    const required = isPunct(tokens[k - 1], '(') && isName(tokens[k - 2], 'require');
+    if (!required && !isName(tokens[k - 1], 'from')) continue;
+    let a = k - 1;
+    while (a >= 0 && !isName(tokens[a], ['import', 'const', 'let', 'var'])) a--;
+    if (tokens.slice(Math.max(a, 0), k).some((t) => isName(t, name))) return tokens[k].value;
+  }
+  return null;
+}
+const SOCKETS = /^(?:node:)?(?:net|tls)$/;
+
+// Whether nobody but the test itself can reach the servers of a file: each
+// listens on a port the system picks or on this machine alone, or none
+// listens and nothing is exported.
+export function onlyItsOwn(text) {
+  let tokens;
+  try { tokens = tokenize(text); } catch { return false; }
+  const calls = tokens.flatMap((t, i) => (isName(t, 'listen') && isPunct(tokens[i - 1], '.') && isPunct(tokens[i + 1], '(') ? [i + 1] : []));
+  if (!calls.length) return !tokens.some((t, i) => isName(t, ['export', 'serve']) || isName(t, 'exports') && isPunct(tokens[i + 1], '=') || isName(t, 'listen'));
+  const zero = (t) => t?.type === 'num' && Number(t.value) === 0;
+  return onlyHere(tokens) || calls.every((open) => zero(tokens[open + 1]) && [',', ')'].some((e) => isPunct(tokens[open + 2], e)) || isPunct(tokens[open + 1], '{') && parts(tokens, open + 1, closing(tokens, open + 1)).some(([a]) => isName(tokens[a], 'port') && isPunct(tokens[a + 1], ':') && zero(tokens[a + 2])));
+}
 
 // A server that sends JSON, or files out of a folder of uploads, and no page.
 const UPLOADS = /upload|image|photo|avatar|attachment|thumbnail/i;
@@ -232,7 +295,7 @@ function serverCode(p, file, tokens, nodeHttp) {
     const t = tokens[i];
     if (t.type !== 'name' || !isPunct(tokens[i + 1], '(')) continue;
     // express() / createServer(): a server, and where headers would go.
-    if ((t.value === 'express' && !isPunct(tokens[i - 1], '.')) || (t.value === 'createServer' && nodeHttp)) {
+    if ((t.value === 'express' && !isPunct(tokens[i - 1], '.')) || (t.value === 'createServer' && nodeHttp && !SOCKETS.test(cameFrom(tokens, i) ?? ''))) {
       p.server = true;
       if (t.value === 'express') p.express = p.express ?? { file, line: t.line, column: t.column };
       if (!p.anchors.some((a) => a.via === 'server' && a.file === file)) p.anchors.push({ file, line: t.line, via: 'server', local: onlyHere(tokens), ...onlyFiles(p, tokens) });
@@ -267,7 +330,7 @@ function serverCode(p, file, tokens, nodeHttp) {
     if (['setHeader', 'set', 'header', 'append'].includes(t.value) && literal(tokens[i + 2]) !== null && isPunct(tokens[i + 3], ',')) {
       const name = literal(tokens[i + 2]).toLowerCase();
       if (!HEADER_NAME.test(name)) continue;
-      p.headers.push({ name, value: written(tokens, i + 4), file, line: t.line, via: `res.${t.value}()`, scope: '', one: inOneRoute(tokens, i) });
+      p.headers.push({ name, value: valueAt(tokens, i + 4), file, line: t.line, via: `res.${t.value}()`, scope: '', one: inOneRoute(tokens, i) });
       continue;
     }
     // res.writeHead(status, { 'Name': 'value' })
@@ -277,10 +340,11 @@ function serverCode(p, file, tokens, nodeHttp) {
       if (!obj) continue;
       for (const [a] of parts(tokens, obj[0], closing(tokens, obj[0]))) {
         const k = literal(tokens[a]) ?? (tokens[a]?.type === 'name' ? tokens[a].value : null);
-        if (k && isPunct(tokens[a + 1], ':') && HEADER_NAME.test(k.toLowerCase())) p.headers.push({ name: k.toLowerCase(), value: written(tokens, a + 2), file, line: tokens[a].line, via: 'res.writeHead()', scope: '', one: inOneRoute(tokens, i) });
+        if (k && isPunct(tokens[a + 1], ':') && HEADER_NAME.test(k.toLowerCase())) p.headers.push({ name: k.toLowerCase(), value: valueAt(tokens, a + 2), file, line: tokens[a].line, via: 'res.writeHead()', scope: '', one: inOneRoute(tokens, i) });
       }
     }
-    if (['render', 'sendFile'].includes(t.value) || (t.value === 'static' && isName(tokens[i - 2], 'express'))) p.html = true;
+    // this.render(path): which page, if any, is for whoever calls it to say.
+    if (t.value === 'render' && isName(tokens[i - 2], 'this') && tokens[i + 2]?.type === 'name') { p.handsOn ??= { file, line: t.line }; p.html ||= 'handed on'; } else if (['render', 'sendFile'].includes(t.value) || (t.value === 'static' && isName(tokens[i - 2], 'express'))) p.html = true;
   }
 }
 
@@ -333,6 +397,7 @@ export function headersOf(root, gaps, perFile, all = false) {
     else if (/^next\.config\./.test(name)) { p.html = true; nextConfig(p, file, tokenize(text)); }
     else {
       if (PAGE.test(text)) p.pages.push(file);
+      if (FRAMEWORK.test(name)) { try { frameworkPolicy(p, file, tokenize(text)); } catch { /* its settings are not read, and nothing is said of them */ } }
       const serves = !/x$/.test(name) && (SERVER.test(text) || MIDDLEWARE.test(file) && ASKED.test(text));
       if (!serves && !ASKED.test(text)) return;
       let tokens;
