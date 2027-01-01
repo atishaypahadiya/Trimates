@@ -46,6 +46,7 @@ info    route-callers  server.js:7  Check by hand: For 1 route it could not be t
   server.js: GET /api/me (line 7)
 1 route asks nobody, and sounds by name like one for everyone:
   server.js: POST /api/session/refresh (line 8)
+Routes that change nothing, spend nothing and read nothing that is stored are not in this list.
  This is not counted as a problem: whether each is meant for everyone is yours to say.
 complete: 3 finding(s), 1 of them info, which do not fail the run. Report: dist/reports/vulnerable/report.json
 ```
