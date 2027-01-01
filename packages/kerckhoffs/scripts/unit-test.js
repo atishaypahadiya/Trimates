@@ -1096,6 +1096,24 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a header that names the server is seen on a redirect too', on('stack-headers').includes('/'));
   }
   {
+    // A live stream never ends its answer, and its headers are all that a question about origins needs.
+    const dir = join(UNIT, 'live-stream');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
+    writeFileSync(join(dir, 'server.js'), "app.get('/stream', (req, res) => stream(res));\n");
+    const server = createServer((req, res) => { if (req.url === '/') { res.writeHead(404); res.end(); return; } res.writeHead(200, { 'content-type': 'text/event-stream', 'access-control-allow-origin': req.headers.origin ?? '', 'access-control-allow-credentials': 'true' }); if (req.method === 'OPTIONS') res.end(); else res.write('data: 1\n\n'); });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const { target } = parseTarget(`http://127.0.0.1:${server.address().port}`);
+    const began = Date.now();
+    const quick = await client(target, { timeoutMs: 1500 }).request({ path: '/stream', headersOnly: true });
+    const whole = await client(target, { timeoutMs: 300 }).request({ path: '/stream' }).then(() => 'answered', (e) => e.code);
+    const p = await probe(dir, { target, only: ['cors-origin'] });
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    ok('live: of an answer that never ends, the headers are read where they are all that is asked', quick.status === 200 && quick.cut && p.findings.some((f) => f.check === 'cors-origin') && !p.gaps.length && Date.now() - began < 5000, JSON.stringify([quick.status, p.gaps, Date.now() - began]));
+    ok('live: read for its text, it is still no answer', whole === 'DEADLINE', String(whole));
+  }
+  {
     // The same capped delay with no control: the old comparison, a mix.
     const { p, one, msg } = await probeLimits('live-limits-nocontrol', ['/api/session/capped'], [], (url, who, n, total) => ({ wait: ramp(total, 10, 100) }));
     ok('live: a capped delay per address with no control reads as a mix, and the note says no control was used', one('/api/session/capped', 'info', /^Timing unreliable: .*No control was used: the app has no route to use as a control/) && p.notes.some((n) => /no route to use as a control/.test(n)), msg('/api/session/capped'));

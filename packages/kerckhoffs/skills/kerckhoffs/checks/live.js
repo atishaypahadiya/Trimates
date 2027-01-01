@@ -381,7 +381,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   const pages = allPages.slice(0, 20);
   if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
   const pageResponses = [];
-  for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { pageResponses.push(await send({ path: p })); });
+  for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { pageResponses.push(await send({ path: p, headersOnly: 'stream' })); });
   const headerFinding = (check, hits, message, note) => {
     if (!hits.length || !wants(check)) return;
     add(check, { key: check === 'stack-headers' ? hits.map((h) => h.name).filter((v, i, a) => a.indexOf(v) === i).join('+') : 'pages', endpoints: hits.map((h) => ({ method: 'GET', route: h.r.path })), requests: hits.map((h) => h.r), message: message(hits), note });
@@ -461,8 +461,8 @@ export async function probe(root, { target, live = null, env = process.env, only
     const targets = all.slice(0, 30);
     if (all.length > targets.length) notes.push(`live cors-origin: ${all.length} paths, and the first 30 are asked; not asked: ${all.slice(30).map((x) => x.path).join(', ')}`);
     for (const r of targets) await each(`cors-origin ${r.path}`, async () => {
-      const res = await send({ path: r.path, method: 'OPTIONS', headers: { origin: PROBE_ORIGIN, 'access-control-request-method': r.method } });
-      const get = r.method === 'GET' && !(r.app && r.may('read', signed('a'))) ? await send({ path: r.path, headers: { origin: PROBE_ORIGIN }, as: signed('a') ? 'a' : null }) : null;
+      const res = await send({ path: r.path, method: 'OPTIONS', headers: { origin: PROBE_ORIGIN, 'access-control-request-method': r.method }, headersOnly: true });
+      const get = r.method === 'GET' && !(r.app && r.may('read', signed('a'))) ? await send({ path: r.path, headers: { origin: PROBE_ORIGIN }, as: signed('a') ? 'a' : null, headersOnly: true }) : null;
       ran('cors-origin', r.method, r.path);
       for (const x of [res, get].filter(Boolean)) {
         const acao = x.headers['access-control-allow-origin'];

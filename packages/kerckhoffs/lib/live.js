@@ -80,12 +80,15 @@ export function parseSetCookie(lines) {
 // (a cookie jar or a bearer token, from signIn); log records each request
 // (method, path, as, status), never bodies, cookies or tokens. elsewhere: as a
 // page on another site sends it, with the cookies a browser adds to that.
+// headersOnly: for a check that judges no text, as a live stream never ends
+// its answer; 'stream' for one that looks for a page, which a stream is not.
+// Its text comes back empty and cut, and says nothing.
 export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) {
   const sessions = new Map();
   const log = [];
   // Every request sent, answered or not: what a request budget counts.
   let sent = 0;
-  async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false, elsewhere = false }) {
+  async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false, elsewhere = false, headersOnly = false }) {
     const address = await resolveLoopback(target.host, resolver);
     const h = { host: target.hostHeader, 'user-agent': 'kerckhoffs-live', accept: 'application/json, text/html;q=0.9, */*;q=0.1', ...headers };
     const session = as ? sessions.get(as) : null;
@@ -116,6 +119,7 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
         // __proto__ is a header like any other.
         const headers = Object.assign(Object.create(null), r.headers);
         const done = () => { clearTimeout(deadline); resolve({ status: r.statusCode, headers, text: Buffer.concat(chunks).toString('utf8'), cut }); };
+        if (headersOnly === true || headersOnly === 'stream' && /^text\/event-stream\b/i.test(headers['content-type'] ?? '')) { cut = true; r.on('error', () => {}); r.destroy(); done(); return; }
         r.on('data', (c) => {
           if (cut) return;
           if (size + c.length <= MAX_BODY) { chunks.push(c); size += c.length; return; }
