@@ -33,6 +33,7 @@ describe('what a model is told of a design point', () => {
     const p = prompt(finding([spot({ page: '/orders/8841-anna@example.com?token=abc#x' })]));
     expect(p).toContain('- on /orders/…: ');
     expect(p).not.toMatch(/8841|anna|token|abc/);
+    expect(prompt(finding([spot({ page: '/orders/annasmith' })]))).not.toContain('annasmith');
   });
 
   it('hides a secret in the lines of code, and lets none of them end the quotation', () => {

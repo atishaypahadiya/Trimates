@@ -1,6 +1,7 @@
 import type { AppSizes } from '../inspectors/types.js';
 import { oneLine, secretByAnySpelling } from '../tools/paths.js';
-import { classMoved, type Piece, readPage, readStyle, samePage, type Style } from './design-read.js';
+import { codeParser } from './code-parser.js';
+import { classMoved, type Page, readPage, readStyle, samePage, type Style } from './design-read.js';
 import { length, type Part, rounded, type Uses } from './design-values.js';
 
 // What a model may write for a design point, judged on the files alone before any VM: markup and style only, no word and no
@@ -100,11 +101,8 @@ class Known {
   }
 }
 
-// A class can be what the code finds a thing by: giving or taking it changes what the page does.
-const LOOKED_FOR = /(?:querySelector(?:All)?|closest|matches|getElementsByClassName|contains|hasClass|find|on|is|\$)\(\s*(?:['"`][^'"`\n]*['"`]\s*,\s*)?['"`]([^'"`\n]+)['"`]/g;
-function hooksIn(text: string, into: Set<string>): void {
-  for (const m of text.matchAll(LOOKED_FOR)) for (const name of m[1]!.match(/[\w-]+/g) ?? []) into.add(name);
-}
+const SCRIPT = /\.[cm]?[jt]sx?$/i;
+const UNREAD = (file: string) => `it changed ${said(file)} in a way Trimates could not check`;
 
 const KNOWN_MOST = 400_000;
 const said = (s: string) => oneLine(s).slice(0, 60);
@@ -129,31 +127,46 @@ export function refusedEdit({ changed, files, was, now, sizes, rule }: Edit): Re
 
   const tailwind = files.some((f) => /(?:^|\/)tailwind\.config\.\w+$/.test(f)) || files.some((f) => /(?:^|\/)package\.json$/.test(f) && /"(?:@tailwindcss\/[\w-]+|tailwindcss)"/.test(was(f) ?? ''));
   const edited: { before: Uses; after: Uses }[] = [];
-  const pages: [Piece[], Piece[]][] = [];
+  const pages: [Page, Page][] = [];
+  const ts = codeParser();
+  const isList = tailwind ? isClassList : undefined;
+  const joining = rule === 'label-loose';
+  const read = (file: string) => STYLE.test(file) || MARKUP.test(file) || SCRIPT.test(file);
+  const free = (id: string) => {
+    const word = new RegExp(`(?<![\\w-])${id}(?![\\w-])`);
+    return !files.some((f) => read(f) && word.test(was(f) ?? ''));
+  };
   for (const file of changed) {
     const forFields = (css: string) => (rule === 'field-text-phone' ? withoutFieldText(css) : css);
     const [a, b] = [was(file)!, now(file)!];
     if (STYLE.test(file)) {
       const [before, after] = [a, b].map((t) => styleOf(file, forFields(t)));
-      if (before!.bad || after!.bad || JSON.stringify(before!.unknown) !== JSON.stringify(after!.unknown)) return refused(`it changed ${said(file)} in a way Trimates could not check`);
+      if (before!.bad || after!.bad || JSON.stringify(before!.unknown) !== JSON.stringify(after!.unknown)) return refused(UNREAD(file));
       edited.push({ before: before!.found, after: after!.found });
       continue;
     }
-    const [before, after] = [a, b].map((t) => readPage(file, t, tailwind ? isClassList : undefined));
-    if (!before || !after || !samePage(before.pieces, after.pieces, rule === 'label-loose')) return refused('it changed the words or the code of a page, and not only how it looks');
+    const [before, after] = [a, b].map((t) => readPage(file, t, ts, isList, joining));
+    if (!before || !after) return refused(UNREAD(file));
+    if (!samePage(before, after, free)) return refused(before.parsed ? 'it changed the words or the code of a page, and not only how it looks' : `it changed more of ${said(file)} than names in a plain class, and Trimates can check no more of such a file`);
     edited.push({ before: before.found, after: after.found });
-    pages.push([before.pieces, after.pieces]);
+    pages.push([before, after]);
   }
 
   const known = new Known(tailwind, sizes);
+  // A class can be what the code finds a thing by: giving or taking it changes what the page does.
   const hooks = new Set<string>();
   for (const file of files) {
-    if (!STYLE.test(file) && !MARKUP.test(file) && !CODE.test(file)) continue;
+    if (!read(file)) continue;
     const text = was(file);
-    if (text !== undefined && !STYLE.test(file)) hooksIn(text, hooks);
-    if (text === undefined || text.length > KNOWN_MOST || !mayChange(file, text)) continue;
-    known.add(STYLE.test(file) ? styleOf(file, text).found : (readPage(file, text, tailwind ? isClassList : undefined)?.found ?? none()));
-    if (STYLE.test(file)) known.add({ ...none(), classes: [...text.matchAll(/\.([a-z_][\w-]*)(?=[^{};]*\{)/gi)].map((m) => m[1]!) });
+    if (text === undefined) continue;
+    const mine = mayChange(file, text);
+    const page = STYLE.test(file) || text.length > KNOWN_MOST ? undefined : readPage(file, text, ts, isList);
+    if (!STYLE.test(file)) for (const w of page ? page.looked : (text.match(/[\w-]+/g) ?? [])) hooks.add(w);
+    if (!mine || text.length > KNOWN_MOST) continue;
+    if (page) known.add(page.found);
+    if (!STYLE.test(file)) continue;
+    known.add(styleOf(file, text).found);
+    known.add({ ...none(), classes: [...text.matchAll(/\.([a-z_][\w-]*)(?=[^{};]*\{)/gi)].map((m) => m[1]!) });
   }
   const looked = (c: string) => hooks.has(c) || /^js-/.test(c);
   for (const [before, after] of pages) {

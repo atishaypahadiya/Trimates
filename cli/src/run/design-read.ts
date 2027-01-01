@@ -1,8 +1,10 @@
+import type { Node, Parser } from './code-parser.js';
 import { declared, lengthsIn, type Uses } from './design-values.js';
 
 // A file of a page, read so that two versions of it can be held against each other: the few places that only say how the
-// page looks are taken out, each with what it uses, and all the rest must be the same to the letter, line breaks too. What
-// cannot be read for certain is never such a place, so a change there is a change of the page.
+// page looks are taken out, each with what it uses, and all the rest must be the same to the letter, line breaks too. In
+// code those places come from its syntax tree. No parser that ships reads the other languages of pages, so there it is
+// only the names in a class that is there already, in a tag with nothing but plain quoted values.
 
 const GONE = '\u0000';
 
@@ -74,300 +76,233 @@ export function readStyle(text: string, found: Uses, { inline = false, nested = 
   return { unknown, found, ...(depth || parens ? { bad: true as const } : {}) };
 }
 
-// The end of a quoted value or a brace. past: the tags of a template inside it, whose own quotes end nothing.
-function endOf(text: string, from: number, past?: RegExp): number {
-  const open = text[from]!;
-  let depth = 0;
-  for (let i = from + 1; i < text.length; i++) {
-    if (past) {
-      past.lastIndex = i;
-      const tag = past.exec(text);
-      if (tag) {
-        i += tag[0].length - 1;
-        continue;
-      }
-    }
-    if (open !== '{') {
-      if (text[i] === open) return i;
-    } else if (/['"`]/.test(text[i]!)) {
-      const end = endOf(text, i);
-      if (end < 0) return -1;
-      i = end;
-    } else if (text[i] === '{') depth++;
-    else if (text[i] === '}' && depth-- === 0) return i;
-  }
-  return -1;
-}
-
 // Nothing in one of these can end the text, the tag or the comment it stands in, whatever language it is read as.
 const plain = (s: string) => /^[\w:./[\]()%#,&~+*=!@ -]*$/.test(s) && !/\/\/|\/\*|\*\//.test(s);
 const plainStyle = (s: string) => /^[\w #%.,()+*/:;!-]*$/.test(s) && !/\/\/|\/\*|\*\//.test(s);
+const wordsOf = (s: string) => s.match(/[\w-]+/g) ?? [];
+const classesOf = (s: string) => s.split(/\s+/).filter(Boolean);
 
-const BEFORE = /(?:^|[,?:([{]|&&|\|\||\?\?)$/;
-const AFTER = /^(?:$|[),:}\]])/;
-const HELPER = /(?:^|[^\w$.])(?:cn|clsx|cx|classNames|twMerge)$/;
-
-// Code that picks classes, without the names it picks from. A text that is compared, joined, looked up or given to any
-// other call is code, and so is all of it where a comment, a pattern or an escape makes that hard to tell.
-function picked(code: string, words: string[]): string {
-  const mine: string[] = [];
-  const open: { ok: boolean; held: number }[] = [{ ok: true, held: 0 }];
+// left: the file without what only says how it looks. things: the classes of each thing of the page, in order.
+// looked: every word the code could find a thing of the page by. joins: what joins a label to its field, with the thing it is on.
+type Join = { on: string; id?: string; for?: string };
+export type Page = { left: string; found: Uses; things: string[][]; looked: string[]; joins: Join[]; parsed: boolean };
+type Slot = { from: number; to: number; put: string };
+const empty = (): Uses => ({ uses: [], classes: [], tokens: [] });
+function without(text: string, slots: Slot[]): string {
   let out = '';
-  const may = (content: string, after: string) => open.at(-1)!.ok && BEFORE.test(out.trimEnd()) && AFTER.test(after.trimStart()) && plain(content);
-  for (let i = 0; i < code.length; ) {
-    const c = code[i]!;
-    if (c === "'" || c === '"') {
-      const end = code.indexOf(c, i + 1);
-      const content = code.slice(i + 1, end);
-      if (end < 0 || /[\\\n]/.test(content)) return code;
-      const ok = may(content, code.slice(end + 1));
-      if (ok) mine.push(content);
-      out += ok ? `${c}${GONE}${c}` : code.slice(i, end + 1);
-      i = end + 1;
-      continue;
-    }
-    if (/[`\\#/]/.test(c)) return code;
-    const before = out.trimEnd();
-    if (c === '(') open.push({ ok: open.at(-1)!.ok && (BEFORE.test(before) || HELPER.test(before)), held: mine.length });
-    else if (c === '[' || c === '{') open.push({ ok: open.at(-1)!.ok && BEFORE.test(before), held: mine.length });
-    else if (/[)\]}]/.test(c)) {
-      const closed = open.pop()!;
-      if (!open.length) return code;
-      if (closed.ok && mine.length > closed.held && !AFTER.test(code.slice(i + 1).trimStart())) return code;
-    }
-    out += c;
-    i++;
+  let at = 0;
+  for (const s of slots.sort((a, b) => a.from - b.from)) {
+    out += text.slice(at, s.from) + s.put;
+    at = s.to;
   }
-  if (open.length !== 1) return code;
-  words.push(...mine);
+  return out + text.slice(at);
+}
+
+const TAG = /<[a-zA-Z][\w-]*((?:\s+[a-zA-Z_@:.-][\w@:.-]*(?:="[^"<>{}`$%\\]*"|='[^'<>{}`$%\\]*')?)*)\s*\/?>/g;
+// The names in each plain class of text, where its whole tag is plain too. hidden: where a tag is none of the page's.
+function plainClasses(text: string, hidden: (at: number) => boolean): { from: number; to: number; classes: string[] }[] {
+  const out: { from: number; to: number; classes: string[] }[] = [];
+  for (const m of text.matchAll(TAG)) {
+    if (!m[1] || hidden(m.index)) continue;
+    const first = m.index + m[0].indexOf(m[1]);
+    const classes = [...m[1].matchAll(/\s+([\w@:.-]+)(?:=(["'])(.*?)\2)?/gs)].filter((a) => a[1] === 'class' && a[2]);
+    const [only] = classes;
+    if (classes.length !== 1 || !only || !plain(only[3]!)) continue;
+    const to = first + only.index + only[0].length - 1;
+    out.push({ from: to - only[3]!.length, to, classes: classesOf(only[3]!) });
+  }
   return out;
 }
 
-// A template literal of classes alone: its own words are names, and what it puts in is code.
-function literal(code: string, words: string[]): string {
-  const m = /^\s*`((?:[^`\\$]|\$\{[^{}`]*\})*)`\s*$/.exec(code);
-  return m ? `\`${between(m[1]!, /\$\{([^{}`]*)\}/g, words, true)}\`` : picked(code, words);
-}
-function between(text: string, tags: RegExp, words: string[], inside: boolean): string {
-  let out = '';
-  let from = 0;
-  const named = (s: string) => {
-    if (!plain(s)) return s;
-    words.push(s);
-    return GONE;
-  };
-  for (const m of text.matchAll(tags)) {
-    const code = m[1];
-    out += named(text.slice(from, m.index)) + (inside && code !== undefined ? m[0].replace(code, () => picked(code, words)) : m[0]);
-    from = m.index + m[0].length;
-  }
-  return out + named(text.slice(from));
+const APART = /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|\{\{[\s\S]*?(?:\}\}|$)|\{%[\s\S]*?(?:%\}|$)|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi;
+function readMarkup(file: string, text: string): Page {
+  const apart = /\.pug$/i.test(file) ? [[0, text.length] as const] : [...text.matchAll(APART)].map((m) => [m.index, m.index + m[0].length] as const);
+  const front = /\.astro$/i.test(file) ? /^---\r?\n[\s\S]*?\n---/.exec(text)?.[0].length : undefined;
+  if (front) apart.push([0, front]);
+  const places = plainClasses(text, (at) => apart.some(([a, b]) => at >= a && at < b));
+  const slots = places.map(({ from, to }) => ({ from, to, put: GONE }));
+  const found = { ...empty(), classes: places.flatMap((p) => p.classes) };
+  // All but the names of tags and the words a reader sees: what code of the page is cannot be told for certain.
+  let code = without(text, slots);
+  if (!/\.pug$/i.test(file)) code = code.replace(/>[^<>{}"'`]*(?=<\/?[a-zA-Z])/g, '>').replace(/<\/?[a-zA-Z][\w-]*/g, ' ');
+  return { left: without(text, slots), found, things: places.map((p) => p.classes), looked: wordsOf(code), joins: [], parsed: false };
 }
 
 const UNITLESS = /^(?:flex|flex-grow|flex-shrink|order|opacity|z-index|font-weight|line-height|zoom|grid-row|grid-column)$/;
-function styleObject(code: string): Uses['uses'] | undefined {
-  const inner = /^\s*\{([^{}]*)\}\s*$/.exec(code)?.[1];
-  if (inner === undefined) return undefined;
-  const uses: Uses['uses'] = [];
-  const entry = /\s*(['"]?)([a-zA-Z-][\w-]*)\1\s*:\s*(?:(-?\d*\.?\d+)|'([^'\n]*)'|"([^"\n]*)")\s*(?:,|$)/y;
-  while (/\S/.test(inner.slice(entry.lastIndex))) {
-    const from = entry.lastIndex;
-    const m = entry.exec(inner);
-    if (!m || m.index !== from) return undefined;
-    const prop = m[2]!.startsWith('--') ? m[2]! : m[2]!.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-    const text = m[4] ?? m[5];
-    if (text !== undefined && !plainStyle(text)) return undefined;
-    uses.push(declared(prop, text ?? (UNITLESS.test(prop) ? m[3]! : `${m[3]}px`)));
-  }
-  return uses;
-}
+const HELPERS = new Set(['cn', 'clsx', 'cx', 'classNames', 'twMerge']);
+const FIELDS = new Set(['input', 'select', 'textarea']);
 
-// look: it holds nothing but how the thing looks, so it may come and go as a whole.
-type Attribute = { space: string; name: string; text: string; look: boolean; classes?: string[] };
-export type Piece = { raw: string } | { tag: string; attributes: Attribute[]; end: string; held: boolean };
-type Kind = { code: boolean; past?: RegExp; tags?: RegExp; inside?: boolean };
-
-function kindOf(file: string): Kind {
-  if (/\.(?:ejs|erb)$/i.test(file)) return { code: false, past: /<%[\s\S]*?%>/y, tags: /<%[=-]?((?:(?!%>)[\s\S])*?)-?%>/g, inside: true };
-  if (/\.hbs$/i.test(file)) return { code: false, past: /\{\{[\s\S]*?\}\}/y, tags: /\{\{[\s\S]*?\}\}/g };
-  if (/\.svelte$/i.test(file)) return { code: false, past: /\{[^{}]*\}/y, tags: /\{([^{}]*)\}/g, inside: true };
-  return { code: /\.[jt]sx?$/i.test(file) };
-}
-
-const LOOKS = /^(:|v-bind:|x-bind:)?(class|className|class:list|style)$/;
-const JOINS = /^(?:id|for|htmlFor|aria-labelledby)$/;
-
-function attribute(space: string, name: string, value: string | undefined, kind: Kind, found: Uses): Attribute {
-  const exact: Attribute = { space, name, text: value ?? '', look: false };
-  const m = LOOKS.exec(name);
-  if (!m || value === undefined || !/^["'{]/.test(value)) return exact;
-  const inner = value.slice(1, -1);
-  const [q, z] = [value[0]!, value.at(-1)!];
-  const words: string[] = [];
-  const took = (text: string, look = false): Attribute => {
-    const classes = words.flatMap((w) => w.split(/\s+/).filter(Boolean));
-    found.classes.push(...classes);
-    return { space, name, text: `${q}${text}${z}`, look, classes };
+// undefined: the parser could not read all of it, so nobody can say what a change in it does.
+function readCode(file: string, text: string, ts: Parser, isList: ((s: string) => boolean) | undefined, joining: boolean): Page | undefined {
+  const K = ts.SyntaxKind;
+  const ext = /\.([cm]?[jt]sx?)$/i.exec(file)![1]!.toLowerCase();
+  const src = ts.createSourceFile(`page.${ext}`, text, 99, true, ext === 'tsx' ? 4 : ext.endsWith('ts') ? 3 : 2);
+  if (!Array.isArray(src.parseDiagnostics) || src.parseDiagnostics.length) return undefined;
+  const found = empty();
+  const things: string[][] = [];
+  const looked: string[] = [];
+  const joins: Join[] = [];
+  const slots: Slot[] = [];
+  const mine = new Set<Node>();
+  const child = (n: Node, name: string) => n[name] as Node | undefined;
+  const list = (n: Node, name: string) => [...((n[name] as Iterable<Node> | undefined) ?? [])];
+  const nameOf = (n: Node | undefined) => (n ? n.getText(src) : '');
+  const insideOf = (n: Node): [number, number] => [n.getStart(src) + 1, n.end - (n.kind === K.TemplateHead || n.kind === K.TemplateMiddle ? 2 : 1)];
+  const isText = (n: Node) => n.kind === K.StringLiteral || n.kind === K.NoSubstitutionTemplateLiteral;
+  const isPiece = (n: Node) => n.kind === K.TemplateHead || n.kind === K.TemplateMiddle || n.kind === K.TemplateTail;
+  const named = (n: Node, into: string[]) => {
+    const [from, to] = insideOf(n);
+    const s = text.slice(from, to);
+    if (!plain(s)) return;
+    mine.add(n);
+    into.push(...classesOf(s));
+    slots.push({ from, to, put: GONE });
   };
-  if (q === '{' || m[1]) {
-    if (m[2] !== 'style') return took(literal(inner, words));
-    const uses = styleObject(inner);
-    if (uses) found.uses.push(...uses);
-    return uses ? took(GONE, true) : exact;
-  }
-  if (m[2] === 'style') {
-    const own: Uses = { uses: [], classes: [], tokens: [] };
-    const read = plainStyle(inner) ? readStyle(inner, own, { inline: true }) : undefined;
-    if (!read || read.bad || read.unknown.length) return exact;
-    found.uses.push(...own.uses);
-    return took(GONE, true);
-  }
-  // Where several languages could each read a brace in a class as their own, it is no name of one.
-  const text = kind.tags ? between(inner, kind.tags, words, kind.inside === true) : between(inner, /(?!)/g, words, false);
-  if (text !== GONE) return took(text);
-  return took(text, true);
-}
-
-function tagAt(text: string, from: number, kind: Kind, found: Uses): { piece: Extract<Piece, { tag: string }>; to: number } | undefined {
-  const open = /<([A-Za-z][\w.:-]*)/y;
-  open.lastIndex = from;
-  const name = open.exec(text)?.[1];
-  if (!name) return undefined;
-  const own: Uses = { uses: [], classes: [], tokens: [] };
-  const attributes: Attribute[] = [];
-  let i = from + 1 + name.length;
-  for (;;) {
-    const end = /\s*\/?>/y;
-    end.lastIndex = i;
-    const closed = end.exec(text)?.[0];
-    if (closed !== undefined) {
-      const names = attributes.map((a) => LOOKS.exec(a.name)?.[2] ?? a.name).map((n) => (n === 'style' ? n : /^class/.test(n) ? 'class' : n));
-      if (names.some((n, k) => /^(?:class|style)$/.test(n) && names.indexOf(n) !== k)) return undefined;
-      found.uses.push(...own.uses);
-      found.classes.push(...own.classes);
-      return { piece: { tag: name, attributes, end: closed, held: false }, to: i + closed.length };
-    }
-    const next = /(\s+)(?:([^\s"'<>/=`{}]+)(=?)|(?=\{))/y;
-    next.lastIndex = i;
-    const m = next.exec(text);
-    if (!m) return undefined;
-    i += m[0].length;
-    let value: string | undefined;
-    if (m[3] || m[2] === undefined) {
-      if (/["'{]/.test(text[i] ?? '')) {
-        const close = endOf(text, i, text[i] === '{' ? undefined : kind.past);
-        if (close < 0) return undefined;
-        value = text.slice(i, close + 1);
-      } else {
-        const bare = /[^\s"'=<>`{}]+/y;
-        bare.lastIndex = i;
-        value = bare.exec(text)?.[0];
-        if (value === undefined) return undefined;
+  // The texts that an expression for a class can come to. One that is compared, joined or given to any other call is code.
+  const names = (n: Node | undefined, into: string[], helped = false): void => {
+    if (!n) return;
+    if (isText(n)) named(n, into);
+    else if (n.kind === K.TemplateExpression) {
+      named(child(n, 'head')!, into);
+      for (const span of list(n, 'templateSpans')) {
+        names(child(span, 'expression'), into);
+        named(child(span, 'literal')!, into);
       }
-      i += value.length;
-    }
-    attributes.push(attribute(m[1]!, `${m[2] ?? ''}`, value, kind, own));
-  }
-}
-
-const UTILITY_TEXT = /(['"`])([\w:./[\]%#!-]+(?: [\w:./[\]%#!-]+)*)\1/g;
-// A list of utility classes that code holds by itself, as the variants of a component do.
-function listsIn(code: string, isList: ((s: string) => boolean) | undefined, found: Uses): string {
-  return !isList ? code : code.replace(UTILITY_TEXT, (whole, q: string, s: string, at: number) => {
-    if (!plain(s) || !isList(s) || /(?:[=!]=|\bcase)\s*$/.test(code.slice(0, at)) || /^\s*[=!]==?/.test(code.slice(at + whole.length))) return whole;
-    found.classes.push(...s.split(' '));
-    return `${q}${GONE}${q}`;
-  });
-}
-
-export function readPage(file: string, text: string, isList: ((s: string) => boolean) | undefined): { pieces: Piece[]; found: Uses } | undefined {
-  const found: Uses = { uses: [], classes: [], tokens: [] };
-  if (text.includes(GONE)) return undefined;
-  if (/\.pug$/i.test(file)) return { pieces: [{ raw: text }], found };
-  const kind = kindOf(file);
-  const pieces: Piece[] = [];
-  let raw = '';
-  const flush = (code = kind.code) => {
-    if (raw) pieces.push({ raw: code ? listsIn(raw, isList, found) : raw });
-    raw = '';
+    } else if (n.kind === K.ParenthesizedExpression) names(child(n, 'expression'), into, helped);
+    else if (n.kind === K.ConditionalExpression) for (const k of ['whenTrue', 'whenFalse']) names(child(n, k), into, helped);
+    else if (n.kind === K.BinaryExpression) {
+      const sign = child(n, 'operatorToken')!.kind;
+      if (sign === K.AmpersandAmpersandToken || sign === K.BarBarToken || sign === K.QuestionQuestionToken) names(child(n, 'right'), into, helped);
+    } else if (n.kind === K.CallExpression && HELPERS.has(nameOf(child(n, 'expression')))) for (const a of list(n, 'arguments')) names(a, into, true);
+    else if (helped && n.kind === K.ArrayLiteralExpression) for (const e of list(n, 'elements')) names(e, into, true);
+    else if (helped && n.kind === K.ObjectLiteralExpression) for (const p of list(n, 'properties')) if (p.kind === K.PropertyAssignment && child(p, 'name')!.kind === K.StringLiteral) named(child(p, 'name')!, into);
   };
-  const apart = kind.code ? undefined : /<!--[\s\S]*?(?:-->|$)|<%[\s\S]*?(?:%>|$)|\{\{[\s\S]*?(?:\}\}|$)|\{%[\s\S]*?(?:%\}|$)|<script\b[\s\S]*?(?:<\/script\s*>|$)/iy;
-  let i = 0;
-  const front = /\.astro$/i.test(file) ? /^---\r?\n[\s\S]*?\n---/.exec(text)?.[0] : undefined;
-  if (front) {
-    raw = front;
-    flush(true);
-    i = front.length;
-  }
-  while (i < text.length) {
-    if (apart) {
-      apart.lastIndex = i;
-      const whole = apart.exec(text)?.[0];
-      if (whole !== undefined) {
-        flush();
-        raw = whole;
-        flush(/^<script/i.test(whole));
-        i += whole.length;
+  const styles = (n: Node | undefined): Uses['uses'] | undefined => {
+    if (!n || n.kind !== K.ObjectLiteralExpression) return undefined;
+    const uses: Uses['uses'] = [];
+    for (const p of list(n, 'properties')) {
+      const [key, value] = [child(p, 'name'), child(p, 'initializer')];
+      if (p.kind !== K.PropertyAssignment || !key || !value || (key.kind !== K.Identifier && key.kind !== K.StringLiteral)) return undefined;
+      const prop = key.text!.startsWith('--') ? key.text! : key.text!.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+      const said = text.slice(value.getStart(src), value.end);
+      const number = /^-?\d*\.?\d+$/.test(said);
+      if (!number && !(value.kind === K.StringLiteral && plainStyle(said.slice(1, -1)))) return undefined;
+      uses.push(declared(prop, number ? (UNITLESS.test(prop) ? said : `${said}px`) : said.slice(1, -1)));
+    }
+    // A comment in it is the code's.
+    return /\/\/|\/\*/.test(text.slice(n.getStart(src), n.end)) ? undefined : uses;
+  };
+  // One that holds nothing but looks may come and go as a whole, with the plain space before it.
+  const whole = (a: Node) => {
+    if (/\S/.test(text.slice(a.pos, a.getStart(src)))) return false;
+    slots.push({ from: a.pos, to: a.end, put: '' });
+    return true;
+  };
+  const thing = (n: Node) => {
+    const classes: string[] = [];
+    things.push(classes);
+    const on = nameOf(child(n, 'tagName'));
+    const join: Join = { on };
+    joins.push(join);
+    const all = list(child(n, 'attributes')!, 'properties');
+    const keyOf = (a: Node) => (a.kind === K.JsxAttribute ? nameOf(child(a, 'name')).replace(/^className$/, 'class').replace(/^htmlFor$/, 'for') : '');
+    for (const a of all) {
+      const [key, value] = [keyOf(a), child(a, 'initializer')];
+      if (!value || !/^(?:class|style|id|for)$/.test(key) || all.filter((x) => keyOf(x) === key).length > 1) continue;
+      const given = value.kind === K.StringLiteral ? text.slice(...insideOf(value)) : undefined;
+      if (key === 'id' || key === 'for') {
+        if (given === undefined) continue;
+        join[key] = given;
+        const fits = key === 'for' ? on === 'label' : FIELDS.has(on);
+        if (joining && fits && /^[\w-]{1,80}$/.test(given) && whole(a)) mine.add(value);
         continue;
       }
-    }
-    const at = text[i] === '<' ? tagAt(text, i, kind, found) : undefined;
-    if (!at) {
-      raw += text[i++];
-      continue;
-    }
-    // Inside a text of some language a quote that is added would end it, and what follows would be code.
-    const line = raw.slice(raw.lastIndexOf('\n') + 1);
-    const earlier = pieces.slice(Math.max(0, pieces.findLastIndex((p) => 'raw' in p && p.raw.includes('\n'))));
-    const quoted = /["'\\]/.test(line) || (!raw.includes('\n') && earlier.some((p, k) => 'raw' in p && /["'\\]/.test(k ? p.raw : p.raw.slice(p.raw.lastIndexOf('\n') + 1)))) || /\\\r?\n[^\n]*$/.test(raw);
-    flush();
-    pieces.push({ ...at.piece, held: quoted });
-    i = at.to;
-    if (!kind.code && /^style$/i.test(at.piece.tag) && !at.piece.end.includes('/')) {
-      const end = text.slice(i).search(/<\/style\s*>/i);
-      const body = end < 0 ? undefined : text.slice(i, i + end);
-      const lang = at.piece.attributes.find((a) => a.name === 'lang')?.text.replace(/["']/g, '');
-      if (body !== undefined && !/<|\{\{|\{%|\$\{/.test(body) && (!lang || /^(?:css|scss|less|postcss)$/.test(lang))) {
-        const own: Uses = { uses: [], classes: [], tokens: [] };
-        const read = readStyle(body, own, { nested: lang === 'scss' || lang === 'less' });
-        if (!read.bad) {
-          for (const k of ['uses', 'classes', 'tokens'] as const) (found[k] as unknown[]).push(...own[k]);
-          pieces.push({ raw: `${GONE}style ${JSON.stringify(read.unknown)}` });
-          i += end;
+      const inner = value.kind === K.JsxExpression ? child(value, 'expression') : undefined;
+      if (key === 'class') {
+        if (given === undefined) names(inner, classes);
+        else if (plain(given)) {
+          mine.add(value);
+          classes.push(...classesOf(given));
+          if (!whole(a)) slots.push({ from: insideOf(value)[0], to: insideOf(value)[1], put: GONE });
         }
+        continue;
+      }
+      const own = empty();
+      const read = given !== undefined && plainStyle(given) ? readStyle(given, own, { inline: true }) : undefined;
+      const uses = given === undefined ? styles(inner) : read && !read.bad && !read.unknown.length ? own.uses : undefined;
+      if (uses && whole(a)) {
+        mine.add(value);
+        found.uses.push(...uses);
       }
     }
-  }
-  flush();
-  return { pieces, found };
+    found.classes.push(...classes);
+  };
+  // A list of utility classes that code holds by itself, as the variants of a component do.
+  const holds = new Set([K.PropertyAssignment, K.ArrayLiteralExpression, K.ConditionalExpression, K.VariableDeclaration, K.ReturnStatement]);
+  const held = (n: Node) => {
+    const up = n.parent;
+    if (!isList || !up || !isText(n) || !isList(text.slice(...insideOf(n))) || !holds.has(up.kind)) return false;
+    return !['name', 'condition', 'type'].some((k) => up[k] === n);
+  };
+  const walk = (n: Node): void => {
+    if (n.kind === K.JsxOpeningElement || n.kind === K.JsxSelfClosingElement) thing(n);
+    if (n.kind === K.ImportDeclaration || n.kind === K.ExportDeclaration) return;
+    // A style that is taken out as a whole holds nothing more to read.
+    if (mine.has(n)) return;
+    if (held(n)) {
+      const classes: string[] = [];
+      named(n, classes);
+      things.push(classes);
+      joins.push({ on: '' });
+      found.classes.push(...classes);
+      if (mine.has(n)) return;
+    }
+    if (isText(n) || isPiece(n)) {
+      const [from, to] = insideOf(n);
+      const said = text.slice(from, to);
+      // Markup in a template is read as any other that no parser reads.
+      const places = n.kind === K.StringLiteral ? [] : plainClasses(said, () => false);
+      for (const p of places) {
+        slots.push({ from: from + p.from, to: from + p.to, put: GONE });
+        things.push(p.classes);
+        joins.push({ on: '' });
+        found.classes.push(...p.classes);
+      }
+      looked.push(...wordsOf(without(said, places.map((p) => ({ from: p.from, to: p.to, put: ' ' })))));
+    } else if (n.kind === K.RegularExpressionLiteral) looked.push(...wordsOf(nameOf(n)));
+    else if (n.kind === K.PropertyAccessExpression) looked.push(nameOf(child(n, 'name')));
+    ts.forEachChild(n, walk);
+  };
+  walk(src);
+  return { left: without(text, slots), found, things, looked, joins, parsed: true };
+}
+
+// joining: a label may be joined to its field here, which samePage then judges.
+export function readPage(file: string, text: string, ts: Parser | undefined, isList: ((s: string) => boolean) | undefined, joining = false): Page | undefined {
+  if (text.includes(GONE)) return undefined;
+  if (!/\.[cm]?[jt]sx?$/i.test(file)) return readMarkup(file, text);
+  return ts && readCode(file, text, ts, isList, joining);
 }
 
 // The first class of those asked for that one thing of the page has in one version and not in the other.
-export function classMoved(was: Piece[], now: Piece[], asked: (name: string) => boolean): string | undefined {
-  const at = (p: Piece | undefined) => (p && 'tag' in p ? p.attributes.flatMap((a) => a.classes ?? []).filter(asked) : []);
-  for (const [i, p] of was.entries()) {
-    const [a, b] = [at(p), at(now[i])];
-    const moved = a.find((c) => !b.includes(c)) ?? b.find((c) => !a.includes(c));
+export function classMoved(was: Page, now: Page, asked: (name: string) => boolean): string | undefined {
+  for (const [i, all] of was.things.entries()) {
+    const [a, b] = [all, now.things[i] ?? []].map((x) => x.filter(asked));
+    const moved = a!.find((c) => !b!.includes(c)) ?? b!.find((c) => !a!.includes(c));
     if (moved !== undefined) return moved;
   }
   return undefined;
 }
 
-// joins: a label may be joined to its field, by attributes that were not there.
-export function samePage(was: Piece[], now: Piece[], joins: boolean): boolean {
-  if (was.length !== now.length) return false;
-  return was.every((a, i) => {
-    const b = now[i]!;
-    if ('raw' in a || 'raw' in b) return 'raw' in a && 'raw' in b && a.raw === b.raw;
-    if (a.tag !== b.tag || a.end !== b.end) return false;
-    const [had, has] = [a, b].map((t) => new Map(t.attributes.map((x) => [x.name, x])));
-    const same = (x: Attribute, y: Attribute | undefined) => y !== undefined && x.space === y.space && x.text === y.text && x.look === y.look;
-    // One that comes or goes takes the one space before it along, and no line break.
-    const comes = (x: Attribute) => x.space === ' ' && !b.held && (x.look ? /^["'{]/.test(x.text) : joins && JOINS.test(x.name) && /^"[\w -]{1,80}"$/.test(x.text));
-    const goes = (x: Attribute) => x.look && x.space === ' ';
-    if (had!.size !== a.attributes.length || has!.size !== b.attributes.length) return JSON.stringify(a) === JSON.stringify(b);
-    if (!b.attributes.every((x) => (had!.has(x.name) ? same(x, had!.get(x.name)) : comes(x))) || !a.attributes.every((x) => has!.has(x.name) || goes(x))) return false;
-    const order = (xs: Attribute[], other: Map<string, Attribute>) => xs.filter((x) => other.has(x.name)).map((x) => x.name).join('\n');
-    return order(a.attributes, has!) === order(b.attributes, had!);
+// free: an id that nothing of the app has or names yet. What joins a label to its field was taken out of both, so each that
+// was there must be there still, and each that is new must lead to one field of this page.
+export function samePage(was: Page, now: Page, free: (id: string) => boolean): boolean {
+  if (was.left !== now.left || was.things.length !== now.things.length || was.joins.length !== now.joins.length) return false;
+  return now.joins.every((j, i) => {
+    const had = was.joins[i]!;
+    const kept = (k: 'id' | 'for') => had[k] === undefined || had[k] === j[k];
+    if (j.on !== had.on || !kept('id') || !kept('for')) return false;
+    if (j.id !== undefined && had.id === undefined && !(free(j.id) && now.joins.filter((x) => x.id === j.id).length === 1)) return false;
+    return j.for === undefined || had.for !== undefined || (j.on === 'label' && now.joins.filter((x) => x.id === j.for && FIELDS.has(x.on)).length === 1);
   });
 }
