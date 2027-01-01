@@ -67,6 +67,16 @@ describe('the list of what Kerckhoffs did not read', () => {
     expect(r.partial).toBeTruthy();
     expect(r.notRead).toBeUndefined();
   });
+
+  it('takes every place from the whole list, where the short one stops at five', () => {
+    const at = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((f) => `src/${f}.ts:1`);
+    const LOOP = 'this loop was followed for one round only';
+    const OLD = 'the commits before the oldest in this shallow clone were never fetched, so a key committed in them was not looked for';
+    const read = (inPart: unknown, partly = 8) => parseKerckhoffs({ code: 0, lines: [], report: JSON.stringify(report1([], { kerckhoffs: { scope: { partly, short: [OLD, `${LOOP}: ${at.slice(0, 5).join(', ')}, and 2 more`], inPart } } })) }).notRead;
+    expect(read([{ why: OLD, at: [] }, { why: LOOP, at }])).toEqual([{ by: 'kerckhoffs', why: "the old commits weren't there", files: [] }, { by: 'kerckhoffs', why: LOOP, files: at }]);
+    // A list that names fewer places than were counted, a reason with no place, or one that cannot be read says nothing.
+    for (const bad of [undefined, 'x', [{ why: OLD, at: [] }, { why: LOOP, at: at.slice(1) }], [{ why: OLD, at: [] }, { why: LOOP, at: [] }], [{ why: OLD, at: [] }, { why: LOOP, at: [...at.slice(1), 7] }], [{ why: OLD, at: [] }, { why: LOOP, at: [...at.slice(1), 'somewhere'] }]]) expect(read(bad)).toBeUndefined();
+  });
 });
 
 describe('how many routes Kerckhoffs saw', () => {

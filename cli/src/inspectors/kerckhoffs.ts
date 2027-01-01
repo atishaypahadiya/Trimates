@@ -181,16 +181,20 @@ function partlyRead(json: string | undefined): { said: string; each?: Unread[] }
   if (!counted && !short.length) return undefined;
   const said = short.slice(0, 5).map((s) => plainly(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300));
   const more = short.length > 5 ? `; and ${short.length - 5} more` : '';
-  const each = short.map((s): Unread | undefined => {
-    if (OLD_COMMITS.test(s)) return { by: 'kerckhoffs', why: "the old commits weren't there", files: [] };
-    const m = /^([^]+): ([^]+)$/.exec(s);
-    const files = m?.[2]!.split(', ') ?? [];
-    return m && files.every((f) => /\.\w+(?::\d+)?$/.test(f) && !/^and \d+ more$/.test(f)) ? { by: 'kerckhoffs', why: m[1]!, files } : undefined;
-  });
+  const named = (why: string, files: string[]): Unread | undefined => {
+    if (OLD_COMMITS.test(why)) return { by: 'kerckhoffs', why: "the old commits weren't there", files: [] };
+    return files.length && files.every((f) => /\.\w+(?::\d+)?$/.test(f) && !/^and \d+ more$/.test(f)) ? { by: 'kerckhoffs', why, files } : undefined;
+  };
+  // inPart has every place of every reason; the short list of an older Kerckhoffs names the first few and counts the rest.
+  const each = scope?.inPart === undefined
+    ? short.map((s) => ((m) => named(m?.[1] ?? s, m?.[2]!.split(', ') ?? []))(/^([^]+): ([^]+)$/.exec(s)))
+    : (Array.isArray(scope.inPart) ? (scope.inPart as unknown[]) : [undefined]).map((v) => {
+        const { why, at } = (v && typeof v === 'object' ? v : {}) as { why?: unknown; at?: unknown };
+        return typeof why === 'string' && Array.isArray(at) && at.every((f) => typeof f === 'string') ? named(why, at) : undefined;
+      });
   const places = each.reduce((sum, u) => sum + (u ? Math.max(1, u.files.length) : 0), 0);
   return {
     said: `${counted ? `${n} place${n === 1 ? ' was' : 's were'} ` : ''}read in part${said.length ? `: ${said.join('; ')}${more}` : ''}`,
-    // Kerckhoffs names the first few places of a reason and counts the rest.
     ...(counted && places === n && each.every((u) => u !== undefined) ? { each: each as Unread[] } : {}),
   };
 }
