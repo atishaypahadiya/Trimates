@@ -251,6 +251,7 @@ function sinks(flow) {
   };
 }
 
+const SINK_OF = { 'html-sink': 'html', 'unsafe-url-scheme': 'link', 'sql-concat': 'sql', 'shell-exec': 'code', 'dynamic-eval': 'code' };
 const CHECK_OF = { html: 'html-sink', link: 'unsafe-url-scheme', away: 'unsafe-url-scheme', sql: 'sql-concat' };
 
 // { level: 'problem' | 'hand', from, why }, or null when nothing in the
@@ -260,13 +261,37 @@ const quote = (m) => `\`${m.said}\` (${m.file}:${m.line})`;
 const stands = (met) => (met?.length ? `. On the way ${met.slice(0, 2).map(quote).join(' and ')} ${met.length > 1 ? 'look' : 'looks'} at it or at what it comes with, and what ${met.length > 1 ? 'those let' : 'that lets'} through was not judged` : '');
 // Of a value whose start is known: what it goes through in the place itself, or what looks at it, or that the way was not judged.
 const PASSES = /^(?:toString|trim|String|join|map|filter|stringify|concat|slice)$/;
-function between(v) {
-  const through = [...new Set((v.parts ?? []).map((p) => bare(p.node)).filter(isCall).map(called).filter((n) => n && !PASSES.test(n)))];
-  if (through.length) return `it starts with ${v.from} and goes through ${through.slice(0, 2).map((n) => `${n}()`).join(' and ')}, and what ${through.length > 1 ? 'those let' : 'that lets'} through was not judged${v.met}`;
+function between(v, flow, see) {
+  const calls = (v.parts ?? []).map((p) => ({ call: bare(p.node), f: p.f })).filter(({ call }) => isCall(call) && called(call) && !PASSES.test(called(call)));
+  const through = [...new Set(calls.map(({ call }) => called(call)))];
+  const places = through.slice(0, 2).flatMap((n) => { const { call, f } = calls.find((c) => called(c.call) === n); const d = flow.def(bare(call.callee), f); const line = d?.node?.loc?.start.line; return line && d.f?.file ? [`${n}() is at ${d.f.file}:${line}`] : []; });
+  const look = places.length ? ` (${places.join(', ')}: ${SEE[see] ?? 'see what it lets through'})` : '';
+  if (through.length) return `it starts with ${v.from} and goes through ${through.slice(0, 2).map((n) => `${n}()`).join(' and ')}, and what ${through.length > 1 ? 'those let' : 'that lets'} through was not judged${look}${v.met}`;
   return v.met ? `it starts with ${v.from}${v.met}` : `it starts with ${v.from}, and ${/fills in/.test(v.from) ? 'who may fill that in was not followed' : 'not every step from there to here was judged'}`;
 }
+// Where a function of the project is written: in the file itself, or the one place in the project that has it. Null where two could be meant.
+function writtenWhere(flow, file, name) {
+  const word = name.replace(/\$/g, '\\$');
+  const makes = new RegExp(`\\bfunction\\*?\\s+${word}\\b|\\b(?:const|let|var)\\s+${word}\\s*(?::[^=]+)?=|^\\s*(?:(?:public|private|protected|static|async|override)\\s+)*${word}\\s*(?:<[^>]*>)?\\([^()]*(?:\\([^()]*\\)[^()]*)*\\)\\s*(?::[^{;]+)?\\{\\s*(?:$|\\S)`);
+  const inFile = (f) => (flow.text(f) ?? '').split('\n').flatMap((l, i) => (l.length < 2000 && l.includes(name) && makes.test(l) && !/^\s*(?:if|for|while|switch|return|await)\b/.test(l) ? [{ file: f, line: i + 1 }] : []));
+  const here = inFile(file);
+  const all = here.length ? here : flow.files.flatMap((f) => (f === file ? [] : inFile(f)));
+  return all.length === 1 ? all[0] : null;
+}
+const SEE = { html: 'see that every text put in is escaped there', link: 'see that only http: and https: addresses get through', away: 'see that only addresses of your own get through', sql: 'see that it doubles a quote inside the name, or lets only known names through', code: 'see whether a caller has a say in it' };
+const ESCAPES = /^(?:esc|escape|escapeHtml|escapeHTML|escHtml|htmlEscape|sanitize|sanitizeHtml|encodeHtml|encodeHTML)$/;
+// The function to open next, with its line and what to look for in it.
+function lookNext(flow, kind, s, part) {
+  const own = /\b([A-Za-z_$][\w$]*)\(\)/.exec(s.what)?.[1];
+  const shown = /^`(?:this\.|[\w$]+\.)?([A-Za-z_$][\w$]*)\(/.exec(part)?.[1];
+  const names = [...new Set([own, shown].filter(Boolean))];
+  const said = names.map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).filter((q) => q.at);
+  const guard = kind === 'html' && !names.some((n) => ESCAPES.test(n)) ? [...new Set((flow.text(s.file) ?? '').match(/\b[a-z]\w*(?=\()/g) ?? [])].filter((n) => ESCAPES.test(n)).map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).find((q) => q.at) : null;
+  const list = [...said.slice(0, 2), ...(guard ? [guard] : [])].map(({ n, at }) => `${n}() is at ${at.file}:${at.line}`);
+  return list.length ? ` (${list.join(', ')}: ${SEE[kind] ?? 'see what it lets through'})` : '';
+}
 const VAGUE = /^(?:what holds it is passed on|it goes through more code)/;
-function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the value') {
+function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the value', see = kind) {
   const says = (s) => (s.line ? `${s.file}:${s.line}` : s.file);
   const numbered = (s) => kind === 'html' && s.k === 'person' && /^(?:id|_id)$/.test(s.field ?? '');
   const theirs = starts.find((s) => s.k === 'request' || s.k === 'person' && !numbered(s));
@@ -291,7 +316,7 @@ function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the
   // Every word that was seen put there is the code's own: that is more than not knowing where it comes from.
   const handed = open.length < starts.length && open.every((x) => x.what === CHANGED);
   const why = handed ? `every value that was seen put into ${part} is written in the code or made by it, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
-    : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${s.what}`
+    : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${s.what}${lookNext(flow, see, s, part)}`
       : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed`;
   return { level: 'hand', checked: s.checked, why: s.checked ? why : why + met };
 }
@@ -361,7 +386,7 @@ export function run(root) {
       where: { ...(endpoints ? { endpoints } : {}), locations },
       extension: checked({ strength: 'MUST', cwe: m.cwe, asvs: m.asvs, top10: m.top10, fix: { kind: 'guided', locations, note } }, file),
     });
-    findings.push(verdict?.level === 'hand' ? leftOpen(f, verdict.why, message.harm) : verdict?.straight ? settle(f) : keepReason(f, verdict?.from && between(verdict), message.seen ? message : null));
+    findings.push(verdict?.level === 'hand' ? leftOpen(f, verdict.why, message.harm) : verdict?.straight ? settle(f) : keepReason(f, verdict?.from && between(verdict, flow, message.see ?? SINK_OF[check]), message.seen ? message : null));
   };
   for (const file of own) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
@@ -410,14 +435,14 @@ function judge(f, flow, kinds, push) {
     const as = kind === 'away' ? 'link' : kind;
     const about = { check: CHECK_OF[kind], file, line: line ?? node.loc?.start.line };
     const starts = flow.starts(node, g, kinds[kind]);
-    const v = weighed(flow, starts, as, file, text.slice(node.start, node.end), about);
+    const v = weighed(flow, starts, as, file, text.slice(node.start, node.end), about, undefined, kind);
     if (!v) return v;
     const parts = openParts(flow, node, g, kinds[kind]);
     if (v.level !== 'hand') { const theirs = parts.filter((p) => weighed(flow, p.starts, as, file, text.slice(node.start, node.end))?.level === v.level); return { ...v, parts: theirs.length ? theirs : parts }; }
     if (!parts.length) return { ...v, parts };
     const best = parts.find((p) => p.starts.some((s) => s.checked)) ?? parts.find((p) => p.starts.some((s) => s.k === 'stored' || s.k === 'reply')) ?? parts.find((p) => p.starts.some((s) => s.k === 'unknown' && !VAGUE.test(s.what))) ?? parts[0];
     const said = quoted(best.node, best.f);
-    const w = weighed(flow, best.starts, as, file, '', null, said.length > 32 ? 'it' : said);
+    const w = weighed(flow, best.starts, as, file, '', null, said.length > 32 ? 'it' : said, kind);
     return { ...(w?.level === 'hand' ? w : v), parts: [best, ...parts.filter((p) => p !== best)] };
   };
   // Only what comes from the request with nothing on the way is called a fault of SQL, a shell or eval.
@@ -682,6 +707,7 @@ function judge(f, flow, kinds, push) {
     push('unsafe-url-scheme', file, line, {
       fault: `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL ${/^(?:the request|the path of the request|the page's address)/.test(v.from ?? '') ? 'taken from the request' : 'that the app does not choose'} (${file}:${line}), and no check of where it goes was seen. A link to your site can send users on to a look-alike sign-in page. Redirect only to a path on this site, or to an allow-list of hosts.`,
       seen: `${r ? `${r.method} ${r.path} (${file}:${line})` : `${file}:${line}`} redirects to ${into(v, to)}.`,
+      see: 'away',
       harm: 'It is one if whoever made the link can choose where it leads: a link to your site can then send people on to a look-alike sign-in page.',
     }, v.level === 'hand' ? `Where a caller can choose the address: ${ownSite(servedBy(flow.root, file))}` : ownSite(servedBy(flow.root, file)), v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
   };

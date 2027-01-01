@@ -86,6 +86,7 @@ import * as csrf from '../checks/csrf.js';
 import * as securityHeaders from '../checks/security-headers.js';
 import * as cookieFlags from '../checks/cookie-flags.js';
 import * as rateLimits from '../checks/rate-limits.js';
+import { nameGuards } from '../lib/before.js';
 import * as injection from '../checks/injection.js';
 import * as dependencies from '../checks/dependencies.js';
 import * as corsOrigin from '../checks/cors-origin.js';
@@ -229,7 +230,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   }
   const word = [];
   enter(root, scope.exclude, scope.word, asked);
-  try { heed(findings, known, word); } finally { leave(); }
+  try { if (measured) nameGuards(root, findings); heed(findings, known, word); } finally { leave(); }
   if (word.length) run.scope.notes = [...run.scope.notes, ...word];
   // A run of some checks answers for those: each says what it left. Where only
   // Express and Next.js are read, so does every other run.

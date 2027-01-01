@@ -784,7 +784,7 @@ const offset = (text, { line, column = 1 }) => { let at = 0; for (let n = 1; n <
 
 // What is open of every such answer in a Hono or Fastify app, where nothing more is known of this one.
 export const UNFOLLOWED = [
-  'no place that takes this error was seen, and what writes its text was not followed',
+  'where this error is made or taken, and what writes its text, was not followed',
   'nothing was seen that keeps it to development, and a setting outside the code that was read may',
 ];
 const NAMED_SECRET = 'that it is a secret is read from its name, and what the value is was not followed';

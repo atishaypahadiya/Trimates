@@ -15,20 +15,28 @@ const has = (n, name) => n.type === 'Identifier' && n.name === name || children(
 const leaves = (n) => /^(?:Return|Throw)Statement$/.test(n?.type ?? '') || n?.type === 'BlockStatement' && leaves(n.body.at(-1));
 const cut = (s) => { const one = s.replace(/\s+/g, ' ').replace(/`/g, "'"); return one.length > 60 ? `${one.slice(0, 57)}...` : one; };
 
+// reply.status(200).send(x) gives the answer: what throws is in what it is handed.
+const ANSWERS = /^(?:status|code|json|send|text|html|body|redirect|header|headers|type|set|end)$/;
+const ON_ANSWER = /^(?:c|ctx|context|res|reply|response|rep)$/;
+const answers = (callee) => { let n = callee; if (!isMember(n) || !ANSWERS.test(keyOf(n) ?? '')) return false; while (isMember(n) || isCall(n)) { if (isMember(n) && /^req(?:uest)?$/.test(keyOf(n) ?? '')) return false; n = bare(isCall(n) ? n.callee : n.object); } return n.type === 'Identifier' && ON_ANSWER.test(n.name); };
+
+// c.req.json() says no more than that the body is no JSON.
+const readsRequest = (callee) => isMember(callee) && isMember(bare(callee.object)) && /^req(?:uest)?$/.test(keyOf(bare(callee.object)) ?? '') || isMember(callee) && /^req(?:uest)?$/.test(bare(callee.object).name ?? '');
+
 // What a block calls or waits for itself, in order; not what a function in it or a try of its own holds.
 function callsOf(block) {
-  const waited = []; const other = [];
+  const waited = []; const other = []; const reads = [];
   const look = (n, awaited) => {
     if (isFn(n) || n.type === 'TryStatement' && n.handler) return;
     if (isCall(n) || n.type === 'TaggedTemplateExpression') {
       const callee = bare(n.callee ?? n.tag);
       const name = callee.type === 'Identifier' ? callee.name : isMember(callee) && keyOf(callee) ? `${bare(callee.object).type === 'Identifier' ? `${bare(callee.object).name}.` : ''}${keyOf(callee)}` : null;
-      if (name) (awaited ? waited : other).push({ said: n.tag ? `${name}\`...\``.replace(/`/g, "'") : `${name}()`, line: lineOf(isMember(callee) ? callee.property : n) });
+      if (name && !answers(callee)) (readsRequest(callee) ? reads : awaited ? waited : other).push({ said: n.tag ? `${name}\`...\``.replace(/`/g, "'") : `${name}()`, line: lineOf(isMember(callee) ? callee.property : n) });
     } else if (awaited && n.type === 'Identifier') waited.push({ said: `await ${n.name}`, line: lineOf(n) });
     for (const k of children(n)) look(k, n.type === 'AwaitExpression' && k === n.argument || n.type === 'ForOfStatement' && n.await && k === n.right);
   };
   look(block, false);
-  return { first: waited.length ? waited : other, all: waited.length + other.length };
+  return { first: waited.length ? waited : other.length ? other : reads, all: waited.length + other.length + reads.length };
 }
 
 const reasonFor = (calls, from, to, there) => {
@@ -50,18 +58,32 @@ function takenBy(path, name) {
   return null;
 }
 
+// Where the class is that a test holds the error to: what it can say stands there.
+function classOf(program, test) {
+  const find = (n) => (n.type === 'BinaryExpression' && n.operator === 'instanceof' && n.right.type === 'Identifier' ? n.right.name : children(n).map(find).find(Boolean) ?? null);
+  const name = find(test);
+  if (!name || /^(?:Error|TypeError|RangeError|SyntaxError)$/.test(name)) return '';
+  for (const s of program.body ?? []) {
+    const d = /^Export/.test(s.type) ? s.declaration ?? s : s;
+    if (d.type === 'ClassDeclaration' && d.id?.name === name) return ` (${name} is the class at line ${lineOf(d)})`;
+    if (s.type === 'ImportDeclaration' && s.specifiers.some((q) => q.local.name === name)) return ` (${name} comes from '${s.source.value}')`;
+  }
+  return '';
+}
+
 // Why an answer at a place is left to a person; null where the code around it takes no error, or not the one that is taken at that line.
 export function errorFrom(program, text, at, name = null, taken = null) {
   const path = pathTo(program, at);
   const by = takenBy(path, name);
-  if (!by || taken && !(path[by.i].loc.start.line <= taken && taken <= path[by.i].loc.end.line)) return null;
+  const holds = (n) => !!n && n.loc.start.line <= taken && taken <= n.loc.end.line;
+  if (!by || taken && !holds(path[by.i]) && !holds(by.block)) return null;
   let test = null;
   for (let i = by.i; i < path.length; i++) {
     const [n, next] = [path[i], path[i + 1]];
     if (n.type === 'IfStatement' && next && next !== n.test) test = { n: n.test, how: next === n.consequent ? 'is sent only where' : 'is not sent where' };
     for (const s of n.type === 'BlockStatement' ? n.body.slice(0, Math.max(0, n.body.indexOf(next))) : []) if (s.type === 'IfStatement' && leaves(s.consequent)) test = { n: s.test, how: 'is not sent where' };
   }
-  if (test) return `it ${test.how} \`${cut(text.slice(test.n.start, test.n.end))}\` holds (line ${lineOf(test.n)}), and what the errors that are left say was not followed`;
+  if (test) return `it ${test.how} \`${cut(text.slice(test.n.start, test.n.end))}\` holds (line ${lineOf(test.n)}), and what the errors that are left say was not followed${classOf(program, test.n)}`;
   return by.block ? reasonFor(callsOf(by.block), lineOf(by.block), by.block.loc.end.line, '') : 'what is handed to this function as the error was not followed';
 }
 
@@ -72,5 +94,5 @@ export function errorTaken(program, at, place) {
 }
 
 // Whether a reason is one of these, which name where to look and weaken nothing, and not one that was seen of the answer itself.
-const OWN = /^(?:the error may come from .+ in lines? \d+.*, and what it says then was not followed|it is (?:sent only|not sent) where `.+` holds \(line \d+\), and what the errors that are left say was not followed|what is handed to this function as the error was not followed|the error is taken at \S+:\d+, and what it says was not followed)$/;
+const OWN = /^(?:the error may come from .+ in lines? \d+.*, and what it says then was not followed|it is (?:sent only|not sent) where `.+` holds \(line \d+\), and what the errors that are left say was not followed(?: \([\w$]+ (?:is the class at line \d+|comes from '[^']+')\))?|what is handed to this function as the error was not followed|the error is taken at \S+:\d+, and what it says was not followed)$/;
 export const isWhence = (why) => OWN.test(why);
