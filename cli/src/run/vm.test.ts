@@ -52,6 +52,15 @@ describe('running a copy in the VM', () => {
     expect(r).toMatchObject({ error: expect.stringContaining('a dependency downloads a file from github.com as it installs, which the install in the VM does not reach'), printed: 'error: install script from "picture" exited with 1' });
   });
 
+  // As npm and pnpm print it when the VM's proxy refuses the registry itself.
+  it('says an install asked for a port the VM does not let out to, whichever tool and protocol', async () => {
+    const said = (port: number) => expect.stringContaining(`it takes packages from an address on port ${port}, and the VM lets an install out to ports 80 and 443 alone; use a registry on one of those`);
+    expect(await failing(['guest: install', 'npm error code E407', 'npm error 407 Proxy Authentication Required - GET https://npm.example.com:8443/ms'])).toMatchObject({ error: said(8443) });
+    expect(await failing(['guest: install', 'npm error code E407', 'npm error 407 Proxy Authentication Required - GET http://npm.example.com:4873/ms/-/ms-2.1.3.tgz'])).toMatchObject({ error: said(4873) });
+    expect(await failing(['guest: install', ' ERR_PNPM_FETCH_407  GET https://npm.example.com:8443/ms: Proxy Authentication Required - 407'])).toMatchObject({ error: said(8443) });
+    expect((await failing(['guest: install', 'npm error 407 Proxy Authentication Required - GET https://npm.example.com:443/ms'])) as object).not.toMatchObject({ error: expect.stringContaining('on port') });
+  });
+
   it('reads the step that failed and not one before it, and shows its last lines when it says nothing Trimates knows', async () => {
     expect(await failing(['guest: install', 'npm error code ERESOLVE', 'guest: build', 'packing', 'a strange end'], { build: 'npm run build' })).toMatchObject({ error: expect.stringContaining('npm run build failed for a reason Trimates could not read'), printed: 'packing / a strange end' });
     expect(await failing(['guest: install', 'guest: step 0', ' Error: ERR_PNPM_UNEXPECTED_STORE  Unexpected store location'])).toMatchObject({ error: expect.stringContaining('a later step asks for them from another (ERR_PNPM_UNEXPECTED_STORE)') });
