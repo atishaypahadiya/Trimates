@@ -4653,6 +4653,20 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     writeFileSync(join(dir, `f${i}.ts`), `import { ownerOf } from './near.js';export async function f(c, req, id) {\n${body}\n}\n`);
     said(label, comesFrom(dir, `f${i}.ts`, 1 + body.split('\n').length, 'who'), want);
   }
+  // Nothing outside of the project is opened, and nothing that a terminal acts on is shown.
+  {
+    const out = join(UNIT, 'asks-outside.ts');
+    writeFileSync(out, 'export function ownerOf(c) { return c.outside; }\n');
+    rmSync(join(dir, 'link.ts'), { force: true });
+    symlinkSync(out, join(dir, 'link.ts'));
+    writeFileSync(join(dir, 'l.ts'), "import { ownerOf } from './link.js';\nexport function f(c) {\nconst who = ownerOf(c);\n}\n");
+    said('an import that leads out of the project is not opened', comesFrom(dir, 'l.ts', 4, 'who'), ' `who` is `ownerOf(c)` (line 3).');
+    let nth = 0;
+    const shown = (code) => { writeFileSync(join(dir, `e${++nth}.ts`), `export function f(c, db) {\n${code}\n}\n`); return comesFrom(dir, `e${nth}.ts`, 4, 'who'); };
+    said('an escape in the text of a query is not shown', String(/\u001b/.test(shown("const sql = 'select \\x1b[2J from boats';\nconst who = db.query(sql);"))), 'false');
+    for (const code of [0x1b, 0x202e, 0x9b, 0x2066]) said(`a character that changes what a terminal shows is not shown (${code.toString(16)})`, String(shown(`const who = c.find('${String.fromCharCode(code)}a');`).includes(String.fromCharCode(code))), 'false');
+    said('a query that looks like it holds a key is not shown', String(/k9Lm2/.test(shown("const sql = 'select a from b where c = k9Lm2QxTr7Vw4Zp1';\nconst who = db.query(sql);"))), 'false');
+  }
   for (const [i, [label, body, all]] of [
     ['a helper that catches everything itself is said to', "try { await db.put(x); } catch (e) { console.error('no', e); }", true],
     ['one that throws on is not', 'try { await db.put(x); } catch (e) { throw e; }', false],

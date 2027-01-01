@@ -2,6 +2,7 @@
 // that settle whether it holds. Said, never judged.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { within } from './env.js';
 import { decode } from './isolate.js';
 import { parseText } from './parse.js';
 import { bare, children } from './flow.js';
@@ -17,7 +18,7 @@ export const HIDDEN = "a part of the line isn't shown, because it looks like a k
 const programs = new Map();
 function read(root, file) {
   const key = join(root, file);
-  if (!programs.has(key)) { let p = null; try { const text = decode(readFileSync(key)); p = { text, program: parseText(file, text) }; } catch {} programs.set(key, p); }
+  if (!programs.has(key)) { let p = null; try { if (within(root, key)) { const text = decode(readFileSync(key)); p = { text, program: parseText(file, text) }; } } catch {} programs.set(key, p); }
   return programs.get(key);
 }
 export const forgetRead = () => programs.clear();
@@ -131,7 +132,7 @@ export function comesFrom(root, file, line, name, left = 3) {
       const see = (n) => { if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.id.name === a.name && n.init) made.push(n.init); if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === a.name) made.push(null); for (const c of children(n)) see(c); };
       see(fn);
       const text = made.length === 1 && made[0] && bare(made[0]).type === 'StringLiteral' ? made[0].value : null;
-      if (text && /^\s*select\b/i.test(text) && text.length <= 120 && !/['"`]/.test(text)) steps.push(`\`${a.name}\` is \`${text.trim()}\``);
+      if (text && /^\s*select\b/i.test(text) && text.length <= 120 && !/['"`]/.test(text) && !ACTS.test(text.replace(/\s+/g, ' ')) && !text.split(/[^\w-]+/).some((w) => w.length >= 14 && /\d/.test(w))) steps.push(`\`${a.name}\` is \`${text.trim().replace(/\s+/g, ' ')}\``);
     }
     let root_ = call;
     while (/MemberExpression$/.test(root_.type)) root_ = bare(root_.object);
@@ -277,7 +278,9 @@ export function conditionsAt(root, file, line) {
   const past = (held) => backs.filter((r) => (!valued || !nothing(r.argument)) && !held.some((a) => a.does === 'gives' ? bare(r.argument) === a.node : a.node.start < r.start && !(r.start >= a.node.start && r.end <= a.node.end))).map((r) => r.loc.start.line);
   return { asks: out, calls: [...calls], past };
 }
-const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !mayBeKey(said) ? said : null; };
+// What a project wrote goes to a terminal: nothing that such a one acts on, or that turns the order of letters round.
+const ACTS = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !ACTS.test(said) && !mayBeKey(said) ? said : null; };
 const keyIn = (text, n) => mayBeKey(text.slice(n.start, n.end));
 const LEAVES = /^(?:Return|Throw)Statement$/;
 const leaves = (n) => LEAVES.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
