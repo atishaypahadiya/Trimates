@@ -60,7 +60,7 @@ export async function serversIn(folder: string, signal: AbortSignal, ask: Lsof =
 }
 
 const PAGES = new Set(['.html', '.htm', '.jsx', '.tsx', '.vue', '.svelte', '.astro', '.ejs', '.pug', '.hbs', '.njk', '.liquid', '.erb', '.php']);
-const NOT_SERVED = /(?:^|\/)(?:__tests__|__mocks__|tests?|spec|fixtures?|e2e|docs?|examples?|coverage|emails?|node_modules)\//i;
+export const NOT_SERVED = /(?:^|\/)(?:__tests__|__mocks__|tests?|spec|fixtures?|e2e|docs?|examples?|coverage|emails?|node_modules)\//i;
 // Whether a project has something a browser would show. files: its files, from its top.
 export const hasPage = (files: readonly string[]): boolean => files.some((f) => PAGES.has(extname(f).toLowerCase()) && !NOT_SERVED.test(f) && !/\.(?:test|spec|stories)\.\w+$/.test(f));
 
@@ -101,3 +101,6 @@ export async function pageFor(folder: string, project: ProjectFiles | undefined,
   if (!these.length) return { cannot: `its page was not looked at, since no server of this project is running. Start ${command ? `it with ${command}` : 'your dev server'}, then type /run again` };
   return { cannot: `its page was not looked at, since ${these.length} servers of this project are running (${these.slice(0, 4).map(at).join(', ')}${these.length > 4 ? ', …' : ''}). Type /run ${at(these[0]!)}, or whichever shows the page` };
 }
+
+// The folder the server on this port runs in, from the top of the project.
+export const serverDir = async (folder: string, port: number, signal: AbortSignal, ask?: Lsof): Promise<string | undefined> => (await serversIn(folder, signal, ask)).find((s) => s.port === port)?.dir;
