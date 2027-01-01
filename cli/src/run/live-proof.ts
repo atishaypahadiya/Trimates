@@ -220,7 +220,9 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       return { state: 'proved' };
     }
     const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
-    if (!own.routes.length && live.length) {
+    // A header is the whole app's, whatever line of it lacks one. Any other report is of its own place, and what was seen
+    // on a route that is not known to lead there may come from another.
+    if (!own.routes.length && live.length && ROUTE_FREE.has(h.rule)) {
       // Seen live or not, it is one finding: what keeps this one from being proved holds for them too.
       const same = () => live.forEach((e) => confirming.add(e));
       const front = SET_IN_FRONT.exec(h.message)?.[1];
@@ -232,6 +234,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       levelOf.set(h, live.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
       return { state: 'proved' };
     }
+    if (!own.routes.length && live.length) return { state: 'couldnt-test', reason: `Trimates saw this on ${live.flatMap((e) => e.routes)[0] ?? 'the running app'}, and the report doesn't say that it comes from this place` };
     if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and the live report does not say that route was probed without gaps` };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule} that needs no route or signed-in caller` };
