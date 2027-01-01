@@ -807,9 +807,15 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
   });
   const told = new Map();
   const desk = [];
-  const readAt = (k, at) => { const key = restsOn(keyAt(k)); return key && !(key.file === at.file && key.line === at.line) ? `; what it counts by is read at ${key.file}:${key.line}` : ''; };
+  // A followed value no longer knows its line, so the header is looked for by its name.
+  const readAt = (at, h) => {
+    if (h.field) return '';
+    const all = [...new Set(jsFiles(root).filter((f) => projectAt(f) === projectAt(at.file) && !TESTS.test(f)).flatMap((f) => (readJs(root, f, [])?.tokens ?? []).filter((t) => t.type === 'str' && t.value.toLowerCase() === String(h.name).toLowerCase()).map((t) => `${f}:${t.line}`)))];
+    if (!all.length || all.includes(`${at.file}:${at.line}`)) return '';
+    return all.length === 1 ? `; that header is named at ${all[0]}` : `; that header is named at ${all.slice(0, 3).join(', ')}${all.length > 3 ? ` and ${all.length - 3} more places` : ''}, and which of them it goes by was not told`;
+  };
   const tell = ({ r, k, h, at, once, turned = k.at ? refusedBefore(r.trace, k.at.index ?? -1, [400, 403, 401]) : null }, doubt = null) => told.set(once, push('limiter-spoofable-key', [r.file, `${r.method} ${r.path}`, k.name], projectAt(r.file), place(at),
-    byChosen(r, `${h.field ? '' : 'the header '}${h.name}`, `${k.name}, ${at.file}:${at.line}${readAt(k, at)}`, h.field, [h.trusted ? `It counts by request.ip, which is the first entry of that header because trustProxy is on${trustAt(r)}.` : '', h.gate ? `It reads the header only where ${h.gate} is set.` : '', turned ? `${turned.says.replace(/ before that$/, ' before it')}, and whether that is for a made-up value was not judged.` : ''].filter(Boolean).join(' ')),
+    byChosen(r, `${h.field ? '' : 'the header '}${h.name}`, `${k.name}, ${at.file}:${at.line}${readAt(at, h)}`, h.field, [h.trusted ? `It counts by request.ip, which is the first entry of that header because trustProxy is on${trustAt(r)}.` : '', h.gate ? `It reads the header only where ${h.gate} is set.` : '', turned ? `${turned.says.replace(/ before that$/, ' before it')}, and whether that is for a made-up value was not judged.` : ''].filter(Boolean).join(' ')),
     h.field ? FIELD_FIX : addressFix(r, onCloudflare(root, r.file)), [endpointOf(r)], [], r.framework, doubt ?? (h.gate ? `whether ${h.gate} is set where this runs, and whether a proxy there writes the header anew or only adds to it, is not in the code` : PLAIN[h.field ? 'limiter-spoofable-key/field' : 'limiter-spoofable-key'])));
   // trustProxy, where the project sets it in one place.
   const trustAt = (r) => {

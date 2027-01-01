@@ -349,7 +349,8 @@ function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the
   const s = open.find((x) => x.checked) ?? open.find((x) => x.k !== 'unknown') ?? open.find((x) => !VAGUE.test(x.what)) ?? open[0];
   // Every word that was seen put there is the code's own: that is more than not knowing where it comes from.
   const handed = open.length < starts.length && open.every((x) => x.what === CHANGED);
-  const why = handed ? `every value that was seen put into ${part} is written in the code or made by it${named && !/ or kept elsewhere/.test(named.what) ? ` (${named.what}, ${says(named)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
+  const written = handed ? starts.find((x) => x.what !== CHANGED && x.line) : null;
+  const why = handed ? `every value that was seen put into ${part} is written in the code or made by it${written ? ` (at ${says(written)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
     : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${s.what}${lookNext(flow, see, s, part)}`
       : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed${see === 'html' ? lookNext(flow, see, s, part) : see === 'link' || see === 'away' ? heldByName(flow, part) : ''}`;
   return { level: 'hand', checked: s.checked, why: s.checked ? why : why + met };
