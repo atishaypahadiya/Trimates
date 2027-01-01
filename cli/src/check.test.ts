@@ -30,23 +30,23 @@ function setup(o: { lock?: string; files?: Record<string, string>; kerckhoffs?: 
   const run = () => checkLocks({ folder, env: { ...process.env, ...k.vars, ...e.vars, ...o.env }, home: temp(), trimatesHome: temp(), bundled: NO_BUNDLE });
   return { folder, k, e, run };
 }
-const ITTEN = "Itten: the design isn't checked yet. It has no locks.";
+const ITTEN = "Design (Itten): not checked yet. It has no locks.";
 
 describe('trimates check', () => {
   it('says in a line for each tool that its locks hold, and exits 0', async () => {
     const { run, k, e } = setup();
-    expect(await run()).toEqual({ exit: 0, lines: ['Kerckhoffs: 1 lock holds.', ITTEN, 'Erlang: 1 lock holds.'] });
+    expect(await run()).toEqual({ exit: 0, lines: ['Security (Kerckhoffs): 1 lock holds.', ITTEN, 'Load (Erlang): 1 lock holds.'] });
     expect([k.calls().length, e.calls().length]).toEqual([1, 1]);
   });
 
   it('exits 1 for a mistake that is back, and says where', async () => {
     const { run } = setup({ erlang: { report: BACK, exit: 1 } });
-    expect(await run()).toEqual({ exit: 1, lines: ['Kerckhoffs: 1 lock holds.', ITTEN, 'Erlang: 1 lock is broken.', '  no-timeout is back in api/pay.js, line 4'] });
+    expect(await run()).toEqual({ exit: 1, lines: ['Security (Kerckhoffs): 1 lock holds.', ITTEN, 'Load (Erlang): 1 lock is broken.', '  no-timeout is back in api/pay.js, line 4'] });
   });
 
   it('starts no tool that has no lock, and names the locks only a run can try', async () => {
     const { run, k, e } = setup({ lock: lockText(undefined, { read: [], tries: [TRY] }) });
-    expect(await run()).toEqual({ exit: 0, lines: ['Kerckhoffs: no locks.', ITTEN, 'Erlang: no locks.', 'Not tried, since that takes a running copy of the app: object-ownership-1.'] });
+    expect(await run()).toEqual({ exit: 0, lines: ['Security (Kerckhoffs): no locks.', ITTEN, 'Load (Erlang): no locks.', 'Not tried, since that takes a running copy of the app: object-ownership-1.'] });
     expect([k.calls().length, e.calls().length]).toEqual([0, 0]);
   });
 
@@ -63,7 +63,7 @@ describe('trimates check', () => {
   ] as [string, (f: string) => void, string][])('could not tell, and exits 2, when the file of a lock %s', async (_what, change, why) => {
     const { run, folder } = setup();
     change(folder);
-    expect(await run()).toEqual({ exit: 2, lines: ['Kerckhoffs: 1 lock holds.', ITTEN, 'Erlang: it could not tell of 1.', `  no-timeout in api/pay.js: ${why}`] });
+    expect(await run()).toEqual({ exit: 2, lines: ['Security (Kerckhoffs): 1 lock holds.', ITTEN, 'Load (Erlang): Trimates could not tell of 1.', `  no-timeout in api/pay.js: ${why}`] });
   });
 
   it.each([
@@ -72,7 +72,7 @@ describe('trimates check', () => {
   ] as [string, FakeInspectorPlan][])('could not tell when a tool %s', async (_what, erlang) => {
     const r = await setup({ erlang }).run();
     expect(r.exit).toBe(2);
-    expect(r.lines).toContain('Erlang: it could not tell of 1.');
+    expect(r.lines).toContain('Load (Erlang): Trimates could not tell of 1.');
     expect(r.lines.at(-1)).toMatch(/^ {2}no-timeout in api\/pay\.js: ./);
   });
 
@@ -87,7 +87,7 @@ describe('trimates check', () => {
   it('exits 1 when one lock is broken and of another it could not tell, and says both', async () => {
     const { run, folder } = setup({ erlang: { report: BACK, exit: 1 } });
     rmSync(join(folder, 'server.js'));
-    expect(await run()).toEqual({ exit: 1, lines: ['Kerckhoffs: it could not tell of 1.', '  csp-missing in server.js: it is gone or has another name', ITTEN, 'Erlang: 1 lock is broken.', '  no-timeout is back in api/pay.js, line 4'] });
+    expect(await run()).toEqual({ exit: 1, lines: ['Security (Kerckhoffs): Trimates could not tell of 1.', '  csp-missing in server.js: it is gone or has another name', ITTEN, 'Load (Erlang): 1 lock is broken.', '  no-timeout is back in api/pay.js, line 4'] });
   });
 
   it('exits 2 for a lock file that is wrong or not there, and starts nothing', async () => {

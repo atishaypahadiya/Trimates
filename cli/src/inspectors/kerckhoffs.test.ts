@@ -104,14 +104,14 @@ describe("a Kerckhoffs finding about a secret, in Trimates' words", () => {
     ];
     expect(retellKerckhoffs(printed, r.findings)).toEqual([
       'error   secret-in-repo  .env:1  Holds a secret key (stripe) in STRIPE_SECRET_KEY: sk_live_… (107 characters). The file is committed. Rotate it, then keep it out of the repository.',
-      'error   secret-in-repo  .env:9  A secret Kerckhoffs found; its words about it are not shown.',
+      'error   secret-in-repo  .env:9  A secret was found; what was printed about it is not shown.',
       'error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off on public.payouts.',
       'complete: 4 finding(s). Report: ../report.json',
     ]);
     // A run that never got to its findings has its lines told in no words of Kerckhoffs' either, whatever check.
     expect(retellKerckhoffs([printed[0]!, `error   dockerfile  Dockerfile:3  ARG STRIPE_SECRET_KEY=${stripe}`], [])).toEqual([
-      'error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.',
-      'error   dockerfile  Dockerfile:3  Its words are not shown: no report says whether it is about a secret.',
+      'error   secret-in-repo  .env:1  A secret was found; what was printed about it is not shown.',
+      'error   dockerfile  Dockerfile:3  What was printed is not shown: no report says whether it is about a secret.',
     ]);
   });
 
@@ -215,7 +215,7 @@ describe('a Kerckhoffs scan of a project with secrets committed, through Trimate
     const all = JSON.stringify(r);
     for (const v of values) expect(all).not.toContain(v);
     expect(r.raw).toContain('debug: key in code [hidden]');
-    expect(r.raw[0]).toBe('error   secret-in-repo  .env:1  A secret Kerckhoffs found; its words about it are not shown.');
+    expect(r.raw[0]).toBe('error   secret-in-repo  .env:1  A secret was found; what was printed about it is not shown.');
   });
 
   it('takes a private key out of what it printed as it comes, so one longer than the lines kept is not left without its first line', async () => {

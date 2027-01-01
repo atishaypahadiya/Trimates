@@ -18,7 +18,7 @@ it('offers no change to a file named as one that holds credentials, in the commi
   const f = found('secret-public-prefix', 1, { file: 'web/.env.production' });
   expect(keySeenSaid(f, true)).toMatch(/^nothing was offered for it, since Trimates changes no file named as one that holds credentials, such as web\/\.env\.production\. If its value is a key, /);
   expect(keySeenSaid(f, false)).toContain('is not in the commit');
-  expect(keySeenSaid(found('secret-public-prefix', 1, { file: 'src/a.js' }), true)).toContain('Kerckhoffs brings no edits for it');
+  expect(keySeenSaid(found('secret-public-prefix', 1, { file: 'src/a.js' }), true)).toContain('Trimates has no edits for it');
   expect(keySeenSaid(found('csp-missing', 1), true)).toBeUndefined();
   expect(keySeenSaid(found('secret-in-bundle', 1, { look: 'by-hand' }), true)).toBeUndefined();
   // The wall itself: neither a fix nor an offer keeps an edit there, and the text that stands beside it is not read.

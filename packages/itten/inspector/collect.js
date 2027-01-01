@@ -355,6 +355,39 @@ export function collect(opts) {
       });
     }
     const NAMES = { l: 'Left edges', r: 'Right edges', t: 'Top edges', base: 'Baselines' };
+    // Two edges were meant as one only where each begins its own block and the
+    // blocks stand under each other (or beside, for tops and baselines). What
+    // sits deeper inside a block is near the other by chance: a cell in its
+    // frame, an icon in its button, a sidebar against the page.
+    const outer = new Map();
+    for (const i of items) {
+      for (let a = i.e.el; a && a !== doc; a = a.parentElement) {
+        const o = outer.get(a) ?? { l: Infinity, r: -Infinity, t: Infinity };
+        o.l = Math.min(o.l, i.box.left); o.r = Math.max(o.r, i.box.right); o.t = Math.min(o.t, i.box.top);
+        outer.set(a, o);
+      }
+    }
+    const branches = (a, b) => {
+      let x = a, y = b;
+      while (x.parentElement && !x.parentElement.contains(b)) x = x.parentElement;
+      while (y.parentElement && !y.parentElement.contains(a)) y = y.parentElement;
+      return [x, y];
+    };
+    const meant = (a, b, prop) => {
+      const [x, y] = branches(a.e.el, b.e.el);
+      const p = x.getBoundingClientRect(), q = y.getBoundingClientRect();
+      if (prop === 'l' || prop === 'r') {
+        if (Math.max(p.top, q.top) < Math.min(p.bottom, q.bottom) - 1) return false;
+        return Math.abs(outer.get(x)[prop] - a[prop]) < 0.25 && Math.abs(outer.get(y)[prop] - b[prop]) < 0.25;
+      }
+      if (Math.max(p.left, q.left) < Math.min(p.right, q.right) - 1) return false;
+      if (prop === 'base') {
+        // A row set to centre its items has no shared baseline to miss.
+        const row = getComputedStyle(x.parentElement);
+        return !(/flex|grid/.test(row.display) && row.alignItems === 'center') && ![x, y].some((c) => getComputedStyle(c).verticalAlign === 'middle');
+      }
+      return Math.abs(outer.get(x).t - a.t) < 0.25 && Math.abs(outer.get(y).t - b.t) < 0.25;
+    };
     const seen = new Set();
     const compare = (prop, vertical) => {
       const L = items.filter((i) => i[prop] != null).sort((a, b) => a[prop] - b[prop]);
@@ -369,6 +402,7 @@ export function collect(opts) {
             const gap = Math.max(a.box.left, b.box.left) - Math.min(a.box.right, b.box.right);
             if (gap > NEAR_REACH || Math.abs(a.cy - b.cy) < 0.5) continue;
           }
+          if (!meant(a, b, prop)) continue;
           const pair = [sel(a.e.el), sel(b.e.el)].sort().join(' | ') + '|' + prop;
           if (seen.has(pair)) continue;
           seen.add(pair);
@@ -605,7 +639,8 @@ export function collect(opts) {
       const a = painted(t) ? t : paintedAncestor(t);
       if (!a || clips(a) || !live(t, 'overflow')) continue;
       const fs = parseFloat(t.s.fontSize), A = a.r;
-      const spill = lines(t).map((q) => tight(q, fs)).find((q) => q.right > A.right + 1 || q.left < A.left - 1 || q.bottom > A.bottom + 1 || q.top < A.top - 1);
+      // What a box in between cuts off is not seen outside it: clipping judges that.
+      const spill = lines(t).map((q) => seenPart(t, tight(q, fs))).find((q) => q && (q.right > A.right + 1 || q.left < A.left - 1 || q.bottom > A.bottom + 1 || q.top < A.top - 1));
       if (!spill) continue;
       const by = Math.max(spill.right - A.right, A.left - spill.left, spill.bottom - A.bottom, A.top - spill.top);
       report('overflow', 'error', 'spill|' + sel(t.el), `Text spills ${fmt(by)} px out of ${a === t ? 'its own box' : label(a.el)}.`, a === t ? [t] : [t, a]);
@@ -619,9 +654,13 @@ export function collect(opts) {
       const fs = parseFloat(t.s.fontSize);
       const L = lines(t).map((q) => tight(q, fs));
       let done = false;
+      // Text past the edge of a box that scrolls is reached by scrolling it, whatever clips further out.
+      let scrollsX = false, scrollsY = false;
       for (let a = t; a && !done; a = a.parent) {
         if (!a.vis) continue;
-        const cxp = /hidden|clip/.test(a.s.overflowX), cyp = /hidden|clip/.test(a.s.overflowY);
+        scrollsX ||= /auto|scroll/.test(a.s.overflowX) && a.el.scrollWidth > a.el.clientWidth;
+        scrollsY ||= /auto|scroll/.test(a.s.overflowY) && a.el.scrollHeight > a.el.clientHeight;
+        const cxp = !scrollsX && /hidden|clip/.test(a.s.overflowX), cyp = !scrollsY && /hidden|clip/.test(a.s.overflowY);
         if (!cxp && !cyp) continue;
         const bl = parseFloat(a.s.borderLeftWidth), bt = parseFloat(a.s.borderTopWidth);
         const box = { left: a.r.left + bl, top: a.r.top + bt, right: a.r.left + bl + a.el.clientWidth, bottom: a.r.top + bt + a.el.clientHeight };

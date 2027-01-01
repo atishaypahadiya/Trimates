@@ -333,20 +333,26 @@ async function settle(page) {
 // The light pass holds animations still (freeze), so a ring that arrives by a
 // transition would never arrive: for this check only, transitions take no
 // time. The first 40 stops, as the motion pass takes.
-const FOCUS_STOPS = 40, FOCUS_PAD = 8, FOCUS_CONTRAST = 3, FOCUS_SEEN = 0.5;
+const FOCUS_STOPS = 40, FOCUS_PAD = 8, FOCUS_CONTRAST = 3, FOCUS_FAINT = 1.5, FOCUS_SEEN = 0.5;
 // The area, in CSS px², of the pixels whose focused colour has at least 3:1
 // contrast with the same pixel unfocused (WCAG 2.2, SC 2.4.13). Pixels that
 // focus only nudges, as antialiasing, fall below it (its Note 3).
+// faint is the area that changed by less than that and still shows, ratio the
+// contrast most of it has, and under what it is drawn over there.
 function indicatorArea(a, b, cssWidth) {
   const x = decodePng(a), y = decodePng(b);
-  if (x.width !== y.width || x.height !== y.height || x.channels !== y.channels) return Infinity;
+  if (x.width !== y.width || x.height !== y.height || x.channels !== y.channels) return { area: Infinity, faint: 0 };
   let n = 0;
+  const pale = new Map();
   for (let i = 0; i < x.data.length; i += x.channels) {
     const p = lum([x.data[i], x.data[i + 1], x.data[i + 2]]), q = lum([y.data[i], y.data[i + 1], y.data[i + 2]]);
-    if ((Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05) >= FOCUS_CONTRAST) n++;
+    const ratio = (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05);
+    if (ratio >= FOCUS_CONTRAST) n++;
+    else if (ratio >= FOCUS_FAINT) { const r = Math.floor(ratio * 10) / 10; const one = pale.get(r) ?? { ratio: r, n: 0, under: q }; one.n++; pale.set(r, one); }
   }
   const scale = x.width / cssWidth;
-  return n / (scale * scale);
+  const most = [...pale.values()].sort((s, t) => t.n - s.n);
+  return { area: n / (scale * scale), faint: most.reduce((s, v) => s + v.n, 0) / (scale * scale), ratio: most[0]?.ratio, under: most[0]?.under };
 }
 async function focusIssues(page) {
   const issues = [], tally = { judged: 0, meets: 0, browser: 0 };
@@ -362,7 +368,7 @@ async function focusIssues(page) {
   const cdp = await page.context().newCDPSession(page).catch(() => null);
   if (cdp) await cdp.send('Animation.enable').catch(() => {});
   const hold = (rate) => cdp?.send('Animation.setPlaybackRate', { playbackRate: rate }).catch(() => {});
-  const seen = new Set();
+  const seen = new Set(), faint = new Map();
   try {
     for (let i = 0; i < FOCUS_STOPS; i++) {
       await page.keyboard.press('Tab');
@@ -390,8 +396,18 @@ async function focusIssues(page) {
       // 2.4.13). 2.4.7 sets no size. A 1 px ring open or cut off on one side
       // still shows a reader where they are, so Itten fails an indicator under
       // half of a 1 px ring: a line along one edge, or none.
-      const area = Math.round(indicatorArea(on, off, f.clip.width)), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
+      const change = indicatorArea(on, off, f.clip.width), area = Math.round(change.area), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
       const thin = Math.round(2 * bw + 2 * bh - (8 - 2 * Math.PI) * r), full = Math.round(4 * bw + 4 * bh - (16 - 4 * Math.PI) * r);
+      if (area < thin * FOCUS_SEEN && area + change.faint >= thin * FOCUS_SEEN) {
+        const one = faint.get(f.ring) ?? { elements: [], ratios: [], whole: [] };
+        one.elements.push(f.element);
+        one.ratios.push(change.ratio);
+        // The ring's own colour drawn without its transparency, over the same ground.
+        const thinned = /rgba\((\d+), (\d+), (\d+), 0?\.\d+\)/.exec(f.ring);
+        if (thinned) { const c = lum(thinned.slice(1, 4).map(Number)); one.whole.push((Math.max(c, change.under) + 0.05) / (Math.min(c, change.under) + 0.05)); }
+        faint.set(f.ring, one);
+        continue;
+      }
       if (area < thin * FOCUS_SEEN) {
         issues.push({ check: 'focus-visible', severity: 'error', key: f.element.sel, count: 1, marks: [], crop: 'union', elements: [f.element],
           message: `Focus not visible: focus on this ${what} changes ${area} px² by 3:1 or more, less than half of a 1 px line around it (${thin} px²), so a keyboard user cannot see where they are (WCAG 2.4.7; change of contrast and perimeter as SC 2.4.13 measures them; failure F78).` });
@@ -403,6 +419,12 @@ async function focusIssues(page) {
       issues.push({ check: 'focus-visible', severity: 'info', key: `2.4.13|${f.element.sel}`, count: 1, marks: [], crop: 'union', elements: [f.element],
         message: `Focus on this ${what} is visible, but it changes ${area} px² by 3:1 or more, under the 2 px perimeter WCAG 2.4.13 Focus Appearance (AAA) asks for (${full} px²).` });
     }
+    // One ring drawn alike on many elements is one style, and one change.
+    for (const [ring, { elements, ratios, whole }] of faint) {
+      const best = whole.length ? Math.floor(Math.min(...whole) * 10) / 10 : 0;
+      issues.push({ check: 'focus-visible', severity: 'warning', key: `faint|${ring}`, count: elements.length, marks: [], crop: 'each', elements,
+        message: `Focus is faint on ${plural(elements.length, 'element')}: the ring they share has ${Math.min(...ratios).toFixed(1)}:1 against what is behind it, and it takes 3:1 to be seen by people with weak sight (WCAG 1.4.11). It is one style: ${ring}.${best >= FOCUS_CONTRAST ? ` Without its transparency it has ${best.toFixed(1)}:1.` : ''}` });
+    }
   } finally {
     await hold(1);
     await cdp?.detach().catch(() => {});
@@ -411,6 +433,11 @@ async function focusIssues(page) {
   }
   return { issues, tally };
 }
+
+// The contrast pass asks the browser for the page's own source again. A
+// service worker takes that for a request, answers it wrong, and the job was
+// dropped as one whose server had failed. A first visit has no worker either.
+const NO_WORKER = { serviceWorkers: 'block' };
 
 // Returns whether the network went quiet within 10 s of the load event,
 // with o.waitFor whether that selector appeared within 30 s, and whether the
@@ -961,7 +988,7 @@ async function inspectRun(url, o = {}) {
   const isPhone = (pass) => !pass.resize && pass.w < PHONE_WIDTH;
   const newContext = async (b, { dpr = 1, width, failed = null, init = [], stop = 0, health = null, okUrls = null, fixed = false, phone = false } = {}) => {
     const touch = phone ? { hasTouch: true, ...(b.browserType().name() === 'firefox' ? {} : { isMobile: true }) } : {};
-    const c = await b.newContext({ viewport: { width, height: VIEW_H }, deviceScaleFactor: dpr, colorScheme: 'light', ...touch });
+    const c = await b.newContext({ ...NO_WORKER, viewport: { width, height: VIEW_H }, deviceScaleFactor: dpr, colorScheme: 'light', ...touch });
     for (const s of init) await c.addInitScript(s);
     // A frame-clock context (fixedFramesInit) is stepped by hand and watches nothing.
     if (fixed) { await c.addInitScript(fixedFramesInit, 1); return c; }
@@ -2405,7 +2432,7 @@ function flashClockInit() {
   Object.defineProperty(window, '__ittenFlashClock', { value: { raf, step: () => { const h = held; held = []; const t = performance.now(); for (const [, cb] of h) { try { cb(t); } catch (e) { setTimeout(() => { throw e; }); } } } } });
 }
 async function scriptFlashes(browser, url, w, each, limit = TIMEOUTS.frame * 1000) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: 'no-preference' });
+  const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: 'no-preference' });
   try {
     await ctx.addInitScript(flashClockInit);
     await ctx.addInitScript(motionInit);
@@ -2445,7 +2472,7 @@ async function motionPasses(browser, url, o, system, w, merge, log, T, until) {
   const out = { width: w, animations: 0, durations: [], easings: [], frames: {}, interactions: {}, cpu: null };
   const runs = {};
   for (const mode of ['motion', 'reduced']) {
-    const ctx = await browser.newContext({ viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: mode === 'reduced' ? 'reduce' : 'no-preference' });
+    const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: mode === 'reduced' ? 'reduce' : 'no-preference' });
     await ctx.addInitScript(motionInit);
     await ctx.addInitScript(lateInit, T.window);
     // Clicks must not leave the page: what was recorded lives in it. Popups

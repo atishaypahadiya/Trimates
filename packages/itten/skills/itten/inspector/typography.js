@@ -97,12 +97,15 @@ export function typography(opts) {
   const range = document.createRange();
   const words = (el) => {
     const out = [];
+    let atom = null;
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode: (n) => {
         if (n.nodeType === 1) {
           if (n.localName === 'br') return NodeFilter.FILTER_ACCEPT;
           const d = getComputedStyle(n).display;
-          return d === 'none' || /^inline-/.test(d) || SKIP.has(n.localName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+          if (d === 'none') return NodeFilter.FILTER_REJECT;
+          if (/^inline-/.test(d) || SKIP.has(n.localName)) { atom = n; return NodeFilter.FILTER_REJECT; }
+          return NodeFilter.FILTER_SKIP;
         }
         return NodeFilter.FILTER_ACCEPT;
       },
@@ -114,7 +117,10 @@ export function typography(opts) {
       while ((m = re.exec(n.data)) && out.length < 600) {
         range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length);
         const rects = [...range.getClientRects()].filter((q) => q.width > 0 && q.height > 0);
-        rects.forEach((q, i) => out.push({ text: m[0], left: q.left, right: q.right, top: q.top, bottom: q.bottom, piece: i, node: n, start: m.index }));
+        // What is left out before a word can still stand on its line, so the word does not begin that line.
+        const joins = (q) => !!atom && [...atom.getClientRects()].some((k) => k.top < (q.top + q.bottom) / 2 && k.bottom > (q.top + q.bottom) / 2 && k.left < q.left);
+        rects.forEach((q, i) => out.push({ text: m[0], left: q.left, right: q.right, top: q.top, bottom: q.bottom, piece: i, node: n, start: m.index, after: i === 0 && joins(q) }));
+        atom = null;
       }
     }
     return out;
@@ -168,6 +174,11 @@ export function typography(opts) {
   const ROUND = /^[OCGQSoceadgqsAVWYTJvwy0369@]/;
   const hang = system?.type?.hangingPunctuation;
 
+  // Chinese and Japanese set no spaces between words, and each character is as wide as two Latin letters.
+  const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  // How many letters a line holds. There, a "word" is a clause that runs over several lines, so the width tells.
+  const across = (ln, fs) => (ln.words.some((w) => WIDE.test(w.text)) ? Math.round((ln.right - ln.left) / (fs / 2)) : ln.words.reduce((n, w) => n + w.text.length, 0) + ln.words.length - 1);
+
   let tested = 0;
   // Running text by parent and font size, and the characters set at each size.
   const measures = new Map(), charsAt = new Map();
@@ -196,7 +207,7 @@ export function typography(opts) {
         const hits = [];
         L.forEach((ln, i) => {
           const w = ln.words[0];
-          if (i === 0 || L[i - 1].forced || w.piece !== 0) return;
+          if (i === 0 || L[i - 1].forced || w.piece !== 0 || w.after) return;
           const t = w.text;
           if (/^(\.\.\.|…)/.test(t)) return;
           // The character after the mark, read across elements: a mark alone
@@ -236,7 +247,7 @@ export function typography(opts) {
         const m = bySize.get(fs) ?? { p, fs, els: [], lines: 0, chars: 0, width: 0 };
         bySize.set(fs, m);
         m.els.push(el);
-        for (const ln of full) { const c = ln.words.reduce((n, w) => n + w.text.length, 0) + ln.words.length - 1; m.lines++; m.chars += c; charsAt.set(fs, (charsAt.get(fs) ?? 0) + c); }
+        for (const ln of full) { const c = across(ln, fs); m.lines++; m.chars += c; charsAt.set(fs, (charsAt.get(fs) ?? 0) + c); }
         m.width = Math.max(m.width, box.width);
       }
     }
@@ -255,7 +266,7 @@ export function typography(opts) {
     const full = L.slice(0, -1);
     const chars = full.length ? full.reduce((n, ln) => n + ln.words.reduce((m, w) => m + w.text.length, 0) + ln.words.length - 1, 0) / full.length : 0;
     const narrow = chars < 20;
-    const oneWord = (ls) => ls.length >= 2 && ls.at(-1).words.length === 1 && ls.at(-1).words[0].piece === 0 && !ls.at(-2).forced;
+    const oneWord = (ls) => ls.length >= 2 && ls.at(-1).words.length === 1 && !WIDE.test(ls.at(-1).words[0].text) && ls.at(-1).words[0].piece === 0 && !ls.at(-1).words[0].after && !ls.at(-2).forced;
     let pretty = null;
     if (!head && !narrow && L.length >= 2 && plain && ragged(s) && (oneWord(L) || fill(last) < 1 / 3) && tested < 250 && (want.has('text-wrap-pretty') || want.has('widow'))) {
       tested++;
@@ -385,8 +396,8 @@ export function typography(opts) {
   // against TYP-04's 45 to 90 otherwise (info). TYP-04 is about body text:
   // only text at the page's body size, the size most running text is set
   // in, is judged, so notes and captions are not. A short measure is not
-  // judged where the column is 80% of the screen or more: there the screen
-  // sets it, not the layout.
+  // judged where the column is 80% of the screen or more, or would have to be
+  // to hold it: there the screen sets it, not the layout.
   if (want.has('measure')) {
     const body = [...charsAt].sort((a, b) => b[1] - a[1])[0]?.[0];
     const declared = system?.type?.measure;
@@ -396,7 +407,7 @@ export function typography(opts) {
       if (Math.abs(m.fs - body) > 0.5) continue;
       const p = m.p;
       const avg = m.chars / m.lines;
-      const short = lo != null && avg < lo && m.width < vw * 0.8, long = hi != null && avg > hi;
+      const short = lo != null && avg < lo && m.width < vw * 0.8 && m.width * lo / avg <= vw * 0.8, long = hi != null && avg > hi;
       if (!short && !long) continue;
       const where = declared ? `the system's ${lo ?? 0}${hi != null ? ` to ${hi}` : ' or more'} (type.measure)` : 'the 45 to 90 of TYP-04';
       const n = m.els.length;

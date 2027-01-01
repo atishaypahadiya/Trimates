@@ -37,7 +37,7 @@ export const ERLANG: InspectorAdapter = {
   readsSecrets: false,
   readsEnvExamples: true,
   startsProcesses: false,
-  scope: "Erlang's static checks only: it read the service's source and ran nothing, so no load was sent and no number was measured. A clean result is not a load test.",
+  scope: "Load is checked by reading only: Trimates read the service's source and ran nothing, so no load was sent and no number was measured. A clean result is not a load test.",
   args: ({ target, out }) => [target, '--out', out],
   parse: parseErlang,
 };
@@ -61,16 +61,16 @@ export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'>
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
   const said = lastSaid(run.lines) || 'no message';
-  if (code === 64) return error(`Erlang was given a wrong argument (exit 64): ${said}`);
-  if (code === 70) return error(`Erlang failed (exit 70): ${said}`);
-  if (code === 75) return error(`Erlang ended with exit 75, which only its load harnesses use, so nothing was judged: ${said}`);
-  if (code === 124) return error('Erlang was stopped by a watchdog (exit 124), so nothing was judged');
-  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Erlang ended without an exit code' : `Erlang ended with exit ${code}, which it never uses: ${said}`);
+  if (code === 64) return error(`The load check was given a wrong argument (exit 64): ${said}`);
+  if (code === 70) return error(`The load check failed (exit 70): ${said}`);
+  if (code === 75) return error(`The load check ended with exit 75, which only its load harnesses use, so nothing was judged: ${said}`);
+  if (code === 124) return error('The load check was stopped by a watchdog (exit 124), so nothing was judged');
+  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'The load check ended without an exit code' : `The load check ended with exit ${code}, which it never uses: ${said}`);
   // It writes the report before it prints anything, so with no report to read, what it printed vouches for
   // nothing, whatever the exit code said.
   const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, shaped);
-  if ('error' in report) return error(`Erlang ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${said}`);
-  if (report.status === 'refused' || code === 2) return error(`Erlang judged nothing: ${report.reason ?? said}`);
+  if ('error' in report) return error(`The load check ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${said}`);
+  if (report.status === 'refused' || code === 2) return error(`The load check judged nothing: ${report.reason ?? said}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
   const notes = [...(report.status === 'partial' ? [report.reason ?? 'not everything could be read'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   return {

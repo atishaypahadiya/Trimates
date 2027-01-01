@@ -108,7 +108,7 @@ describe('/run', () => {
     await at(r, READY, '/run');
     await at(r, '> /run', '\r');
     const asking = body(await shows(r, 'Start a report-only run'));
-    expect(asking).toMatch(/Runs +Kerckhoffs, read-only/);
+    expect(asking).toMatch(/Runs +the security check \(Kerckhoffs\), read-only/);
     expect(fake.calls()).toEqual([]);
     await answer(r, 'Start a report-only run', ANSWER_GUARD_MS);
     const done = body(await shows(r, 'No model was asked for this run.'));
