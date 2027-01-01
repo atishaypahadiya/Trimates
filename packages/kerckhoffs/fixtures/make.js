@@ -4188,7 +4188,7 @@ const HEADER_APPS = [{
       '      "source": "/(.*)",',
       '      "headers": [',
       { v: `        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'" },`, c: `        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" },`, planted: 'k22a', ...H('frame-ancestors', 'warning'), title: 'A header policy with no frame-ancestors: any site can frame the shop' },
-      { v: '        { "key": "Strict-Transport-Security", "value": "max-age=86400" },', c: '        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" },', planted: 'k23a', ...H('hsts', 'error'), title: 'HSTS for one day' },
+      { v: '        { "key": "Strict-Transport-Security", "value": "max-age=86400" },', c: '        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" },', planted: 'k23a', ...H('hsts', 'warning'), title: 'HSTS for one day' },
       '        { "key": "X-Content-Type-Options", "value": "nosniff" },',
       '        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }',
       '      ]',

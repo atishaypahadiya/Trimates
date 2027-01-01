@@ -3936,7 +3936,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const clear = many[0]?.kerckhoffs.advisory.clearIn;
   ok(`${A} tells: several advisories of one pin are one place, and named`, many.length === 1 && /The table has \d+ more advisories for the same pin: GHSA-/.test(many[0].message) && !/more place|package-lock\.json:3.*package-lock\.json:3/.test(many[0].message) && many[0].where.locations.length === 1 && many[0].kerckhoffs.same.length > 1, many.map((f) => f.message).join(' | '));
   const table = readTable().rows.filter((r) => r.package === 'next');
-  ok(`${A} tells: the version to go to is one that no advisory covers`, clear && table.every((r) => advisoryCovers(r, clear) === null) && many[0].message.includes(`upgrade to ${clear} or later`) && many[0].kerckhoffs.fix.note.includes(`next@^${clear}`), `${clear}: ${many[0]?.message}`);
+  ok(`${A} tells: the version to go to is one that no advisory covers`, clear && table.every((r) => advisoryCovers(r, clear) === null) && many[0].message.includes(`upgrade to ${clear} or later`) && many[0].kerckhoffs.fix.note.includes(`next@${clear}`), `${clear}: ${many[0]?.message}`);
   ok(`${A} tells: a version one advisory is fixed in may be covered by another`, many[0].kerckhoffs.same.concat(many).some((f) => /other advisories in the table cover /.test(f.message)), many[0]?.message);
   const first = JSON.stringify({ lockfileVersion: 1, dependencies: { asks: { version: '1.0.0', requires: { jsonwebtoken: '^8.5.1' } }, jsonwebtoken: { version: '8.5.1' } } }, null, 2);
   tells(A, 'the line that pins a package, where another asks for it first', { 'package-lock.json': first }, new RegExp(`package-lock\\.json:${first.split('\n').findLastIndex((l) => l.includes('"jsonwebtoken"')) + 1} pins jsonwebtoken 8\\.5\\.1`));
@@ -3984,6 +3984,40 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells('nosniff', "a test's server, where the app's own middleware sets the header", beside, /test\/stub\.test\.js:2 sets no .* and src\/app\.js:3 sets one.*by its path it is a test/);
   ok("nosniff tells: nothing of a test's server, where the app's own settings send the header with all", !told('nosniff', all).length);
   tells('nosniff', "a test's server, where no code of the app does", stub, /The server at test\/stub\.test\.js:2 sets no X-Content-Type-Options, and no other file that was read sets one/, /The project sets no/);
+
+  {
+    const hsts = (value) => ({ 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Strict-Transport-Security', value }] }] }) });
+    tells('hsts', 'a period of one day', hsts('max-age=86400'), /^warning .*max-age=86400 \(1 day\), under the year .*Whoever comes back within that time is protected/, /1 days/);
+    tells('hsts', 'a period of nothing', hsts('max-age=0'), /^error .*tells browsers to forget/);
+    tells('hsts', 'no period', hsts('includeSubDomains'), /^error .*no max-age, so browsers ignore it/);
+
+    const W = 'view-bypasses-rls';
+    const view = (query) => ({ 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.notes (id uuid primary key, topic_id uuid, user_id uuid, status text, hidden boolean, email text, body text);\nalter table public.notes enable row level security;\ncreate view public.shown as ${query};\n` });
+    tells(W, 'totals for each group', view('select n.topic_id, (count(*))::integer as total from public.notes n group by n.topic_id'), /^info Check by hand: .*gives out totals for each group and no row of the tables/);
+    tells(W, 'totals of everything', view('select count(*) as total from public.notes'), /^info .*gives out totals and no row/);
+    tells(W, 'totals for each person', view('select user_id, count(*) as total from public.notes group by user_id'), /^error /);
+    tells(W, 'the newest text of each group', view('select topic_id, max(body) as last from public.notes group by topic_id'), /^error /);
+    tells(W, 'a column beside the totals that no group is made by', view('select topic_id, body, count(*) over () as total from public.notes'), /^error /);
+    tells(W, 'the rows with one fixed status', view("select id, body from public.notes n where ((n.status = 'published'::text) and (n.body is not null))"), /^info .*only the rows whose status is 'published'/);
+    tells(W, 'those rows, with a mail address', view("select id, email from public.notes where status = 'published'"), /^error /);
+    tells(W, 'those rows or others', view("select id, body from public.notes where status = 'published' or hidden"), /^error /);
+    tells(W, 'those rows and a union with all', view("select id, body from public.notes where status = 'published' union select id, body from public.notes"), /^error /);
+    tells(W, 'the rows that are not empty', view('select id, body from public.notes where body is not null'), /^error /);
+    tells(W, 'every row', view('select id, body from public.notes'), /^error /);
+
+    const C = 'privilege-column-writable';
+    const grants = (asks) => ({ 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.user_roles (id uuid primary key, user_id uuid, role text);\nalter table public.user_roles enable row level security;\ncreate function public.is_boss() returns boolean language sql security definer as $$ select exists (select 1 from public.user_roles where user_id = auth.uid() and role = 'super_admin'); $$;\ncreate function public.is_here() returns boolean language sql security definer as $$ select exists (select 1 from public.user_roles where user_id = auth.uid()); $$;\ncreate policy "give" on public.user_roles for insert to authenticated with check ((select ${asks}() as "${asks.split('.')[1]}"));\n` });
+    ok(`${C} tells: nothing where the policy asks for an admin by a call with a name given to its answer`, !told(C, grants('public.is_boss')).length);
+    tells(C, 'a call written the same way that asks for no right', grants('public.is_here'), /^error .*lets authenticated insert/);
+
+    const F = 'firebase-open-rules';
+    const poems = (comment, allow = 'read', path = 'poems/{id}') => ({ 'firestore.rules': `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /${path} {\n${comment}      allow ${allow}: if true;\n    }\n  }\n}\n` });
+    tells(F, 'a read under a comment that says everyone may', poems('      // Anyone can read poems.\n'), /^info Check by hand: .*the comment at firestore\.rules:5 says "Anyone can read poems\."/);
+    tells(F, 'a read with no comment', poems(''), /^error /);
+    tells(F, 'a read under a comment of something else', poems('      // Poems, by id.\n'), /^error /);
+    tells(F, 'a read that is open for now', poems('      // Anyone can read, for now. TODO close this.\n'), /^error /);
+    tells(F, 'a write under such a comment', poems('      // Anyone can read and write poems.\n', 'read, write'), /^error /);
+  }
 
   const U = 'secret-in-url';
   const at = (text, more = {}) => ({ 'src/a.js': `${text}\n`, ...more });
@@ -4039,16 +4073,22 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(V, 'no npm audit where pnpm wrote the only lockfile', { 'pnpm-lock.yaml': pnpm }, /Run osv-scanner --lockfile pnpm-lock\.yaml --format json > osv\.json and name osv\.json in/, /npm audit/);
   tells(V, 'nor where yarn did', { 'yarn.lock': '# yarn lockfile v1\n\nleft@^1.0.0:\n  version "1.0.0"\n' }, /osv-scanner --lockfile yarn\.lock/, /npm audit/);
   tells(V, 'nor where one of two is not of npm', { 'package-lock.json': one, 'api/pnpm-lock.yaml': pnpm }, /--lockfile package-lock\.json/, /npm audit/);
-  for (const [dir, as] of [['$(touch x)', "'$(touch x)/pnpm-lock.yaml'"], ['`id`', "'`id`/pnpm-lock.yaml'"], ["it's", "'it'\\''s/pnpm-lock.yaml'"], ['-web', './-web/pnpm-lock.yaml'], ['web', 'web/pnpm-lock.yaml']]) {
+  for (const [dir, as] of [['-web', './-web/pnpm-lock.yaml'], ['web', 'web/pnpm-lock.yaml']]) {
     const all = told(V, { [`${dir}/pnpm-lock.yaml`]: pnpm });
-    ok(`${V} tells: the folder ${dir} as one word of the command`, all[0]?.message.includes(`osv-scanner --lockfile ${as} --format json`) && all[0].kerckhoffs.fix.note.includes(`--lockfile ${as} `), all[0]?.message);
+    ok(`${V} tells: the folder ${dir} in the command`, all[0]?.message.includes(`osv-scanner --lockfile ${as} --format json`) && all[0].kerckhoffs.fix.note.includes(`--lockfile ${as} `), all[0]?.message);
   }
-  tells(V, "a folder of npm's with a command in its name", { '$(touch x)/package-lock.json': one }, /audit\.json in '\$\(touch x\)\/' and name/);
-  tells(V, 'no command for a folder with a line break in its name', { 'a\nb/pnpm-lock.yaml': pnpm }, /no command should carry/, /--lockfile/);
-  const bad = (name) => told(V, { 'package-lock.json': lock({ [`node_modules/${name}`]: { version: '1.0.0' } }), 'audit.json': JSON.stringify({ advisories: { 1: { module_name: name, vulnerable_versions: '<2.0.0', patched_versions: '>=2.0.0', severity: 'high', title: 'x', url: '', id: 1 } } }), 'kerckhoffs.config.json': '{"advisories":["audit.json"]}' })[0]?.kerckhoffs.fix.note ?? '';
-  ok(`${V} tells: a package whose name holds a command as one word of it`, bad('a$(touch x)').includes("npm install 'a$(touch x)@^2.0.0'") && bad('left').includes("npm install 'left@^2.0.0'"), bad('a$(touch x)'));
+  for (const dir of ['$(touch x)', '`id`', "it's", 'a b', 'a&calc', '%PATH%', '@web', 'a\nb']) {
+    const all = told(V, { [`${dir}/pnpm-lock.yaml`]: pnpm });
+    ok(`${V} tells: no command for the folder ${JSON.stringify(dir)}`, /no command is written out/.test(all[0]?.message) && !/--lockfile/.test(all[0].message + all[0].kerckhoffs.fix.note), all[0]?.message);
+  }
+  tells(V, "no command for a folder of npm's with a command in its name", { '$(touch x)/package-lock.json': one }, /no command is written out/, /npm audit/);
+  const bad = (name, to = '2.0.0') => told(V, { 'package-lock.json': lock({ [`node_modules/${name}`]: { version: '1.0.0' } }), 'audit.json': JSON.stringify({ advisories: { 1: { module_name: name, vulnerable_versions: '<2.0.0', patched_versions: `>=${to}`, severity: 'high', title: 'x', url: '', id: 1 } } }), 'kerckhoffs.config.json': '{"advisories":["audit.json"]}' })[0]?.kerckhoffs.fix.note ?? '';
+  ok(`${V} tells: a package at a version, in the command`, bad('left').includes('npm install left@2.0.0;'), bad('left'));
+  ok(`${V} tells: no command for a package whose name is none that npm allows`, bad('a$(touch x)').includes('with the package manager of the lockfile') && !bad('a$(touch x)').includes('npm install'), bad('a$(touch x)'));
+  const { packageAt } = await import('../lib/shell.js');
+  ok('shell: a package and a version are held to what npm allows', packageAt('@a/b', '1.2.3-rc.1') === '@a/b@1.2.3-rc.1' && packageAt('next') === 'next@latest' && [['a', '1.0.0&calc'], ['a', '$(id)'], ['--global', '1.0.0'], ['a b', '1.0.0'], ['@a', '1.0.0']].every(([n, v]) => packageAt(n, v) === null));
   const how = (file, text) => told(A, { [file]: text })[0]?.kerckhoffs.fix.note;
-  ok(`${A} tells: the upgrade in the words of who wrote the lockfile`, /npm install 'next@\^/.test(how('package-lock.json', pinned['package-lock.json'])) && /\(pnpm add 'next@/.test(how('pnpm-lock.yaml', pnpm.replace('left@1.0.0', 'next@14.2.24'))) && /\(yarn add 'next@.*resolutions/.test(how('yarn.lock', '# yarn lockfile v1\n\nnext@^14.0.0:\n  version "14.2.24"\n')));
+  ok(`${A} tells: the upgrade in the words of who wrote the lockfile`, /npm install next@/.test(how('package-lock.json', pinned['package-lock.json'])) && /\(pnpm add next@/.test(how('pnpm-lock.yaml', pnpm.replace('left@1.0.0', 'next@14.2.24'))) && /\(yarn add next@.*resolutions/.test(how('yarn.lock', '# yarn lockfile v1\n\nnext@^14.0.0:\n  version "14.2.24"\n')));
 
   const B = 'secret-build-arg';
   const image = (more) => ({ 'Dockerfile': `FROM postgres:17\nARG DB_PASSWORD\n${more}` });

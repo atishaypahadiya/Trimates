@@ -22,6 +22,8 @@
 // whatever the brief declares, and such a read on a path the brief
 // declares public or public-read is info; both quote the brief's access
 // and reason.
+// A grant that only reads, under a comment that says everyone may, is left to
+// be checked by hand, with the comment quoted.
 // A Realtime Database grant also overrides every narrower rule below it,
 // and the finding names them. A test-mode rule whose date has passed denies
 // every client: it is a note, not a finding. So is an allow written directly
@@ -46,10 +48,12 @@
 // the collections it covers, so the new rules can be written against what
 // the app reads and writes.
 
-import { posix } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join, posix } from 'node:path';
 import { readProjects, openGrants, catchAllGrants, relText, anonymousSentence, anonymousState, keySegments, unconditional, READS } from '../lib/firebase.js';
 import { briefFor, halfFor, isSplit, accessFor, declaredHalves } from '../lib/brief.js';
-import { perFile } from '../lib/isolate.js';
+import { perFile, decode } from '../lib/isolate.js';
+import { byHand } from '../lib/by-hand.js';
 import { references, projectOf, uniqueLines } from '../lib/refs.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -85,12 +89,29 @@ export function run(root, { started = new Date() } = {}) {
     for (const rs of p.rulesets) perFile(gaps, rs.file, () => {
       const { open, notes: expired } = openGrants(rs, p.brief, now);
       notes.push(...expired);
-      for (const o of open) findings.push(openFinding(root, p, rs, o));
+      for (const o of open) { const f = openFinding(root, p, rs, o); const why = meant(root, rs, o); findings.push(why ? byHand(f, why) : f); }
       for (const g of catchAllGrants(rs, p.brief, now, open)) findings.push(catchAllFinding(root, p, rs, g));
     });
   }
   const read = projects.map((p) => ({ firebase: p.dir, config: p.config, brief: p.briefFile, rules: p.rulesets.map((rs) => ({ service: rs.service, file: rs.file, statements: rs.statements.length })) }));
   return { findings, run: { read, notes }, incomplete: gaps };
+}
+
+// What a comment right above a grant that only reads says of who may read, as
+// the end of a sentence, or null. It proves nothing, so it is quoted and left
+// to a person.
+const EVERYONE = /\b(?:anyone|anybody|everyone|everybody|public(?:ly)?)\b/i;
+const UNSURE = /\b(?:todo|fixme|xxx|hack|temporar(?:y|ily)|for now|test(?:ing)?|dev(?:elopment)?|before|until|should(?:n't)?|must|not|never|no longer)\b/i;
+function meant(root, rs, { st, methods, who, catchAll, testMode, explained }) {
+  if (explained || catchAll || testMode || who !== 'anyone' || !methods.every((m) => READS.includes(m) || m === 'read')) return null;
+  const lines = decode(readFileSync(join(root, rs.file))).split('\n');
+  const said = [];
+  let n = st.line - 1;
+  for (; n > 0 && /^\s*\/\//.test(lines[n - 1]); n--) said.unshift(lines[n - 1].replace(/^\s*\/+\s*/, '').trim());
+  const text = said.join(' ');
+  const quoted = said.findIndex((l) => EVERYONE.test(l) && /\b(?:read|see|view|visible|readable|public)/i.test(l));
+  if (quoted < 0 || UNSURE.test(text)) return null;
+  return `the comment at ${rs.file}:${n + 1 + quoted} says "${said[quoted].slice(0, 120)}", so it looks meant, and whether every field of these ${NOUN[rs.service]} may be public was not seen`;
 }
 
 // The brief's word for a path, its reason quoted, as a sentence; no second

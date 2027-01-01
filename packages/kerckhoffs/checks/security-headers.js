@@ -8,7 +8,8 @@
 //   frame-ancestors  HDR-03  a header CSP without frame-ancestors
 //                            (X-Frame-Options alone is not relied upon;
 //                            a meta CSP cannot carry it)
-//   hsts             HDR-04  Strict-Transport-Security under a year
+//   hsts             HDR-04  Strict-Transport-Security with no period or 0;
+//                            a warning for one under a year
 //   nosniff          HDR-05  no X-Content-Type-Options: nosniff
 //   referrer-policy  HDR-06  none, or one weaker than
 //                            strict-origin-when-cross-origin
@@ -129,14 +130,14 @@ function judge(root, projects, notes, tell) {
   // Fingerprints name the file and the rule's scope (its source pattern),
   // never a line, with an ordinal for repeats: stable while the file is edited.
   const seen = new Map();
-  const push = (check, p, key, loc, message, note, doubt = null) => {
+  const push = (check, p, key, loc, message, note, doubt = null, severity = META[check].severity) => {
     const m = META[check];
     const n = (seen.get(`${check}|${p.project}|${key}`) ?? 0) + 1;
     seen.set(`${check}|${p.project}|${key}`, n);
     if (n > 1) key = `${key}#${n}`;
     const locations = [{ file: loc.file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
     const f = finding({
-      specialist: 'kerckhoffs', check, severity: m.severity,
+      specialist: 'kerckhoffs', check, severity,
       fingerprint: fingerprint(check, p.project, key),
       message, floor: 'security', detection: ['config'], rules: [m.rule], where: { locations },
       extension: checked({ strength: m.strength, cwe: m.cwe, ...(m.asvs ? { asvs: m.asvs } : {}), top10: m.top10, fix: { kind: 'guided', locations, note } }, loc.file),
@@ -208,7 +209,13 @@ function judge(root, projects, notes, tell) {
     for (const h of valuesOf(p, 'strict-transport-security')) {
       if (h.value === null) { unread('hsts', p, h, 'Strict-Transport-Security'); continue; }
       const age = Number(h.value.match(/max-age\s*=\s*"?(\d+)/i)?.[1] ?? NaN);
-      if (Number.isNaN(age) || age < YEAR) push('hsts', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sends Strict-Transport-Security with ${Number.isNaN(age) ? 'no max-age' : `max-age=${age} (${Math.round(age / 86400)} days)`}: under the year ASVS 3.4.1 asks for, so a user who has not visited for a while can be downgraded to plain HTTP. Use max-age=63072000 (two years), with includeSubDomains where every subdomain serves HTTPS.`, 'Set max-age to at least 31536000 (two years, 63072000, is the cheat sheet\'s value), with includeSubDomains once every subdomain serves HTTPS.');
+      const days = Math.round(age / 86400);
+      const sent = `${h.file}:${h.line} sends Strict-Transport-Security with`;
+      // A short period protects whoever comes back within it, and is how a site begins.
+      const said = Number.isNaN(age) ? `${sent} no max-age, so browsers ignore it: a user can be downgraded to plain HTTP.`
+        : age === 0 ? `${sent} max-age=0, which tells browsers to forget that this site is HTTPS only: a user can be downgraded to plain HTTP.`
+          : `${sent} max-age=${age} (${days ? `${days} day${days === 1 ? '' : 's'}` : 'less than a day'}), under the year ASVS 3.4.1 asks for. Whoever comes back within that time is protected; whoever stays away longer can be downgraded to plain HTTP on a network that someone else controls.`;
+      if (!(age >= YEAR)) push('hsts', p, `${h.file}#${h.scope}`, h, `${said} Use max-age=63072000 (two years)${age > 0 ? ' once every page works over HTTPS' : ''}, with includeSubDomains where every subdomain serves HTTPS.`, 'Set max-age to at least 31536000 (two years, 63072000, is the cheat sheet\'s value), with includeSubDomains once every subdomain serves HTTPS.', null, age > 0 ? 'warning' : 'error');
     }
     // nosniff
     const sniff = valuesOf(p, 'x-content-type-options');
