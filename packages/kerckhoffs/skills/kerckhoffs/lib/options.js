@@ -9,6 +9,7 @@ export const OPTIONS = [
   { flag: '--out', value: '<file>', description: 'The file the report goes to; by default, `dist/reports/<basename of dir>/report.json` inside the Kerckhoffs checkout.' },
   { flag: '--live', value: '<url>', description: 'An app on loopback to send requests to, in addition to the static scan.' },
   { flag: '--live-db', description: 'Also asks the owner\'s Postgres on loopback, at the URL in `KERCKHOFFS_LIVE_DATABASE_URL`, about the project\'s functions and protected columns, in transactions that are always rolled back.' },
+  { flag: '--time', value: '<seconds>', description: 'The time for the whole run, between 10 and 86400 seconds. Routes and checks there is no time for are counted and named in the report.' },
   { flag: '--version', alone: true, description: 'Prints the version and the commit of this checkout on standard output.' },
 ];
 

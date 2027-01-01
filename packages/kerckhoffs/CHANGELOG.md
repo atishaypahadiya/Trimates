@@ -49,6 +49,7 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 
 ### Added
 
+- **`--time <seconds>`** gives the whole run a time. What there is no time for is left, and the report says how many routes that is.
 - **`route-callers`.** One note for a project, with every route whose code never asks who is calling. The routes where it does are in the report with the line of the check. It reads Express and Next.js.
 - **Five checks for what a route gives away**: `unauthenticated-read`, `password-hash-sent`, `mail-relay`, `sign-in-unproven` and `redirect-filter` ([what each finds](docs/reference/checks.md)).
 

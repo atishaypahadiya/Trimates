@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
-import { CHECKING, memory, NoRoom, noRoom } from '../lib/room.js';
+import { CHECKING, checkIsLate, giveTime, inCheck, memory, NoRoom, noRoom } from '../lib/room.js';
 import { letGo } from '../lib/app/values.js';
 import { readScope, currentScan, enter, leave, resume } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
@@ -164,6 +164,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(r.behind ? { behind: r.behind } : {}) });
     followed = apps(root).used.length > 0;
+    const all = apps(root).routes;
+    for (const why of ['time the run was given', 'memory there is']) {
+      const left = all.filter((r) => r.trace.spent?.endsWith(`past the ${why}`)).length;
+      if (left) incomplete.push(`${left} of ${all.length} routes were not followed to their end, since they were past the ${why}`);
+    }
     const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
     let partly = short.length;
     // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
@@ -392,8 +397,11 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
     try {
-      if (noRoom(CHECKING, letGo)) throw new NoRoom('there was no memory left for it');
-      r = c.run(root, { started, only });
+      r = inCheck(() => {
+        if (checkIsLate()) throw new NoRoom('there was no time left for it');
+        if (noRoom(CHECKING, letGo)) throw new NoRoom('there was no memory left for it');
+        return c.run(root, { started, only });
+      });
     } catch (e) {
       if (e instanceof NoRoom) letGo();
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
@@ -511,6 +519,10 @@ if (process.argv[1] && invoked()) {
   const liveDb = given.has('--live-db');
   if (liveDb && !process.env[LIVE_DB_VAR]) usage(`--live-db needs ${LIVE_DB_VAR} set to the postgres:// URL of the owner's database on this machine`);
   if (liveDb && parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage) usage(`${LIVE_DB_VAR}: ${parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage}`);
+  const time = given.has('--time') ? given.get('--time') : null;
+  if (time !== null && !(/^\d{2,5}$/.test(time ?? '') && Number(time) >= 10 && Number(time) <= 86400)) usage('--time takes whole seconds, from 10 to 86400');
+  // Since the process started, as whoever waits for it counts.
+  if (time !== null) giveTime(Number(time), 0);
   const outProblem = hasOut && unwritable(out);
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');

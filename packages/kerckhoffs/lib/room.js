@@ -12,6 +12,19 @@ export { NoRoom };
 export const FOLLOWING = 0.8;
 export const CHECKING = 0.9;
 
+// The time a run was given (--time), in the same way: following the routes may
+// take so much of it, the probe's requests and the checks the rest. What is
+// left after the checks is for writing the report.
+export const PROBING = 0.65;
+const SHARES = { [FOLLOWING]: 0.45, [PROBING]: PROBING, [CHECKING]: 0.92 };
+let given = null;
+export const giveTime = (seconds, from = performance.now()) => { given = seconds === null ? null : { from, ms: seconds * 1000 }; };
+export const noTime = (share) => given !== null && performance.now() - given.from >= SHARES[share] * given.ms;
+// A check is stopped for time, and what joins the findings afterwards is not.
+let checking = false;
+export const inCheck = (fn) => { checking = true; try { return fn(); } finally { checking = false; } };
+export const checkIsLate = () => checking && noTime(CHECKING);
+
 // In megabytes, for the report: a run that had to leave something is judged by it.
 export const memory = () => { const { heap_size_limit: limit, used_heap_size: used } = getHeapStatistics(); return { limit: Math.round(limit / 2 ** 20), used: Math.round(used / 2 ** 20) }; };
 

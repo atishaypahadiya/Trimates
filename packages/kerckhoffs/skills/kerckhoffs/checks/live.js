@@ -33,6 +33,7 @@ import { meetAll } from '../lib/app/values.js';
 import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
 import { perFile } from '../lib/isolate.js';
+import { noTime, PROBING } from '../lib/room.js';
 import { isAside } from '../lib/aside.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -335,7 +336,9 @@ export async function probe(root, { target, live = null, env = process.env, only
   // One route's or path's requests: an answer that cannot be read (headers
   // over 16 KB, no complete answer in 10 s, a reset connection) stops that
   // one only, says so, and leaves every other verdict as it was.
-  const each = async (label, fn) => { try { await fn(); } catch (e) { gaps.push(`live ${label}: no usable answer (${why(e)}), so it is not judged`); } };
+  // Once the time for requests is over nothing more is asked, and how much was left is said once.
+  const late = [];
+  const each = async (label, fn) => { if (noTime(PROBING)) { late.push(label); return; } try { await fn(); } catch (e) { gaps.push(`live ${label}: no usable answer (${why(e)}), so it is not judged`); } };
 
   // Sessions for the two test accounts, when the brief names them.
   const sessions = {};
@@ -801,6 +804,10 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   if (answered.no > 0 && answered.yes === 0) gaps.push(`live: ${target.href} answered none of the ${answered.no} requests to ${[...new Set(routes.filter((r) => r.app).map((r) => r.app))].join(' and ') || 'the project\'s'} routes differently from a path the app does not have: it may be another app, or this one behind another path`);
+  if (late.length) {
+    const many = new Set(late.map((l) => l.replace(/^(?:[a-z -]+ )?(?=[A-Z]+ \/|\/)/, ''))).size;
+    gaps.push(`live: no time was left to ask ${many} ${many === 1 ? 'route' : 'routes'}, so what the app answers there is not known: ${late.slice(0, 3).join(', ')}${late.length > 3 ? ', ...' : ''}`);
+  }
   for (const p of probed) {
     if (p.outcome) continue;
     p.outcome = out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route)) ? 'seen' : 'not-seen';

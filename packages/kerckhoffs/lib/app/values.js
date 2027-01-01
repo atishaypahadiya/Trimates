@@ -15,7 +15,7 @@
 //         error), why (what could not be followed)
 // A framework's reader adds kinds of its own (app, ctx).
 
-import { noRoom, CHECKING, NoRoom } from '../room.js';
+import { noRoom, checkIsLate, CHECKING, NoRoom } from '../room.js';
 
 // Packages that serve sign-in themselves.
 export const SIGN_IN = /^(?:better-auth|next-auth|@supabase\/.*|@clerk\/.*|@hono\/auth-js|@auth\/.*|firebase.*|@workos-inc\/.*|@auth0\/.*|auth0|@kinde-oss\/.*|@stytch\/.*|stytch|@openauthjs\/.*)(?:\/.*)?$/;
@@ -59,7 +59,11 @@ export const letGo = () => { forget(); for (const a of fresh) if (a.of.about ===
 export const startOver = () => { letGo(); afresh(); before = null; for (const clear of clears) clear(); };
 const clears = [];
 let made = 0;
-const guard = () => { if (resting && ++made % 512 === 0 && noRoom(CHECKING, forget)) throw new NoRoom('it ran out of memory'); };
+const guard = () => {
+  if (!resting || ++made % 512) return;
+  if (checkIsLate()) throw new NoRoom('its time was over');
+  if (noRoom(CHECKING, forget)) throw new NoRoom('it ran out of memory');
+};
 const booked = (a) => {
   guard();
   if (a.sought || a.found || a.near) return;
