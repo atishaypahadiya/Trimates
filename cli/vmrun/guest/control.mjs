@@ -412,16 +412,36 @@ function filesAt(path, times) {
   return fileAnswers.get(path);
 }
 
+// The most items in one list anywhere in a JSON answer.
+function rowsIn(j) {
+  let most = 0;
+  for (const left = [j]; left.length;) {
+    const v = left.pop();
+    if (!v || typeof v !== 'object') continue;
+    if (Array.isArray(v)) most = Math.max(most, v.length);
+    for (const x of Object.values(v)) left.push(x);
+  }
+  return most;
+}
+
+// What a page says to its reader: its words and where its links lead. A build names its files and scripts anew each time.
+function saysOf(html) {
+  const plain = uncommented(html);
+  const words = plain.replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return JSON.stringify([words, tags(plain).filter((x) => x.name === 'a' && 'href' in x.attrs).map((x) => x.attrs.href)]);
+}
+
 // One answer reduced to what can be compared without its text.
 function shape(r, res) {
   // whole: the body's digest, never compared, so two paths a dev server answers with the same page count once.
-  const f = { status: res.status, type: digest(mediaType(res.headers)), ...(res.stream ? {} : { body: res.text.trim().length > 0, whole: digest(res.text) }) };
+  const f = { status: res.status, type: digest(mediaType(res.headers)), ...(res.stream ? {} : { body: res.text.trim().length > 0, whole: digest(res.text), values: digest(isHtml(res.headers) ? saysOf(res.text) : res.text) }) };
   if (res.status >= 300 && res.status < 400 && res.headers.location) {
     try { f.location = digest(new URL(res.headers.location, `http://127.0.0.1:${port}${r.path}`).pathname); } catch { f.location = digest(''); }
   }
   if (/json/.test(mediaType(res.headers))) {
     try {
       const j = JSON.parse(res.text);
+      f.rows = Math.min(rowsIn(j), 1000);
       f.keys = digest(Array.isArray(j) ? '[array]' : j && typeof j === 'object' ? Object.keys(j).sort().join('\u0000') : `[${typeof j}]`);
     } catch { f.keys = digest('[not json]'); }
   }
@@ -554,7 +574,7 @@ async function compareOf(r, was) {
       if (files.length < 10 && !files.some((y) => same(y, bad))) files.push(bad);
     }
   }
-  return { status: [was.status, now.status], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(unloaded ? { unloaded: true } : {}), ...(uses.length ? { uses } : {}), ...(unused ? { unused: true } : {}), ...(loosened.length ? { loosened } : {}), ...(files.length ? { files } : {}) };
+  return { status: [was.status, now.status], changed, ...('values' in was ? { values: same(was.values, now.values) ? 'same' : 'other' } : {}), ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(unloaded ? { unloaded: true } : {}), ...(uses.length ? { uses } : {}), ...(unused ? { unused: true } : {}), ...(loosened.length ? { loosened } : {}), ...(files.length ? { files } : {}) };
 }
 
 // GET pages with no parameter that the probe's own findings name, for the headers it reads on them; not the

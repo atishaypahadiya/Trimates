@@ -11,12 +11,15 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { run as fixtureTest } from './fixture-test.js';
-import { scan, exitCode } from '../bin/kerckhoffs.js';
+import { scan as scanned, exitCode } from '../bin/kerckhoffs.js';
 import { score, passed } from '../core/fixture-score.js';
 import { finding } from '../core/finding.js';
 import { decodeVlq } from '../lib/sourcemap.js';
 import { fixtureJwt, realNames, KEY } from '../fixtures/make.js';
 const KEYS_SK = KEY.sk;
+
+// What each check says of each place, before one fault is told once.
+const scan = (dir, opts = {}) => scanned(dir, { ...opts, measured: false });
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'control');

@@ -47,8 +47,9 @@ import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { bodyIn } from '../lib/body.js';
 import { byHand } from '../lib/by-hand.js';
 import { callsIn, follower } from '../lib/follow.js';
-import { NOT_BUILT, behind, boundTo, guessable, limitedFirst, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
+import { NOT_BUILT, behind, boundTo, guessable, sentNoSecret, limitedFirst, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
 import { Quiet } from '../lib/quiet.js';
+import { stagesOf } from '../lib/nest-handlers.js';
 import { adminFor, eachFrom, everyPlace, limitFor, limitIn, bestOf, programFor } from '../lib/proofs.js';
 
 // Where a password or a code is first tried, or the end of the handler.
@@ -91,8 +92,13 @@ export const REASONS = {
     // What a call does with something else runs no limiter made here.
   }, (r, e) => e.type !== 'call' || !(e.v.args ?? []).some((a) => find(a, (w) => /ratelimit|rate-limit|rate-limiter/i.test(specOf(w) ?? '')))),
 };
-const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register|forgot-?password|reset-?password|password-?reset|password\/(?:reset|forgot)|otp|one-time-code|magic-?link|verify-?(?:code|otp|email)|2fa|mfa|totp|token|refresh|sessions?)(?:\/|$)/i;
+const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register(?!\/(?:notifications?|devices?|push|webhooks?)(?:\/|$))|forgot-?password|reset-?password|password-?reset|password\/(?:reset|forgot)|otp|one-time-code|magic-?link|verify-?(?:code|otp|email)|2fa|mfa|totp|token|refresh|sessions?)(?:\/|$)/i;
+// What a mount is called says what a route is for only where the route has no
+// word of its own: POST / under /login signs in, /setup under /mfa does not.
+const saysFor = (r) => (/[^/:*]/.test((r.within ?? '').replace(/[:*][^/]*/g, '')) ? r.within : r.path);
 // A Next.js server action has no path; its name says what it is for.
+// What a passkey signs is not found by trying, however often.
+const PASSKEY = /(?:^|\/)(?:passkeys?|webauthn|fido2?)\//i;
 const AUTH_ACTION = /^(?:log-?in|sign-?in|sign-?up|register|forgot|reset|requestReset|sendOtp|verify(?:Otp|Code|Email)|sendMagicLink|magicLink|authenticate)/i;
 const MANAGED = /\.auth\.(?:signInWithPassword|signUp|signInWithOtp|resetPasswordForEmail|verifyOtp|signInWithIdToken)\s*\(/;
 const ADMIN = /admin|staff|role/i;
@@ -1059,13 +1065,19 @@ export function run(root, { only = null } = {}) {
   const openAuth = new Map(); // project → [{ r, file, why }]
   const follow = follower(root);
   for (const f of files) {
-    const { file, project, text, tokens } = f;
+    const { file, project, tokens } = f;
     const names = new Set(defs.filter((d) => d.project === project).map((d) => d.name));
-    const ctx = follow.own(file, text, tokens);
-    const { routes, uses } = routesIn(file, text, tokens);
+    const home = follow.own(file, f.text, tokens);
+    const { routes, uses } = routesIn(file, f.text, tokens);
     for (const r of routes) {
-      if (!r.handler || !r.kind && sendsRequests(follow, ctx, r.call)) continue;
-      const { from, to } = r.handler;
+      if (!r.handler || !r.kind && sendsRequests(follow, home, r.call)) continue;
+      const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(saysFor(r)) && !PASSKEY.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
+      // The service of a NestJS controller sends the mail, and is judged in its place.
+      const stages = isAuth || r.kind !== 'nest' ? [] : stagesOf(follow, home, r);
+      const stage = stages.find((s) => costlyIn(s.ctx.tokens, s.r.handler.from, s.r.handler.to));
+      const ctx = stage?.ctx ?? home;
+      const { file: at, text, tokens } = ctx;
+      const { from, to } = (stage?.r ?? r).handler;
       const mw = middlewareOf(r, uses);
       const quiet = new Quiet({ check: 'rate-limits', file, line: r.line, route: `${r.method} ${r.path}` });
       const named = mw.some((m) => m.name && names.has(m.name)) || consumesIn(tokens, from, to, names).length > 0;
@@ -1073,30 +1085,30 @@ export function run(root, { only = null } = {}) {
       quiet.sign(mw.some((m) => m.name && LIMIT_NAME.test(m.name)), 'a layer in front of it is named like a limit, and that it counts and refuses was not followed');
       const body = text.slice(tokens[from].start, tokens[to].end);
       const endpoints = [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }];
-      const isAuth = ['POST', 'ALL'].includes(r.method) && (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(r.path) && !/log-?out|sign-?out/i.test(r.path));
       const costly = isAuth ? null : costlyIn(tokens, from, to);
       const places = costly ? eachFrom(from, to, (k) => costlyIn(tokens, k, to)?.at ?? null) : isAuth ? eachFrom(from, to, (k) => firstTry(tokens, k, to)) : [];
       quiet.about.check = isAuth ? 'auth-rate-limit' : 'costly-unlimited';
-      if ((isAuth || costly) && (quiet.weigh(limitFor(follow, { r, home: ctx, uses })) || quiet.weigh(everyPlace(ctx, places, (k) => limitIn(follow, ctx, from, k))))) continue;
-      const counted = (isAuth || costly) && limits(follow.reach(ctx, [from, to]));
+      if ((isAuth || costly) && (quiet.weigh(limitFor(follow, { r, home, uses })) || quiet.weigh(everyPlace(ctx, places, (k) => limitIn(follow, ctx, from, k))))) continue;
+      const counted = (isAuth || costly) && [ctx, ...(stage ? [home] : [])].some((c) => limits(follow.reach(c, c === home ? [r.handler.from, r.handler.to] : [from, to])));
       const first = counted && limitedFirst(follow, ctx, [from, to], costly?.at ?? null);
       quiet.sign(first, 'something in it looks like a limit, and that tries are counted and refused was not followed');
       if (isAuth) {
         quiet.sign(MANAGED.test(body), 'it calls a managed auth service, whose own limits apply, and what they are is not in the code');
-        const takes = guessable(ctx, r, bodyIn(tokens, from, to, r.handler.req));
+        const sent = bodyIn(tokens, from, to, r.handler.req);
+        const takes = guessable(ctx, r, sent);
         if (quiet.proof(takes === 'nothing', 'it takes nothing that a script could try', { file, line: tokens[from].line })) continue;
         const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted && !first ? COUNTED_LATE : takes === 'long' ? 'all it is sent is a token or a key that is made by a program, which nobody guesses where it is long and random, and how long it is was not read' : quiet.seen;
         if (!openAuth.has(project)) openAuth.set(project, []);
-        openAuth.get(project).push({ r, file, why });
+        openAuth.get(project).push({ r, file, why, bare: r.kind !== 'action' && sentNoSecret(sent) });
         continue;
       }
       const c = costly;
       if (!c) continue;
       const who = restrictedTo(follow, ctx, from, c.at);
-      if (quiet.weigh(everyPlace(ctx, places, (k) => bestOf(adminFor(follow, { r, ctx, home: ctx, uses }, k, who === 'admin' || mw.some((m) => m.name && ADMIN.test(m.name))), programFor(follow, ctx, from, k))))) continue;
+      if (quiet.weigh(everyPlace(ctx, places, (k) => bestOf(adminFor(follow, { r: stage?.r ?? r, ctx, home, uses }, k, who === 'admin' || mw.some((m) => m.name && ADMIN.test(m.name))), programFor(follow, ctx, from, k))))) continue;
       const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted && !first ? COUNTED_LATE : who ? 'it asks for a permission first, and who is given that is not in the code' : unlikely(ctx, from, c.at);
-      const said = push('costly-unlimited', [file, `${r.method} ${r.path}`], project, { file, line: tokens[c.at].line, column: tokens[c.at].column },
-        costlyMessage(r, c.what, c.name, `${file}:${tokens[c.at].line}`),
+      const said = push('costly-unlimited', [file, `${r.method} ${r.path}`], project, { file: at, line: tokens[c.at].line, column: tokens[c.at].column },
+        (/AI/.test(c.what) ? paidMessage : costlyMessage)(r, c.what, c.name, `${at}:${tokens[c.at].line}`),
         COSTLY_FIX, endpoints);
       if (why) byHand(said, why);
       quiet.tell(said);
@@ -1124,7 +1136,7 @@ export function run(root, { only = null } = {}) {
         if (at === null) continue;
         const named = (header ?? '').toLowerCase();
         const set = setByHost(root, file, named);
-        const after = provedByProgram(follow, ctx, from, c.at);
+        const after = provedByProgram(follow, home, from, c.at);
         const said = push('limiter-spoofable-key', [file, `${r.method} ${r.path}`, c.name], project, { file, line: tokens[at].line, column: tokens[at].column },
           `${r.method} ${r.path} limits by ${header} (read at ${file}:${tokens[at].line}, passed to ${c.name} at line ${tokens[c.at].line}), a header the client sets: each request can carry a new value and so a fresh allowance. Key the limit on the connection's address and on the account.`,
           'Pass the address the server sees (req.socket.remoteAddress, or req.ip with trust proxy set to the number of proxies) and, as a second key, the account or normalized email.', [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], tokens[c.at].line !== tokens[at].line ? [{ file, line: tokens[c.at].line, column: tokens[c.at].column }] : []);
@@ -1149,9 +1161,9 @@ export function run(root, { only = null } = {}) {
       `Pass ${d.name} to each route it protects, before the handler (app.post('/api/login', ${d.name}, handler)), or app.use it on their path; check the same for any WebSocket upgrade that reaches the same handlers.`,
       open.length ? open.map(({ r }) => ({ method: 'POST', route: r.path })) : null, open.map(({ r, file }) => ({ file, line: r.line })), framework);
   }
-  for (const [project, open] of openAuth) for (const { r, file, why } of open) {
+  for (const [project, open] of openAuth) for (const { r, file, why, bare } of open) {
     const said = push('auth-rate-limit', [file, `${r.method} ${r.path}`], project, { file, line: r.line },
-      `${r.method} ${r.path} is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`,
+      `${r.method} ${r.path} is an authentication route with no rate limit: a script can ${bare ? 'call it' : 'try passwords, codes or sign-ups'} as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`,
       "Add a limiter before the handler, keyed on the client address (express-rate-limit's default, req.ip with trust proxy set right) and a second keyed on the normalized email or account, such as 5 attempts per 15 minutes.", [{ method: 'POST', route: r.path }], [], r.framework);
     if (why) byHand(said, why);
   }

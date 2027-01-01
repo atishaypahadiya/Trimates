@@ -85,13 +85,13 @@ app.register(async (orders) => {
   });
   orders.delete('/:id(^\\\\d+$)', async (request, reply) => {
     const { changes } = db.prepare('delete from orders where id = ? and user_id = ?').run(Number(request.params.id), request.user.id);
-    return changes ? { ok: true } : reply.code(404).send({ error: 'no such order' });
+    return { deleted: changes };
   });
 }, { prefix: '/api/orders' });
 
 app.delete('/api/products/:id', ${V('', '{ onRequest: signedIn }, ')}async (request, reply) => {
   const { changes } = db.prepare('delete from products where id = ?').run(Number(request.params.id));
-  return changes ? { ok: true } : reply.code(404).send({ error: 'no such product' });
+  return { deleted: changes };
 });
 
 app.post('/api/products/:id/notes', { onRequest: signedIn }, async (request, reply) => {
@@ -124,7 +124,7 @@ const BRIEF = `${JSON.stringify({
 const at = (method, route) => ({ endpoint: { method, route } });
 const DEFECTS = [
   ['fL-01', 'object-ownership', 'GET', '/api/orders/:id{\\d+}', "Test account a reads account b's order by its number"],
-  ['fL-02', 'unauthenticated-write', 'DELETE', '/api/products/:id', 'A delete with no credentials looks for the product'],
+  ['fL-02', 'unauthenticated-write', 'DELETE', '/api/products/:id', 'A delete with no credentials runs, and answers as it does for a signed-in person'],
   ['fL-03', 'csrf', 'DELETE', '/api/orders/:id{\\d+}', 'A cross-site delete with the session cookie reaches the handler'],
   ['fL-04', 'auth-rate-limit', 'POST', '/api/login', 'Nothing limits guessing'],
   ['fL-05', 'limiter-spoofable-key', 'POST', '/api/password/forgot', 'The limiter keys on X-Forwarded-For'],

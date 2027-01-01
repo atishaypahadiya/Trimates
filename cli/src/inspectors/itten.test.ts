@@ -91,18 +91,18 @@ describe("reading Itten's report", () => {
       expect(r.status).toBe('error');
       expect(r.findings).toEqual([]);
     }
-    expect(parsed(1, 'not json', ['2 failing at --fail-on warning.']).error).toBe('Itten ended with exit 1, saying something failed, but the report is not JSON, so there is nothing to rely on: 2 failing at --fail-on warning.');
+    expect(parsed(1, 'not json', ['2 failing at --fail-on warning.']).error).toBe('The design check ended with exit 1, saying something failed, but the report is not JSON, so there is nothing to rely on: 2 failing at --fail-on warning.');
   });
 
   it('tells a refusal, a page that did not answer, a crash and a wrong argument apart', () => {
     const refused = ittenReport([], { status: 'refused', reason: 'http://127.0.0.1:4173/ answered 404' });
-    expect(parsed(2, refused).error).toBe('Itten judged nothing: http://127.0.0.1:4173/ answered 404');
+    expect(parsed(2, refused).error).toBe('The design check judged nothing: http://127.0.0.1:4173/ answered 404');
     expect(parsed(75, ittenReport([], { status: 'refused', reason: 'the server reset the connection', blocked: true })).error).toBe('The page gave no answer, or answered with a server error, so nothing was judged; trying again may work: the server reset the connection');
-    expect(parsed(70, undefined, ['inspect.js: the run failed: browserType.launch: Executable does not exist']).error).toBe('Itten failed (exit 70): inspect.js: the run failed: browserType.launch: Executable does not exist');
-    expect(parsed(64, undefined, ['inspect.js: --system itten.system.json is not a valid system file: space: must be an array', 'Usage: node itten/inspector/inspect.js <url>']).error).toBe('Itten was given a wrong argument or file (exit 64): inspect.js: --system itten.system.json is not a valid system file: space: must be an array');
-    expect(parsed(124, undefined).error).toBe("Itten's watchdog stopped a run that made no progress; nothing was judged");
-    expect(parsed(9, FINDINGS).error).toBe('Itten ended with exit 9, which it never uses: no message');
-    expect(parsed(null, FINDINGS).error).toBe('Itten ended without an exit code');
+    expect(parsed(70, undefined, ['inspect.js: the run failed: browserType.launch: Executable does not exist']).error).toBe('The design check failed (exit 70): inspect.js: the run failed: browserType.launch: Executable does not exist');
+    expect(parsed(64, undefined, ['inspect.js: --system itten.system.json is not a valid system file: space: must be an array', 'Usage: node itten/inspector/inspect.js <url>']).error).toBe('The design check was given a wrong argument or file (exit 64): inspect.js: --system itten.system.json is not a valid system file: space: must be an array');
+    expect(parsed(124, undefined).error).toBe("A watchdog stopped a run that made no progress; nothing was judged");
+    expect(parsed(9, FINDINGS).error).toBe('The design check ended with exit 9, which it never uses: no message');
+    expect(parsed(null, FINDINGS).error).toBe('The design check ended without an exit code');
     for (const code of [2, 75, 70, 64, 124, 9, null]) expect(parsed(code, FINDINGS).status).toBe('error');
   });
 });

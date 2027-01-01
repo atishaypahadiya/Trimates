@@ -35,7 +35,7 @@ const DOWN = {
 export const TURNED_DOWN = Object.keys(DOWN);
 
 // Worth doing, and nobody is harmed today where it is not done.
-const PRACTICE = new Set(['brief-missing', 'nosniff', 'referrer-policy']);
+const PRACTICE = new Set(['brief-missing', 'lockfile-missing', 'nosniff', 'referrer-policy', 'stack-headers']);
 
 // Words of a check of who is calling. Where a file has one, a report that such
 // a check is missing was wrong 6 times of 6 on projects the rule was not made from.

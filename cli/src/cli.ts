@@ -16,6 +16,15 @@ switch (command.kind) {
   case 'version':
     process.stdout.write(`trimates ${version()}\n`);
     break;
+  case 'check': {
+    // A second one must not end it either while the hooks run, as it would after once().
+    // Left to themselves these end it without its exit hooks, which stop the inspectors and clear away their reports.
+    for (const [name, n] of [['SIGHUP', 1], ['SIGINT', 2], ['SIGTERM', 15]] as const) process.on(name, () => process.exit(128 + n));
+    const { lines, exit } = await (await import('./check.js')).check();
+    process.stdout.write(`${lines.join('\n')}\n`);
+    process.exitCode = exit;
+    break;
+  }
   case 'usage':
     fail(command.problem, USAGE);
     break;

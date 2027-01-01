@@ -3,7 +3,7 @@ import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { readFinding } from '../inspectors/report.js';
 import { type Finding, SEVERITIES, type Severity } from '../inspectors/types.js';
-import { type Changes, type Checked, checkedOf, judgeControl, MAX_ENDPOINTS, type Plan, policyCheck, POLICY_RULES } from './control.js';
+import { type Beside, type Changes, type Checked, checkedOf, judgeControl, MAX_ENDPOINTS, type Plan, policyCheck, POLICY_RULES } from './control.js';
 import type { Load, Use } from './page-loads.js';
 import type { Production } from './production-headers.js';
 import type { ProofState, ProvedFinding } from './types.js';
@@ -59,8 +59,8 @@ const OUTCOMES = new Set(['seen', 'not-seen', 'skipped', 'unclear']);
 
 // One live report as Kerckhoffs in the VM wrote it, read as far as it can be relied on.
 function readLive(reportJson: string, probeExit: number | null, text: (s: string) => string): Live | { error: string } {
-  if (probeExit === null) return { error: 'Kerckhoffs did not run in the VM' };
-  if (probeExit !== 0 && probeExit !== 1 && probeExit !== 2 && probeExit !== 3) return { error: `Kerckhoffs failed in the VM (exit ${probeExit})` };
+  if (probeExit === null) return { error: 'the security check (Kerckhoffs) did not run in the VM' };
+  if (probeExit !== 0 && probeExit !== 1 && probeExit !== 2 && probeExit !== 3) return { error: `the security check (Kerckhoffs) failed in the VM (exit ${probeExit})` };
   let r: Record<string, unknown>;
   try {
     r = record(JSON.parse(reportJson));
@@ -69,7 +69,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
   }
   if (r.schema !== 'report/1' || !Array.isArray(r.findings)) return { error: 'the live report is not report/1' };
   const reason = typeof r.reason === 'string' ? clean(r.reason, text, 1000) : undefined;
-  if (r.status === 'refused' || probeExit === 2) return { error: `Kerckhoffs refused the live probe: ${reason ?? 'no reason given'}` };
+  if (r.status === 'refused' || probeExit === 2) return { error: `the security check (Kerckhoffs) refused the live probe: ${reason ?? 'no reason given'}` };
   if (r.status !== 'complete' && r.status !== 'partial') return { error: 'the live report has no status' };
   const live = record(record(r.kerckhoffs).live);
   if (!Object.keys(live).length) return { error: 'the live report says no probe was sent' };
@@ -133,7 +133,7 @@ export type ProbeRow = { rule: string; route: string; outcome: Probed['outcome']
 export function probeRows(reportJson: string, text: (s: string) => string, probeExit: number | null): { rows: ProbeRow[]; gap?: string } {
   const live = readLive(reportJson, probeExit, text);
   if ('error' in live) return { rows: [], gap: live.error };
-  const gap = gapOf(live) ?? (live.probed ? undefined : 'the Kerckhoffs in the VM does not say which checks it ran');
+  const gap = gapOf(live) ?? (live.probed ? undefined : 'the live report does not say which checks ran');
   const rows = (live.probed ?? []).map(({ check, ...p }): ProbeRow => {
     const missed = p.outcome === 'not-seen' && !gap ? gapFor(check, live) : undefined;
     return { ...p, rule: check, ...(missed ? { outcome: 'skipped' as const, reason: missed } : {}) };
@@ -144,7 +144,7 @@ export function probeRows(reportJson: string, text: (s: string) => string, probe
 // Why the probe did not look for rule itself: a finding is ruled out only by a check that ran, on every route it
 // was tried on, and saw nothing.
 function notRun(rule: string, live: Live): string | undefined {
-  if (!live.probed) return 'the Kerckhoffs in the VM does not say which checks it ran';
+  if (!live.probed) return 'the live report does not say which checks ran';
   const tried = live.probed.filter((p) => p.check === rule);
   if (!tried.length) return `the live probe did not run ${rule}`;
   const unsure = tried.find((p) => p.outcome !== 'not-seen');
@@ -200,7 +200,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     const elsewhere = otherApp(h, scope);
     if (elsewhere) return { state: 'couldnt-test', reason: elsewhere };
     const own = entries.find((e) => !onlyLive(e) && samePlace(e.place, h));
-    if (!own) return { state: 'couldnt-test', reason: 'the copy in the VM has no git history or .env files, and Kerckhoffs did not find it there' };
+    if (!own) return { state: 'couldnt-test', reason: 'the copy in the VM has no git history or .env files, and Trimates did not find it there' };
     if (own.detection.includes('live')) {
       levelOf.set(h, own.finding.severity);
       return { state: 'proved' };
@@ -218,9 +218,9 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       levelOf.set(h, live.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
       return { state: 'proved' };
     }
-    if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and Kerckhoffs' live report does not say that route was probed without gaps` };
-    if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule}` };
-    if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Kerckhoffs has no live probe for ${h.rule} that needs no route or signed-in caller` };
+    if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and the live report does not say that route was probed without gaps` };
+    if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule}` };
+    if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule} that needs no route or signed-in caller` };
     const gap = gapFor(h.rule, read) ?? notRun(h.rule, read) ?? unasked(h);
     return gap ? { state: 'couldnt-test', reason: gap } : { state: 'not-reproducible' };
   };
@@ -280,7 +280,7 @@ export function seenLive(before: string, targets: Finding[], text: (s: string) =
 // another route is not taken for fixed. plans[i] says what checks targets[i]; with none, it is never fixed.
 // Every other route is judged by the fix loop, for the whole round.
 // before: the report that proved targets, or what a run's record kept of it, one for each target.
-export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined; loads?: Load[]; uses?: Use[]; unread?: string[] }): Reproof[] | { error: string } {
+export function reproveLive(before: string | (SeenLive | undefined)[], after: string, afterExit: number | null, targets: Finding[], text: (s: string) => string, control?: { plans: (Plan | undefined)[]; changes: Changes | undefined; may?: Beside[]; loads?: Load[]; uses?: Use[]; unread?: string[] }): Reproof[] | { error: string } {
   const was = typeof before === 'string' ? readLive(before, 0, text) : undefined;
   const kept = typeof before === 'string' ? [] : before;
   if (was && 'error' in was) return { error: `the report that proved them could not be read again: ${was.error}` };
@@ -298,9 +298,9 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
     if (moved) return { state: 'still', reason: `the live probe now sees it on ${moved.routes.find((r) => !before.has(r))}, where it did not before` };
     const plan = control?.plans[i];
     if (!plan) return { state: 'unsure', reason: 'nothing recorded how its routes answered before the fix, so Trimates could not tell whether the app still works' };
-    const judged = judgeControl(plan, control!.changes, control!.loads);
+    const judged = judgeControl(plan, control!.changes, control!.loads, control!.may);
     if (judged) return judged;
-    if (!now.probed) return { state: 'unsure', reason: 'the Kerckhoffs in the VM does not say which checks it ran on which routes, so not seeing it there proves nothing' };
+    if (!now.probed) return { state: 'unsure', reason: 'the live report does not say which checks ran on which routes, so not seeing it there proves nothing' };
     for (const r of plan.routes) {
       // One route can be tried more than once: what any try saw comes first.
       const tries = now.probed.filter((x) => x.check === t.rule && x.route === r);

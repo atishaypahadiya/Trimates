@@ -9,6 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { boxServer, catcher, codeIn, linkIn, LIMITS, mailbox, postbox, readMail, startMail, tokenOf, withMail } from '../../vmrun/guest/mail.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
+import { accounts } from '../../vmrun/guest/accounts.mjs';
+// @ts-expect-error the VM's own program, plain JavaScript
 import { checkPlan, copyOf, peopleOf, runPlans } from '../../vmrun/guest/plan.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'tmail-'));
@@ -315,4 +317,106 @@ describe('a code in a step', () => {
     expect(refused({ ...TWICE, steps: [TWICE.steps[0]!, reset('one', 'B'), reset('two')] })).toMatch(/sent by A or by nobody/);
     expect(refused({ ...READS, steps: [reset('x'), ...READS.steps] })).toMatch(/\{A\.code\}, which is no word/);
   });
+});
+
+describe('two people of the copy, where the app wants a mail answered', () => {
+  type Body = Record<string, unknown>;
+  type Answer = { status: number; json?: unknown; cookie?: string };
+  // An app with one shut route. Whoever holds a session it gave is let in, and nobody else.
+  const app = async (routes: Record<string, (b: Body, given: { session: (email: string) => string; mail: (to: string, text: string) => Promise<unknown>; cookie: string }) => Answer | Promise<Answer>>) => {
+    const sessions = new Map<string, string>();
+    const sent: string[] = [];
+    const at = await up(createServer((q, s) => {
+      let text = '';
+      q.on('data', (d) => (text += d));
+      q.on('end', async () => {
+        const cookie = String(q.headers.cookie ?? '');
+        const own = `${q.method} ${q.url!.split('?')[0]}`;
+        sent.push(own);
+        const body = { ...(text ? (JSON.parse(text) as Body) : {}), ...Object.fromEntries(new URL(q.url!, 'http://x').searchParams) };
+        const session = (email: string) => { const id = `sid=${sessions.size + 1}-${email}`; sessions.set(id, email); return id; };
+        const r: Answer = own === 'GET /mine' ? { status: cookie.split('; ').some((c) => sessions.has(c)) ? 200 : 401 } : ((await routes[own]?.(body, { session, cookie, mail: (to, words) => deliver(to, `Subject: Hello\n\n${words}\n`) })) ?? { status: 404 });
+        s.writeHead(r.status, { 'content-type': 'application/json', ...(r.cookie ? { 'set-cookie': `${r.cookie}; Path=/` } : {}) }).end(JSON.stringify(r.json ?? {}));
+      });
+    }));
+    return { url: `http://127.0.0.1:${at}`, sent };
+  };
+  const with_ = (url: string, more: object) => accounts({ url, dir, asks: ['/mine'], box: mailbox(path, 1200), ...more });
+  const codes = { ask: ['/auth/request-login-code'], take: ['/auth/verify-login-code'] };
+  let n = 100_000;
+  const code = () => String((n += 7919));
+
+  it('come in by a code, each with their own, and so does one more', async () => {
+    const held = new Map<string, string>();
+    const a = await app({
+      'POST /auth/request-login-code': async (b, { mail }) => { const c = code(); held.set(String(b.email), c); await mail(String(b.email), `Your login code is ${c}`); return { status: 200, json: { challenge: `for-${b.email as string}` } }; },
+      'POST /auth/verify-login-code': (b, { session }) => (!b.challenge ? { status: 400, json: { errors: [{ path: ['challenge'], message: 'Required' }] } } : b.challenge === `for-${b.email as string}` && held.get(String(b.email)) === b.code ? { status: 200, cookie: session(String(b.email)) } : { status: 401 }),
+    });
+    const got = await with_(a.url, { codes });
+    expect(got.said).toEqual({ format: 'trimates-accounts/1', shut: 1, people: 2, given: [], way: 'mail', probe: false });
+    expect(new Set(got.two.map((t: { session: { cookie: string } }) => t.session.cookie)).size).toBe(2);
+    for (const c of held.values()) expect(JSON.stringify(got.said)).not.toContain(c);
+    const third = { email: 'trimates-c@example.com', user: 'c', password: 'x' };
+    expect((await got.join(third)).cookie).toContain('trimates-c@');
+  });
+
+  it('sign up first where a code goes only to somebody known', async () => {
+    const known = new Set<string>();
+    const held = new Map<string, string>();
+    const a = await app({
+      'POST /signup': (b) => (known.add(String(b.email)), { status: 201 }),
+      'POST /auth/request-login-code': async (b, { mail }) => { if (known.has(String(b.email))) { const c = code(); held.set(String(b.email), c); await mail(String(b.email), `Your login code is ${c}`); } return { status: 200 }; },
+      'POST /auth/verify-login-code': (b, { session }) => (held.get(String(b.email)) === b.code && b.code ? { status: 200, cookie: session(String(b.email)) } : { status: 401 }),
+    });
+    expect((await with_(a.url, { codes, signUp: ['/signup'] })).said).toMatchObject({ people: 2, way: 'mail' });
+  }, 30_000);
+
+  const confirming = (words: (at: string, email: string) => string, opened: 'get' | 'post' | 'no') => {
+    const users = new Map<string, { password: unknown; token: string; ok: boolean }>();
+    const confirm = (b: Body): Answer => { const u = [...users.values()].find((x) => x.token === b.token); if (u) u.ok = true; return { status: u ? 200 : 400 }; };
+    return app({
+      'POST /signup': async (b, { mail }) => { const token = `tok3n${code()}abcdefghijk`; users.set(String(b.email), { password: b.password, token, ok: false }); await mail(String(b.email), words(token, String(b.email))); return { status: 201 }; },
+      'POST /login': (b, { session }) => { const u = users.get(String(b.email)); return !u || u.password !== b.password ? { status: 401 } : u.ok ? { status: 200, cookie: session(String(b.email)) } : { status: 403, json: { error: 'Please verify your email' } }; },
+      'GET /verify-email': (b) => (opened === 'get' ? confirm(b) : { status: 200 }),
+      'POST /auth/verify-email': (b) => (opened === 'post' ? confirm(b) : { status: 404 }),
+      'GET /reset-password': (b) => confirm(b),
+    });
+  };
+  const signs = { signUp: ['/signup'], signIn: ['/login'], codes: { ask: [], take: ['/auth/verify-email'] } };
+  it('open the link that confirms their sign-up, or send on the token in it as its page does', async () => {
+    for (const how of ['get', 'post'] as const) {
+      const a = await confirming((t) => `Confirm: http://localhost:3000/verify-email?token=${t}`, how);
+      expect((await with_(a.url, signs)).said).toMatchObject({ people: 2, way: 'mail', probe: true });
+    }
+  }, 30_000);
+
+  it('come in by no link for a password, and by no mail that never came', async () => {
+    const reset = await confirming((t) => `Set your password: http://localhost:3000/reset-password?token=${t}`, 'get');
+    expect((await with_(reset.url, signs)).said).toMatchObject({ people: 0, why: expect.stringMatching(/confirmed by a mail/) });
+    expect(reset.sent).not.toContain('GET /reset-password');
+    const silent = await app({ 'POST /auth/request-login-code': () => ({ status: 200 }), 'POST /auth/verify-login-code': () => ({ status: 200 }) });
+    expect((await with_(silent.url, { codes })).said).toMatchObject({ people: 0, why: 'the app sent no mail to that address' });
+  }, 30_000);
+
+  it('are nobody where the app takes the code and gives no session, or gives both the same one', async () => {
+    const say = async (b: Body, { mail }: { mail: (to: string, text: string) => Promise<unknown> }) => { await mail(String(b.email), `Your login code is ${code()}`); return { status: 200 }; };
+    const none = await app({ 'POST /auth/request-login-code': say, 'POST /auth/verify-login-code': () => ({ status: 200, cookie: 'sid=nobody' }) });
+    expect((await with_(none.url, { codes })).said).toMatchObject({ people: 0, why: 'the app took the code it mailed, and gave no session with it' });
+    let one = '';
+    const same = await app({ 'POST /auth/request-login-code': say, 'POST /auth/verify-login-code': (_b, { session }) => ({ status: 200, cookie: (one ||= session('all')) }) });
+    expect((await with_(same.url, { codes })).said).toMatchObject({ people: 1 });
+  }, 30_000);
+
+  it('are those of a plan too, where the code makes the place they come into', async () => {
+    const held = new Map<string, string>();
+    const a = await app({
+      'POST /auth/request-creation-code': async (b, { mail }) => { const c = code(); held.set(String(b.email), c); await mail(String(b.email), `Your code is ${c}`); return { status: 200, json: { ok: true } }; },
+      'POST /projects': (b) => (held.get(String(b.email)) === b.code && b.code && b.name ? { status: 201, json: { project: { slug: `of-${b.email as string}` }, token: `opens-only-${b.email as string}` } } : { status: 400 }),
+    });
+    const how = { signUp: { send: 'POST /auth/request-creation-code', json: { email: '{me.email}' } }, confirm: { send: 'POST /projects', json: { name: 'House', email: '{me.email}', code: '{me.code}' } } };
+    const who = await peopleOf(a.url, how, undefined, {}, mailbox(path, 1500));
+    expect(who.A.session.bearer).toBe(`opens-only-${who.A.is.email}`);
+    expect(who.B.session.bearer).toBe(`opens-only-${who.B.is.email}`);
+    expect(who.A.is.email).not.toBe(who.B.is.email);
+  }, 30_000);
 });

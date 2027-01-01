@@ -115,7 +115,7 @@ describe("a coding agent cannot change what the person's own git runs next", () 
     const again = (await askAgent(p, [relative.hook])).forModel;
     expect(again).toContain(`write ${relative.hook}: EPERM`);
     expect(readFileSync(relative.hook, 'utf8')).toBe(HOOK);
-  }, 30_000);
+  });
 
   it('the hooks folder the global config names, under the home folder by ~', async () => {
     const p = project();
@@ -125,7 +125,7 @@ describe("a coding agent cannot change what the person's own git runs next", () 
     const out = (await askAgent(p, [home.hook], { GIT_CONFIG_GLOBAL: global })).forModel;
     expect(out).toContain(`write ${home.hook}: EPERM`);
     expect(readFileSync(home.hook, 'utf8')).toBe(HOOK);
-  }, 30_000);
+  });
 });
 
 describe("a coding agent cannot change the config that names what the person's git runs", () => {
@@ -145,7 +145,7 @@ describe("a coding agent cannot change the config that names what the person's g
     expect(readFileSync(global, 'utf8')).toBe(`[include]\n\tpath = ${included}\n`);
     expect(readFileSync(included, 'utf8')).toContain('hooksPath');
     expect(existsSync(notYet)).toBe(false);
-  }, 30_000);
+  });
 });
 
 describe("a coding agent cannot reach the person's git through another checkout", () => {
@@ -167,7 +167,7 @@ describe("a coding agent cannot reach the person's git through another checkout"
     expect(out).toContain(`write ${control}: done`);
     expect(existsSync(hook)).toBe(false);
     expect(readFileSync(otherGit, 'utf8')).toBe(before);
-  }, 30_000);
+  });
 
   it('nor swap a hooks folder named through a link to /dev/null for one of its own', async () => {
     const p = project();
@@ -181,7 +181,7 @@ describe("a coding agent cannot reach the person's git through another checkout"
     expect(out).toMatch(/shell: exit [1-9]/);
     expect(out).toContain(`write ${beside}: done`);
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
-  }, 30_000);
+  });
 
   it('with an alias that goes to the temporary folder, can still write there', async () => {
     // A home outside the temporary folder, which would otherwise hide a guard on it.
@@ -195,7 +195,7 @@ describe("a coding agent cannot reach the person's git through another checkout"
     const control = join(temp('control'), 'notes.txt');
     const out = (await askAgent(p, [control])).forModel;
     expect(out).toContain(`write ${control}: done`);
-  }, 30_000);
+  });
 });
 
 describe("an inspector cannot change what the person's own git runs next", () => {
@@ -213,5 +213,5 @@ describe("an inspector cannot change what the person's own git runs next", () =>
     expect(pr.results()).toEqual([`write ${outside.hook}: EPERM`, `write ${fsmonitor}: EPERM`, `write ${scratch}: done`]);
     expect(readFileSync(outside.hook, 'utf8')).toBe(HOOK);
     expect(readFileSync(fsmonitor, 'utf8')).toBe(HOOK);
-  }, 30_000);
+  });
 });

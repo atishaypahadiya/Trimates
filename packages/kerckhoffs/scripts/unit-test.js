@@ -8,6 +8,7 @@
 //
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
+import { alike } from '../lib/alike.js';
 import { holdsOrigin } from '../lib/origin-pattern.js';
 import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -34,6 +35,7 @@ import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
 import { scan as scanned } from '../bin/kerckhoffs.js';
 import { TURNED_DOWN, turnDown } from '../lib/turned-down.js';
+import { gathered } from '../lib/gathered.js';
 import { weigh } from '../lib/app/weigh.js';
 import { lex, pretty } from '../lib/sql.js';
 import { tokenize } from '../lib/js.js';
@@ -837,12 +839,13 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a route that could not be read is named and sent nothing', p.notes.some((n) => /server\.js:5\) is not sent anything: /.test(n)), p.notes.join('; '));
   }
   {
-    // An Express router hung under another path than its file says. Express
-    // answers the path as written with its own 404, which is not the handler's.
+    // An Express app served under another path than its file says, by what
+    // stands in front of it. Express answers the path as written with its own
+    // 404, which is not the handler's.
     const one = join(UNIT, 'live-express-mounted');
     mkdirSync(one, { recursive: true });
     writeFileSync(join(one, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"5.2.1"}}\n');
-    writeFileSync(join(one, 'server.js'), "const router = require('express').Router();\nrouter.post('/host/:host', async (req, res) => { await db.query('update hosts set seen = now() where id = $1', [req.params.host]); res.json({}); });\nrouter.delete('/orders/:id', async (req, res) => { const { rowCount } = await db.query('delete from orders where id = $1', [req.params.id]); if (!rowCount) return res.status(404).json({ error: 'no such order' }); res.json({}); });\nrouter.post('/login', async (req, res) => { const user = await users.check(req.body.email, req.body.password); if (!user) return res.status(401).json({ error: 'wrong' }); req.session.user = user.id; res.json({}); });\nmodule.exports = router;\n");
+    writeFileSync(join(one, 'server.js'), "const router = require('express')();\nrouter.post('/host/:host', async (req, res) => { await db.query('update hosts set seen = now() where id = $1', [req.params.host]); res.json({}); });\nrouter.delete('/orders/:id', async (req, res) => { const { rowCount } = await db.query('delete from orders where id = $1', [req.params.id]); if (!rowCount) return res.status(404).json({ error: 'no such order' }); res.json({}); });\nrouter.post('/login', async (req, res) => { const user = await users.check(req.body.email, req.body.password); if (!user) return res.status(401).json({ error: 'wrong' }); req.session.user = user.id; res.json({}); });\nmodule.exports = router;\n");
     const express = createServer((req, res) => {
       const own = req.method === 'DELETE' && /^\/orders\/[^/]+$/.test(req.url);
       res.writeHead(404, { 'content-type': own ? 'application/json' : 'text/html; charset=utf-8' });
@@ -853,7 +856,37 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     express.close();
     const on = (check, route) => p.probed.find((q) => q.check === check && q.route === route);
     ok("live: the app's own 404 for a path it does not have proves nothing of an Express route", !p.findings.some((f) => f.where.endpoints.some((e) => e.route === '/host/:host')) && on('unauthenticated-write', '/host/:host')?.outcome === 'unclear' && !p.findings.some((f) => f.check === 'auth-rate-limit') && on('auth-rate-limit', '/login')?.outcome === 'unclear', JSON.stringify([p.probed, p.findings.map((f) => f.message)]));
-    ok("live: and a 404 that is the handler's own still does", p.findings.some((f) => f.check === 'unauthenticated-write' && f.where.endpoints.some((e) => e.route === '/orders/:id')) && on('unauthenticated-write', '/orders/:id')?.outcome === 'seen', JSON.stringify(p.probed));
+    ok("live: nor does a 404 of the handler's own: a guard that hides the route answers the same", !p.findings.some((f) => f.check === 'unauthenticated-write') && on('unauthenticated-write', '/orders/:id')?.outcome === 'unclear' && /a guard that hides the route/.test(on('unauthenticated-write', '/orders/:id')?.reason ?? ''), JSON.stringify(p.probed));
+  }
+  {
+    // What a stranger is told, beside what a signed-in person is told twice.
+    const told = (v, status = 200, path = '/x') => ({ status, path, text: typeof v === 'string' ? v : JSON.stringify(v), json: typeof v === 'string' ? null : v });
+    const at = (s) => `2026-01-02T03:04:${s}Z`;
+    const u = (n) => `00000000-0000-4000-8000-00000000000${n}`;
+    const rows = [
+      ['a new id each time', { id: 41 }, { id: 42 }, { id: 43 }, true],
+      ['a time in it', { ok: true, at: at('05') }, { ok: true, at: at('06') }, { ok: true, at: at('07') }, true],
+      ['a new id and nobody as its maker', { id: u(1), createdBy: null }, { id: u(2), createdBy: 'ann' }, { id: u(3), createdBy: 'ann' }, true],
+      ['a new row in a wrapper, its maker left out', { data: { id: 1, tags: [] } }, { data: { id: 2, tags: [], userId: 7 } }, { data: { id: 3, tags: [], userId: 7 } }, true],
+      ['a time that did not move between the two', { id: 41, at: at('05') }, { id: 42, at: at('06') }, { id: 43, at: at('06') }, true],
+      ['the same as a number', { id: 41, at: Date.now() - 9 }, { id: 42, at: Date.now() }, { id: 43, at: Date.now() }, true],
+      ['nobody as its maker, and only a time that is new', { at: at('05'), createdBy: null }, { at: at('06'), createdBy: 'ann' }, { at: at('07'), createdBy: 'ann' }, false],
+      ['a number that went up, in words', 'Saved as 41', 'Saved as 42', 'Saved as 43', true],
+      ['the same words', { deleted: 0 }, { deleted: 0 }, { deleted: 0 }, true],
+      ['nothing done', { ok: true, queued: false }, { ok: true, queued: true }, { ok: true, queued: true }, false],
+      ['nothing done, beside a time', { ok: true, queued: false, at: at('05') }, { ok: true, queued: true, at: at('06') }, { ok: true, queued: true, at: at('07') }, false],
+      ['nobody as its maker and nothing new', { ok: true, createdBy: null }, { ok: true, createdBy: 'ann' }, { ok: true, createdBy: 'ann' }, false],
+      ['no id', { id: null }, { id: 42 }, { id: 43 }, false],
+      ['an id of nothing', { id: 0 }, { id: 42 }, { id: 43 }, false],
+      ['a word for an id', { id: 'none' }, { id: u(2) }, { id: u(3) }, false],
+      ['another field', { id: 41, message: 'sign in to keep it' }, { id: 42 }, { id: 43 }, false],
+      ['other words', 'Please sign in', 'Saved as 42', 'Saved as 43', false],
+      ['a list, and none of it', { items: [] }, { items: [{ id: 1 }] }, { items: [{ id: 2 }] }, false],
+    ];
+    const wrong = rows.filter(([, s, a, b, want]) => alike(told(s), told(a), told(b)) !== want).map((r) => r[0]);
+    ok('live: a stranger is answered as a signed-in person where only what changes for that person too is another', wrong.length === 0 && !alike(told({ id: 1 }, 201), told({ id: 2 }), told({ id: 3 })), wrong.join('; '));
+    let deep = {}; for (let i = 0; i < 20000; i++) deep = { deep };
+    ok('live: an answer nested past reason is not compared', alike({ ...told('a'), json: deep }, { ...told('b'), json: deep }, { ...told('c'), json: deep }) === false);
   }
   {
     // The pinned Public Suffix List: the file is the one vendor/publicsuffix/README.md names.
@@ -3722,6 +3755,31 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the account is found, and no session given', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); res.json({ known: !!user });'), 'nothing');
   says(C, 'the token goes out by mail', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); const token = issue(user); await sendMail(user.email, token); res.json({ sent: true, token: null });'), 'by hand');
   says(C, 'a route only a known caller reaches', app(`const { email } = req.body; ${go}`, 'requireAdmin, '), 'by hand');
+  says(C, 'a session made of the address itself, with no account looked up', app('const { email } = req.body; if (!email) return res.status(400).end(); req.session.user = { email }; res.json({ ok: true });'), 'problem');
+  says(C, 'a token signed for the address itself', app('const { email } = req.body; const token = jwt.sign({ email }, process.env.JWT_SECRET); res.json({ token });'), 'problem');
+  says(C, 'the same after a password is asked for', app("const { email, password } = req.body; if (!(await bcrypt.compare(password, await hashOf(email)))) return res.status(401).end(); req.session.user = { email }; res.json({ ok: true });", '', "import bcrypt from 'bcrypt';"), 'nothing');
+  says(C, 'the same with a link sent by mail', app('const { email } = req.body; const token = jwt.sign({ email }, process.env.JWT_SECRET); await sendMail(email, token); res.json({ sent: true });'), 'nothing');
+  says(C, 'the same with a code that was sent', app('const { email, code } = req.body; if (!(await codes.check(email, code))) return res.status(401).end(); req.session.user = { email }; res.json({ ok: true });'), 'by hand');
+  says(C, "the address of the provider's answer", app('const { idToken } = req.body; const { email } = await verifyIdToken(idToken); req.session.user = { email }; res.json({ ok: true });'), 'nothing');
+  says(C, 'an address kept until the code comes', app('const { email } = req.body; req.session.pending = { email }; res.json({ ok: true });'), 'nothing');
+  says(C, 'a user name nobody may have an account for', app('const { username } = req.body; req.session.user = { username }; res.json({ ok: true });'), 'by hand');
+  const hono = (body) => ({ 'package.json': '{"dependencies":{"hono":"4.6.0","bcryptjs":"2.4.3"}}', 'src/app.ts': `import { Hono } from 'hono';\nimport { sign } from 'hono/jwt';\nimport { setCookie } from 'hono/cookie';\nimport bcrypt from 'bcryptjs';\nconst app = new Hono();\napp.post('/enter', async (c) => { ${body} });\nexport default app;\n` });
+  says(C, 'Hono: a token signed for the address', hono("const { email } = await c.req.json(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });"), 'problem');
+  says(C, 'Hono: the same after a password', hono("const { email, password } = await c.req.json(); const user = await c.env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first(); if (!user || !(await bcrypt.compare(password, user.password_hash))) return c.json({}, 401); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });"), 'nothing');
+  says(C, 'Hono: a token that only goes out by mail', hono("const { email } = await c.req.json(); const token = await sign({ email }, c.env.JWT_SECRET); await c.env.MAILER.send({ to: email, text: token }); return c.json({ sent: true });"), 'nothing');
+  says(C, 'Hono: a digest of the address, and no session', hono("const { email } = await c.req.json(); const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(c.env.PEPPER), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); const index = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(email)); return c.json({ index });"), 'nothing');
+  const made = hono("const { email, password } = await c.req.json(); await c.env.DB.prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)').bind(email, await bcrypt.hash(password, 10)).run(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });");
+  says(C, 'Hono: an account made with a password', { ...made, 'src/app.ts': made['src/app.ts'].replace('/enter', '/register') }, 'nothing');
+  says(C, 'Hono: an account made where the address has none', hono("const { email } = await c.req.json(); const had = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first(); if (had) return c.json({}, 409); await c.env.DB.prepare('INSERT INTO users (email) VALUES (?)').bind(email).run(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });"), 'nothing');
+  const dev = hono("const { email } = await c.req.json(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });")['src/app.ts'].replace('/enter', '/dev/login');
+  {
+    const dir = join(UNIT, 'login-for-developers');
+    for (const [name, text] of Object.entries({ ...hono(''), 'src/app.ts': dev.replace("app.post(", "app.use('/dev/*', async (c, next) => { if (c.env.MODE !== 'dev') return c.json({}, 404); return next(); });\napp.post(") })) { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text); }
+    const all = scan(dir, { only: [C], measured: true }).findings.filter((x) => x.check === C);
+    ok('sign-in-unproven: Hono: a login for developers that the app refuses elsewhere is one that was not judged', all.length === 1 && !all[0].kerckhoffs.byHand && all[0].kerckhoffs.notJudged?.routes.some((x) => x.path === '/dev/login' && /works on the app/.test(x.why)), all.map((x) => x.message).join('; '));
+  }
+  says(C, 'Hono: the same that nothing refuses', { ...hono(''), 'src/app.ts': dev }, 'by hand');
+  says(C, 'Hono: a cookie with the address in it', hono("const { email } = await c.req.json(); setCookie(c, 'session', email); return c.json({ ok: true });"), 'problem');
   says(C, 'the body is checked elsewhere', app(`const body = req.body; await screen(body); const user = await db.user.findUnique({ where: { email: body.email } }); res.json({ token: issue(user) });`), 'by hand');
 }
 
@@ -3741,6 +3799,28 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const next = (body) => ({ 'package.json': '{"dependencies":{"next":"15.1.0","resend":"4.0.0"}}', 'app/api/send/route.ts': `import { Resend } from 'resend';\nconst resend = new Resend(process.env.RESEND_API_KEY);\nexport async function POST(request: Request) {\n  const { to, subject, message } = await request.json();\n  ${body}\n  await resend.emails.send({ from: 'a@example.com', to, subject, html: message });\n  return Response.json({ ok: true });\n}\n` });
   says(C, 'a route of Next.js with Resend', next(''), 'problem');
   says(C, 'the same after a session is asked for', next("const session = await auth(); if (!session) return new Response('no', { status: 401 });"), 'by hand');
+}
+
+// The same fault in many places (lib/gathered.js).
+{
+  const schema = JSON.parse(readFileSync(join(ROOT, 'schema', 'finding-kerckhoffs.schema.json'), 'utf8'));
+  const dir = join(UNIT, 'gathered');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{ "name": "a", "private": true, "type": "module", "dependencies": { "express": "5.2.0" } }\n');
+  const route = (n) => `import express from 'express';\nconst r${n} = express();\nr${n}.get('/a${n}', async (req, res) => { try { res.json(await run(req)); } catch (err) { res.status(500).json({ error: err.message }); } });\nr${n}.listen(${3000 + n});\n`;
+  for (const n of [1, 2, 3]) writeFileSync(join(dir, `s${n}.js`), route(n));
+  const said = (opts) => scan(dir, { only: ['error-detail'], ...opts }).findings;
+  const [one, ...rest] = said({ measured: true });
+  ok('gathered: one fault at three places is one report that names them', !rest.length && / The same is so at 2 more places: s2\.js:3, s3\.js:3\.$/.test(one.message) && one.where.locations.length === 3 && one.kerckhoffs.same.every((x) => x.fix && x.fingerprint) && !validate(schema, one.kerckhoffs).length, one?.message);
+  ok('gathered: what a check says of each place is still there for a test', said().length === 3);
+  const f = (check, file, more = {}, where = {}) => ({ check, severity: 'error', message: 'Said.', fingerprint: file, detection: ['static'], rules: ['X-1'], where: { locations: [{ file, line: 1 }], ...where }, kerckhoffs: { strength: 'MUST', cwe: [], top10: [], ...more } });
+  const count = (...fs) => gathered(fs).length;
+  ok('gathered: a secret, a route and another rule are reports of their own', count(f('secret-in-repo', 'a'), f('secret-in-repo', 'b')) === 2 && count(f('ssrf', 'a', {}, { endpoints: [{ method: 'GET', route: '/a' }] }), f('ssrf', 'b', {}, { endpoints: [{ method: 'GET', route: '/b' }] })) === 2 && count(f('x', 'a'), { ...f('x', 'b'), rules: ['X-2'] }) === 2 && count(f('x', 'a'), { ...f('x', 'b'), severity: 'info' }) === 2);
+  const tokens = scan(join(ROOT, 'fixtures', 'jwt-unverified', 'vulnerable'), { only: ['jwt-unverified'], measured: true }).findings;
+  ok('gathered: two faults of one check are two reports', tokens.length === 2 && !/same is so/.test(tokens.find((x) => /ignoreExpiration/.test(x.message)).message) && / 1 more place: /.test(tokens.find((x) => /jwt\.decode/.test(x.message)).message), tokens.map((x) => x.message).join('; '));
+  const adv = (name, severity) => f('dependency-advisory', `${name}.json`, { advisory: { package: name, version: '1.0.0', severity } });
+  const [worst] = gathered([adv('low', 'low'), adv('bad', 'critical')]);
+  ok('gathered: the most severe advisory speaks first, and the others are named', worst.fingerprint === 'bad.json' && worst.message.endsWith('1 more place: low 1.0.0 (low.json:1).'), worst.message);
 }
 
 // Checks measured as wrong in more than half of what was read (lib/turned-down.js).
@@ -3771,7 +3851,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ok('secret in the repository: one known only by its name is to check by hand', /only its name says it is a secret/.test(kept('name', 'docker-compose.yml').kerckhoffs.byHand?.why));
   ok('secret in the repository: a key in an example, a test or a document is to check by hand', ['docs/setup.md', 'README.md', 'test/redact.mjs', 'scripts/seed.ts', 'src/keys.test.ts'].every((file) => kept('value', file).kerckhoffs.byHand));
   ok('secret in the repository: a key in the code or in an environment file stays a problem', ['src/pay.ts', '.env', '.env.local', 'apps/web/.env.development', 'docker-compose.yml'].every((file) => kept('value', file).severity === 'error'));
-  for (const check of ['referrer-policy', 'nosniff', 'brief-missing']) {
+  for (const check of ['referrer-policy', 'nosniff', 'brief-missing', 'stack-headers', 'lockfile-missing']) {
     const said = turnDown(f(check, { severity: 'warning', detection: ['static', 'live'] }));
     ok(`good practice: ${check} is said, and is no problem, seen live or not`, said.severity === 'info' && said.message === 'Good practice, not a problem: Said.' && said.kerckhoffs.goodPractice === true && !said.kerckhoffs.byHand && !validate(schema, said.kerckhoffs).length, said.message);
   }

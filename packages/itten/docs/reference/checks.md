@@ -641,7 +641,8 @@ Writing patterns to avoid. Patterns a cited style guide tells writers to avoid: 
 
 | Threshold | What it is | Read from |
 |---|---|---|
-| `12` | letters, the fewest in a block in capitals that is judged | `inspector/content.js` |
+| `12` | letters with two cases, the fewest in a block in capitals that is judged | `inspector/content.js` |
+| `2` | as the divisor of all its letters: the fewest that must have two cases | `inspector/content.js` |
 | `2` | lines, the fewest in a block in capitals that is reported | `inspector/content.js` |
 
 ## `image-broken`
@@ -707,6 +708,7 @@ Focus that cannot be seen. At the key widths, up to 40 Tab stops, each scrolled 
 | `40` | Tab stops, the most judged | `inspector/inspect.js` |
 | `8` | px around the element in which focus must change a pixel | `inspector/inspect.js` |
 | `3` | :1, the change of contrast at which a pixel counts as changed (WCAG 2.4.13) | `inspector/inspect.js` |
+| `1.5` | :1, the change at which it counts as faint | `inspector/inspect.js` |
 | `0.5` | of a 1 px line around the element, the least change that counts as visible | `inspector/inspect.js` |
 | `16` | px, the farthest a wrapper may stand from the element on any side and still be read with it | `inspector/content.js` |
 

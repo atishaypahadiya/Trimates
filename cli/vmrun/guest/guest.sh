@@ -28,6 +28,11 @@ MIRRORED='github.com codeload.github.com api.github.com'
 PROXY=http://127.0.0.1:3128
 # The project's own secret values, root's alone: hidden here in all that leaves the VM.
 SECRETS=/opt/vmrun/secrets.json
+# The code of before a change, beside the one under test: its tree, and what root knows of the two.
+PAIR=/srv/carry
+KEPT=/opt/vmrun/carry
+PROBED=/srv/probe
+TEMPS=(/tmp /var/tmp /dev/shm /home/app/.cache)
 
 recipe() { jq -r "$1" "$R"; }
 # The recipe is Trimates', but its folder and probe carry names from the project.
@@ -36,13 +41,14 @@ valid_recipe() {
     def commands: (. // []) | type == "array" and length <= 10 and all(type == "string" and test("^[ -~]{1,300}$"));
     def forms: (. // {}) | type == "object" and length <= 50 and (to_entries | all((.key | test("^[A-Za-z_][A-Za-z0-9_]{0,127}$")) and (.value | type == "string" and test("^(pem|pem-base64|uuid|url|email|number(:[1-9][0-9]{0,8})?|(base64|hex):[1-9][0-9]{0,2}|text:[1-9][0-9]{0,2}(:[A-Za-z][A-Za-z0-9_.-]{0,11})?|(rsa|ec)-(private|public)(-base64)?|vapid-(private|public)|file:(google|key|cert|empty)|folder)$"))));
     # Never a folder the system or Trimates uses.
-    def place: test("^(/[A-Za-z0-9_@][A-Za-z0-9._@-]*){1,8}$") and (test("^/(bin|boot|dev|etc|lib[^/]*|mnt|proc|root|run|sbin|snap|sys|tmp|home/app|opt/vmrun|srv/(app|browser|probe|mirror|github|given))(/|$)") | not) and ((test("^/usr(/|$)") | not) or test("^/usr/(src|app)(/|$)")) and ((test("^/var(/|$)") | not) or test("^/var/(www|app|lib/app)(/|$)"));
+    def place: test("^(/[A-Za-z0-9_@][A-Za-z0-9._@-]*){1,8}$") and (test("^/(bin|boot|dev|etc|lib[^/]*|mnt|proc|root|run|sbin|snap|sys|tmp|home/app|opt/vmrun|srv/(app|browser|probe|mirror|github|given|carry))(/|$)") | not) and ((test("^/usr(/|$)") | not) or test("^/usr/(src|app)(/|$)")) and ((test("^/var(/|$)") | not) or test("^/var/(www|app|lib/app)(/|$)"));
     (.port | type == "number" and . == floor and . > 0 and . < 65536)
     and (.mayFail == null or .mayFail == true) and (.dir | folder) and (.appDir | folder) and (.installDir | folder)
     and ((.services // []) | type == "array" and all(. == "postgres" or . == "redis" or . == "mysql" or . == "mongodb"))
     and (.migrate | commands) and (.seed | commands)
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
+    and (.carry == null or (.control.mode == "compare" and (.carry.sha | type == "string" and test("^[0-9a-f]{40}$")) and (.carry.routes | type == "array" and length > 0 and length <= 60 and all(type == "string" and test("^GET /[!-~]{0,200}$")))))
     and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
     and (.mail == null or .mail == true)
     and (.store == null or (.store.port | type == "number" and . == floor and . > 1024 and . < 65536))
@@ -394,6 +400,7 @@ clone() {
   # recipe's dummy values only.
   "${g[@]}" -C "$WORK" ls-files -z -- '.env' '.env.*' '**/.env' '**/.env.*' | tr '\0' '\n' | grep -v '\.env\.example$' > "$OUT/.env-removed" || true
   while IFS= read -r f; do [[ -z $f ]] || rm -f "$WORK/$f"; done < "$OUT/.env-removed"
+  if [[ $(recipe '.carry != null') == true ]]; then carry take "$WORK" "$R" "$KEPT" > "$OUT/.not-carried" || { rm -rf "$KEPT"; echo failed > "$OUT/.not-carried"; }; fi
   rm -rf "$WORK/.git" /opt/vmrun/repo.bundle
   chown -R -h "$APP_USER:$APP_USER" "$WORK"
   chmod 0755 "$WORK"
@@ -546,7 +553,7 @@ building() {
 # A package that does not build is not the end: the app may start without it, and says so when it does not.
 # One time limit for them all, so they never hold the VM past its own.
 build_siblings() {
-  local dir makes run left=900 from; local -a envs=()
+  local dir makes run left=${MOST:-900} from; local -a envs=()
   while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
   while IFS=$'\t' read -r dir makes run; do
     [[ ! -e $WORK/$dir/$makes && $left -gt 0 ]] || continue
@@ -573,7 +580,7 @@ image_places() {
 
 # Each as the image would run it, and the first that fails ends it, as it would a build.
 image_steps() {
-  local i n dir from left=1500; local -a envs=() own=()
+  local i n dir from left=${MOST:-1500}; local -a envs=() own=()
   while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
   n=$(recipe '(.steps // []) | length')
   for (( i = 0; i < n; i++ )); do
@@ -585,6 +592,63 @@ image_steps() {
     building timeout --kill-after=10 "$left" env "$HEAP" "${envs[@]}" env -u NODE_ENV "${own[@]}" bash -c "cd '$WORK/$dir' && $(jq -r --argjson i "$i" '.steps[$i].run' "$R")" < /dev/null
     left=$(( left - (SECONDS - from) )); [[ $left -gt 0 ]] || return 124
   done
+}
+
+# One database for the answers of before a change and after it: the old code starts on a fresh one and is asked, and the
+# new one starts on what that left. Whatever goes wrong on the way is a reason why nothing was shown, never an answer,
+# and the new code is tried all the same. $WORK is the new tree but while the old one is built or asked.
+carry() { /usr/local/bin/node /opt/vmrun/carry.mjs "$@"; }
+as_carry() { as_app /usr/local/bin/node /opt/vmrun/carry.mjs "$@"; }
+carrying() { [[ -e $KEPT/plan.json && ! -s $OUT/.not-carried ]]; }
+not_carried() { [[ -s $OUT/.not-carried ]] || echo "$1" > "$OUT/.not-carried"; echo "guest: not carried over: $1" >&2; }
+since_boot() { cut -d. -f1 /proc/uptime; }
+carry_in() { mv "$WORK" "$PAIR/$2" && mv "$PAIR/$1" "$WORK"; }
+
+# Copied before anything is built: a build on top of the other tree's output could leave its code in place.
+carry_copy() {
+  carrying || return 0
+  # The Mac ends a VM at a fixed time, so what is begun late is not begun: the rest of the run needs that time.
+  (( $(since_boot) < 420 )) || { not_carried time; return 0; }
+  local need free
+  need=$(du -sk "$WORK" | awk '{ print $1 }'); free=$(df -Pk "$(dirname "$PAIR")" | awk 'NR == 2 { print $4 }')
+  (( free - need > 3 * 1024 * 1024 )) || { not_carried room; return 0; }
+  install -d -m 0711 "$PAIR"
+  { cp -a --reflink=auto "$WORK" "$PAIR/old" && as_carry list "$PAIR/old" > "$KEPT/unbuilt.json" && as_carry put "$KEPT" "$PAIR/old"; } || { rm -rf "$PAIR/old"; not_carried failed; }
+}
+
+carry_build() {
+  carrying || { rm -rf "$PAIR/old"; return 0; }
+  if [[ -e $OUT/.unmade ]]; then not_carried build; elif (( $(since_boot) >= 600 )); then not_carried time; fi
+  carrying || { rm -rf "$PAIR/old"; return 0; }
+  # A build can leave a helper that still watches this folder.
+  pkill -KILL -u "$APP_USER" || true
+  : > "$KEPT/began"
+  carry_in old new
+  local code=0
+  # In a shell of its own and under no condition, or its first failing step would not end it. Silent: the Mac reads what
+  # this stage prints for why the project itself did not build.
+  set +e
+  ( set -e; old_build "$1" ) >/dev/null 2>&1
+  code=$?
+  set -e
+  pkill -KILL -u "$APP_USER" || true
+  carry_in new old
+  if [[ $code != 0 || -e $OUT/.unmade ]]; then rm -f "$OUT/.unmade"; rm -rf "$PAIR/old"; not_carried build; fi
+}
+
+old_build() {
+  local until=$(( SECONDS + 300 ))
+  if [[ $(recipe '(.steps // []) | length') -gt 0 ]]; then MOST=$(( until - SECONDS )); image_steps; fi
+  if [[ $(recipe '(.siblings // []) | length') -gt 0 ]]; then MOST=$(( until - SECONDS )); (( MOST > 0 )); build_siblings; fi
+  if [[ $(recipe '.build // ""') != "" ]]; then MOST=$(( until - SECONDS )); (( MOST > 0 )); build_app "$1"; fi
+}
+
+build_app() {
+  local app=$1; local -a envs=()
+  while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
+  # A mode for running the app, never for making it: a build sets its own, as the project's image steps do.
+  if [[ $(recipe .mayFail) == true ]]; then build_or_go_on "$app" "${envs[@]}"
+  else building timeout --kill-after=10 "${MOST:-900}" env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"; fi
 }
 
 install_stage() {
@@ -605,16 +669,12 @@ install_stage() {
     while IFS= read -r e; do names+=("$e"); done < <(recipe '.globals[]')
     phase globals as_app timeout --kill-after=10 600 npm install --global --prefix "/home/$APP_USER/.global" --no-audit --no-fund -- "${names[@]}"
   fi
+  phase carry-copy carry_copy
   if [[ $(recipe '(.steps // []) | length') -gt 0 ]]; then phase steps image_steps; fi
   if [[ $(recipe '.browser != null') == true ]]; then phase browser browser_for_checks "$WORK/$(recipe .browser)"; fi
   if [[ $(recipe '(.siblings // []) | length') -gt 0 ]]; then phase siblings build_siblings; fi
-  if [[ $(recipe '.build // ""') != "" ]]; then
-    local -a envs=()
-    while IFS= read -r -d '' e; do envs+=("$e"); done < <(app_env)
-    # A mode for running the app, never for making it: a build sets its own, as the project's image steps do.
-    if [[ $(recipe .mayFail) == true ]]; then phase build build_or_go_on "$app" "${envs[@]}"
-    else phase build building timeout --kill-after=10 900 env "$HEAP" "${envs[@]}" env -u NODE_ENV bash -c "cd '$app' && $(recipe .build)"; fi
-  fi
+  if [[ $(recipe '.build // ""') != "" ]]; then phase build build_app "$app"; fi
+  phase carry-build carry_build "$app"
   if [[ $(recipe '.addresses // null') != null ]]; then phase addresses shipped_addresses "$app"; fi
   egress_report
 }
@@ -726,12 +786,12 @@ run_stage() {
   systemctl stop squid
   phase wall-run wall_run
   phase canary canary
+  if carrying; then phase carry-old carry_old; fi
 
   # Its databases, migrations and seeds, then the app, until it answers on whatever port it listens on: the
   # port the recipe names is only where it is looked for first (start.mjs).
   local started; started=$(now_ms)
-  TRIMATES_UNMADE=$([[ -e $OUT/.unmade ]] && echo 1) /usr/local/bin/node /opt/vmrun/start.mjs "$R" "$OUT/.start" "$SECRETS" || true
-  jq -e 'type == "object"' "$OUT/.start" >/dev/null 2>&1 || echo '{"ready":false,"needs":["Trimates could not tell whether the app started"]}' > "$OUT/.start"
+  if [[ -s $PAIR/state.json ]]; then start_app new "$PAIR/state.json"; else start_app; fi
   jq -n --arg name start --argjson ms "$(( $(now_ms) - started ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
   local ready; ready=$(jq -r '.ready == true' "$OUT/.start")
   if [[ $ready == true ]]; then
@@ -760,7 +820,7 @@ run_stage() {
   if [[ $ready == true ]]; then
     # The only line the launcher passes on from this stage: the app answers, so Trimates can say it is probing.
     echo "guest: stage probe" >&2
-    install -d -o "$PROBE_USER" -g "$PROBE_USER" -m 0700 /srv/probe
+    install -d -o "$PROBE_USER" -g "$PROBE_USER" -m 0700 "$PROBED"
     # The probe reads the copy and writes only its own folder. Its arguments
     # come from the recipe as a list, never through a shell.
     local args=() a
@@ -771,7 +831,8 @@ run_stage() {
     # Trimates' control, as the probe's user: ordinary requests to the routes a fix may touch, before the
     # probe sends anything, so a limiter the probe trips does not answer them.
     local control_mode; control_mode=$(recipe '.control.mode // ""')
-    as_probe() { runuser -u "$PROBE_USER" -- timeout --kill-after=10 "$1" env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node "${@:2}" >&2; }
+    # Before the usual comparison, whose requests may write.
+    if carrying; then phase carry-new carry_new "$live"; fi
     if [[ -n $control_mode ]]; then
       local cfrom; cfrom=$(now_ms)
       as_probe 300 /opt/vmrun/control.mjs "$control_mode" "$live" /srv/probe/control.json || echo "guest: the control stopped" >&2
@@ -786,7 +847,7 @@ run_stage() {
     if [[ $control_mode == baseline && -s /srv/probe/control.json ]]; then
       as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
     fi
-    if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; fi
+    if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; carried_said; fi
     # Last of all, since a claim may be that one request ends the app. As the probe's user, who may read the copy and
     # write only its own folder. What the app was given says how a seed's account signs in, and whether it runs as in
     # production.
@@ -840,8 +901,92 @@ run_stage() {
       checks: $checks[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used "$OUT"/.fonts
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used "$OUT"/.fonts "$OUT"/.not-carried "$OUT"/.start-old
   chmod -R a+rX "$OUT"
+}
+
+as_probe() { runuser -u "$PROBE_USER" -- timeout --kill-after=10 "$1" env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node "${@:2}" >&2; }
+
+# With nothing, or old and where to leave what it set up, or new and where that was left.
+start_app() {
+  TRIMATES_UNMADE=$([[ -e $OUT/.unmade ]] && echo 1) /usr/local/bin/node /opt/vmrun/start.mjs "$R" "$OUT/.start" "$SECRETS" "$@" || true
+  jq -e 'type == "object"' "$OUT/.start" >/dev/null 2>&1 || echo '{"ready":false,"needs":["Trimates could not tell whether the app started"]}' > "$OUT/.start"
+}
+
+# What the old code, or its build, left where any program of the app's user finds it: as that user, so a link leads
+# nowhere it could not write, and none is followed. ctime, since that user can set a file's other times.
+carry_clean() {
+  local p; local -a at=()
+  for p in "${TEMPS[@]}"; do
+    [[ ! -L $p ]] || { not_carried left; continue; }
+    [[ ! -d $p ]] || at+=("$p")
+  done
+  (( ${#at[@]} )) || return 0
+  as_app find "${at[@]}" -xdev -mindepth 1 -user "$APP_USER" -cnewer "$KEPT/began" ! -type d -delete 2>/dev/null || true
+  as_app find "${at[@]}" -xdev -mindepth 1 -depth -user "$APP_USER" -type d -empty -cnewer "$KEPT/began" -delete 2>/dev/null || true
+  [[ -z $(find "${at[@]}" -xdev -mindepth 1 -user "$APP_USER" -cnewer "$KEPT/began" ! -type d -print -quit) ]] || not_carried left
+}
+
+carry_old() {
+  (( $(since_boot) < 720 )) || { not_carried time; return 0; }
+  carry_in old new
+  as_carry list "$WORK" > "$KEPT/started.json" || not_carried failed
+  carry which "$KEPT" "$WORK" > "$KEPT/which" || true
+  [[ $(cat "$KEPT/which") == old ]] || not_carried not-its-code
+  # Even with nothing to show any more: its tree and the database go on together.
+  : > "$KEPT/ran"
+  start_app old "$PAIR/state.json"
+  mv "$OUT/.start" "$OUT/.start-old"
+  if jq -e '.ready == true and (.url | test("^http://(127[.]0[.]0[.]1|\\[::1\\]):[0-9]+$"))' "$OUT/.start-old" >/dev/null 2>&1; then
+    if carrying; then
+      install -d -o "$PROBE_USER" -g "$PROBE_USER" -m 0700 "$PROBED"
+      jq --slurpfile s "$OUT/.start-old" '.carry.routes as $r | . + { url: $s[0].url, port: $s[0].port } | .control = { mode: "baseline", salt: .control.salt, requests: [.control.requests[] | select("\(.method) \(.path)" as $k | $r | index($k))] }' "$R" > "$KEPT/live.json"
+      chmod 0644 "$KEPT/live.json"
+      as_probe 120 /opt/vmrun/control.mjs baseline "$KEPT/live.json" "$PROBED/old.json" || not_carried asked
+      cp "$PROBED/old.json" "$KEPT/old.json" || not_carried asked
+      # What is written once the answer is out counts too, and what is written as it stops.
+      sleep 2
+    fi
+  else not_carried start; fi
+  systemctl stop trimates-app 2>/dev/null || true
+  pkill -KILL -u "$APP_USER" || true
+  for _ in 1 2 3 4 5; do pgrep -u "$APP_USER" >/dev/null || break; sleep 1; done
+  if pgrep -u "$APP_USER" >/dev/null; then not_carried still-running; fi
+  local why=""
+  # An answer kept in the database would be given by the new code too, and so would be called the same.
+  if carrying; then
+    carry read "$R" "$WORK" "$PAIR/after.json" || true
+    why=$(carry wrote "$PAIR/state.json.before" "$PAIR/after.json" "$WORK" "$KEPT/unbuilt.json" "$KEPT/started.json") || why=unread
+    if [[ -n $why ]]; then not_carried "$why"; fi
+  fi
+  carry_clean
+  why=$(as_carry over "$WORK" "$PAIR/new" "$KEPT/unbuilt.json" "$KEPT/started.json" "$KEPT") || why=not-carried-over
+  if [[ -n $why ]]; then not_carried "$why"; fi
+  # Its setup is not repeated for the new code, so what it kept in files and did not reach the new tree is a lack.
+  if [[ $why == not-carried-over && -s $PAIR/state.json ]]; then
+    jq '.needs += ["what its setup wrote could not be put beside the changed code"]' "$PAIR/state.json" > "$PAIR/state.x" && mv "$PAIR/state.x" "$PAIR/state.json"
+  fi
+  carry_in new old
+  chmod 0700 "$PAIR"
+  carry which "$KEPT" "$WORK" >> "$KEPT/which" || true
+  [[ $(tail -n 1 "$KEPT/which") == new ]] || not_carried not-its-code
+}
+
+carry_new() {
+  jq -e -n --slurpfile a "$OUT/.start-old" --slurpfile b "$OUT/.start" '$a[0].url == $b[0].url' >/dev/null || { not_carried port; return 0; }
+  jq -e -n --slurpfile a "$OUT/.start-old" --slurpfile b "$OUT/.start" '$b[0].attempts == 1 and $a[0].added == $b[0].added' >/dev/null || { not_carried other-settings; return 0; }
+  jq --slurpfile was "$KEPT/old.json" '.control = { mode: "compare", salt: .control.salt, requests: [.control.requests[] | select($was[0].answers["\(.method) \(.path)"])], baseline: $was[0].answers }' "$1" > "$KEPT/live.json"
+  { as_probe 120 /opt/vmrun/control.mjs compare "$KEPT/live.json" "$PROBED/new.json" && cp "$PROBED/new.json" "$KEPT/new.json"; } || not_carried asked
+}
+
+carried_said() {
+  [[ $(recipe '.carry != null') == true ]] || return 0
+  if ! carrying || ! carry say "$KEPT/old.json" "$KEPT/new.json" "$KEPT/which" > "$OUT/.carried"; then
+    not_carried failed 2>/dev/null
+    jq -R --argjson ran "$([[ -e $KEPT/ran ]] && echo true || echo false)" '{ ready: false, needs: ., ran: $ran }' "$OUT/.not-carried" > "$OUT/.carried"
+  fi
+  jq --slurpfile c "$OUT/.carried" '. + { carried: $c[0] }' "$OUT/control.json" > "$OUT/.with" && mv "$OUT/.with" "$OUT/control.json"
+  rm -f "$OUT/.carried" "$OUT/.with"
 }
 
 # The project's own checks, its test script and the steps its CI runs, against this checkout and its build: each

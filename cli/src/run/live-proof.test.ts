@@ -151,7 +151,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(of([{ ...row('skipped'), reason: 'no page answered' }])).toEqual(['nosniff couldnt-test: the live probe did not judge nosniff on GET /: no page answered']);
     expect(of([row('not-seen'), { ...row('unclear'), route: '/a' }])).toEqual(['nosniff couldnt-test: the live probe did not judge nosniff on GET /a']);
     expect(of([row('not-seen', 'csp-missing')])).toEqual(['nosniff couldnt-test: the live probe did not run nosniff']);
-    expect(of(undefined)).toEqual(['nosniff couldnt-test: the Kerckhoffs in the VM does not say which checks it ran']);
+    expect(of(undefined)).toEqual(['nosniff couldnt-test: the live report does not say which checks ran']);
     // Fresh review of 246c7fb2: a row that could not be read, or was past the most Trimates reads, was as if it was not there.
     expect(of([row('not-seen'), { check: 'nosniff', method: 'GET' }])).toEqual(['nosniff couldnt-test: 1 line of what the live probe ran could not be read']);
     expect(of([...Array.from({ length: 5000 }, () => row('not-seen')), row('seen'), row('seen')])).toEqual(['nosniff couldnt-test: 2 lines of what the live probe ran could not be read']);
@@ -165,16 +165,16 @@ describe('proving Kerckhoffs findings from its live report', () => {
 
   it('does not rule out a finding on a route, which depends on what was probed and as whom', () => {
     expect(states(proveLive(report([{ check: 'nosniff', detection: ['static'], endpoints: GET }]), 0))).toEqual([
-      "nosniff couldnt-test: it is on GET /orders/:id, and Kerckhoffs' live report does not say that route was probed without gaps",
+      "nosniff couldnt-test: it is on GET /orders/:id, and the live report does not say that route was probed without gaps",
     ]);
   });
 
   it('does not rule out a check the live probe has no probe for', () => {
-    expect(states(proveLive(report([{ check: 'rls-disabled', severity: 'error', detection: ['static'] }]), 1))).toEqual(['rls-disabled couldnt-test: Kerckhoffs has no live probe for rls-disabled']);
+    expect(states(proveLive(report([{ check: 'rls-disabled', severity: 'error', detection: ['static'] }]), 1))).toEqual(['rls-disabled couldnt-test: Trimates has no live probe for rls-disabled']);
   });
 
   it('does not rule out a check that depends on a signed-in caller', () => {
-    expect(states(proveLive(report([{ check: 'csrf', detection: ['static'] }]), 1))[0]).toBe('csrf couldnt-test: Kerckhoffs has no live probe for csrf that needs no route or signed-in caller');
+    expect(states(proveLive(report([{ check: 'csrf', detection: ['static'] }]), 1))[0]).toBe('csrf couldnt-test: Trimates has no live probe for csrf that needs no route or signed-in caller');
   });
 
   it('rules nothing out when the live probe was partial, and says why', () => {
@@ -249,7 +249,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
 
   it('keeps a finding the copy in the VM could not have, as couldn\'t test', () => {
     const history: Finding = { rule: 'secret-in-history', severity: 'high', file: 'config/keys.ts', line: 3, message: 'A key, in an old commit.' };
-    expect(states(proveLive(report([{ check: 'nosniff', detection: ['config'] }]), 0, [history]))).toEqual(['secret-in-history couldnt-test: the copy in the VM has no git history or .env files, and Kerckhoffs did not find it there']);
+    expect(states(proveLive(report([{ check: 'nosniff', detection: ['config'] }]), 0, [history]))).toEqual(['secret-in-history couldnt-test: the copy in the VM has no git history or .env files, and Trimates did not find it there']);
   });
 
   it('gives each finding as the static run found it, with its proof', () => {
@@ -259,8 +259,8 @@ describe('proving Kerckhoffs findings from its live report', () => {
 
   it('says why when the report cannot be relied on', () => {
     expect(proveLive('not json', 1)).toEqual({ error: 'the live report is not JSON' });
-    expect(proveLive(report([]), 70)).toEqual({ error: 'Kerckhoffs failed in the VM (exit 70)' });
-    expect(proveLive(report([], { status: 'refused', reason: 'not loopback' }), 2)).toEqual({ error: 'Kerckhoffs refused the live probe: not loopback' });
+    expect(proveLive(report([]), 70)).toEqual({ error: 'the security check (Kerckhoffs) failed in the VM (exit 70)' });
+    expect(proveLive(report([], { status: 'refused', reason: 'not loopback' }), 2)).toEqual({ error: 'the security check (Kerckhoffs) refused the live probe: not loopback' });
     expect(proveLive(report([], { live: null }), 0)).toEqual({ error: 'the live report says no probe was sent' });
     expect(proveLive(JSON.stringify({ schema: 'report/1', status: 'complete', findings: [{ check: 'nosniff', severity: 'warning', message: 'm', detection: 'live', where: {} }], kerckhoffs: { live: { requests: 1, notes: [] } } }), 0)).toEqual({ findings: [], partial: '1 finding in the live report could not be read' });
   });
@@ -369,7 +369,7 @@ describe('trying a proved finding again after a fix', () => {
   });
 
   it('is never fixed when the probe does not say it ran the check on that route', () => {
-    expect(again(report([], { live: ran({ probed: undefined }) }), 0)).toEqual(Array(2).fill('unsure: the Kerckhoffs in the VM does not say which checks it ran on which routes, so not seeing it there proves nothing'));
+    expect(again(report([], { live: ran({ probed: undefined }) }), 0)).toEqual(Array(2).fill('unsure: the live report does not say which checks ran on which routes, so not seeing it there proves nothing'));
     expect(again(report([], { live: ran({ probed: probed([], ['cors-origin']) }) }), 0)).toEqual(['unsure: the live probe did not run cors-origin on GET /orders', 'fixed']);
     expect(again(report([], { live: ran({ probed: [{ check: 'cors-origin', method: 'GET', route: '/orders', outcome: 'skipped', reason: 'its timing was unreliable' }, probed()[1]] }) }), 0)[0]).toBe('unsure: the live probe did not judge cors-origin on GET /orders: its timing was unreliable');
   });
@@ -393,7 +393,7 @@ describe('trying a proved finding again after a fix', () => {
   });
 
   it('says why when the new report cannot be relied on', () => {
-    expect(again(report([], { live: ran() }), null)).toBe('Kerckhoffs did not run in the VM');
+    expect(again(report([], { live: ran() }), null)).toBe('the security check (Kerckhoffs) did not run in the VM');
   });
 });
 

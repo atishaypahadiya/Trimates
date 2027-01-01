@@ -185,7 +185,7 @@ describe('a copy-on-write clone of a folder', () => {
     expect(r.out).not.toContain('private-clone');
     expect(existsSync(project2)).toBe(false);
     expect(existsSync(home2)).toBe(false);
-  }, 30_000);
+  });
 
   it('still lets a plain copy be made, which falls back from a clone', () => {
     const s = temp('copy');
@@ -193,7 +193,7 @@ describe('a copy-on-write clone of a folder', () => {
     const r = fencedShell({ protect: [join(s, 'kept')], home: s }, `cp '${join(s, 'a.txt')}' '${join(s, 'b.txt')}' && cat '${join(s, 'b.txt')}'`);
     expect(r).toMatchObject({ status: 0 });
     expect(r.out).toContain('plain');
-  }, 30_000);
+  });
 });
 
 describe('a disk image mounted inside the fence', () => {
@@ -214,7 +214,7 @@ describe('a disk image mounted inside the fence', () => {
     } finally {
       if (spawnSync('mount', { encoding: 'utf8' }).stdout.includes(over)) spawnSync('hdiutil', ['detach', '-force', over]);
     }
-  }, 60_000);
+  });
 });
 
 describe('a protected path that is a link, has one along it, or is not there yet', () => {

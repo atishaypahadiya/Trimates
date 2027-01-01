@@ -31,16 +31,20 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
-import { CHECKING, NoRoom, noRoom } from '../lib/room.js';
+import { CHECKING, memory, NoRoom, noRoom } from '../lib/room.js';
 import { letGo } from '../lib/app/values.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
-import { heed } from '../lib/word.js';
+import { atEach, heed } from '../lib/word.js';
 import { apps } from '../lib/app/index.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
+import { atStake } from '../lib/stake.js';
+import { ownComputer } from '../lib/own-computer.js';
+import { unused } from '../lib/unused.js';
+import { gathered } from '../lib/gathered.js';
 import { gather } from '../lib/app/notes.js';
-import { takeProved, together } from '../lib/quiet.js';
+import { aside, takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
 import { briefFor } from '../lib/brief.js';
@@ -150,9 +154,12 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
-    const table = routeTable(root, [], known);
+    const lost = [];
+    const apart = [];
+    const table = routeTable(root, [], known, lost, apart);
+    atEach(findings, known);
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
-    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn });
+    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(r.behind ? { behind: r.behind } : {}) });
     followed = apps(root).used.length > 0;
     const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
     let partly = short.length;
@@ -164,7 +171,21 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
       short.push(...notes);
     }
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
+    if (live) run.memory = memory();
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
+    if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
+    // Written in the code beside those: at an address that was not worked out,
+    // or for any method or path, so there is no one address to list.
+    const rest = new Set([...known.filter((r) => !routes.has(`${r.method} ${r.path}`) && !(r.method === 'ALL' && routes.has(`GET ${r.path}`))), ...apart, ...apps(root).unread].map((r) => `${r.file}:${r.line}:${r.method}`)).size;
+    if (rest) run.routesApart = rest;
+    // Only where an app is followed is it known where the reading of a route stopped.
+    const ends = new Map();
+    for (const r of apps(root).routes) { const at = `${r.method} ${r.path}`; ends.set(at, Math.max(ends.get(at) ?? 0, r.trace.spent || r.trace.opaque ? 2 : r.trace.cut ? 1 : 0)); }
+    const traced = [...routes.keys()].filter((at) => ends.has(at)).map((at) => ends.get(at));
+    if (traced.length) run.routesFollowed = { of: traced.length, toTheEnd: traced.filter((n) => n < 2).length, withDoubt: traced.filter((n) => n === 1).length };
+    // Written in the code, and at no address a caller could ask.
+    const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...apart];
+    if (unplaced.length) run.unplaced = unplaced.slice(0, ROUTES_LISTED);
     const proven = takeProved();
     if (proven.length) run.proved = proven;
   } finally { leave(); }
@@ -186,17 +207,39 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     run.liveDb = { target: liveDb.target, attempts: liveDb.attempts, skipped: liveDb.skipped, contradicted, notes: liveDb.notes };
     incomplete.push(...liveDb.gaps);
   }
-  if (measured) for (const f of findings) turnDown(f, root);
+  if (measured) {
+    for (const f of findings) turnDown(f, root);
+    enter(root, scope.exclude, scope.word, asked);
+    try { findings.splice(0, findings.length, ...lower(root, findings)); } finally { leave(); }
+  }
   const word = [];
   enter(root, scope.exclude, scope.word, asked);
   try { heed(findings, known, word); } finally { leave(); }
   if (word.length) run.scope.notes = [...run.scope.notes, ...word];
   // A run of some checks answers for those: each says what it left. Where only
   // Express and Next.js are read, so does every other run.
-  const said = only || !followed ? findings : gather(findings);
+  const noted = only || !followed ? findings : gather(findings);
+  // What a probe saw is proved place by place.
+  const said = measured && !live && !liveDb ? gathered(noted) : noted;
   // Checks that share a reader report the same gaps; each is said once.
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });
   return report({ ...base, findings: said, run });
+}
+
+// What the project as a whole says of a report that its check could not know.
+function lower(root, findings) {
+  const nobody = unused(root);
+  const stake = atStake(root);
+  const owner = ownComputer(root);
+  for (const f of findings) {
+    if (f.severity === 'info' || f.detection.includes('live')) continue;
+    const why = nobody(f);
+    if (why) aside(f, why);
+    // csp-missing|<project>|...
+    else if (f.check === 'csp-missing' && !stake(f.fingerprint.split('|')[1])) aside(f, 'nobody was seen to sign in there, and nothing that its pages change or drive, so a script that got in would find little to take');
+    else if (owner(f)) aside(f, 'the app refuses each request that was not sent to localhost, so who calls it is whoever runs it');
+  }
+  return together(findings);
 }
 
 // A live finding on the same check and endpoint as a static one is that

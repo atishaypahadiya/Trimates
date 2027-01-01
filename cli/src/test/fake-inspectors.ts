@@ -9,6 +9,10 @@ import { afterAll } from 'vitest';
 export type FakeInspectorPlan = {
   version?: string | 'hang';
   report?: unknown;
+  // Another report, once a file it reads holds this text: an inspector that no longer finds what a fix mended.
+  then?: { file: string; has: string; report: unknown };
+  // Another report where it may read this file, its text put for @@ in it.
+  ifRead?: { file: string; report: unknown };
   rawReport?: string;
   lines?: string[];
   exit?: number;
@@ -65,8 +69,12 @@ for (const target of plan.printFrom ?? []) {
 for (const target of plan.readFrom ?? []) {
   try { fs.readFileSync(target); said.push('read ' + target + ': done'); } catch (e) { said.push('read ' + target + ': ' + e.code); }
 }
+let read;
+try { read = plan.ifRead && fs.readFileSync(plan.ifRead.file, 'utf8'); } catch {}
 const finish = () => setTimeout(() => {
   if (plan.linkReportTo) {}
+  else if (out && plan.then && fs.readFileSync(plan.then.file, 'utf8').includes(plan.then.has)) fs.writeFileSync(out, JSON.stringify(plan.then.report, null, 2));
+  else if (out && read !== undefined) fs.writeFileSync(out, JSON.stringify(plan.ifRead.report).replaceAll('@@', JSON.stringify(read).slice(1, -1)));
   else if (out && plan.rawReport !== undefined) fs.writeFileSync(out, plan.rawReport);
   else if (out && plan.report !== undefined) fs.writeFileSync(out, JSON.stringify(plan.report, null, 2));
   for (const l of said) process.stdout.write(l + '\\n');

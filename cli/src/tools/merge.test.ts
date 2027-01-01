@@ -35,7 +35,7 @@ const plainEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filt
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd, env: plainEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const BRANCH = 'trimates/kerckhoffs/abc123';
 
-type Setup = { answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
+type Setup = { offers?: number; locks?: boolean; answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
 const GITHUB = 'https://github.com/pat/shop.git';
 const REAL_GIT = execFileSync('which', ['git']).toString().trim();
 
@@ -57,7 +57,15 @@ function setup(s: Setup = {}) {
   const base = git(project, 'rev-parse', 'HEAD');
   git(project, 'checkout', '-q', '-b', BRANCH);
   writeFileSync(join(project, 'server.js'), "res.setHeader('Content-Security-Policy', \"default-src 'self'\")\n");
+  if (s.locks) writeFileSync(join(project, 'trimates.lock.json'), '{}');
+  git(project, 'add', '-A');
   git(project, 'commit', '-q', '-am', 'Fix csp-missing in server.js:2');
+  for (let i = 0; i < (s.offers ?? 0); i++) git(project, 'commit', '-q', '--allow-empty', '-m', `Take the offer for unbounded-query in api/list.js:${i + 1}`);
+  if (s.locks) {
+    writeFileSync(join(project, 'AGENTS.md'), 'x\n');
+    git(project, 'add', '-A');
+    git(project, 'commit', '-q', '-m', 'Say how to check the locks');
+  }
   git(project, 'checkout', '-q', 'main');
   const marks = temp('marks');
   const hooks = join(project, '.git', 'hooks');
@@ -76,7 +84,7 @@ function setup(s: Setup = {}) {
     writeFileSync(join(bin, 'git'), `#!${process.execPath}\nconst args = process.argv.slice(2);\nconst a = args.includes('push') ? ['-c', ${JSON.stringify(`url.${origin}.pushInsteadOf=${GITHUB}`)}, ...args] : args;\nprocess.exitCode = require('node:child_process').spawnSync(${JSON.stringify(REAL_GIT)}, a, { stdio: 'inherit' }).status ?? 1;\n`, { mode: 0o755 });
   }
   const trimatesHome = join(home, '.trimates');
-  if (s.record !== false) expect(recordBranch(trimatesHome, { branch: BRANCH, commit: git(project, 'rev-parse', BRANCH), repo: project, ...(s.record === 'bare' ? {} : { proof: s.proof ?? 'proved', fixes: [CHECKED], compared: COMPARED }) })).toBeUndefined();
+  if (s.record !== false) expect(recordBranch(trimatesHome, { branch: BRANCH, commit: git(project, 'rev-parse', BRANCH), repo: project, ...(s.record === 'bare' ? {} : { proof: s.proof ?? 'proved', fixes: [CHECKED, ...Array.from({ length: s.offers ?? 0 }, (_, i) => ({ rule: 'unbounded-query', where: `api/list.js:${i + 1}`, checked: { routes: [], answers: [], read: 'erlang' as const }, offer: 'A list shows at most 200 rows.' }))], compared: COMPARED }) })).toBeUndefined();
   const ghLog = join(temp('gh'), 'calls.jsonl');
   if (s.gh !== false) {
     writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), prompt: process.env.GH_PROMPT_DISABLED, repo: process.env.GH_REPO ?? null }) + '\\n');\nconsole.log('https://github.com/pat/shop/pull/7');\n`);
@@ -104,7 +112,7 @@ const CHECKED = { rule: 'csp-missing', where: 'server.js:2', checked: { routes: 
 const COMPARED = { compared: 3, left: [{ left: 'parameter' as const, count: 2 }, { left: 'cap' as const, count: 1 }], signIn: false, pages: true, files: { checked: 4, before: 0, unchecked: 0 } };
 const SAID = [
   'Each fix was checked in a fresh copy of the app after the change:',
-  '- csp-missing at server.js:2: Kerckhoffs ran the same check on GET / and no longer saw it; GET / still answers 200 to an ordinary request, as before.',
+  '- csp-missing at server.js:2: Trimates ran the same check on GET / and no longer saw it; GET / still answers 200 to an ordinary request, as before.',
   "After the fixes, 3 routes were sent an ordinary request and answered as before, and each page's own scripts and stylesheets still loaded. 3 routes were not compared: 2 have a parameter in their path, 1 was past the most a VM compares.",
   "Each page's Content-Security-Policy was checked against the page's own inline scripts and styles, inline event handlers, and script and style origins; scripts that load other scripts were not checked.",
   'Images, fonts, frames, forms and requests made by scripts were not checked against the new Content-Security-Policy.',
@@ -114,7 +122,16 @@ const SAID = [
 
 const tipOf = (project: string) => execFileSync('git', ['rev-parse', '--short', BRANCH], { cwd: project, env: plainEnv() }).toString().trim();
 
-describe('merge_run', { timeout: 30_000 }, () => {
+describe('merge_run', () => {
+  it.each([[1, 'Fix 1 finding and take 1 offer'], [2, 'Fix 1 finding and take 2 offers']])('names %i offers apart from the fixes, in the title and in what was checked', async (offers, title) => {
+    const { ctx, asked, ghCalls } = setup({ offers, locks: true });
+    await merge(ctx, { branch: BRANCH });
+    expect(asked[0]!.reason).toContain(`titled "${title}"`);
+    const { argv } = ghCalls()[0]!;
+    expect(argv[argv.indexOf('--title') + 1]).toBe(title);
+    expect(argv.at(-1)).toContain(`These change what the app's users get, and each was offered and taken on its own:\n- unbounded-query at api/list.js:1: "A list shows at most 200 rows."`);
+  });
+
   it('opens a pull request by default: asks once, pushes the recorded commit to the address shown with hooks off, and opens it with gh on that repository', async () => {
     const { ctx, project, base, origin, asked, ghCalls, hooksRan } = setup();
     const tip = tipOf(project);
@@ -130,6 +147,19 @@ describe('merge_run', { timeout: 30_000 }, () => {
     expect(hooksRan()).toEqual([]);
     expect(git(project, 'rev-parse', 'HEAD')).toBe(base);
     expect(git(project, 'status', '--porcelain')).toBe('');
+  });
+
+  it('says at either step that the fix is to be deployed before the lock is public, and counts only the fixes as fixes', async () => {
+    const line = 'It holds trimates.lock.json, which says what was mended and where: deploy the fix before that file is public, or together with it.';
+    for (const how of ['pr', 'merge'] as const) {
+      const without = setup();
+      await merge(without.ctx, { branch: BRANCH, how });
+      expect(without.asked[0]!.reason).not.toContain('trimates.lock.json');
+      const { ctx, asked } = setup({ locks: true });
+      await merge(ctx, { branch: BRANCH, how });
+      expect(asked[0]!.reason).toContain(line);
+      if (how === 'pr') expect(asked[0]!.reason).toContain('titled "Fix csp-missing in server.js:2", from 2 commits');
+    }
   });
 
   it('names every commit of the person’s own that the push publishes, counting past the ones it lists', async () => {
@@ -264,6 +294,30 @@ describe('merge_run', { timeout: 30_000 }, () => {
     expect(lost).not.toContain('were not run');
   });
 
+  it('keeps a fix for what was only read apart from the proved ones, and never calls a branch with one proved', async () => {
+    const read = { rule: 'no-timeout', where: 'api/pay.js:1', checked: { routes: [], answers: [], read: 'erlang' as const, own: { passed: 1, unchecked: [] } } };
+    const proved = { ...CHECKED, checked: { ...CHECKED.checked, own: { passed: 1, unchecked: [] } } };
+    const said = checkedText({ proof: 'part-read', checked: [proved, read], compared: COMPARED }).split('\n');
+    expect(said[1]).toMatch(/^- csp-missing at server\.js:2: Trimates ran the same check/);
+    expect(said.slice(2, 4)).toEqual(['Trimates found these problems by reading the code and has not seen them happen. What was checked after the change:', "- no-timeout at api/pay.js:1: Trimates, reading the code again, no longer finds it and finds nothing new. The project's own check passes after it."]);
+    expect(said).toContain('The fixes for what was found by reading are not proved.');
+    expect(checkedText({ proof: 'part-read', checked: [read], compared: COMPARED })).not.toMatch(/Kerckhoffs|ran the same check|Each fix was checked/);
+    expect(checkedText({ proof: 'part-read', checked: [{ ...read, checked: { ...read.checked, onOne: true } }], compared: COMPARED })).toContain('Its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference.');
+    const s = setup({ record: false });
+    const stateOf = async (made: object) => {
+      const dir = join(s.ctx.agents!.trimatesHome, 'runs', 'abc123');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'branch.json'), JSON.stringify({ branch: BRANCH, commit: git(s.project, 'rev-parse', BRANCH), repo: realpathSync(s.project), compared: COMPARED, ...made }));
+      const state = await branchState(s.project, BRANCH, s.ctx.agents!.trimatesHome, plainEnv());
+      if ('error' in state) throw new Error(state.error);
+      return state;
+    };
+    expect(await stateOf({ proof: 'part-read', fixes: [proved, read] })).toMatchObject({ proof: 'part-read', checked: [proved, read] });
+    expect((await stateOf({ proof: 'proved', fixes: [read] })).proof).toBe('part-read');
+    // One that does not say who read it would be told as a fix Kerckhoffs checked.
+    expect((await stateOf({ proof: 'part-read', fixes: [{ ...read, checked: { ...read.checked, read: 'someone' } }] })).checked).toBeUndefined();
+  });
+
   it('says when the branch was not checked as a whole, and when there is no record of what was checked', async () => {
     const partial = setup({ proof: 'not-reproved' });
     await merge(partial.ctx, { branch: BRANCH });
@@ -277,7 +331,7 @@ describe('merge_run', { timeout: 30_000 }, () => {
     const said = checkedText({ proof: 'proved', checked: [{ rule: 'auth-rate-limit', where: 'server.js:9', checked: { routes: ['POST /api/login'], answers: [{ route: 'POST /api/login', status: 401, signIn: true }] } }], compared: { compared: 1, left: [], signIn: true, pages: false } });
     expect(said).toBe([
       'Each fix was checked in a fresh copy of the app after the change:',
-      '- auth-rate-limit at server.js:9: Kerckhoffs ran the same check on POST /api/login and no longer saw it; POST /api/login still answers 401 to a sign-in with a wrong password, as before.',
+      '- auth-rate-limit at server.js:9: Trimates ran the same check on POST /api/login and no longer saw it; POST /api/login still answers 401 to a sign-in with a wrong password, as before.',
       'After the fixes, 1 route was sent an ordinary request and answered as before.',
       'The sign-in was tried only with a wrong password, so this does not show that a correct password still works.',
       'Only these requests were checked.',

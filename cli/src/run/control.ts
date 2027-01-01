@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Finding } from '../inspectors/types.js';
+import type { Finding, RoutesFollowed } from '../inspectors/types.js';
+import { type Inspector } from '../ui/theme.js';
 import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
 // The positive control (vmrun/guest/control.mjs): a fix holds only when the probe ran its check where the
@@ -18,7 +19,8 @@ type VmLoad = { kind: Load['kind']; url?: string; path?: string[]; tag?: true };
 // uses: what the code does that a policy forbids with no address, by position too.
 export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[] };
 
-type Shape = { status: number; whole?: string; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; loose?: Loose[]; policy?: boolean; failing?: string[]; unchecked?: string[] };
+// values: a digest of all the answer says, kept when it was the same twice; rows: the most items in one list of a JSON answer.
+type Shape = { status: number; whole?: string; values?: string; rows?: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; loose?: Loose[]; policy?: boolean; failing?: string[]; unchecked?: string[] };
 type NoBaseline = { none: 'unreachable' | 'unreached' | 'unsteady' | 'status'; status?: number[] };
 export type Baselines = Record<string, Shape | NoBaseline>;
 
@@ -35,7 +37,9 @@ type FileFailed = { kind: 'script' | 'stylesheet'; status: number; type: boolean
 // unloaded: a page whose baseline recorded nothing of the code's loads, so they could not be compared; uses and
 // unused, the same for what the code does with no address.
 // loosened: what the page's policy now allows of scripts that it did not before the fix.
-export type Change = { status: [number, number]; changed: Feature[]; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; uses?: LoadBlocked[]; unused?: true; loosened?: Loose[]; files?: FileFailed[] } | { unreachable: true };
+// values: whether the answer still says the same, in the same order. A copy that makes up ids as it starts says another
+// thing with no fault, so it breaks only a fix that must leave the answer as it was.
+export type Change = { status: [number, number]; changed: Feature[]; values?: 'same' | 'other'; blocked?: Blocked[]; loads?: LoadBlocked[]; unloaded?: true; uses?: LoadBlocked[]; unused?: true; loosened?: Loose[]; files?: FileFailed[] } | { unreachable: true };
 export const LOOSE = ['unsafe-eval', 'unsafe-inline', 'unsafe-inline-attr', 'data-script', 'blob-script', 'wildcard-script', 'no-script-src', 'no-policy', 'not-compared'] as const;
 export type Loose = (typeof LOOSE)[number];
 export type Changes = Record<string, Change>;
@@ -62,6 +66,10 @@ const BEFORE_PROBE = 40;
 
 export const newSalt = () => randomBytes(16).toString('hex');
 
+export const isBeside = (v: unknown): v is Beside => {
+  const b = record(v);
+  return typeof b.route === 'string' && KEY.test(b.route) && FEATURES.includes(b.part as Feature);
+};
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const status = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 100 && (v as number) <= 599;
 const hex = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{16}$/.test(v);
@@ -112,6 +120,49 @@ export function routesOf(report: string | undefined): string[] {
   const listed = record(record(r).kerckhoffs).routes;
   if (!Array.isArray(listed)) return [];
   return [...new Set(listed.slice(0, 500).map((x) => `${record(x).method} ${record(x).path}`).filter((k) => KEY.test(k)))];
+}
+
+// How many routes the report lists, or undefined for one that does not say.
+export function routeCount(report: string | undefined): number | undefined {
+  try {
+    const { routes: listed, routesTotal } = record(record(JSON.parse(report ?? '')).kerckhoffs);
+    if (Number.isSafeInteger(routesTotal) && (routesTotal as number) > 0) return routesTotal as number;
+    return Array.isArray(listed) ? new Set(listed.map((x) => `${record(x).method} ${record(x).path}`)).size : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The routes written in the code with no one address to ask, 0 where the report names none.
+export function apartOf(report: string | undefined): number {
+  try {
+    const { routesApart } = record(record(JSON.parse(report ?? '')).kerckhoffs);
+    return Number.isSafeInteger(routesApart) && (routesApart as number) > 0 ? (routesApart as number) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function followedOf(report: string | undefined): RoutesFollowed | undefined {
+  try {
+    const { of, toTheEnd, withDoubt } = record(record(record(JSON.parse(report ?? '')).kerckhoffs).routesFollowed) as RoutesFollowed;
+    return [of, toTheEnd, withDoubt].every((n) => Number.isSafeInteger(n) && n >= 0) && withDoubt <= toTheEnd && toTheEnd <= of ? { of, toTheEnd, withDoubt } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The top of a report says how much of the app was looked at: no problem on no routes is not a good result, and
+// neither is none on routes that were not followed.
+export function routesSaid(n: number, followed?: RoutesFollowed, apart = 0): string {
+  if (!n && apart) return `It saw ${apart} route${apart === 1 ? '' : 's'} in the code, and no address it could ask ${apart === 1 ? 'it' : 'them'} at. There may be more that it can’t see.`;
+  if (!n) return 'It saw no routes in the code, so if this app answers requests, none of them was checked.';
+  const seen = `It saw ${n} route${n === 1 ? '' : 's'} in the code`;
+  const more = `${apart ? `${apart} more ${apart === 1 ? 'has' : 'have'} no address it could ask. ` : ''}There may be more that it can’t see.`;
+  if (!followed?.of) return `${seen}. How far it could follow ${n === 1 ? 'it' : 'them'} isn’t known. ${more}`;
+  const { of, toTheEnd, withDoubt } = followed;
+  const doubt = withDoubt ? `, ${withDoubt === toTheEnd ? (withDoubt === 1 ? '' : 'each ') : `${withDoubt} of those `}with a step it couldn’t read in full` : '';
+  return `${seen} and followed ${toTheEnd === n ? (n === 1 ? 'it' : 'all of them') : toTheEnd || 'none'} to the end${doubt}.${of < n ? ` How far it could follow ${n - of} of them isn’t known.` : ''} ${more}`;
 }
 
 // A served-dotfiles fix is meant to change its own routes' answers (to 404 or 403), so they are never compared.
@@ -165,6 +216,8 @@ export function readBaselines(json: string | undefined): Baselines | undefined {
     for (const k of ['forms', 'scripts', 'links'] as const) if (count(a[k])) shape[k] = a[k] as number;
     if (typeof a.body === 'boolean') shape.body = a.body;
     if (hex(a.whole)) shape.whole = a.whole as string;
+    if (hex(a.values)) shape.values = a.values as string;
+    if (count(a.rows)) shape.rows = a.rows as number;
     if (Array.isArray(a.cookies) && a.cookies.length <= 50 && a.cookies.every(hex)) shape.cookies = a.cookies as string[];
     if (Array.isArray(a.blocked) && a.blocked.length <= 400 && a.blocked.every(hex)) shape.blocked = a.blocked as string[];
     if (Array.isArray(a.loads) && a.loads.length <= MAX_LOADS && a.loads.every((n) => Number.isInteger(n) && n >= 0 && n < MAX_LOADS)) shape.loads = a.loads as number[];
@@ -207,9 +260,60 @@ export function readChanges(json: string | undefined): Changes | undefined {
       return Number.isInteger(x.index) && (x.index as number) >= 0 && (x.index as number) < MAX_USES && DIRECTIVES.includes(x.directive as Directive) ? [{ index: x.index as number, directive: x.directive as Directive }] : [];
     });
     const loosened = [...new Set((Array.isArray(a.loosened) ? a.loosened : []).filter((x): x is Loose => LOOSE.includes(x as Loose)))];
-    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(a.unloaded === true ? { unloaded: true as const } : {}), ...(uses.length ? { uses } : {}), ...(a.unused === true ? { unused: true as const } : {}), ...(loosened.length ? { loosened } : {}), ...(files.length ? { files } : {}) };
+    out[key] = { status: [a.status[0] as number, a.status[1] as number], changed, ...(a.values === 'same' || a.values === 'other' ? { values: a.values } : {}), ...(blocked.length ? { blocked } : {}), ...(loads.length ? { loads } : {}), ...(a.unloaded === true ? { unloaded: true as const } : {}), ...(uses.length ? { uses } : {}), ...(a.unused === true ? { unused: true as const } : {}), ...(loosened.length ? { loosened } : {}), ...(files.length ? { files } : {}) };
   }
   return out;
+}
+
+// What the code of before the fix and the code with it answered on one database (vmrun/guest/carry.mjs), or why both were
+// not asked there. ran: the old code started on that database all the same, and may have kept an answer there. An account made on the old code and asked for again on the new one has its place beside answers.
+export type Carried = { ready: true; answers: Record<string, { status: [number, number]; values: 'same' | 'other'; rows?: number }> } | { ready: false; needs: string; ran: boolean };
+const NOT_CARRIED: Record<string, string> = {
+  nothing: 'the fix changes no file',
+  'no-commit': 'the code of before the fix was not in the copy',
+  settings: 'the fix changes a settings file',
+  manifest: 'the fix changes a package.json, a lock file or what else decides the install',
+  schema: 'the fix changes a schema, a migration or a seed',
+  link: 'the fix changes a link or a submodule',
+  'kept-answers': 'the app uses Redis, which could give an answer of the old code again',
+  writes: 'asking it writes',
+  unread: 'nothing told whether asking it writes',
+  left: 'the old code left files in a temporary folder that could not be taken away',
+  outside: "its build can write outside the project's folder",
+  'install-builds': "its install runs a script of the project's own, which can build the code",
+  time: 'the VM had too little time left for it',
+  room: 'the VM had too little disk left for it',
+  build: 'the app did not build both with the fix and without it',
+  start: 'the code of before the fix did not start there',
+  asked: 'the route could not be asked there',
+  'not-its-code': 'the files that ran were not those of the two commits',
+  'own-code': 'the app writes to a file that the fix changes',
+  'not-carried-over': 'what the old code wrote could not be put beside the new',
+  'still-running': 'the old code did not stop',
+  port: 'the app answered on another port after the fix',
+  'other-settings': 'the app needed other settings after the fix',
+  failed: 'a step of its own failed',
+};
+export function readCarried(json: string | undefined): Carried | undefined {
+  let r: Record<string, unknown>;
+  try {
+    r = record(JSON.parse(json ?? ''));
+  } catch {
+    return undefined;
+  }
+  if (r.format !== 'trimates-control/1' || r.mode !== 'compare' || r.carried === undefined) return undefined;
+  const c = record(r.carried);
+  const ran = c.ran !== false;
+  if (c.ready !== true) return { ready: false, ran, needs: typeof c.needs === 'string' && Object.hasOwn(NOT_CARRIED, c.needs) ? NOT_CARRIED[c.needs]! : 'the VM did not say why in words Trimates knows' };
+  // Whose code stood there before each start. The same twice would always give the same answers.
+  if (!Array.isArray(c.code) || c.code.length !== 2 || c.code[0] !== 'old' || c.code[1] !== 'new') return { ready: false, ran, needs: NOT_CARRIED['not-its-code']! };
+  const answers: Extract<Carried, { ready: true }>['answers'] = {};
+  for (const [key, v] of Object.entries(record(c.answers)).slice(0, 100)) {
+    const a = record(v);
+    if (!KEY.test(key) || !Array.isArray(a.status) || a.status.length !== 2 || !a.status.every(status) || !Array.isArray(a.changed) || (a.values !== 'same' && a.values !== 'other')) continue;
+    answers[key] = { status: a.status as [number, number], values: a.changed.length ? 'other' : a.values, ...(count(a.rows) ? { rows: a.rows as number } : {}) };
+  }
+  return { ready: true, answers };
 }
 
 // How many of the pages' own scripts and stylesheets one comparison checked, how many had already failed before
@@ -264,7 +368,11 @@ export function comparedSet(baselines: Baselines | undefined, leftBefore: Left[]
 // What a fix to one finding is checked by: the routes the probe must have run its check on, and the routes it
 // owns, whose change is blamed on it alone. Every other route is in the compared set, checked for all.
 // alike: routes that answered with the same body as an earlier one before any fix, said once.
-export type Plan = { routes: string[]; owned: string[]; signIns: string[]; alike?: string[] };
+// may: what a change made for the finding may alter besides, declared before it is tried; anything else that differs
+// breaks it.
+export type Plan = { routes: string[]; owned: string[]; signIns: string[]; alike?: string[]; may?: Beside[] };
+// A part of a route's answer.
+export type Beside = { route: string; part: Feature };
 
 // Decided before the agent runs: a finding with no baseline is not sent to it, and the reason says what
 // would make it testable.
@@ -394,11 +502,12 @@ function unreadOn(t: string, c: Change, loads: Load[] | undefined): string | und
 
 // Whether one route still answers as it did: why not, or nothing. The words are Trimates' own, from fixed lists,
 // routes, status codes and the checkout's own file names and origins, so they can be the agent's retry prompt.
-function judgeRoute(t: string, c: Change, signIn: boolean, loads?: Load[]): string | undefined {
+function judgeRoute(t: string, c: Change, signIn: boolean, loads?: Load[], may: Beside[] = []): string | undefined {
   const asked = signIn ? 'a sign-in with a wrong password' : 'an ordinary request';
   if ('unreachable' in c) return `${t} no longer answers ${asked}`;
-  if (c.changed.includes('status')) return `${t} now answers ${c.status[1]} to ${asked}; it answered ${c.status[0]} before the change`;
-  if (c.changed.length) return `${t} still answers ${c.status[1]} to ${asked}, but its ${c.changed.map((x) => SAID[x]).join(', ')} changed`;
+  const changed = c.changed.filter((part) => !may.some((b) => b.route === t && b.part === part));
+  if (changed.includes('status')) return `${t} now answers ${c.status[1]} to ${asked}; it answered ${c.status[0]} before the change`;
+  if (changed.length) return `${t} ${c.status[0] === c.status[1] ? 'still' : 'now'} answers ${c.status[1]} to ${asked}, but its ${changed.map((x) => SAID[x]).join(', ')} changed`;
   if (c.blocked?.length) return `the Content-Security-Policy on ${t} now blocks ${c.blocked.map((b) => `${an(b.kind)} the page used before (${b.directive})`).join(', and ')}`;
   const blocked = loadsOn(c, loads, true);
   if (blocked.length) return `the Content-Security-Policy on ${t} now blocks ${[...new Set(blocked.map((b) => `${an(LOAD_SAID[b.load.kind])} ${b.load.file === undefined ? 'the app' : `that ${fileAt(b.load)}`} loads from ${originOf(b.load.url!)} (${b.directive})`))].join(', and ')}`;
@@ -408,7 +517,7 @@ function judgeRoute(t: string, c: Change, signIn: boolean, loads?: Load[]): stri
 
 export type RouteChange = { route: string; reason: string };
 // What one VM's comparison says of every compared route: those that changed, and those it could not check.
-export function routeChanges(compared: Compared, changes: Changes | undefined): { broken: RouteChange[]; unsure: RouteChange[] } {
+export function routeChanges(compared: Compared, changes: Changes | undefined, may: Beside[] = []): { broken: RouteChange[]; unsure: RouteChange[] } {
   if (!changes) return { broken: [], unsure: [{ route: HOME, reason: 'the copy in the VM did not say whether the routes still answer as they did' }] };
   const broken: RouteChange[] = [];
   const unsure: RouteChange[] = [];
@@ -416,7 +525,7 @@ export function routeChanges(compared: Compared, changes: Changes | undefined): 
     const c = changes[t];
     if (!c) unsure.push({ route: t, reason: `Trimates could not check that ${t} still answers as it did` });
     else {
-      const why = judgeRoute(t, c, compared.signIns.includes(t), compared.loads);
+      const why = judgeRoute(t, c, compared.signIns.includes(t), compared.loads, may);
       if (why) broken.push({ route: t, reason: why });
       const unread = unreadOn(t, c, compared.loads);
       if (unread) unsure.push({ route: t, reason: unread });
@@ -427,12 +536,12 @@ export function routeChanges(compared: Compared, changes: Changes | undefined): 
 
 // Whether the routes a finding owns still answer as they did: broken with why, or unsure when they were not
 // all checked.
-export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: Load[]): { state: 'broken' | 'unsure'; reason: string } | undefined {
+export function judgeControl(plan: Plan, changes: Changes | undefined, loads?: Load[], may: Beside[] = plan.may ?? []): { state: 'broken' | 'unsure'; reason: string } | undefined {
   if (!changes) return { state: 'unsure', reason: 'the copy in the VM did not say whether the routes still answer as they did' };
   for (const t of plan.owned) {
     const c = changes[t];
     if (!c) return { state: 'unsure', reason: `Trimates could not check that ${t} still answers as it did` };
-    const why = judgeRoute(t, c, plan.signIns.includes(t), loads);
+    const why = judgeRoute(t, c, plan.signIns.includes(t), loads, may);
     if (why) return { state: 'broken', reason: why };
   }
   for (const t of plan.owned) {
@@ -462,16 +571,21 @@ export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; 
 // own: the project's own checks after the fix, those that passed and those that told nothing, with why; none
 // when Trimates found no test script or CI step of the project's own to run.
 export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks };
+// read: the finding was made by reading and never proved; the inspector named no longer reports it, and no more is known.
+// besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true };
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
 // boolean, which reads as a yes when what is left to check is dropped on the way.
-export type BranchProof = 'proved' | 'to-check' | 'not-reproved';
-export const BRANCH_PROOFS: readonly BranchProof[] = ['proved', 'to-check', 'not-reproved'];
-export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check || !!c.own?.unchecked.length || refusals(c).length > 0;
+// part-read: a VM did and nothing is left, but it holds changes for findings nobody proved.
+export type BranchProof = 'proved' | 'part-read' | 'to-check' | 'not-reproved';
+export const BRANCH_PROOFS: readonly BranchProof[] = ['proved', 'part-read', 'to-check', 'not-reproved'];
+export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check || !!c.own?.unchecked.length || refusals(c).length > 0 || !!c.besides?.length;
 // Routes of the finding that refused the only request Trimates had for them, before the fix and after it: that they
 // still refuse it says nothing of a request they accept. A sign-in is meant to refuse its wrong password.
 const isRefusal = (status: number) => status >= 400 && status < 500;
+// All that is known of a fix for what was only read: never that the problem was there, or that it is gone when the app runs.
+export const READ_AGAIN_SAID = 'Trimates, reading the code again, no longer finds it and finds nothing new';
 export const refusals = (c: Checked | undefined) => (c?.answers ?? []).filter((a) => !a.signIn && isRefusal(a.status));
 export function refusedSaid(c: Checked | undefined): string {
   const r = refusals(c);
@@ -479,10 +593,22 @@ export function refusedSaid(c: Checked | undefined): string {
   return ` ${r.slice(0, 10).map((a) => `${a.route} answered ${a.status}`).join(', ')}${r.length > 10 ? `, and ${r.length - 10} more were refused` : ''} to the only request Trimates had for it, before the fix and after it, so whether a request it accepts still works was not checked: check that before you merge.`;
 }
 // All that is left for the person to check of one fix that held.
-export const stillToCheck = (c: Checked | undefined): string => `${refusedSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
-export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck): Checked => ({
+const PART_SAID = (b: Beside) => `the ${SAID[b.part]} of ${b.route}`;
+export const besideList = (list: Beside[]) => list.slice(0, 10).map(PART_SAID).join(', ');
+export const besideSaid = (c: Checked | undefined): string => (c?.besides?.length ? ` As it was meant to, it also changed ${besideList(c.besides)}: check that before you merge.` : '');
+// Only what is written while the old code is asked ends the comparison: what it writes before it listens looks like a seed.
+export const ON_ONE = 'its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference';
+export const onOneSaid = (c: Checked | undefined): string => (c?.onOne ? ` I${ON_ONE.slice(1)}.` : '');
+export const stillToCheck = (c: Checked | undefined): string => `${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
+export const besidesOf = (plan: Pick<Plan, 'may'>, changes: Changes | undefined): Beside[] =>
+  (plan.may ?? []).filter((b) => {
+    const c = changes?.[b.route];
+    return c && !('unreachable' in c) && c.changed.includes(b.part);
+  });
+export const checkedOf = (plan: Plan, changes: Changes, check?: PolicyCheck, besides = besidesOf(plan, changes)): Checked => ({
+  ...(besides.length ? { besides } : {}),
   routes: plan.routes.filter((t) => !plan.alike?.includes(t)),
-  answers: plan.owned.filter((t) => !plan.alike?.includes(t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
+  answers: plan.owned.filter((t) => !plan.alike?.includes(t) && !besides.some((b) => b.route === t)).map((t) => ({ route: t, status: (changes[t] as { status: [number, number] }).status[1], signIn: plan.signIns.includes(t) })),
   ...(check && (check.hosts.length || check.unread.length || check.text?.length || check.uses?.length || check.unsafe?.length) ? { check } : {}),
 });
 

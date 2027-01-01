@@ -11,6 +11,7 @@ import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps, tooLarge } from './index.js';
+import { NoRoom } from '../room.js';
 import { walked, cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
 import { carries, idsMade, isTeam, ofSql, rights, surely } from './authority.js';
 import { PAYMENTS, specOf, verifies, HARMLESS } from './known.js';
@@ -614,11 +615,23 @@ export function authAt(trace, facts, before = Infinity) {
 // What shows it, for a reason to stay silent (quiet.js): the proof, and the
 // answer that turns away whoever has none.
 export const shownBy = (trace, auth) => ({ ...auth, refused: (refusals(trace).find((r) => auth.from && r.e.facts.has(opposite(auth.from.key))) ?? refusals(trace).find((r) => [401, 403].includes(r.status)))?.e });
+// A setting is named only where a refusal hangs on it, or on the check that is
+// there instead of it. One that the way has met with both its values, and no
+// check beside either, decided something else.
+export const TOO_LONG = 'the way to it is too long to follow to its end';
+const refusedWhere = (trace, test) => refusals(trace).some((q) => [401, 403].includes(q.status) && test(q.e.facts));
+function governs(trace, facts, met, set) {
+  if (refusedWhere(trace, (at) => at.has(opposite(set.key)) || set.is === 'setup' && [...at].some((g) => g.is === 'setup' && g.on === set.on && g.t !== set.t))) return true;
+  const named = (f) => (f.eq ?? [f.v]).find((v) => v?.k === 'x')?.name;
+  if ([...facts].some((f) => f !== met && f.is === 'mode' && f.ways?.length > 1 && f.ways.every((w) => w.fact.mode && !(w.others ?? []).length && named(w.fact) === named(set)))) return false;
+  const checks = met.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]);
+  return refusedWhere(trace, (at) => checks.some((f) => at.has(opposite(f.key))));
+}
 function decide(trace, facts, before) {
   let decoded = null;
   const known = authsIn(facts).find((a) => !unasked(a, facts));
   if (known) return { ok: true, ...known };
-  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && ((l) => l.length > 0 && l.every(authFrom))(f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]))) { const set = f.ways.find((w) => w.fact.mode); if (!set.fact.setUp) return { maybe: set.fact.why }; if (!f.ways.some((w) => w !== set && !w.fact.mode && set.fact.is !== 'setup' && sameKey(set.fact, w.fact))) return { maybe: set.fact.why, setUp: true }; }
+  for (const f of facts) if (f.is === 'mode' && f.ways.some((w) => w.fact.mode) && ((l) => l.length > 0 && l.every(authFrom))(f.ways.flatMap((w) => [...(w.fact.mode ? [] : [w.fact]), ...(w.others ?? [])]))) { const set = f.ways.find((w) => w.fact.mode); if (!set.fact.setUp) return { maybe: set.fact.why }; if (!f.ways.some((w) => w !== set && !w.fact.mode && set.fact.is !== 'setup' && sameKey(set.fact, w.fact))) return governs(trace, facts, f, set.fact) ? { maybe: set.fact.why, setUp: true } : { maybe: trace.spent || trace.cut ? TOO_LONG : 'whether a check of who is calling always runs before it could not be told' }; }
   for (const f of facts) if (f.is === 'came' && proof(f.by) === 'yes') return { maybe: `whether the service asked at ${f.by.file}:${f.by.line} knows the caller could not be told` };
   for (const f of facts) if (f.v && f.t && bodyOf(f.v) && proof(f.v) === 'yes') return { maybe: `whether ${f.v.file}:${f.v.line} gets an empty answer for a caller nobody knows could not be told: its status is not looked at` };
   for (const f of facts) if (f.v && f.t && proof(f.v) === 'decoded') decoded = f;
@@ -1887,11 +1900,13 @@ function weightOf(r) {
   return all.some(({ op }) => op.write) ? 2 : all.some(({ op }) => named(op)) ? 1 : 0;
 }
 
+const NO_MEMORY = 'there was no memory left to judge it';
 export function judgeApps(root, check, meta, says, judge, more = null, reasons = null) {
   const found = apps(root);
   if (!found.used.length) return [];
   found.judged = true;
   const open = found.unread.map((u) => ({ ...u }));
+  let full = false;
   for (const r of found.routes) { const quiet = []; let said = false; for (const each of [r, ...(r.also ?? [])]) {
     const whys = new Set();
     if (each.trace.spent) whys.add(each.trace.spent);
@@ -1900,14 +1915,17 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     const before = cut.times;
     const unknown = (why) => whys.add(why);
     const on = reasons?.on(each, unknown);
-    const many = accesses(each.trace).length;
-    if (many > TOO_MANY) whys.add(`it reads or changes records in ${many.toLocaleString('en')} ways, one code path after another, and those were not gone through`);
-    else try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
+    let many = 0;
+    if (!full) try { many = accesses(each.trace).length; } catch (e) { if (!(e instanceof NoRoom)) throw e; full = true; }
+    // Asked again for each route, whether there is room takes longer than the judging.
+    if (full) whys.add(NO_MEMORY);
+    else if (many > TOO_MANY) whys.add(`it reads or changes records in ${many.toLocaleString('en')} ways, one code path after another, and those were not gone through`);
+    else try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); full = e instanceof NoRoom; whys.add(full ? NO_MEMORY : `an error stopped its judging (${describe(e)})`); }
     if (cut.times > before) apps(root).ev.short.add(tooLarge(r));
     if (hit || whys.size) said = true;
     if (hit) { whys.clear(); break; }
     if (on) quiet.push(...on.kept);
-    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: weightOf(each) });
+    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: full ? 0 : weightOf(each) });
   }
   // Silent on every app it is mounted in, or not at all.
   if (!said) for (const k of quiet) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k }); }

@@ -28,6 +28,12 @@ export function branchName(inspector: Inspector, id: string): string {
   return name;
 }
 
+// The branch of a run, which holds what all its inspectors found and was fixed.
+export function fixBranch(id: string): string {
+  if (!ID.test(id)) throw new Error(`not a run id: ${JSON.stringify(id)}`);
+  return `trimates/${id}`;
+}
+
 // git check-ref-format --branch. A lone "@" passes it: rule 9 forbids "@" as a whole ref, and a branch
 // name is checked as refs/heads/<name>.
 export function isSafeRef(name: string): boolean {

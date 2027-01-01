@@ -1,7 +1,7 @@
 {
   "name": "trimates",
   "version": "0.6.0",
-  "description": "Three verifiers for your web app.",
+  "description": "Checks the design, security and load of your web app.",
   "license": "MIT",
   "author": "Atishay Pahadiya",
   "homepage": "https://atishaypahadiya.github.io/Trimates/",

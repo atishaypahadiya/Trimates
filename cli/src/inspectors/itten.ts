@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { takeReady } from './ready.js';
 import { readReport } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
 
@@ -68,17 +69,17 @@ const lastSaid = (lines: string[]) =>
 export function parseItten(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
-  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report);
+  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, takeReady('itten'));
   const reason = 'error' in report ? undefined : report.reason;
-  if (code === 64) return error(`Itten was given a wrong argument or file (exit 64): ${lastSaid(run.lines) || 'no message'}`);
-  if (code === 70) return error(`Itten failed (exit 70): ${lastSaid(run.lines) || 'no message'}`);
+  if (code === 64) return error(`The design check was given a wrong argument or file (exit 64): ${lastSaid(run.lines) || 'no message'}`);
+  if (code === 70) return error(`The design check failed (exit 70): ${lastSaid(run.lines) || 'no message'}`);
   if (code === 75) return error(`The page gave no answer, or answered with a server error, so nothing was judged; trying again may work${reason ? `: ${reason}` : ''}`);
-  if (code === 124) return error("Itten's watchdog stopped a run that made no progress; nothing was judged");
-  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Itten ended without an exit code' : `Itten ended with exit ${code}, which it never uses: ${lastSaid(run.lines) || 'no message'}`);
+  if (code === 124) return error("A watchdog stopped a run that made no progress; nothing was judged");
+  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'The design check ended without an exit code' : `The design check ended with exit ${code}, which it never uses: ${lastSaid(run.lines) || 'no message'}`);
   // Itten writes "refused" first and the real report last, so one that cannot be read vouches for nothing,
   // whatever the exit code said.
-  if ('error' in report) return error(`Itten ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${lastSaid(run.lines) || 'no message'}`);
-  if (report.status === 'refused' || code === 2) return error(`Itten judged nothing: ${reason ?? (lastSaid(run.lines) || 'no reason given')}`);
+  if ('error' in report) return error(`The design check ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${lastSaid(run.lines) || 'no message'}`);
+  if (report.status === 'refused' || code === 2) return error(`The design check judged nothing: ${reason ?? (lastSaid(run.lines) || 'no reason given')}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
   const notes = [...(report.status === 'partial' ? [reason ?? 'not every check ran'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   return {

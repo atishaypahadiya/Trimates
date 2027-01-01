@@ -1,7 +1,7 @@
 import stringWidth from 'string-width';
 import type { Severity } from '../inspectors/types.js';
-import { bySeverity } from '../inspectors/types.js';
-import { type ComparedSummary, leftToCheck, type Left, refusedSaid, unsafeSaid } from '../run/control.js';
+import { bySeverity, faultsIn } from '../inspectors/types.js';
+import { type ComparedSummary, leftToCheck, type Left, besideSaid, ON_ONE, refusedSaid, routesSaid, unsafeSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -17,6 +17,10 @@ import { titleOf } from './titles.js';
 export type RunStop = { phase: Phase; vms: VmMade[] };
 export type RunReport = { parts: PartResult[]; plan?: RunPlan; compared?: ComparedSummary; savedStart?: boolean; notes?: string[]; stopped?: RunStop };
 
+// Agreed word for word: each is said only where all of it is true.
+const SEEN_AND_READ = 'Trimates saw some of these problems happen on a copy of your app. Others it only found by reading your code. It can fix both, and tells you which is which.';
+const ONLY_READ = "Trimates found these problems by reading your code and hasn't seen them happen. It can fix them, and says so on each.";
+
 const PATH = INLINE_CODE;
 const INDENT = 4;
 // Between the widest title and the place column.
@@ -25,8 +29,9 @@ const SEVERITY_COLOR: Partial<Record<Severity, string>> = { critical: ERROR, hig
 
 // To check: fixed and held, but with addresses the app ships, or files, that its new policy could not be shown to
 // leave working.
-type Section = 'Fixed' | 'To check' | 'Still open' | 'Proved' | 'To review' | 'Check by hand' | 'Good practice' | 'Ruled out' | 'Not checked';
-const ORDER: Section[] = ['Fixed', 'To check', 'Still open', 'Proved', 'To review', 'Check by hand', 'Good practice', 'Ruled out', 'Not checked'];
+// Fixed, found by reading: nobody proved the problem, so it never stands among those that were.
+type Section = 'Fixed' | 'Fixed, found by reading' | 'To check' | 'Still open' | 'Proved' | 'To review' | 'Check by hand' | 'Good practice' | 'Ruled out' | 'Not checked';
+const ORDER: Section[] = ['Fixed', 'Fixed, found by reading', 'To check', 'Still open', 'Proved', 'To review', 'Check by hand', 'Good practice', 'Ruled out', 'Not checked'];
 
 // One line of a section: a severity and a title, or what was not checked; where it is, or why not; what is
 // said under it; and, opened, the findings in it whole. test: every finding in it is in a test or fixture file.
@@ -60,7 +65,7 @@ const LEFT_SAID: Record<Left, [string, string]> = {
 function sectionOf(f: ProvedFinding): Section {
   if (f.notRun) return 'Not checked';
   // A fix beside project checks that told nothing, or whose record of what was checked was lost, is never Fixed.
-  if (f.fix) return f.fix.state === 'fixed' ? (leftToCheck(f.fix.checked) ? 'To check' : 'Fixed') : 'Still open';
+  if (f.fix) return f.fix.state === 'fixed' ? (leftToCheck(f.fix.checked) ? 'To check' : f.fix.checked?.read ? 'Fixed, found by reading' : 'Fixed') : 'Still open';
   if (f.look === 'good-practice' && f.proof.state !== 'not-reproducible') return 'Good practice';
   if (f.proof.state === 'proved') return 'Proved';
   if (f.proof.state === 'not-reproducible') return 'Ruled out';
@@ -75,15 +80,19 @@ function ownSaid(own: { passed: number; unchecked: string[] } | undefined, expan
   return ` The project's own checks did not all tell whether it still works: ${named.join('; ')}${more ? `; and ${more} more` : ''}.`;
 }
 
+const passSaid = (own: { passed: number } | undefined) => (own?.passed ? `; the project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it` : '');
+
 function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expanded: boolean): string | undefined {
+  const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `Trimates found it by reading the code and no longer finds it there; the app answers as before${f.fix.checked.onOne ? `; ${ON_ONE}` : ''}` : undefined;
+  if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}`;
   if (section === 'Fixed' && f.fix?.state === 'fixed') {
     const answers = f.fix.checked?.answers ?? [];
     const dev = f.proof.state === 'proved' && f.proof.dev ? '; it was seen only on the dev server' : '';
-    const own = f.fix.checked?.own?.passed ? `; the project's own ${s(f.fix.checked.own.passed, 'check')} ${f.fix.checked.own.passed === 1 ? 'passes' : 'pass'} after it` : '';
+    const own = passSaid(f.fix.checked?.own);
     if (answers.length) return `${listed(answers.map((a) => a.route))} still ${answers.length === 1 ? 'answers as it' : 'answer as they'} did before the fix${dev}${own}`;
-    return f.fix.checked?.routes.length ? `Kerckhoffs no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
+    return f.fix.checked?.routes.length ? `Trimates no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
   }
-  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check) return `${printable(refusedSaid(f.fix.checked))}${ownSaid(f.fix.checked?.own, expanded)}`.trim();
+  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check) return `${read ? `${read}.` : ''}${printable(refusedSaid(f.fix.checked))}${printable(besideSaid(f.fix.checked))}${ownSaid(f.fix.checked?.own, expanded)}`.trim();
   if (section === 'To check' && f.fix?.state === 'fixed' && f.fix.checked?.check) {
     const { hosts, unread, text = [], uses = [], unsafe = [] } = f.fix.checked.check;
     const did = f.rule === 'csp-missing' ? 'Added a Content-Security-Policy' : 'Changed the Content-Security-Policy';
@@ -101,10 +110,10 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     const why = unread.length ? ` Not checked: ${unread.slice(0, 3).map((u) => printable(u)).join('; ')}.` : '';
     // Advice, not what the fix did: the fixer writes a policy that is enforced, since one that blocks nothing
     // protects no one.
-    return `${what}${why}${printable(refusedSaid(f.fix.checked))}${ownSaid(f.fix.checked.own, expanded)} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
+    return `${what}${why}${printable(refusedSaid(f.fix.checked))}${printable(besideSaid(f.fix.checked))}${ownSaid(f.fix.checked.own, expanded)} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
   }
   if (section === 'Still open' && f.fix?.state === 'open' && FROM_THE_STOP.test(f.fix.reason)) return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}, ` : ''}not checked: the run was stopped`;
-  if (section === 'Still open' && f.fix?.state === 'open') return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
+  if (section === 'Still open' && f.fix?.state === 'open') return `${f.inspector === 'erlang' && f.proof.state !== 'proved' ? 'found by reading the code, not seen happen. ' : ''}${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
   // With several apps each says why it was not tried under its own rows, and the one thing to do when known.
   if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) {
     const can = whatYouCanDo(printable(f.proof.reason));
@@ -204,7 +213,7 @@ function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: C
   for (const f of findings) {
     if (f.notRun?.what === 'routes' && f.notRun.left) {
       const { checks = 1, left } = f.notRun;
-      rows.push({ title: `${s(left, `${printable(f.notRun.framework)} route`)} in ${appIn(f)}`, place: `${INSPECTORS[part.inspector].name} couldn’t follow ${left === 1 ? 'it' : 'them'} for ${s(checks, 'check')}`, placeIsPath: false, findings: [f] });
+      rows.push({ title: `${s(left, `${printable(f.notRun.framework)} route`)} in ${appIn(f)}`, place: `Trimates couldn’t follow ${left === 1 ? 'it' : 'them'} for ${s(checks, 'check')}`, placeIsPath: false, findings: [f] });
     } else if (f.notRun?.what === 'routes') {
       const key = `${f.notRun.framework}\0${appIn(f)}`;
       const at = routes.get(key) ?? { app: appIn(f), framework: f.notRun.framework, n: 0, findings: [] };
@@ -217,7 +226,7 @@ function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: C
   const inTests = (app: string) => TEST_FILE.test(`${app}/`);
   const folders = [...routes.values()].sort((a, b) => Number(inTests(a.app)) - Number(inTests(b.app)));
   const kept = expanded || folders.length <= NAMED_FOLDERS + 1 ? folders : folders.slice(0, NAMED_FOLDERS);
-  for (const r of kept) rows.push({ title: `${s(r.n, 'route check')} in ${r.app}`, place: `${INSPECTORS[part.inspector].name} can’t read ${printable(r.framework)} routes yet`, placeIsPath: false, findings: r.findings });
+  for (const r of kept) rows.push({ title: `${s(r.n, 'route check')} in ${r.app}`, place: `Trimates can’t read ${printable(r.framework)} routes yet`, placeIsPath: false, findings: r.findings });
   const rest = folders.slice(kept.length);
   if (rest.length) rows.push({ title: `Route checks in ${rest.length} more folders${rest.every((r) => inTests(r.app)) ? ', all test files' : ''}`, place: 'Ctrl+O shows them', placeIsPath: false, findings: [] });
   for (const f of findings) if (f.notRun?.what === 'advisories') rows.push({ title: `Known vulnerabilities in ${s(f.notRun.packages, 'package')}`, place: 'no advisory file', placeIsPath: false, findings: [f] });
@@ -226,7 +235,7 @@ function notCheckedRows(findings: ProvedFinding[], part: PartResult, compared: C
     rows.push({ title: `${s(l.count, 'route')} ${l.count === 1 ? what.replace('that change ', 'that changes ') : what}, after the fix`, place: why, placeIsPath: false, findings: [] });
   }
   if (compared?.untested?.length) rows.push({ title: `${s(compared.untested.length, 'app')} not started again after the fixes`, place: printable(compared.untested.map((a) => a || 'the top of the repository').join(', ')), placeIsPath: false, findings: [] });
-  for (const l of unread?.languages ?? []) rows.push({ title: `The code in ${s(l.files, `${l.name} file`)}`, place: `${INSPECTORS[part.inspector].name} can’t read ${l.name}`, placeIsPath: false, findings: [] });
+  for (const l of unread?.languages ?? []) rows.push({ title: `The code in ${s(l.files, `${l.name} file`)}`, place: `Trimates can’t read ${l.name}`, placeIsPath: false, findings: [] });
   if (part.partial) rows.push({ title: 'Part of the folder', place: printable(part.partial), placeIsPath: false, findings: [] });
   return rows;
 }
@@ -236,27 +245,28 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
   // An unfinished run's dot takes no colour: Kerckhoffs' own is green, which reads as done.
   const tint = color && !stopped ? { color } : {};
   const dot: Seg = { text: '● ', chrome: true, ...(stopped ? { dim: true } : tint) };
-  const n = (sec: Section) => sections.get(sec)?.length ?? 0;
+  const n = (sec: Section) => faultsIn(sections.get(sec) ?? []);
   if (part.unproved && !stopped) {
     const read = n('To review');
-    const inTests = sections.get('To review')?.filter((f) => TEST_FILE.test(f.file)).length ?? 0;
+    const inTests = read - faultsIn((sections.get('To review') ?? []).filter((f) => !TEST_FILE.test(f.file)));
     const where = !inTests ? `${s(read, 'problem')} found by reading the code` : read === inTests ? `${s(read, 'problem')} found in test files by reading the code` : `${s(read - inTests, 'problem')} found by reading the code, and ${inTests} in test files`;
-    return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${where}, none tried on the running app` : ' found no problems by reading the code' }];
+    return [dot, { text: name, bold: true, ...tint }, { text: read ? ` · ${where}, none tried on the running app` : ' · no problems found by reading the code' }];
   }
-  const verb = n('Fixed') ? `fixed ${s(n('Fixed'), 'problem')}` : n('Proved') ? `proved ${s(n('Proved'), 'problem')}` : undefined;
-  const rest = [n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Check by hand') && `${n('Check by hand')} to check by hand`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
+  const read = n('Fixed, found by reading');
+  const verb = n('Fixed') ? `${s(n('Fixed'), 'problem')} fixed` : n('Proved') ? `${s(n('Proved'), 'problem')} proved` : read ? `${s(read, 'problem')} found by reading the code and fixed` : undefined;
+  const rest = [verb && read && (n('Fixed') || n('Proved')) && `${read} found by reading fixed`, n('To check') && `${n('To check')} to check before merging`, n('Still open') && `${n('Still open')} still open`, n('To review') && `${n('To review')} to review`, n('Check by hand') && `${n('Check by hand')} to check by hand`, n('Ruled out') && `${n('Ruled out')} ruled out`].filter((x): x is string => Boolean(x));
   const practice = n('Good practice') ? ` · ${n('Good practice')} good practice` : '';
-  const said = verb ? [` ${verb}`, ...rest].join(' · ') : rest.length ? ` · ${rest.join(' · ')}` : unread?.mostly ? ` checks JavaScript, TypeScript and HTML, and most of this project is ${unread.languages[0]!.name}, which it can’t read` : unread ? ' found no problems in the code it can read' : ' found no problems';
+  const said = verb ? ` · ${[verb, ...rest].join(' · ')}` : rest.length ? ` · ${rest.join(' · ')}` : unread?.mostly ? ` · Trimates checks JavaScript, TypeScript and HTML, and most of this project is ${unread.languages[0]!.name}, which it can’t read` : unread ? ' · no problems found in the code Trimates can read' : ' · no problems found';
   if (!verb && !rest.length && unread?.mostly) return [{ text: '● ', chrome: true, dim: true }, { text: name, bold: true }, { text: said + practice }];
   return [dot, { text: name, bold: true, ...tint }, { text: said + practice }];
 }
 
 // What was seen and sent for one finding, as the run recorded it, for Ctrl+O.
-function evidenceOf(f: ProvedFinding, inspector: string): string | undefined {
+function evidenceOf(f: ProvedFinding): string | undefined {
   const parts: string[] = [];
-  if (f.proof.state === 'proved') parts.push(f.seen?.length ? `${inspector} saw it live on ${listed(f.seen)}` : `${inspector} saw it on the running copy of the app`);
-  if (f.proof.state === 'not-reproducible') parts.push(`${inspector} probed the running copy of the app and did not see it`);
-  if (f.fix?.state === 'fixed' && f.fix.checked) {
+  if (f.proof.state === 'proved') parts.push(f.seen?.length ? `Trimates saw it live on ${listed(f.seen)}` : 'Trimates saw it on the running copy of the app');
+  if (f.proof.state === 'not-reproducible') parts.push('Trimates probed the running copy of the app and did not see it');
+  if (f.fix?.state === 'fixed' && f.fix.checked && !f.fix.checked.read) {
     parts.push(`after the fix it ran the check on ${listed(f.fix.checked.routes)} again and no longer saw it`);
     const signIns = f.fix.checked.answers.filter((a) => a.signIn);
     if (signIns.length) parts.push(`${listed(signIns.map((a) => `${a.route} answered ${a.status}`))} to a sign-in with a wrong password, as before`);
@@ -273,13 +283,20 @@ function didLine(part: PartResult, reads: string | undefined): string | undefine
   if (part.inspector === 'itten') return `Measured ${printable(reads)} on phone, tablet and desktop widths. No other page was opened.`;
   if (part.inspector === 'erlang') return `Read ${printable(reads)}. No load was sent to the app.`;
   const tried = part.findings.some((f) => f.proof.state !== 'couldnt-test' || f.fix);
-  return `Read ${printable(reads)}${tried ? ', and tried what it found on a running copy of the app' : ''}.`;
+  return `Read ${printable(reads)}${tried ? ', and tried what it found on a running copy of the app' : ''}.${part.routesSeen !== undefined ? ` ${routesSaid(part.routesSeen, part.routesFollowed, part.routesApart)}` : ''}`;
+}
+
+// Which of the two a run that fixed something it had only read can say; none when it fixed nothing of that kind.
+function sourcesSaid(report: RunReport): string | undefined {
+  const found = report.parts.flatMap((p) => p.findings);
+  if (!report.plan?.fix || report.stopped || !found.some((f) => f.fix?.state === 'fixed' && f.fix.checked?.read)) return undefined;
+  return found.some((f) => f.proof.state === 'proved') ? SEEN_AND_READ : ONLY_READ;
 }
 
 function partLines(part: PartResult, report: RunReport, width: number, expanded: boolean): Line[] {
   const name = INSPECTORS[part.inspector].name;
   if (part.nothing) return nothingLines(part, width);
-  if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
+  if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} · couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
   const sections = new Map<Section, ProvedFinding[]>();
   for (const f of part.findings) {
     const sec = sectionOf(f);
@@ -310,7 +327,8 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
   const wide = rows.every((r) => placeAt + stringWidth(r.place ?? '') <= width);
 
   const did = report.stopped ? undefined : didLine(part, report.plan?.parts.find((p) => p.inspector === part.inspector)?.reads);
-  const out: Line[] = [...head, ...(did ? wrap([{ text: did, dim: true }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]) : [])];
+  const read = part.findings.some((f) => f.fix?.state === 'fixed' && f.fix.checked?.read) && sourcesSaid(report) === ONLY_READ ? ONLY_READ : undefined;
+  const out: Line[] = [...head, ...[did, read].flatMap((said) => (said ? wrap([{ text: said, dim: true }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]) : []))];
   for (const { app, bySection } of grouped) {
     for (const [sec, secRows] of bySection) {
       // With several apps what no one app holds has a heading of its own, so it is never read as the last app's.
@@ -338,7 +356,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
           for (const f of r.findings) {
             // The row already says where when it is one file; a rule names its line only when several share the row.
             const at = manyFiles ? ` in ${printable(f.file)}${f.line ? `:${f.line}` : ''}` : r.findings.length > 1 && f.line ? ` at line ${f.line}` : '';
-            const said = [`${f.rule}${at}`, printable(f.message), evidenceOf(f, name)].filter((x): x is string => Boolean(x));
+            const said = [`${f.rule}${at}`, printable(f.message), evidenceOf(f)].filter((x): x is string => Boolean(x));
             for (const para of said) out.push(...wrap([{ text: para, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));
           }
         // A reason neighbours share is said once, under the last of them.
@@ -400,7 +418,8 @@ function closing(report: RunReport): string | undefined {
 export function reportLines(report: RunReport, width: number, expanded = false): Line[] {
   const out: Line[] = [];
   report.parts.forEach((p, i) => out.push(...(i ? [[]] : []), ...partLines(p, report, width, expanded)));
-  for (const note of (report.notes ?? []).filter((n) => !report.stopped || !FROM_THE_STOP.test(n))) out.push([], ...wrap([/^This run continued run /.test(note) ? { text: '● ', dim: true, chrome: true } : { text: '✗ ', color: ERROR, chrome: true }, { text: printable(note) }], width, [{ text: '  ', chrome: true }]));
+  for (const note of (report.notes ?? []).filter((n) => !report.stopped || !FROM_THE_STOP.test(n))) out.push([], ...wrap([/^(?:This run continued run |\d+ offers? |To be asked again|The last commit is no longer the one check )/.test(note) ? { text: '● ', dim: true, chrome: true } : { text: '✗ ', color: ERROR, chrome: true }, { text: printable(note) }], width, [{ text: '  ', chrome: true }]));
+  if (sourcesSaid(report) === SEEN_AND_READ) out.push([], ...wrap([{ text: SEEN_AND_READ }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
   const end = closing(report);
   if (end) out.push([], ...wrap([{ text: end }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
   return out;
@@ -412,7 +431,7 @@ export function progressLine(part: PartResult, doing: string | undefined, width:
   const { name, color } = INSPECTORS[part.inspector];
   const tint = color ? { color } : {};
   if (part.nothing) return nothingLines(part, width);
-  if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
+  if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} · couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
   const issues = part.findings.filter((f) => !f.notRun && !f.look).length;
   const practice = part.findings.filter((f) => f.look === 'good-practice').length;
   const look = part.findings.filter((f) => f.look && !f.notRun).length - practice;

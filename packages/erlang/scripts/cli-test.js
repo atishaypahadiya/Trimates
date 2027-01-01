@@ -316,5 +316,24 @@ for (const [label, args] of [['no arguments', []], ['--out with no file', [clean
   }
 }
 
+{
+  // Good practice: said in the report, and nothing a run fails for.
+  const d = join(OUT, 'cli-practice');
+  mkdirSync(join(d, 'app'), { recursive: true });
+  writeFileSync(join(d, 'package.json'), '{ "name": "a", "private": true, "type": "module", "dependencies": { "next": "16.0.0", "react": "19.2.0", "express": "5.2.0" } }\n');
+  writeFileSync(join(d, 'app', 'page.jsx'), "export const dynamic = 'force-dynamic';\nexport default function Page() { return <p>Hello</p>; }\n");
+  cpSync(join(ROOT, 'fixtures', 'L11-cold-start', 'planted'), join(d, 'service'), { recursive: true });
+  const at = join(OUT, 'practice.json');
+  const r = cli(d, '--out', at);
+  const found = json(at).findings;
+  const these = ['no-load-shedding', 'dynamic-page', 'cold-start'];
+  for (const check of these) {
+    const f = found.filter((x) => x.check === check);
+    ok(`good practice: ${check} is in the report file, as info`, f.length > 0 && f.every((x) => x.severity === 'info' && x.erlang.goodPractice === true && x.message.startsWith('Good practice, not a problem: ')), f.map((x) => x.severity).join());
+  }
+  const failing = found.filter((x) => x.severity !== 'info');
+  ok('good practice: the summary and the exit code count none of them', r.status === (failing.length ? 1 : 0) && !failing.some((x) => these.includes(x.check)) && r.stdout.includes(`: ${failing.length} failing (`), `exit ${r.status}: ${r.stdout.trim().split('\n').at(-1)}`);
+}
+
 console.log(failed ? `\n${failed} CLI case(s) failed` : '\nevery documented invocation behaves');
 process.exit(failed ? 1 : 0);

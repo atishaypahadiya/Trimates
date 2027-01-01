@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Baselines, checkedOf, checkSaid, leftToCheck, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, WRONG_SIGN_IN } from './control.js';
+import { type Baselines, checkedOf, checkSaid, leftToCheck, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, stillToCheck, WRONG_SIGN_IN } from './control.js';
 
 const CONTROL = new URL('../../vmrun/guest/control.mjs', import.meta.url).pathname;
 const run = promisify(execFile);
@@ -91,7 +91,8 @@ async function before(page: Answer, after: Answer, path = '/', files: { before?:
   const base = await control('baseline', [{ method: 'GET', path }], undefined, {}, loads);
   routes = { [`GET ${path}`]: after, ...files.after };
   const changes = await control('compare', [{ method: 'GET', path }], JSON.parse(base).answers, {}, loads);
-  return { base, changes, answer: JSON.parse(changes).answers[`GET ${path}`] };
+  const { values, ...answer } = JSON.parse(changes).answers[`GET ${path}`];
+  return { base, changes, answer, values };
 }
 
 const PAGE = '<!doctype html><title>Secret Shop Title</title><form></form><a href="/a">a</a>';
@@ -101,7 +102,7 @@ describe('the control in the VM', () => {
   it('sends only statuses, counts, salted digests and feature names out of the VM, never the page', async () => {
     const { base, changes } = await before(html(`${PAGE}<script>var token = "s3cr3t";</script>`), html('ok'));
     for (const out of [base, changes]) expect(out).not.toMatch(/Secret|Shop|s3cr3t|token|ok"/);
-    expect(JSON.parse(changes).answers['GET /']).toEqual({ status: [200, 200], changed: ['title', 'forms', 'scripts', 'links'] });
+    expect(JSON.parse(changes).answers['GET /']).toEqual({ status: [200, 200], changed: ['title', 'forms', 'scripts', 'links'], values: 'other' });
   });
 
   it('keeps of a page only what was the same both times, so changing content never fails a good fix', async () => {
@@ -123,6 +124,32 @@ describe('the control in the VM', () => {
     const json = (body: unknown) => ({ body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
     expect((await before(json({ items: [1], total: 1 }), json({ items: [], total: 0 }))).answer.changed).toEqual([]);
     expect((await before(json({ items: [1], total: 1 }), json({ ok: true }))).answer.changed).toEqual(['keys']);
+  });
+
+  it('says whether an answer that was the same twice still has its values, in their order, and lets none of them out', async () => {
+    const json = (body: unknown) => ({ body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
+    const rows = [{ id: 1, total: 4711 }, { id: 2, total: 815 }];
+    const values = async (page: Answer, after: Answer) => {
+      const { base, changes, values } = await before(page, after);
+      for (const out of [base, changes]) expect(out).not.toMatch(/4711|815|Pencil/);
+      return values;
+    };
+    expect(await values(json({ rows }), json({ rows }))).toBe('same');
+    expect(await values(json({ rows }), json({ rows: [rows[0], { id: 2, total: 816 }] }))).toBe('other');
+    expect(await values(json({ rows }), json({ rows: [rows[1], rows[0]] }))).toBe('other');
+    const page = (row: string, id = 7, made = 'a1') => html(`<title>t</title><script src="/x.js?v=${made}"></script><script>var made = "${made}"</script><table class="${made}"><tr><td>${row}</td><td><a href="/item/${id}">see</a></td></tr></table>`);
+    expect(await values(page('Pencil 3'), page('Pencil 3', 7, 'b2'))).toBe('same');
+    expect(await values(page('Pencil 3'), page('Pencil 4'))).toBe('other');
+    expect(await values(page('Pencil 3'), page('Pencil 3', 8))).toBe('other');
+    // What changes on its own cannot show a fault.
+    expect(await values((n) => json({ rows, at: n }), json({ rows, at: 3 }))).toBeUndefined();
+  });
+
+  it('counts the most rows a JSON answer holds in one list, since an empty one shows nothing', async () => {
+    const rowsOf = async (body: unknown) => readBaselines((await before({ body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }, {})).base)!['GET /'];
+    expect(await rowsOf({ page: { rows: [1, 2, 3], tags: ['a'] } })).toMatchObject({ rows: 3, values: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(await rowsOf([])).toMatchObject({ rows: 0 });
+    expect(await rowsOf({ ok: true })).toMatchObject({ rows: 0 });
   });
 
   it('sends a sign-in only the wrong password it was given, as JSON', async () => {
@@ -370,7 +397,7 @@ describe('a control that always ends, and keeps what it saw', () => {
     const answer = JSON.parse(await control('baseline', get('/events'))).answers['GET /events'];
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(answer).toMatchObject({ status: 200, type: expect.stringMatching(/^[0-9a-f]{16}$/) });
-  }, 20_000);
+  });
 
   it('gives each request a total deadline, so an answer that trickles forever ends as no answer', async () => {
     delete asked['GET /trickle'];
@@ -378,7 +405,7 @@ describe('a control that always ends, and keeps what it saw', () => {
     const answers = JSON.parse(await control('baseline', get('/trickle'), undefined, { request: 1_200 })).answers;
     expect(answers['GET /trickle']).toEqual({ none: 'unreachable' });
     expect(asked['GET /trickle']).toBe(1);
-  }, 20_000);
+  });
 
   it('asks a route that gave no answer only once, and stops a pass at its deadline, counting the routes it never reached', async () => {
     for (const k of ['GET /h1', 'GET /h2', 'GET /h3', 'GET /orders']) delete asked[k];
@@ -390,7 +417,7 @@ describe('a control that always ends, and keeps what it saw', () => {
     expect(answers['GET /orders']).toEqual({ none: 'unreached' });
     expect(asked['GET /h1']).toBe(1);
     expect(asked['GET /orders']).toBeUndefined();
-  }, 20_000);
+  });
 
   it('keeps what a stopped baseline saw, with every route it did not reach counted as not reached', async () => {
     routes = { 'GET /': html(PAGE), 'GET /h1': { hang: true }, 'GET /orders': html(PAGE) };
@@ -400,7 +427,7 @@ describe('a control that always ends, and keeps what it saw', () => {
     expect(answers['GET /orders']).toEqual({ none: 'unreached' });
     const left = comparedSet(readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers }))!, [], new Map(), new Set()).left;
     expect(left).toEqual([{ left: 'unreached', count: 2 }]);
-  }, 20_000);
+  });
 
   it('reads a stopped comparison as one that could not check the routes it did not reach, never as unchanged', async () => {
     routes = { 'GET /': html(PAGE), 'GET /h1': html(PAGE), 'GET /orders': html(PAGE) };
@@ -409,7 +436,7 @@ describe('a control that always ends, and keeps what it saw', () => {
     const changes = readChanges(await stopped('compare', get('/', '/h1', '/orders'), base));
     const set = comparedSet(readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: base }))!, [], new Map(), new Set());
     expect(routeChanges(set, changes)).toEqual({ broken: [], unsure: [{ route: 'GET /h1', reason: 'Trimates could not check that GET /h1 still answers as it did' }, { route: 'GET /orders', reason: 'Trimates could not check that GET /orders still answers as it did' }] });
-  }, 20_000);
+  });
 });
 
 describe("each page's own files, once a pass", () => {
@@ -429,10 +456,10 @@ describe("each page's own files, once a pass", () => {
     routes = { ...routes, ...Object.fromEntries(own.map((f) => [`GET ${f}`, { status: 404 }])) };
     const out = JSON.parse(await control('compare', get(...pages), base));
     expect(out.answers['GET /p5'].files).toEqual([{ kind: 'script', status: 404, type: false }]);
-    expect(out.answers['GET /p4']).toEqual({ status: [200, 200], changed: [] });
+    expect(out.answers['GET /p4']).toEqual({ status: [200, 200], changed: [], values: 'same' });
     expect(out.files).toEqual({ checked: 36, before: 0, unchecked: 0 });
     expect(asked[`GET ${shared[0]}`]).toBe(3);
-  }, 30_000);
+  });
 
   // GPT review of 097691c6, finding 15: the 21st file of a page was left out and never said.
   it('counts the files of a page past the most it asks for as not checked', async () => {
@@ -441,7 +468,7 @@ describe("each page's own files, once a pass", () => {
     const base = JSON.parse(await control('baseline', get('/many'))).answers;
     routes = { ...routes, 'GET /many22.js': { status: 404 } };
     expect(JSON.parse(await control('compare', get('/many'), base)).files).toEqual({ checked: 20, before: 0, unchecked: 3 });
-  }, 30_000);
+  });
 
   it('counts the files it never checked apart from those that failed before the fix', async () => {
     const pages = Array.from({ length: 7 }, (_, i) => `/q${i}`);
@@ -451,7 +478,7 @@ describe("each page's own files, once a pass", () => {
     const out = JSON.parse(await control('compare', get(...pages), base));
     expect(out.files).toEqual({ checked: 119, before: 1, unchecked: 20 });
     expect(Object.values(out.answers).every((a) => !(a as { files?: unknown }).files)).toBe(true);
-  }, 30_000);
+  });
 });
 
 describe('planning what a fix must leave working', () => {
@@ -578,5 +605,26 @@ describe('planning what a fix must leave working', () => {
       broken: [{ route: 'GET /', reason: "GET / loads a script of its own that now answers 404, and a stylesheet of its own that is now sent with a type that is not a stylesheet's" }],
       unsure: [{ route: 'GET /orders', reason: 'Trimates could not check that GET /orders still answers as it did' }],
     });
+  });
+});
+
+describe('what a fix may alter besides', () => {
+  const compared = { targets: ['GET /', 'GET /me'], requests: [], signIns: [], pages: false, left: [] };
+  const may = [{ route: 'GET /me', part: 'cookies' as const }];
+
+  it('covers that part of that route and nothing else', () => {
+    const cookies = { 'GET /': { status: [200, 200] as [number, number], changed: [] }, 'GET /me': { status: [200, 200] as [number, number], changed: ['cookies' as const] } };
+    expect(routeChanges(compared, cookies).broken).toHaveLength(1);
+    expect(routeChanges(compared, cookies, may).broken).toEqual([]);
+    const both = { ...cookies, 'GET /me': { status: [200, 200] as [number, number], changed: ['cookies' as const, 'keys' as const] } };
+    expect(routeChanges(compared, both, may).broken).toEqual([{ route: 'GET /me', reason: 'GET /me still answers 200 to an ordinary request, but its top-level JSON keys changed' }]);
+    expect(routeChanges(compared, { ...cookies, 'GET /': { status: [200, 200], changed: ['cookies'] } }, may).broken).toHaveLength(1);
+  });
+
+  it('is said, and left for the person to check', () => {
+    const checked = checkedOf({ routes: ['GET /me'], owned: ['GET /me'], signIns: [], may }, { 'GET /me': { status: [200, 200], changed: ['cookies'] } });
+    expect(checked).toEqual({ routes: ['GET /me'], answers: [], besides: may });
+    expect(leftToCheck(checked)).toBe(true);
+    expect(stillToCheck(checked)).toContain('As it was meant to, it also changed the cookies (one it set before is no longer set) of GET /me: check that before you merge.');
   });
 });

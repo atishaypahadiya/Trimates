@@ -536,7 +536,8 @@ const DEBUGGERS = [9229, 9239];
 export const ownPorts = (ats, port) => ats.filter((a) => a.port === port || ![DEBUGGERS, PICKED].some(([from, to]) => a.port >= from && a.port <= to)).sort((a, b) => (b.port === port) - (a.port === port));
 
 // Waits for the app to listen and answer; the order of ports: the one the recipe expects first.
-export async function answer(recipe, wait = WAIT_MS) {
+// first: run once it listens, before any request is sent.
+export async function answer(recipe, wait = WAIT_MS, first = undefined) {
   const paths = ['/', ...(recipe.ready ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && p !== '/')].slice(0, 5);
   const deadline = Date.now() + wait;
   let last = { state: 'silent' };
@@ -544,6 +545,10 @@ export async function answer(recipe, wait = WAIT_MS) {
   let pageAt = 0;
   while (Date.now() < deadline) {
     const ats = ownPorts(listening(), recipe.port);
+    if (ats.length) {
+      await first?.();
+      first = undefined;
+    }
     for (const at of ats) {
       const statuses = [];
       for (const p of paths) {
@@ -654,9 +659,15 @@ const namesIn = (path) => {
   }
 };
 
-export async function main(recipePath, resultPath, secretsPath) {
+// How long the code of before a change may take: past it nothing is shown of it, and the change is tried all the same.
+const OLD_MS = 180_000;
+
+// how, at: old leaves at that place what the databases lack and what the app was given, and new starts another tree
+// on that, with nothing set up again.
+export async function main(recipePath, resultPath, secretsPath, how, at) {
   const recipe = JSON.parse(readFileSync(recipePath, 'utf8'));
-  made = readMade(join(dirname(resultPath), '.made'));
+  const before = how === 'new' ? JSON.parse(readFileSync(at, 'utf8')) : undefined;
+  made = before?.made ?? readMade(join(dirname(resultPath), '.made'));
   const dir = join('/srv/app', recipe.appDir ?? recipe.dir ?? '');
   // With no list of what to hide, none of the app's own words are sent.
   let hide;
@@ -667,21 +678,34 @@ export async function main(recipePath, resultPath, secretsPath) {
   } catch {
     hide = () => 'its own words are not shown, since what to hide in them could not be read';
   }
-  const needs = [];
-  services(recipe, needs);
-  const added = {};
+  const needs = [...(before?.needs ?? [])];
+  if (!before) services(recipe, needs);
+  const added = { ...before?.added };
   const env = appEnv(recipe, added);
   const unmade = unmadeSaid(recipe, process.env.TRIMATES_UNMADE);
   if (unmade) needs.push(unmade);
   if (recipe.devVars && !devVars(dir, env)) needs.push('its .dev.vars could not be written in the VM');
-  steps(recipe, dir, env, needs, 'migrate', hide);
-  steps(recipe, dir, env, needs, 'seed', hide);
+  if (!before) {
+    steps(recipe, dir, env, needs, 'migrate', hide);
+    steps(recipe, dir, env, needs, 'seed', hide);
+  }
+  const lacks = [...needs];
+  const leave = () => how === 'old' && writeFileSync(at, JSON.stringify({ needs: lacks, added, made }), { mode: 0o600 });
+  leave();
   const startedAt = Date.now();
+  // Only of the first try that listens: what a later one finds written, an earlier one may have been asked for.
+  let look = how === 'old' ? () => {
+    look = undefined;
+    sh(process.execPath, ['/opt/vmrun/carry.mjs', 'read', recipePath, '/srv/app', `${at}.before`]);
+  } : undefined;
   const { result, attempts, log } = await tries(recipe, added, (given, n) => {
+    const left = how === 'old' ? startedAt + OLD_MS - Date.now() : WAIT_MS;
+    if (left <= 0) return { state: 'silent' };
     if (n > 1 && recipe.devVars) devVars(dir, given);
     start(recipe, dir, given);
-    return answer(recipe);
+    return answer(recipe, Math.min(WAIT_MS, left), look);
   }, journal);
+  leave();
   if (recipe.plans) writeFileSync(join(dirname(resultPath), '.env-used'), JSON.stringify(appEnv(recipe, added)), { mode: 0o600 });
   if (result.state !== 'up') {
     const unserved = staticExport(log, dir, () => runAs('runuser', ['-u', APP_USER, '--', 'head', '-c', '4096', join(dir, '.next/export-detail.json')]).stdout);
@@ -707,7 +731,7 @@ export async function main(recipePath, resultPath, secretsPath) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === '--made') {
   writeFileSync(process.argv[4], JSON.stringify(madeFor(JSON.parse(readFileSync(process.argv[3], 'utf8')))), { mode: 0o600 });
 } else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.argv[2], process.argv[3], process.argv[4]).catch((e) => {
+  main(...process.argv.slice(2)).catch((e) => {
     writeFileSync(process.argv[3], JSON.stringify({ ready: false, attempts: 0, added: [], needs: [cut(printable(`starting failed in Trimates' own step: ${plainWords(String(e?.message ?? e))}`))], ms: 0 }));
     process.exit(0);
   });

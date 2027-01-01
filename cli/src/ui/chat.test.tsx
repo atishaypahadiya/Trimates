@@ -40,8 +40,8 @@ describe('the chat', () => {
     await say(r, 'hi');
     await shows(r, () => brain().sent.length === 1);
     const { system } = brain().sent[0]!;
-    expect(system).toContain('Itten for design, Kerckhoffs for security and Erlang for load');
-    expect(system).toContain('Kerckhoffs, Itten and Erlang are connected');
+    expect(system).toContain('design (Itten), security (Kerckhoffs) and load (Erlang)');
+    expect(system).toContain('All three checks are ready');
     expect(system).toContain('The working directory is ~/projects/shop.');
     expect(system).not.toContain(FOLDER);
     for (const rule of ['Answer first', 'Short, plain sentences', 'No em dashes', 'No closing pleasantries', 'No emoji']) expect(system).toContain(rule);

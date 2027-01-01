@@ -101,6 +101,11 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `word.name` | `string` | no |  |
 | `word.why` | `string` | no |  |
 | `word.checks` | array of `string` | no | The checks that would have reported the route. |
+| `same` | array of `object` | no | The other places of the project with the same fault, which are one report with this one: each as it would have been reported alone. |
+| `same[].fingerprint` | `string` | yes |  |
+| `same[].message` | `string` | yes |  |
+| `same[].locations` | array of `object` | yes |  |
+| `same[].fix` | `object` | no | As fix below, for this place. |
 | `strength` | `"MUST"`, `"SHOULD"`, `"MAY"` | yes | From the rule, as written in reference/. A waiver can lower severity; it cannot change strength. |
 | `cwe` | array of `string` | yes |  |
 | `asvs` | array of `string` | no |  |
@@ -187,13 +192,17 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `notJudged` | `object` | no | On an info finding that says a check did not run: what it left unjudged, for a caller to show apart from findings. routes: a framework whose routes are not read; advisories: dependencies with no advisory file to check them against. |
 | `notJudged.what` | `"routes"`, `"advisories"` | yes |  |
 | `notJudged.framework` | `string` | no | For routes: the framework, as its name is written (Hono). |
-| `notJudged.routes` | array of `object` | no | For routes of a framework that is read: each route that could not be judged, and why. Without it, none of the framework's routes were. |
+| `notJudged.routes` | array of `object` | no | For routes of a framework that is read: each route that could not be judged, and why. Without it and without gaps, none of the framework's routes were. |
 | `notJudged.routes[].method` | `string` | no |  |
 | `notJudged.routes[].path` | `string` | no |  |
 | `notJudged.routes[].file` | `string` | yes |  |
 | `notJudged.routes[].line` | `integer` | yes |  |
 | `notJudged.routes[].why` | `string` | yes |  |
 | `notJudged.routes[].checks` | array of `string` | no | The checks that could not judge this route, on a routes-not-judged note. |
+| `notJudged.gaps` | array of `object` | no | For routes of NestJS: each place that sets up an app and was not read, so that routes may be missing. |
+| `notJudged.gaps[].file` | `string` | yes |  |
+| `notJudged.gaps[].line` | `integer` | yes |  |
+| `notJudged.gaps[].why` | `string` | yes |  |
 | `notJudged.project` | `string` | no | For routes, on a routes-not-judged note: the package's directory, . for the subject itself. |
 | `notJudged.checks` | array of `string` | no | On a routes-not-judged note: every check that left something unjudged. |
 | `notJudged.causes` | array of `object` | no | On a routes-not-judged note: one entry for each reason, with how many routes it holds up and up to three to look at first, those that change what the request names by an id before the rest. |

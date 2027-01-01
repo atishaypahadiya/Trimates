@@ -118,28 +118,28 @@ function ittenApp(plan: FakeInspectorPlan, columns = 80) {
   const r = renderAt(<App version="0.0.1" folder={folder} services={s} />, columns, 44);
   return { r, fake };
 }
-const yes = (r: ReturnType<typeof renderAt>, key = '\r') => answer(r, 'Run Itten (read-only)', ANSWER_GUARD_MS, key);
+const yes = (r: ReturnType<typeof renderAt>, key = '\r') => answer(r, 'Run the design check (Itten), read-only,', ANSWER_GUARD_MS, key);
 
 describe('an Itten check on the screen', () => {
   for (const columns of [60, 80, 105, 120])
     it(`asks first, naming the page and the one port the browser may reach, at ${columns} columns`, async () => {
       const { r, fake } = ittenApp({}, columns);
       await say(r, 'how does my landing page look?');
-      const frame = await shows(r, 'Run Itten (read-only)');
+      const frame = await shows(r, 'Run the design check (Itten), read-only,');
       expect(fake.calls()).toEqual([]);
-      expect(body(frame)).toContain("don't ask again for Itten on");
+      expect(body(frame)).toContain("don't ask again for the design check");
       // Every line of why it is safe, wrapped or not, starts under the command, inside the border.
       const box = body(frame).split('\n');
-      const from = box.findIndex((l) => l.includes('Itten opens the page'));
+      const from = box.findIndex((l) => l.includes('Trimates opens the page'));
       const explanation = box.slice(from, box.findIndex((l, i) => i > from && /^ {2}│ +│$/.test(l.trimEnd())));
       expect(explanation.length).toBeGreaterThan(columns < 120 ? 1 : 0);
       for (const line of explanation) expect(line).toMatch(/^ {2}│ {3}\S/);
       // The answer that remembers the page wraps under its own text, past the marker and its number.
-      const two = box.findIndex((l) => /2\. Yes, and don't ask again for Itten/.test(l));
+      const two = box.findIndex((l) => /2\. Yes, and don't ask again for the design check/.test(l));
       const always = box.slice(two, box.findIndex((l) => /3\. No/.test(l)));
       expect(always.length).toBeGreaterThan(columns <= 80 ? 1 : 0);
       for (const line of always.slice(1)) expect(line).toMatch(/^ {2}│ {6}\S/);
-      expect(always.map((l) => l.slice(9, l.lastIndexOf('│')).trim()).join(' ')).toBe("Yes, and don't ask again for Itten on http://localhost:5173 in this session");
+      expect(always.map((l) => l.slice(9, l.lastIndexOf('│')).trim()).join(' ')).toBe("Yes, and don't ask again for the design check (Itten) on http://localhost:5173 in this session");
       expect(steady(body(frame))).toMatchSnapshot();
     }, SCREEN_TEST_MS);
 
@@ -393,5 +393,5 @@ describe.skipIf(process.env.TRIMATES_REAL_INSPECTORS !== '1')('the real Kerckhof
     expect(sent).toContain('Sets SESSION_SECRET, whose name says it is secret, to a value.');
     const seen = [r.allFrames(), sent, JSON.stringify([...s.sessions.saved.values()])].join('\n');
     for (const value of [stripe, aws, session, url, password, stripe.slice(0, 16)]) expect(seen).not.toContain(value);
-  }, 60_000);
+  });
 });

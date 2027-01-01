@@ -40,7 +40,7 @@ describe('the page of a project', () => {
     expect(devCommand(project({ 'package.json': '{', 'index.html': '' }))).toBeUndefined();
   });
 
-  it.skipIf(process.platform !== 'darwin')('is found as macOS itself says it', { timeout: 20_000 }, async () => {
+  it.skipIf(process.platform !== 'darwin')('is found as macOS itself says it', async () => {
     const at = join(dir, 'real', 'web');
     mkdirSync(at, { recursive: true });
     const child = spawn(process.execPath, ['-e', "const s = require('net').createServer().listen(0, '127.0.0.1', () => console.log(s.address().port))"], { cwd: at, stdio: ['ignore', 'pipe', 'ignore'] });

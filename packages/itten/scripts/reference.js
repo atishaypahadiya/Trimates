@@ -178,14 +178,14 @@ const THRESHOLDS = {
   ],
   'placeholder-text': [],
   'writing-pattern': [
-    ...T(N, /if \(letters < (\d+) \|\| !live\(b, check\)\) continue;/, 'letters, the fewest in a block in capitals that is judged'),
+    ...T(N, /if \(cased < (\d+) \|\| cased < letters \/ (\d+) \|\| !live\(b, check\)\) continue;/, 'letters with two cases, the fewest in a block in capitals that is judged', 'as the divisor of all its letters: the fewest that must have two cases'),
     ...T(N, /if \(lines\(b\) < (\d+)\) continue;/, 'lines, the fewest in a block in capitals that is reported'),
   ],
   'image-broken': [],
   'image-scale': T(N, /if \(scale > ([\d.]+)\) report\('image-scale'/, 'times its pixels, the most an image may be drawn across in device pixels'),
   'image-aspect': T(N, /if \(Math\.abs\(drift - 1\) > ([\d.]+)\) report\('image-aspect'/, 'of its proportions, the most an image may be stretched along one axis'),
   'focus-visible': [
-    ...T(I, /const FOCUS_STOPS = (\d+), FOCUS_PAD = (\d+), FOCUS_CONTRAST = (\d+), FOCUS_SEEN = ([\d.]+);/, 'Tab stops, the most judged', 'px around the element in which focus must change a pixel', ':1, the change of contrast at which a pixel counts as changed (WCAG 2.4.13)', 'of a 1 px line around the element, the least change that counts as visible'),
+    ...T(I, /const FOCUS_STOPS = (\d+), FOCUS_PAD = (\d+), FOCUS_CONTRAST = (\d+), FOCUS_FAINT = ([\d.]+), FOCUS_SEEN = ([\d.]+);/, 'Tab stops, the most judged', 'px around the element in which focus must change a pixel', ':1, the change of contrast at which a pixel counts as changed (WCAG 2.4.13)', ':1, the change at which it counts as faint', 'of a 1 px line around the element, the least change that counts as visible'),
     ...T(N, /q\.left - p\.left > (\d+)/, 'px, the farthest a wrapper may stand from the element on any side and still be read with it'),
   ],
   flash: [
