@@ -49,7 +49,16 @@ export type Finding = {
   dark?: true;
   // The selectors of the elements it is on, where two looks at one page are laid side by side.
   on?: string[];
+  // A finding about the whole app that layout or structure leaves without an edit: what it is about, for whoever writes one.
+  // The words in it are the page's.
+  work?: OpenWork;
 };
+
+export type Spot = { words: string; kind: string; page: string; h?: number; size?: number; by?: number; file?: string; line?: number; beside?: { words: string; kind: string; h: number } };
+// sizes: what the app uses and how often, by Itten's own count.
+export const SIZES = ['buttonHeights', 'fieldHeights', 'fieldText', 'textSizes', 'corners'] as const;
+export type AppSizes = { [K in (typeof SIZES)[number]]?: { value: number; count: number }[] } & { textColours?: { value: string; count: number }[] };
+export type OpenWork = { spots: Spot[]; sizes: AppSizes };
 
 // pages: where it was seen. rest: what of it the edits beside it leave as it is; unready: why there are none. edits and
 // offered are those of ready and offer in the words a person reads, which is all of an edit a screen or a record gets;

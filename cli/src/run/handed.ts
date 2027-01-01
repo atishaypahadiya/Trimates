@@ -24,7 +24,7 @@ const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOOKS = ['by-hand', 'owner-word', 'good-practice'] as const;
 const FIELDS = ['inspector', 'rule', 'severity', 'file', 'line', 'message', 'routes', 'look', 'sort', 'shown', 'cause', 'ready', 'plan', 'offer', 'design'] as const;
 
-export type HandedFinding = { inspector: Inspector; plan?: LockPlan } & Omit<Finding, 'snippet' | 'notRun' | 'closer' | 'dark' | 'on'>;
+export type HandedFinding = { inspector: Inspector; plan?: LockPlan } & Omit<Finding, 'snippet' | 'notRun' | 'closer' | 'dark' | 'on' | 'work'>;
 type Refused = { rule: string; file: string; why: string };
 export type Handed = { findings: HandedFinding[]; dropped: number; plansRefused?: Refused[]; offersRefused?: Refused[] };
 

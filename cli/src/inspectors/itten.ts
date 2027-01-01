@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { FAULTS, type Look, type Looks, type SeenPage, type Who } from '../run/design-looks.js';
 import { editsOf, takeReady } from './ready.js';
 import { readReport, type Shape } from './report.js';
-import { countOf, type InspectorAdapter, type InspectorResult, MEASURED, noCounts, type PagesRead, type RunOutput } from './types.js';
+import { type AppSizes, countOf, type InspectorAdapter, type InspectorResult, MEASURED, noCounts, type PagesRead, type RunOutput, SIZES, type Spot } from './types.js';
 
 // Itten 0.5.3, read at its v0.5.3 commit (a2b199f) in packages/itten (inspector/inspect.js, inspector/usage.js,
 // docs/CONTRACT.md, the schemas) and run inside Trimates' fence on a page served on 127.0.0.1, 2026-12-18.
@@ -115,6 +115,36 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object'
 const line = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
 const lines = (v: unknown, most: number) => (Array.isArray(v) ? v.slice(0, most).flatMap((x) => line(x, 300) ?? []) : []);
 
+const plain = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100_000;
+const KIND = /^[a-z][a-z0-9 -]{0,39}$/;
+const SPOTS_MOST = 60;
+// Without the word "work", or with one part that cannot be read, nobody is asked to write an edit for it.
+function spotsOf(i: Record<string, unknown>): Spot[] | undefined {
+  if (i.open !== 'work' || i.fix || i.offer || !Array.isArray(i.spots) || !i.spots.length || i.spots.length > SPOTS_MOST) return undefined;
+  const spots = i.spots.map((v): Spot | undefined => {
+    const s = obj(v);
+    const b = obj(s.beside);
+    const beside = typeof b.words === 'string' && typeof b.kind === 'string' && KIND.test(b.kind) && plain(b.h) ? { words: b.words.slice(0, 300), kind: b.kind, h: b.h } : undefined;
+    if (typeof s.words !== 'string' || typeof s.kind !== 'string' || !KIND.test(s.kind) || typeof s.page !== 'string' || (s.beside !== undefined && !beside)) return undefined;
+    const file = line(s.file, 500);
+    return { words: s.words.slice(0, 300), kind: s.kind, page: s.page.slice(0, 2000), ...(plain(s.h) ? { h: s.h } : {}), ...(plain(s.size) ? { size: s.size } : {}), ...(plain(s.by) ? { by: s.by } : {}), ...(file && Number.isInteger(s.line) && (s.line as number) > 0 ? { file, line: s.line as number } : {}), ...(beside ? { beside } : {}) };
+  });
+  return spots.every((s) => s !== undefined) ? spots : undefined;
+}
+
+const SIZES_MOST = 40;
+const COLOUR = /^#[0-9a-f]{6}(?: at \d{1,3}%)?$/i;
+function sizesOf(json: string | undefined): AppSizes {
+  let m: Record<string, unknown>;
+  try {
+    m = obj(obj(JSON.parse(json ?? '')).measures);
+  } catch {
+    return {};
+  }
+  const list = <T>(v: unknown, is: (x: unknown) => x is T) => (Array.isArray(v) ? v.slice(0, SIZES_MOST).flatMap((x) => ((o) => (is(o.value) ? [{ value: o.value, count: count(o.count) }] : []))(obj(x))) : []);
+  return { ...Object.fromEntries(SIZES.flatMap((k) => ((xs) => (xs.length ? [[k, xs]] : []))(list(m[k], plain)))), ...((xs) => (xs.length ? { textColours: xs } : {}))(list(m.textColours, (x): x is string => typeof x === 'string' && COLOUR.test(x))) };
+}
+
 const takeDesign: Shape = (written, read) => {
   const i = obj(written.itten);
   const f = takeReady('itten')(written, read);
@@ -127,6 +157,7 @@ const takeDesign: Shape = (written, read) => {
   const edits = note ? editsOf(obj(i.offer).edits) : undefined;
   const seen = obj(i.seen);
   const { elements } = obj(written.where);
+  const spots = spotsOf(i);
   const on = Array.isArray(elements) ? elements.slice(0, 200).flatMap((e) => line(obj(e).sel, 500) ?? []) : [];
   return {
     ...f,
@@ -134,6 +165,7 @@ const takeDesign: Shape = (written, read) => {
     ...(line(cause.file, 500) && Number.isInteger(cause.line) && (cause.line as number) > 0 ? { cause: { file: line(cause.file, 500)!, line: cause.line as number } } : {}),
     ...(edits && !edits.some((e) => 'was' in e) ? { offer: { changes: note!, may: [], edits } } : {}),
     ...(head ? { design: { head, change: change ?? '', pages: lines(i.pages, PAGES_MOST), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}) } } : {}),
+    ...(spots ? { work: { spots, sizes: {} } } : {}),
     ...(on.length ? { on } : {}),
     ...('dark' in seen && Object.keys(seen).length === 1 ? { dark: true as const } : {}),
   };
@@ -166,14 +198,15 @@ const isPage = (v: unknown): v is SeenPage => {
   const p = obj(v);
   return text(p.page, 2000) && text(p.landed, 2000) && size(p.width) && size(p.status)
     && all(p.faults, (f) => FAULTS.some((c) => c === f.check) && isWho(f.who) && size(f.by))
-    && all(p.controls, (c) => isWho(c.who) && size(c.w) && size(c.h) && typeof c.focus === 'boolean')
+    && all(p.controls, (c) => isWho(c.who) && size(c.w) && size(c.h) && typeof c.focus === 'boolean' && (c.boxed === undefined || typeof c.boxed === 'boolean') && (c.look === undefined || text(c.look)))
     && all(p.rows, (r) => isWho(r.a) && isWho(r.b) && size(r.by))
-    && all(p.lines, (l) => isWho(l.who) && size(l.chars));
+    && all(p.lines, (l) => isWho(l.who) && size(l.chars))
+    && (p.texts === undefined || all(p.texts, (t) => isWho(t.who) && text(t.look)));
 };
 const isLook = (v: unknown): v is Look => {
   const l = obj(v);
   return Array.isArray(l.seen) && l.seen.every(isPage)
-    && all(l.found, (f) => text(f.check, 100) && text(f.cause, 10_000) && (f.file === undefined || text(f.file)) && text(f.head) && Array.isArray(f.pages) && f.pages.every((p) => text(p, 2000)) && [f.places, f.stays].every((w) => w === undefined || (Array.isArray(w) && w.length <= LOOK_MOST && w.every((x) => text(x, 60)))));
+    && all(l.found, (f) => text(f.check, 100) && text(f.cause, 10_000) && (f.file === undefined || text(f.file)) && text(f.head) && Array.isArray(f.pages) && f.pages.every((p) => text(p, 2000)) && [f.places, f.stays, f.own].every((w) => w === undefined || (Array.isArray(w) && w.length <= LOOK_MOST && w.every((x) => text(x, 60)))));
 };
 
 // One part that is not what it writes, and none of it is taken: half a measurement would call an edit harmless.
@@ -195,7 +228,8 @@ export function parsePages(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> 
   if (!pages) return { status: 'error', counts: noCounts(), findings: [], error: 'The design check did not say which pages it read, so there is nothing to rely on' };
   // Which pages could not be read is in pages, one by one.
   const unread = partial && /(?:^|; )(\d+ findings? in the report could not be read)$/.exec(partial)?.[1];
-  return { ...r, pages, ...(unread ? { partial: unread } : {}) };
+  const sizes = sizesOf(run.report);
+  return { ...r, findings: r.findings.map((f) => (f.work ? { ...f, work: { ...f.work, sizes } } : f)), pages, ...(unread ? { partial: unread } : {}) };
 }
 
 export function parseItten(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {

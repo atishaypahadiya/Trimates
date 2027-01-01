@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanLooks, compareLooks, type Look, pointOf, type SeenPage, type Who } from './design-looks.js';
+import { cleanLooks, changedElsewhere, compareLooks, type Look, pointOf, type SeenPage, type Who, movedTo } from './design-looks.js';
 
 const who = (words: string, classes = '', tag = 'button'): Who => ({ tag, classes, words });
 const page = (o: Partial<SeenPage> = {}): SeenPage => ({ page: '/', width: 1280, landed: '/', status: 200, faults: [], controls: [], rows: [], lines: [], ...o });
@@ -90,7 +90,7 @@ describe('the page’s own unrest', () => {
 
   it('leaves out a page that one look before did not get', () => {
     const none: Look = { seen: [], found: [] };
-    expect(compare([look(), none], look({ faults: [fault('cut', 'Total', 0)] }))).toEqual({ worse: [], told: [], pages: [], widths: [] });
+    expect(compare([look(), none], look({ faults: [fault('cut', 'Total', 0)] }))).toEqual({ worse: [], plain: [], told: [], pages: [], widths: [] });
   });
 });
 
@@ -132,7 +132,7 @@ it('tells a new finding about the whole app beside the edit, and a pair in a row
 
 it('says which pages and widths it compared', () => {
   const both: Look = { seen: [page(), page({ width: 390 }), page({ page: '/orders', landed: '/orders' })], found: [] };
-  expect(compare(both, both)).toEqual({ worse: [], told: [], pages: ['/', '/orders'], widths: [390, 1280] });
+  expect(compare(both, both)).toEqual({ worse: [], plain: [], told: [], pages: ['/', '/orders'], widths: [390, 1280] });
 });
 
 describe('a page that means harm', () => {
@@ -176,5 +176,45 @@ describe('an edit that mends a part', () => {
 
   it('is never asked of one that is for the whole point', () => {
     expect(pointOf({ rule: 'faint-text', cause: finding.cause }, before, twice(at(['Draft'])))).toBe('there');
+  });
+});
+
+describe('what an edit takes away or changes beside its point', () => {
+  const text = (words: string, look = 'black|16px|sans', classes = '', tag = 'p') => ({ who: who(words, classes, tag), look });
+
+  it('calls a text that no longer shows worse, by its words, and says it to a model without them', () => {
+    const r = compare(look({ page: '/cart', width: 390, texts: [text('Total'), text('Total'), text('Paid')] }), look({ page: '/cart', width: 390, texts: [text('Total'), text('Paid', 'black|16px|sans', 'x', 'span')] }));
+    expect(r.worse).toEqual(['"Total" no longer shows on /cart at 390 px']);
+    expect(r.plain).toEqual(['a text no longer showed']);
+  });
+
+  it('tells a button that is gone once, and a text that only one look had not at all', () => {
+    const r = compare(look({ texts: [text('Save')], controls: [control('Save')] }), look({ texts: [], controls: [] }));
+    expect(r.worse).toEqual(['"Save" no longer shows on / at 1280 px']);
+    expect(compare([look({ texts: [text('12:01')] }), look({ texts: [text('12:02')] })], look({ texts: [] })).worse).toEqual([]);
+  });
+
+  it('calls a control that lost its box worse, since it would then stand in no row that is measured', () => {
+    const r = compare(look({ controls: [control('Save', 36, { boxed: true })] }), look({ controls: [control('Save', 36, { boxed: false })] }));
+    expect(r.worse).toEqual(['"Save" lost the box it had on / at 1280 px']);
+  });
+
+  const many = (n: number, set: string) => ({ texts: Array.from({ length: n }, (_, i) => text(`Word ${i}`, set)), controls: [] });
+  const elsewhere = (a: Look, b: Look, own: string[] = []) => changedElsewhere(twice(a), twice(b), new Set(own));
+  it('counts what is set otherwise, once on a page whatever the widths, and not what the point is about', () => {
+    const at = (set: string): Look => ({ seen: [page(many(30, set)), page({ width: 390, ...many(30, set) })], found: [] });
+    expect(elsewhere(at('black|16px|sans'), at('black|18px|sans'))).toBe(30);
+    expect(elsewhere(at('black|16px|sans'), at('black|18px|sans'), ['Word 1', 'Word 2'])).toBe(28);
+    expect(elsewhere(at('black|16px|sans'), at('black|16px|sans'))).toBe(0);
+    const one = look({ texts: [], controls: [control('Save', 36, { look: 'a|16|36' })] });
+    expect(elsewhere(one, look({ texts: [], controls: [control('Save', 40, { look: 'a|16|40' })] }))).toBe(1);
+  });
+  it('does not say how much changed where a look could not hold the texts', () => {
+    expect(elsewhere(look(many(1, 'a')), look())).toBeUndefined();
+  });
+  it('sees the same point told of another cause', () => {
+    const f = (cause: string) => ({ check: 'row-height', cause, head: 'h', pages: ['/'] });
+    expect(movedTo({ rule: 'row-height' }, twice(look({}, [f('class|py-2')])), twice(look({}, [f('class|py-3')])))).toBe(true);
+    expect(movedTo({ rule: 'row-height' }, twice(look({}, [f('class|py-2')])), twice(look({}, [])))).toBe(false);
   });
 });

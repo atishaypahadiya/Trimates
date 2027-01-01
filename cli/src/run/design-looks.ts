@@ -14,14 +14,17 @@ export type SeenPage = {
   landed: string;
   status: number;
   faults: Fault[];
-  controls: { who: Who; w: number; h: number; focus: boolean }[];
+  // boxed: it has a ground or an outline of its own. look: how it is set, as one word to compare.
+  controls: { who: Who; w: number; h: number; focus: boolean; boxed?: boolean; look?: string }[];
   // Two controls side by side, and the difference of their heights.
   rows: { a: Who; b: Who; by: number }[];
   lines: { who: Who; chars: number }[];
+  // Every text a reader can see, by its own words; left out where there are more than a look may hold.
+  texts?: { who: Who; look: string }[];
 };
 // found: the findings about the whole app, each with what causes it. places: the words of each place one is on, and stays:
-// of those its ready edit leaves, where its check can say them.
-export type Look = { seen: SeenPage[]; found: { check: string; cause: string; file?: string; head: string; pages: string[]; places?: string[]; stays?: string[] }[] };
+// of those its ready edit leaves, where its check can say them. own: the words of what a finding without an edit is about.
+export type Look = { seen: SeenPage[]; found: { check: string; cause: string; file?: string; head: string; pages: string[]; places?: string[]; stays?: string[]; own?: string[] }[] };
 export type Looks = readonly [Look, Look];
 
 // Every string in it, as the pages and the code wrote them. The same words come many times, and hiding is slow.
@@ -31,7 +34,8 @@ export function cleanLooks(looks: Looks, clean: (text: string) => string): Looks
   const once = (s: string) => known.get(s) ?? (known.set(s, clean(s.replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, ''))), known.get(s)!);
   return JSON.parse(JSON.stringify(looks), (_key, v: unknown) => (typeof v === 'string' ? once(v) : v)) as Looks;
 }
-export type LooksCompared = { worse: string[]; told: string[]; pages: string[]; widths: number[] };
+// plain: each of worse without a word of the page, for a model that is to try again.
+export type LooksCompared = { worse: string[]; plain: string[]; told: string[]; pages: string[]; widths: number[] };
 
 const LONG = 90;
 const SHORT = 30;
@@ -88,10 +92,22 @@ const FAULT_SAID: Record<Fault['check'], (w: Who) => string> = {
   small: (w) => `${named(w)} is smaller, and under 24 px`,
 };
 
+const FAULT_PLAIN: Record<Fault['check'], string> = {
+  cut: 'a text was cut off',
+  'sticks-out': 'something stuck out of its box',
+  overlap: 'a text overlapped another',
+  scroll: 'a page scrolled sideways',
+  faint: 'a text was harder to read',
+  edge: 'the edge of a field was harder to see',
+  small: 'a control was smaller, and under 24 px',
+};
+
 const at = (looks: Looks, side: 0 | 1, p: Pick<SeenPage, 'page' | 'width'>) => looks[side].seen.find((x) => x.page === p.page && x.width === p.width);
 
-function comparePage(before: [SeenPage, SeenPage], after: [SeenPage, SeenPage], where: string): Pick<LooksCompared, 'worse' | 'told'> {
+function comparePage(before: [SeenPage, SeenPage], after: [SeenPage, SeenPage], where: string): Pick<LooksCompared, 'worse' | 'plain' | 'told'> {
   const worse: string[] = [];
+  const plain: string[] = [];
+  const bad = (said: string, as: string) => void (worse.push(said), plain.push(as));
   const told: string[] = [];
   const sides = <T, K extends Known>(list: (p: SeenPage) => T[], known: (x: T) => K) => [before, after].map(([one, two]) => both(list(one).map(known), list(two).map(known))) as [Both<K>[], Both<K>[]];
 
@@ -99,48 +115,67 @@ function comparePage(before: [SeenPage, SeenPage], after: [SeenPage, SeenPage], 
     const [was, now] = sides((p) => p.faults.filter((f) => f.check === check), (f) => f);
     const { pairs, onlyB } = paired(was, steady(now));
     const grew = pairs.filter(([b, a]) => a.lo - b.hi > spread(b));
-    for (const x of [...onlyB, ...grew.map(([, a]) => a)]) worse.push(`${FAULT_SAID[check](x.who)} ${where}`);
+    for (const x of [...onlyB, ...grew.map(([, a]) => a)]) bad(`${FAULT_SAID[check](x.who)} ${where}`, FAULT_PLAIN[check]);
   }
 
   const [had, have] = sides((p) => p.controls, (c) => ({ ...c, by: c.h }));
   const controls = paired(steady(had), have);
-  for (const x of controls.onlyA) worse.push(`${named(x.who)} no longer shows ${where}`);
-  for (const [b, a] of controls.pairs) if (b.of.every((c) => c.focus) && !a.once && a.of.every((c) => !c.focus)) worse.push(`${named(b.who)} no longer takes focus ${where}`);
+  for (const x of controls.onlyA) bad(`${named(x.who)} no longer shows ${where}`, 'a control no longer showed');
+  for (const [b, a] of controls.pairs) if (b.of.every((c) => c.focus) && !a.once && a.of.every((c) => !c.focus)) bad(`${named(b.who)} no longer takes focus ${where}`, 'a control no longer took focus');
+  for (const [b, a] of controls.pairs) if (b.of.every((c) => c.boxed) && !a.once && a.of.every((c) => c.boxed === false)) bad(`${named(b.who)} lost the box it had ${where}`, 'a control lost its ground and its outline');
+
+  // A control that is gone is told once, by its name, and not again by the words in it.
+  const gone = new Set(controls.onlyA.map((x) => x.who.words));
+  if ([...before, ...after].every((p) => p.texts)) {
+    const [textsWere, textsAre] = sides((p) => p.texts!, (t) => ({ who: t.who, by: 0 }));
+    const words = (w: Who) => JSON.stringify(w.words);
+    const left = counted(textsAre.map((t) => words(t.who)));
+    for (const x of steady(textsWere)) {
+      const n = left.get(words(x.who)) ?? 0;
+      left.set(words(x.who), n - 1);
+      if (n <= 0 && !gone.has(x.who.words)) bad(`${named(x.who)} no longer shows ${where}`, 'a text no longer showed');
+    }
+  }
 
   const pairOf = (r: SeenPage['rows'][number]) => ({ ...r, who: { tag: `${r.a.tag} ${r.b.tag}`, classes: JSON.stringify([r.a.classes, r.b.classes]), words: JSON.stringify([r.a.words, r.b.words]) } });
   const [rowsWere, rowsAre] = sides((p) => p.rows, pairOf);
   for (const [b, a] of paired(steady(rowsWere), steady(rowsAre)).pairs) {
     if (b.hi > UNEVEN || a.lo - b.hi <= spread(b)) continue;
     const [r] = a.of;
-    (tenth(a.lo) > LEVEL ? worse : told).push(`${named(r!.a)} and ${named(r!.b)} now differ by ${tenth(a.lo)} px in height ${where}`);
+    const said = `${named(r!.a)} and ${named(r!.b)} now differ by ${tenth(a.lo)} px in height ${where}`;
+    if (tenth(a.lo) > LEVEL) bad(said, 'two controls side by side that stood at one height no longer did');
+    else told.push(said);
   }
 
   const [linesWere, linesAre] = sides((p) => p.lines, (l) => ({ who: l.who, by: l.chars }));
   const lines = paired(steady(linesWere), steady(linesAre));
   const unsure = new Set(linesWere.filter((b) => b.once).map((b) => loose(b.who)));
-  for (const x of lines.onlyB) if (x.lo > LONG && !unsure.has(loose(x.who))) worse.push(`a line of ${named(x.who)} has ${x.lo} characters ${where}`);
+  for (const x of lines.onlyB) if (x.lo > LONG && !unsure.has(loose(x.who))) bad(`a line of ${named(x.who)} has ${x.lo} characters ${where}`, `a line was longer than ${LONG} characters`);
   for (const [b, a] of lines.pairs) {
     const moved = Math.max(a.lo - b.hi, b.lo - a.hi);
     if (moved <= spread(b) || moved <= 0) continue;
     const said = `the lines of ${named(b.who)} went from ${b.lo} to ${a.lo} characters ${where}`;
-    (a.lo > LONG && b.hi <= LONG) || (a.hi < SHORT && b.lo >= SHORT) ? worse.push(said) : told.push(said);
+    if ((a.lo > LONG && b.hi <= LONG) || (a.hi < SHORT && b.lo >= SHORT)) bad(said, a.lo > LONG ? `a line was longer than ${LONG} characters` : `a line was shorter than ${SHORT} characters`);
+    else told.push(said);
   }
-  return { worse, told };
+  return { worse, plain, told };
 }
 
 export function compareLooks(before: Looks, after: Looks): LooksCompared {
-  const out: LooksCompared = { worse: [], told: [], pages: [], widths: [] };
+  const out: LooksCompared = { worse: [], plain: [], told: [], pages: [], widths: [] };
   for (const one of before[0].seen) {
     const two = at(before, 1, one);
     if (!two || two.status !== one.status || two.landed !== one.landed) continue;
     const { page, width } = one;
     const now = [at(after, 0, one), at(after, 1, one)];
     const other = now.find((p) => p && (p.status !== one.status || p.landed !== one.landed));
+    if (other || now.some((p) => !p)) out.plain.push(other ? 'a page answered differently' : 'a page could not be read any more');
     if (now.some((p) => !p)) out.worse.push(`${page} could not be read at ${width} px any more`);
     else if (other) out.worse.push(other.status !== one.status ? `${page} answers ${other.status} at ${width} px, and answered ${one.status} before` : `${page} leads to ${other.landed} at ${width} px, and led to ${one.landed} before`);
     else {
-      const { worse, told } = comparePage([one, two], now as [SeenPage, SeenPage], `on ${page} at ${width} px`);
+      const { worse, plain, told } = comparePage([one, two], now as [SeenPage, SeenPage], `on ${page} at ${width} px`);
       out.worse.push(...worse);
+      out.plain.push(...plain);
       out.told.push(...told);
       if (!out.pages.includes(page)) out.pages.push(page);
       if (!out.widths.includes(width)) out.widths.push(width);
@@ -185,3 +220,38 @@ export function pointOf(finding: Pick<Finding, 'rule' | 'cause' | 'design'>, bef
   if (part) return part;
   return after.some((l) => l.found.some((f) => f.check === finding.rule && had.some((h) => h.cause === f.cause && f.pages.some((p) => h.pages.has(p))))) ? 'there' : 'gone';
 }
+
+// How many texts and controls are set otherwise than before, beside those the point is about: one on a page counts once,
+// whatever the widths. undefined where the looks do not hold them, so that nobody takes silence for none.
+export function changedElsewhere(before: Looks, after: Looks, own: Set<string>): number | undefined {
+  const setOn = (p: SeenPage): { who: Who; look?: string }[] => [...p.texts!, ...p.controls];
+  const looksOf = (p: SeenPage) => {
+    const by = new Map<string, string[]>();
+    for (const x of setOn(p)) by.set(loose(x.who), [...(by.get(loose(x.who)) ?? []), x.look ?? '']);
+    return by;
+  };
+  const most = new Map<string, number>();
+  for (const one of before[0].seen) {
+    const sides = [one, at(before, 1, one), at(after, 0, one), at(after, 1, one)];
+    if (sides.some((p) => !p?.texts || p.controls.some((c) => c.look === undefined))) return undefined;
+    const [b1, b2, a1, a2] = sides.map((p) => looksOf(p!));
+    for (const [key, was] of b1!) {
+      if (own.has((JSON.parse(key) as string[])[1]!)) continue;
+      const [same, now, again] = [b2!, a1!, a2!].map((m) => [...(m.get(key) ?? [])].sort().join('\n'));
+      if (!now || now !== again || [...was].sort().join('\n') !== same || now === same) continue;
+      const left = counted(was);
+      const n = a1!.get(key)!.filter((l) => ((k) => (left.set(l, k - 1), k <= 0))(left.get(l) ?? 0)).length;
+      const on = JSON.stringify([one.page, key]);
+      most.set(on, Math.max(n, most.get(on) ?? 0));
+    }
+  }
+  return [...most.values()].reduce((a, b) => a + b, 0);
+}
+
+// The same point can be told of another cause once an edit has moved it: a model's edit must leave none of that check
+// that was not there before.
+export function movedTo(finding: Pick<Finding, 'rule'>, before: Looks, after: Looks): boolean {
+  const causes = new Set(before.flatMap((l) => l.found.filter((f) => f.check === finding.rule).map((f) => f.cause)));
+  return after.some((l) => l.found.some((f) => f.check === finding.rule && !causes.has(f.cause)));
+}
+export const ownWords = (finding: Pick<Finding, 'rule'>, looks: Looks): Set<string> => new Set(looks.flatMap((l) => l.found.filter((f) => f.check === finding.rule).flatMap((f) => f.own ?? [])));

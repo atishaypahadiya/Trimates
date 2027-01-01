@@ -1,8 +1,14 @@
 import type { Finding } from '../inspectors/types.js';
-import { compareLooks, type Looks, type LooksCompared, pointOf } from './design-looks.js';
+import { changedElsewhere, compareLooks, type Looks, type LooksCompared, movedTo, ownWords, pointOf } from './design-looks.js';
 
 // Which ready design edits stay on the fix branch: each set is measured in a fresh VM beside the same pages without it.
 export const MAX_ROUNDS = 4;
+// What a model is asked for once those are settled, and the VMs its edits may take, one each.
+export const MODEL_ROUNDS = 4;
+export const MODEL_POINTS = 4;
+export const MODEL_TRIES = 2;
+// More than this set otherwise beside the point is a change of the app's look, and not of one place in it.
+export const ELSEWHERE = 20;
 
 // name: of the change, for its commit. findings: what its edits settle.
 export type DesignChange = { name: string; findings: Finding[] };
@@ -13,20 +19,30 @@ export type DesignSteps = {
   put(changes: DesignChange[]): Promise<{ head: string; tree: string; refused: Map<DesignChange, string> } | { error: string }>;
   // before is left out for the look without any edit.
   measure(before?: Measured): Promise<Measured | { error: string }>;
+  // A model's edit for one finding, written on the checkout as put left it. retry: why its last one went back.
+  write?(finding: Finding, retry?: string): Promise<Wrote>;
 };
+// reason is for the person, and can quote a page; retry is for the model, in Trimates' words alone. last: asking for this one
+// again cannot go otherwise; stop: nor can asking for any.
+export type Wrote = { change: DesignChange } | { reason: string; retry: string; last?: true; stop?: true };
+// settled: no edit of its own was needed. tries: how often the model was asked.
+export type PointOutcome = { kept: true; settled?: true } | { kept: false; tries: number; reason: string };
 export type DesignOutcome = { kept: true } | { kept: false; reason: string };
 // told: what changed beside the edits that stayed, and is no fault.
-export type DesignResult = { outcomes: Map<DesignChange, DesignOutcome>; head?: string; pages: string[]; widths: number[]; told: string[]; rounds: number };
+export type DesignResult = { outcomes: Map<DesignChange, DesignOutcome>; head?: string; pages: string[]; widths: number[]; told: string[]; rounds: number; points: Map<Finding, PointOutcome> };
 
 const most = (list: string[]) => `${list.slice(0, 3).join('; ')}${list.length > 3 ? `; and ${list.length - 3} more` : ''}`;
 const STOPPED = 'the run was stopped before it was measured';
 
-export async function designLoop(changes: DesignChange[], steps: DesignSteps, signal?: AbortSignal): Promise<DesignResult> {
+export async function designLoop(changes: DesignChange[], steps: DesignSteps, signal?: AbortSignal, open: Finding[] = []): Promise<DesignResult> {
   const outcomes = new Map<DesignChange, DesignOutcome>();
+  const points = new Map<Finding, PointOutcome>();
+  const untried = (list: Finding[], reason: string) => list.forEach((f) => points.has(f) || points.set(f, { kept: false, tries: 0, reason: signal?.aborted ? STOPPED : `not tried: ${reason}` }));
   const back = (list: DesignChange[], reason: string) => list.forEach((c) => outcomes.set(c, { kept: false, reason }));
   const none = (reason: string): DesignResult => {
     back(changes.filter((c) => !outcomes.has(c)), signal?.aborted ? STOPPED : reason);
-    return { outcomes, pages: [], widths: [], told: [], rounds: 0 };
+    untried(open, reason);
+    return { outcomes, points, pages: [], widths: [], told: [], rounds: 0 };
   };
   const clean = await steps.put([]);
   if ('error' in clean) return none(`the run's checkout could not be made ready: ${clean.error}`);
@@ -35,7 +51,24 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
   const seen = changes.filter((c) => c.findings.every((f) => pointOf(f, before.looks, before.looks) !== 'unseen'));
   back(changes.filter((c) => !seen.includes(c)), 'the copy in the VM does not show what it is for, so nothing could tell whether it helps');
 
-  let kept: { changes: DesignChange[]; tree: string; compared: LooksCompared } | undefined;
+  type Kept = { changes: DesignChange[]; tree: string; looks: Looks; compared: LooksCompared };
+  let kept: Kept | undefined;
+  // What one look at the pages says of batch, on top of what stands.
+  const judge = (after: Measured | { error: string }, tree: string, stand: DesignChange[], batch: DesignChange[]) => {
+    if ('error' in after) return { worse: [after.error], plain: ['the app could not be measured with it'], left: [] as DesignChange[] };
+    const compared = compareLooks(before.looks, after.looks);
+    const there = (list: DesignChange[]) => list.filter((c) => c.findings.some((f) => pointOf(f, before.looks, after.looks) !== 'gone'));
+    const undone = there(stand);
+    const others: [string, string][] = [
+      ...(after.tree !== tree ? [['the files in the VM were not the ones of the branch', 'the app could not be measured with it'] as [string, string]] : []),
+      ...(after.broke ? [[after.broke, 'the app no longer answered as it did, or one of its own checks failed'] as [string, string]] : []),
+    ];
+    const more: [string, string][] = [
+      ...undone.map((c): [string, string] => [`the edit for ${c.name} no longer helped`, 'an edit that stood before it no longer helped']),
+      ...(compared.pages.length || compared.worse.length ? [] : [['no page could be measured the same way twice', 'no page could be measured the same way twice'] as [string, string]]),
+    ];
+    return { worse: [...others.map(([w]) => w), ...compared.worse, ...more.map(([w]) => w)], plain: [...others.map(([, p]) => p), ...compared.plain, ...more.map(([, p]) => p)], left: there(batch), compared, looks: after.looks };
+  };
   let rounds = 0;
   const waiting = seen.length ? [seen] : [];
   while (waiting.length && rounds < MAX_ROUNDS && !signal?.aborted) {
@@ -55,18 +88,7 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
       waiting.push(batch);
       break;
     }
-    const compared = 'error' in after ? undefined : compareLooks(before.looks, after.looks);
-    const left = 'error' in after ? [] : batch.filter((c) => c.findings.some((f) => pointOf(f, before.looks, after.looks) !== 'gone'));
-    const undone = 'error' in after ? [] : stand.filter((c) => c.findings.some((f) => pointOf(f, before.looks, after.looks) !== 'gone'));
-    const worse = 'error' in after
-      ? [after.error]
-      : [
-          ...(after.tree !== put.tree ? ['the files in the VM were not the ones of the branch'] : []),
-          ...(after.broke ? [after.broke] : []),
-          ...compared!.worse,
-          ...undone.map((c) => `the edit for ${c.name} no longer helped`),
-          ...(compared!.pages.length || compared!.worse.length ? [] : ['no page could be measured the same way twice']),
-        ];
+    const { worse, left, ...seenNow } = judge(after, put.tree, stand, batch);
     if (worse.length && batch.length === 1) back(batch, `with it, ${most(worse)}`);
     else if (worse.length) {
       const half = Math.ceil(batch.length / 2);
@@ -75,14 +97,88 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
       back(left, 'what it was made for was still there with it in');
       const rest = batch.filter((c) => !left.includes(c));
       if (rest.length) waiting.push(rest);
-    } else kept = { changes: [...stand, ...batch], tree: put.tree, compared: compared! };
+    } else kept = { changes: [...stand, ...batch], tree: put.tree, looks: seenNow.looks!, compared: seenNow.compared! };
   }
   for (const list of waiting) back(list, signal?.aborted ? STOPPED : 'it was put in beside an edit that made a page worse, and no round was left to measure it without that one');
 
+  const beside: string[] = [];
+  const asked = steps.write && !signal?.aborted ? open.slice(0, MODEL_POINTS) : [];
+  const retries = new Map<Finding, string>();
+  let asks = 0;
+  for (let n = 1; n <= MODEL_TRIES; n++) for (const f of asked) {
+    if (points.get(f)?.kept || (n > 1 && !retries.has(f)) || asks >= MODEL_ROUNDS || signal?.aborted) continue;
+    const stand: Kept | undefined = kept;
+    const gone = (looks: Looks) => pointOf(f, before.looks, looks) === 'gone' && !movedTo(f, before.looks, looks);
+    if (pointOf(f, before.looks, before.looks) === 'unseen') {
+      untried([f], 'the copy in the VM does not show what it is for, so nothing could tell whether an edit helps');
+      continue;
+    }
+    if (stand && gone(stand.looks)) {
+      points.set(f, { kept: true, settled: true });
+      continue;
+    }
+    // Each try starts from the branch as it stands, with nothing of the one before.
+    const clear = await steps.put(stand?.changes ?? []);
+    if ('error' in clear || clear.refused.size) {
+      untried(asked, `the run's checkout could not be made ready: ${'error' in clear ? clear.error : 'an edit that held no longer fits'}`);
+      break;
+    }
+    const not = (reason: string, retry?: string) => {
+      points.set(f, { kept: false, tries: n, reason });
+      if (retry === undefined) retries.delete(f);
+      else retries.set(f, retry);
+    };
+    const wrote = await steps.write!(f, retries.get(f));
+    if (signal?.aborted) {
+      not(STOPPED);
+      break;
+    }
+    if (!('change' in wrote)) {
+      not(wrote.reason, wrote.last || wrote.stop ? undefined : wrote.retry);
+      if (!wrote.stop) continue;
+      untried(asked, wrote.reason);
+      break;
+    }
+    const batch = [wrote.change];
+    const put = await steps.put([...(stand?.changes ?? []), ...batch]);
+    if ('error' in put || put.refused.size) {
+      not(`it could not be put in: ${'error' in put ? put.error : [...put.refused.values()][0]}`, 'it did not fit the code');
+      continue;
+    }
+    asks++;
+    const after = await steps.measure(before);
+    if (signal?.aborted) {
+      not(STOPPED);
+      break;
+    }
+    const { worse, plain, compared, looks } = judge(after, put.tree, stand?.changes ?? [], batch);
+    const elsewhere = looks && changedElsewhere(stand?.looks ?? before.looks, looks, ownWords(f, before.looks));
+    if (looks && elsewhere === undefined) {
+      worse.push('a page holds more texts than could be compared');
+      plain.push('a page holds more texts than could be compared');
+    } else if (elsewhere! > ELSEWHERE) {
+      worse.push(`${elsewhere} other texts and controls look different`);
+      plain.push(`${elsewhere} other texts and controls changed their size, font or colour`);
+    }
+    if (worse.length) not(`with it, ${most(worse)}`, most([...new Set(plain)]));
+    else if (!gone(looks!)) not('what it was made for was still there with it in', 'what it was made for was still measured');
+    else {
+      kept = { changes: [...(stand?.changes ?? []), ...batch], tree: put.tree, looks: looks!, compared: compared! };
+      points.set(f, { kept: true });
+      if (elsewhere) beside.push(`${elsewhere} other ${elsewhere === 1 ? 'text or control is' : 'texts and controls are'} set in another size, font or colour`);
+    }
+  }
+  untried(asked, `the run had used the ${MODEL_ROUNDS} VMs it may take for such edits`);
+  untried(open, `a run asks for an edit for at most ${MODEL_POINTS} design points, the most visible first`);
+
+  rounds += asks;
   const last = await steps.put(kept?.changes ?? []);
   const same = kept && !('error' in last) && last.tree === kept.tree;
   if (kept && !same) back(kept.changes, `it held, and could not be put on the branch again${'error' in last ? `: ${last.error}` : ''}`);
-  if (!kept || !same) return { outcomes, pages: [], widths: [], told: [], rounds };
+  if (!kept || !same) {
+    for (const [f, o] of points) if (o.kept) points.set(f, { kept: false, tries: 1, reason: 'it held, and could not be put on the branch again' });
+    return { outcomes, points, pages: [], widths: [], told: [], rounds };
+  }
   for (const c of kept.changes) outcomes.set(c, { kept: true });
-  return { outcomes, head: (last as { head: string }).head, pages: kept.compared.pages, widths: kept.compared.widths, told: kept.compared.told, rounds };
+  return { outcomes, points, head: (last as { head: string }).head, pages: kept.compared.pages, widths: kept.compared.widths, told: [...kept.compared.told, ...beside], rounds };
 }
