@@ -1,0 +1,76 @@
+// Where the error in an answer may come from, for a text that leaves it to a
+// person: the calls of the try block with their lines, and the test that stands
+// around the answer. It names what is there and says of none that it is safe, so
+// nothing may be lowered or kept silent because of it.
+
+import { bare, children } from './flow.js';
+
+const isFn = (n) => /^(?:Arrow)?Function|(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
+const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
+const isMember = (n) => /^(?:Optional)?MemberExpression$/.test(n?.type ?? '');
+const keyOf = (n) => (n.computed ? null : n.property.name ?? null);
+const lineOf = (n) => n.loc.start.line;
+const pathTo = (node, at) => { const path = []; for (let n = node; n; n = children(n).find((k) => k.start <= at && at < k.end)) path.push(n); return path; };
+const has = (n, name) => n.type === 'Identifier' && n.name === name || children(n).some((k) => has(k, name));
+const leaves = (n) => /^(?:Return|Throw)Statement$/.test(n?.type ?? '') || n?.type === 'BlockStatement' && leaves(n.body.at(-1));
+const cut = (s) => { const one = s.replace(/\s+/g, ' ').replace(/`/g, "'"); return one.length > 60 ? `${one.slice(0, 57)}...` : one; };
+
+// What a block calls or waits for itself, in order; not what a function in it or a try of its own holds.
+function callsOf(block) {
+  const waited = []; const other = [];
+  const look = (n, awaited) => {
+    if (isFn(n) || n.type === 'TryStatement' && n.handler) return;
+    if (isCall(n) || n.type === 'TaggedTemplateExpression') {
+      const callee = bare(n.callee ?? n.tag);
+      const name = callee.type === 'Identifier' ? callee.name : isMember(callee) && keyOf(callee) ? `${bare(callee.object).type === 'Identifier' ? `${bare(callee.object).name}.` : ''}${keyOf(callee)}` : null;
+      if (name) (awaited ? waited : other).push({ said: n.tag ? `${name}\`...\``.replace(/`/g, "'") : `${name}()`, line: lineOf(isMember(callee) ? callee.property : n) });
+    } else if (awaited && n.type === 'Identifier') waited.push({ said: `await ${n.name}`, line: lineOf(n) });
+    for (const k of children(n)) look(k, n.type === 'AwaitExpression' && k === n.argument || n.type === 'ForOfStatement' && n.await && k === n.right);
+  };
+  look(block, false);
+  return { first: waited.length ? waited : other, all: waited.length + other.length };
+}
+
+const reasonFor = (calls, from, to, there) => {
+  const where = from === to ? `line ${from}` : `lines ${from} to ${to}`;
+  const two = calls.first.slice(0, 2).map((c) => `${c.said} (line ${c.line})`);
+  const all = two.length ? `${two.join(calls.all === 2 ? ' or ' : ', ')}${calls.all > two.length ? ' or another call' : ''}` : 'anything';
+  return `the error may come from ${all} in ${where}${there}, and what it says then was not followed`;
+};
+
+// The function or catch clause around a place that takes the error, and the block it is taken from.
+function takenBy(path, name) {
+  for (let i = path.length - 1; i >= 0; i--) {
+    const n = path[i];
+    if (n.type === 'CatchClause' && n.param && (!name || has(n.param, name))) return { i, block: path[i - 1].block };
+    if (!isFn(n) || !n.params.some((p) => (name ? has(p, name) : /^(?:e|err|error|ex)$/i.test(p.name ?? '')))) continue;
+    const callee = isCall(path[i - 1]) ? bare(path[i - 1].callee) : null;
+    return { i, block: isMember(callee) && keyOf(callee) === 'catch' ? callee.object : null };
+  }
+  return null;
+}
+
+// Why an answer at a place is left to a person; null where the code around it takes no error, or not the one that is taken at that line.
+export function errorFrom(program, text, at, name = null, taken = null) {
+  const path = pathTo(program, at);
+  const by = takenBy(path, name);
+  if (!by || taken && !(path[by.i].loc.start.line <= taken && taken <= path[by.i].loc.end.line)) return null;
+  let test = null;
+  for (let i = by.i; i < path.length; i++) {
+    const [n, next] = [path[i], path[i + 1]];
+    if (n.type === 'IfStatement' && next && next !== n.test) test = { n: n.test, how: next === n.consequent ? 'is sent only where' : 'is not sent where' };
+    for (const s of n.type === 'BlockStatement' ? n.body.slice(0, Math.max(0, n.body.indexOf(next))) : []) if (s.type === 'IfStatement' && leaves(s.consequent)) test = { n: s.test, how: 'is not sent where' };
+  }
+  if (test) return `it ${test.how} \`${cut(text.slice(test.n.start, test.n.end))}\` holds (line ${lineOf(test.n)}), and what the errors that are left say was not followed`;
+  return by.block ? reasonFor(callsOf(by.block), lineOf(by.block), by.block.loc.end.line, '') : 'what is handed to this function as the error was not followed';
+}
+
+// The same of an error that is taken in another place than the answer.
+export function errorTaken(program, at, place) {
+  const by = program && takenBy(pathTo(program, at), null);
+  return by?.block ? `${reasonFor(callsOf(by.block), lineOf(by.block), by.block.loc.end.line, ` of ${place.replace(/:\d+$/, '')}`)}` : `the error is taken at ${place}, and what it says was not followed`;
+}
+
+// Whether a reason is one of these, which name where to look and weaken nothing, and not one that was seen of the answer itself.
+const OWN = /^(?:the error may come from .+ in lines? \d+.*, and what it says then was not followed|it is (?:sent only|not sent) where `.+` holds \(line \d+\), and what the errors that are left say was not followed|what is handed to this function as the error was not followed|the error is taken at \S+:\d+, and what it says was not followed)$/;
+export const isWhence = (why) => OWN.test(why);

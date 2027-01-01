@@ -259,6 +259,17 @@ describe('a Kerckhoffs check that did not run', () => {
     expect(countOf(report.findings).medium).toBe(2);
   });
 
+  it('takes the advisories of one pin apart, and keeps what the first says of itself alone', () => {
+    const pin = (ghsa: string) => ({ advisory: { ghsa, package: 'next', version: '14.2.1' } });
+    const own = 'package-lock.json:3 pins next 14.2.1, which GHSA-a covers.';
+    for (const more of ['The table has 1 more advisory for the same pin: GHSA-b.', 'The table has 2 more advisories for the same pin: GHSA-b, GHSA-c. The table also covers axios 1.6.0 (package-lock.json:9) with 1 advisory.', 'The table also covers axios 1.6.0 (package-lock.json:9) with 1 advisory.']) {
+      const one = { specialist: 'kerckhoffs', check: 'dependency-advisory', severity: 'error', message: `${own} ${more}`, where: { locations: [{ file: 'package-lock.json', line: 3 }] }, kerckhoffs: { ...pin('GHSA-a'), same: [{ fingerprint: 'b', message: 'It is covered by GHSA-b.', locations: [{ file: 'package-lock.json', line: 3 }] }] } };
+      const report = readReport(JSON.stringify({ schema: 'report/1', status: 'complete', findings: [one] }));
+      if ('error' in report) throw new Error(report.error);
+      expect(report.findings.map((f) => f.message)).toEqual([own, 'It is covered by GHSA-b.']);
+    }
+  });
+
   it("is not one Kerckhoffs is unsure of, or took on the owner's word: those are for a person to look at", () => {
     expect(parse({ byHand: { framework: 'Hono', why: 'x' } })).toMatchObject({ look: 'by-hand' });
     expect(parse({ word: { says: 'public', route: 'GET /x', checks: [] } })).toMatchObject({ look: 'owner-word' });

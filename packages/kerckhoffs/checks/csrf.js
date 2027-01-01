@@ -15,7 +15,9 @@
 //     route, since one middleware fixes them all;
 //   - a GET route that writes (an insert, update or delete, as
 //     unauthenticated-write reads them), which no forgery check can
-//     protect: a link or an image tag sends it. One finding per route.
+//     protect: a link sends it, with the cookie unless that is Strict. Not one
+//     that only notes when a session was last seen or puts off its end, or adds
+//     a row that was missing and is the same whoever asks. One finding per route.
 // A route is left out where the code shows that another site cannot use it:
 // nothing it runs knows the caller by a cookie, a layer before its router
 // compares the Origin, or a Next.js handler refuses all but JSON. Where its
@@ -23,8 +25,11 @@
 // says yes, it is left to a person.
 // SameSite cookies are a second layer, not the control (HDR-13): where the
 // code sets Lax or Strict, the finding is left to a person.
-// On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
-// code shows no page of someone else's on the same site. The browser still
+// On Hono and Fastify, a SameSite=Strict cookie is taken for enough, and a Lax
+// one for a form and a WebSocket, where the code sets it on the cookie that
+// knows the user, or on every cookie it sets (lib/cookie-site.js), and shows no
+// page of someone else's on the same site. A link brings a Lax cookie along, so
+// a GET that changes something is still reported. The browser still
 // sends it along from another subdomain and from another port of the host:
 // where someone else's pages run there, compare the Origin header as well.
 // Next.js: route handlers are judged, and middleware.ts counts as the
@@ -58,7 +63,7 @@ import { projectOf } from '../lib/refs.js';
 import { closing, isPunct, isName, tokenize } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { accesses, dataOp, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
+import { accesses, dataOp, hasInput, namesCaller, judgeApps, operations, ownWrites, answers, authAt, authsIn, found, place as placeOf, find, shownBy, signsIn, refusals } from '../lib/app/judge.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { specOf } from '../lib/app/known.js';
 import { loosely, namesSite, openHost, whole } from '../lib/app/origin.js';
@@ -66,14 +71,18 @@ import { needs } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, reaches, settled, SIGN_IN } from '../lib/app/values.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { TEST as TESTS, apps } from '../lib/app/index.js';
+import { cookieSite, hostPerCustomer, sharesDomain } from '../lib/cookie-site.js';
 import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand as leftToPerson } from '../lib/by-hand.js';
+import { PLAIN } from '../lib/plain.js';
+import { refusedBefore, refusedIn } from '../lib/refusal.js';
+import { keepReason } from '../lib/reasons.js';
 import { follower } from '../lib/follow.js';
 import { expressRoutes } from '../lib/handlers.js';
 import { sentNames } from '../lib/standing.js';
-import { behind, keepsNothing, knownByCookie, layersOn, letsEverySite, opensSession, overridesMethod, provedByProgram, readsOnlyJson, sameSiteOf, turnsOthersAway, wantsJson } from '../lib/guards.js';
+import { behind, keepsNothing, knownByCookie, layersOn, letsEverySite, opensSession, overridesMethod, provedByProgram, readsOnlyJson, sameSiteOf, textsOf, turnsOthersAway, wantsJson } from '../lib/guards.js';
 import { Quiet } from '../lib/quiet.js';
 import { callerFor, eachFrom, everyPlace, bestOf, programFor, sitesFor } from '../lib/proofs.js';
 
@@ -92,10 +101,13 @@ export const CHECK = 'csrf';
 // form of its own: nothing the code can settle.
 const ASKED_FIRST = 'no form can send this method, and a script on another site has the browser ask the server first; nothing in the code answers yes, and whether something in front of it does is not here';
 const PASSED_ON = 'the handler written here calls next() and changes nothing itself, and what answers after it was not found';
+// What is refused after the change holds no change back.
+const firstWrite = (trace) => { const own = new Set(ownWrites(trace).map((w) => w.e)); const i = trace.events.findIndex((e) => own.has(e)); return i < 0 ? Infinity : i; };
 const HELD_BACK = {
   lax: 'the code sets a cookie SameSite=Lax, and a browser does not send that with a form on another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
   strict: 'the code sets a cookie SameSite=Strict, and a browser does not send that from another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
   unclear: 'the code sets cookies with a SameSite of their own, and which of them says who is signed in could not be told',
+  near: 'whether anyone else has pages on another subdomain of this one is not in the code',
   library: 'the session library sets its cookie SameSite=Lax unless it is told otherwise, and no other setting was found; a page on another subdomain of this one could still send it',
 };
 // Next.js: cookies() from next/headers, request.cookies, and the session
@@ -234,23 +246,21 @@ function rides(facts) {
   return all.some(byCookie) && all.every((a) => byCookie(a) || a.how === 'a check of the caller' && SEEN.test(a.by?.name ?? '') || a.by && find(a.by, (w) => w.src?.in === 'cookie'));
 }
 
-// The SameSite a cookie is set with, every way the code may set it: 'none' (no
-// attribute as well: Safari and Firefox send such a cookie from any site),
-// 'lax', 'strict', or 'unknown'.
+// The SameSite a cookie is set with, every way the code may set it: 'none',
+// 'absent' (Safari and Firefox send such a cookie from any site), 'lax',
+// 'strict', or 'unknown'.
 function sitesOf(e) {
   const args = (e.args ?? []).slice(3);
-  if (!args.length) return ['none'];
+  if (!args.length) return ['absent'];
   return alts(settled(args.at(-1))).flatMap(({ v }) => {
     const o = settled(v);
-    if (o.k === 'c' && (o.v === undefined || o.v === null)) return ['none'];
+    if (o.k === 'c' && (o.v === undefined || o.v === null)) return ['absent'];
     if (o.k !== 'obj') return ['unknown'];
     const same = o.props.get('sameSite');
-    if (!same) return [o.spread.length ? 'unknown' : 'none'];
-    return alts(settled(same)).map((a) => { const w = settled(a.v); return isStr(w) && /^(?:none|lax|strict)$/i.test(w.v) ? w.v.toLowerCase() : w.k !== 'c' ? 'unknown' : w.v === true ? 'strict' : w.v ? 'unknown' : 'none'; });
+    if (!same) return [o.spread.length ? 'unknown' : 'absent'];
+    return alts(settled(same)).map((a) => { const w = settled(a.v); return isStr(w) && /^(?:none|lax|strict)$/i.test(w.v) ? w.v.toLowerCase() : w.k !== 'c' ? 'unknown' : w.v === true ? 'strict' : w.v ? 'unknown' : 'absent'; });
   });
 }
-const HOST = /headers?\s*(?:\.\s*get\s*)?(?:\.|\(\s*['"`]|\[\s*['"`])(?:x-forwarded-)?host\b|\.hostname\b|\breq(?:uest)?\.host\b/i;
-const TENANT = /\.split\(\s*['"`]\.['"`]\s*\)|sub_?domain|tenant|custom_?domain/i;
 const NO_NAME = { k: 'c', v: null };
 // domain: '.example.com': sent to every host under it.
 const widened = (e) => alts(settled((e.args ?? []).slice(3).at(-1) ?? NO_NAME)).some(({ v }) => { const d = settled(v).k === 'obj' && settled(v).props.get('domain'); return !!d && alts(settled(d)).some((a) => a.v.k !== 'c' || !!a.v.v); });
@@ -259,9 +269,9 @@ const widened = (e) => alts(settled((e.args ?? []).slice(3).at(-1) ?? NO_NAME)).
 function wideIn(tokens) {
   for (let i = 0; i + 2 < tokens.length; i++) {
     if (!(isName(tokens[i], 'sameSite') || tokens[i].type === 'str' && tokens[i].value === 'sameSite') || !isPunct(tokens[i + 1], ':')) continue;
-    for (let k = i + 2; k < tokens.length && !isPunct(tokens[k], [',', '}', ';']); k++) if (tokens[k].type === 'str' && /^none$/i.test(tokens[k].value)) return true;
+    for (let k = i + 2; k < tokens.length && !isPunct(tokens[k], [',', '}', ';']); k++) if (tokens[k].type === 'str' && /^none$/i.test(tokens[k].value)) return tokens[k];
   }
-  return false;
+  return null;
 }
 const inCookie = (w) => w.src?.in === 'cookie' && !!w.src.path[0] && w.src.path[0] !== '*';
 const namesOf = (facts) => authsIn(facts).filter(byCookie).map((a) => a.by && find(a.by, inCookie)?.src.path[0]);
@@ -356,7 +366,7 @@ const said = (trace, name) => trace.events.filter((e) => e.type === 'header' && 
 const echoes = (trace) => said(trace, 'access-control-allow-credentials').length > 0 && said(trace, 'access-control-allow-origin').some((e) => ![...e.facts].some(namesSite) && alts(settled(e.v)).some((a) => { const v = plainly(a.v); return v?.src?.in === 'header' && v.src.path[0] === 'origin' && ![...a.facts].some(namesSite); }));
 const letsAny = (facts, trace) => facts.some((f) => f.is === 'cors' && f.reflects) || echoes(trace);
 // The fact or the event that shows it, or null.
-function refusesOthers(facts, trace) {
+function refusesOthers(facts, trace, framework, jsonOnly = false) {
   // An app that answers any site's preflight lets it add what header it likes,
   // and with credentials allowed, read the token it is to send back.
   const open = letsAny(facts, trace);
@@ -364,7 +374,11 @@ function refusesOthers(facts, trace) {
   if (held) return held;
   // A JSON body that must hold something: hono/validator reads it only from
   // a request sent as JSON, which another site cannot send unasked.
-  const read = !open && trace.events.find((e) => find(e.v, (w) => w.src?.in === 'body' && trace.bodies?.has(w) && w.src.valid && !w.src.unsure && w.src.header && !w.src.form && !w.src.path.length && needs(w.schema)));
+  const filled = (w) => w.src?.in === 'body' && w.src.valid && !w.src.unsure && (w.src.header || jsonOnly) && !w.src.form && !w.src.path.length && needs(w.schema);
+  // Fastify holds the body against the route's schema before the handler runs.
+  const sent = !open && framework === 'Fastify' && [...trace.bodies ?? []].map(settled).find(filled);
+  if (sent) return sent;
+  const read = !open && trace.events.find((e) => find(e.v, (w) => trace.bodies?.has(w) && filled(w)));
   if (read) return read;
   // Fastify reads JSON and plain text unless it is given another parser, and
   // plain text has no fields: what another site sends leaves each one unset.
@@ -381,10 +395,28 @@ const lessons = (op) => /sessions?$/i.test(op.table) && !!op.columns && !op.colu
 const EXPIRES = /^(?:expirationTtl|expiration|ex|px|EX|PX)$/;
 // UPDATE devices SET last_seen_at = ?: a request noted, and nothing changed
 // that whoever sends it could want.
+const SEEN_AT = /^["`]?(?:last_?(?:seen|used|active|activity|login|access(?:ed)?|visit(?:ed)?)\w*|updated_?at|seen_?at|(?:usage|use|request|access|view|hit)_?counts?)["`]?$/i;
+// Put off together with the time a session was last seen: it stays open while it is used.
+const ENDS_AT = /^["`]?(?:idle_?)?expir(?:y|es)(?:_?at)?["`]?$/i;
+// What only a visit is noted in: a vote and a plan have an updated_at as well.
+const VISIT = /last_?(?:seen|used|active|activity|login|access|visit)|seen_?at/i;
+const named = (list) => list.split(',').map((c) => c.split('=')[0].trim());
 const touch = (op) => {
-  const cols = op.sql ? op.sql.match(/^\s*update\b[\s\S]*?\bset\b([\s\S]*?)(?:\bwhere\b|$)/i)?.[1].split(',').map((c) => c.split('=')[0].trim()) : /^update/i.test(op.verb ?? '') ? op.rows.flatMap((v) => (v.k === 'obj' && !v.spread.length ? [...v.props.keys()] : [''])) : null;
-  return !!cols?.length && cols.every((c) => /^["`]?(?:last_?(?:seen|used|active|activity|login|access(?:ed)?|visit(?:ed)?)\w*|updated_?at|seen_?at|(?:usage|use|request|access|view|hit)_?counts?)["`]?$/i.test(c));
+  let cols = null;
+  let wants = SEEN_AT;
+  if (op.sql) {
+    const upsert = op.sql.match(/^\s*insert\s+into\s+[\w."`]+\s*\(([^)]*)\)[\s\S]*\bdo\s+update\s+set\b([\s\S]*?)(?:\bwhere\b|\breturning\b|$)/i);
+    if (upsert) wants = VISIT;
+    cols = upsert ? [...named(upsert[1]).filter((c) => !/_?id["`]?$/i.test(c)), ...named(upsert[2])] : named(op.sql.match(/^\s*update\b[\s\S]*?\bset\b([\s\S]*?)(?:\bwhere\b|$)/i)?.[1] ?? '').filter(Boolean);
+  } else if (/^update/i.test(op.verb ?? '')) cols = op.rows.filter((v) => v !== op.declares).flatMap((v) => (v.k === 'obj' && !v.spread.length ? [...v.props.keys()] : ['']));
+  return !!cols?.length && cols.some((c) => (cols.some((q) => ENDS_AT.test(q)) ? VISIT : wants).test(c)) && cols.every((c) => SEEN_AT.test(c) || ENDS_AT.test(c));
 };
+// INSERT ... WHERE NOT EXISTS, or ON CONFLICT DO NOTHING, with nothing in it of
+// the request or of who sends it: whoever comes first makes the same row.
+const onlyMissing = (op) => /^insert/i.test(op.verb ?? '') && (op.sql ? /\bon\s+conflict\b[\s\S]*\bdo\s+nothing\b|\binsert\s+(?:or\s+)?ignore\b|\bwhere\s+not\s+exists\b/i.test(op.sql) : op.links.some((l) => l.name === 'onConflictDoNothing')) && ![...op.given, ...op.rows].some((v) => hasInput(v) || namesCaller(v));
+// Libraries that set the cookie themselves, SameSite=Lax unless told otherwise.
+const KEEPS_COOKIE = /^(?:better-auth|next-auth|@auth\/|iron-session|lucia|@supabase\/ssr|@workos-inc\/authkit)/;
+const opensSocket = (r) => !!r.trace.socket || r.entry?.handler?.mw === 'upgradeWebSocket';
 const cached = (op) => op.keyed && (op.call === 'setex' || op.given.some((a) => isStr(a) && EXPIRES.test(a.v) || a.k === 'obj' && [...a.props.keys()].some((k) => EXPIRES.test(k))));
 // Hono's csrf() lets every GET by, and an ALL route takes one.
 const getsBy = (r, e) => r.method === 'ALL' && !e.facts.some((f) => f.eq?.some((v) => v.name === 'method'));
@@ -416,11 +448,13 @@ const REASONS = quiet(CHECK, {
   'changes-nothing': { says: 'it changes nothing, whoever sends it', nothing: true },
   'nobody-known': { says: 'it asks nobody who they are, so there is no visitor to act for: whether it should is for unauthenticated-write', nothing: true },
   'no-cookie': { says: 'the caller is known by something a browser does not send along', unbroken: 'a caller known by a header is not known by a cookie, and there is no guard to take away' },
+  'only-missing': { says: 'it only adds a row that was not there yet, the same one whoever asks', unbroken: 'what it writes is the reason' },
   'only-noted': { says: 'it only notes a time or a count, or keeps an answer for a while', unbroken: 'what it writes is the reason' },
   'refuses-others': { says: 'a request from another site is refused', breaks: ['no-csrf'] },
   'read-as-json': { says: 'what it uses is read only from a body sent as JSON, which another site cannot send unasked', breaks: ['as-form'] },
   'asked-for-first': { says: 'a browser asks before it sends one from another site, and is not told yes', unbroken: 'the method and what cors() answers are the whole of it' },
   'strict-cookie': { says: 'the cookie is SameSite=Strict, and no other site shares its domain', breaks: ['loose-cookie'] },
+  'lax-cookie': { says: 'the cookie is SameSite=Lax, which a browser sends from another site only with a link, and no other site shares its domain', breaks: ['loose-cookie'] },
   'signs-in': { says: 'what it changes is a part of signing in', unbroken: 'the session it makes is the reason, and unauthenticated-write breaks its proof' },
   'answered-by-the-library': { says: 'the sign-in library answers it, and checks the origin itself', unbroken: 'the code that answers is the package itself' },
 });
@@ -431,29 +465,48 @@ export function run(root) {
   const gaps = [];
   const follow = follower(root);
   const reads = (r, at, locations) => {
+    const note = r.socket ? 'Compare the Origin header with the app\'s own before the WebSocket is opened, and refuse any other.' : 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.';
     const said = weigh(r.framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
-      message: `GET ${r.path} changes state (${at.file}:${at.line}) for the signed-in user, who is known by a cookie. ${r.trace?.socket ? 'It is a WebSocket, which any page may open, and the browser sends the cookie along: compare the Origin header with the app\'s own before anything else.' : 'Any page can trigger it with a link or an image tag, and the browser sends the cookie along; no forgery check can protect a GET. Make it a POST (or PUT, PATCH, DELETE) behind the app\'s forgery check, and keep GET for reads.'}`,
+      message: r.socket
+        ? `GET ${r.path} opens a WebSocket that writes something (${at.file}:${at.line}) and knows the user by a cookie, and no comparison of the Origin header was found before that. A page on another site may open a WebSocket, and the browser adds the cookie unless its SameSite holds it back. Compare the Origin header with the app's own before anything else.`
+        : `GET ${r.path} writes something (${at.file}:${at.line}) and knows the user by a cookie. A link on another site opens it, and the browser adds the cookie to that unless the cookie is SameSite=Strict. It is a problem where the write is one a user would mind, such as something deleted, sent or approved: make it a POST (or PUT, PATCH, DELETE) that refuses other sites. A default row, a time or a count kept while reading does little harm.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
-      extension: extension(locations, 'Change the route to POST (a form or fetch from the app), put it behind the forgery check, and make the GET show a page that asks for confirmation.'),
-    }));
+      extension: extension(locations, note),
+    }), r.socket ? null : PLAIN['csrf/opened']);
+    keepReason(said, r.socket ? PLAIN.csrf : PLAIN['csrf/opened']);
     findings.push(said);
     return said;
   };
-  const unguarded = (file, open, certain = false, doubt = null, held = null) => {
+  // seen: a check stands in front, and what it refuses was not settled.
+  const unguarded = (file, open, { cookie = null, certain = false, doubt = null, held = null, seen = false } = {}) => {
     const locations = open.map((r) => ({ file: r.file ?? file, line: r.line }));
     const listed = open.slice(0, 6).map((r) => `${r.method} ${r.path}`).join(', ') + (open.length > 6 ? `, and ${open.length - 6} more` : '');
+    const [these, them] = open.length === 1 ? ['this route', 'it'] : [`these ${open.length} routes`, 'them'];
+    const forms = open.some((r) => ['POST', 'ALL'].includes(r.method));
+    const at = cookie ? `${cookie.file}:${cookie.line}` : null;
+    const named = cookie && { lax: 'Lax', strict: 'Strict' }[cookie.site.replace('says ', '')];
+    const tries = `A page on another site can try to send ${them} a request, ${forms ? 'with a form, or ' : ''}with a script where the app's CORS settings let it`;
+    const sent = ['none', 'absent'].includes(cookie?.site) ? `${cookie.mixed ? 'The code sets the cookie in more than one place, and one of them sets it' : 'The cookie is set'} ${cookie.site === 'none' ? 'with SameSite=None' : 'without SameSite'} (${at}), so ${forms ? `a form on another site can send ${them} a request` : `a script on another site can send ${them} a request, where the app's CORS settings let it,`} with the cookie along${cookie.site === 'none' ? '' : ', in the browsers that do not take a missing one for Lax'}${cookie.mixed ? ', for whoever got theirs there' : ''}.`
+      : !named ? `${tries}, and whether the browser adds the cookie turns on the cookie's SameSite.`
+      : cookie.site.startsWith('says') ? `Every SameSite the code sets is ${named} (${at}), and a browser does not add such a cookie to a form on another site. That the cookie that knows the user is one of them was not settled.`
+      : `The cookie is SameSite=${named} (${at}), so a browser does not add it to a form on another site, and still does on another subdomain of this one.`;
+    const refusedBy = open.map((r) => [r, r.trace ? refusedBefore(r.trace, firstWrite(r.trace), [403, 415]) : r.ctx && refusedIn(follow, r.ctx, [r.handler.from, r.handler.to], [403, 415])]);
+    // Of all of them, or the others have none.
+    const turned = refusedBy.every(([, q]) => q) ? refusedBy[0][1].says.replace(/ before that$/, '') + (open.length > 1 ? ` on ${open[0].method} ${open[0].path}` : '') : null;
     // The code itself lets the cookie go along: nothing is left in doubt.
     const said = weigh(open[0].framework, finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
       fingerprint: fingerprint(CHECK, file, certain ? 'sent from any site' : 'unguarded'),
-      message: `${file}: the app knows the user by a cookie, and ${open.length === 1 ? 'this state-changing route accepts' : `these ${open.length} state-changing routes accept`} a request from any site: ${listed}. A page elsewhere can submit a form to ${open.length === 1 ? 'it' : 'them'}, and the browser sends the cookie along. Check every state-changing request before the routes: refuse when Sec-Fetch-Site is present and not same-origin (or the Origin is not yours), or require a custom header (forcing a CORS preflight) or an anti-forgery token. SameSite cookies are a second layer, not the check.`,
+      message: `${file}: the app knows its users by a cookie, and ${seen ? `whether ${these} ${open.length === 1 ? 'refuses' : 'refuse'} what another site sends was not settled` : turned ? `something turns requests away from ${these}, and whether that is for what another site sends was not judged` : `no check that a request comes from the app's own pages was found in front of ${these}`}: ${listed}.${turned && !seen ? ` ${turned}.` : ''} ${sent} Refuse a request whose Sec-Fetch-Site is present and not same-origin (or whose Origin is not yours), or ask for a header or a token of your own, before the routes.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
-    }), certain ? false : doubt);
+    }), certain ? false : doubt ?? (named ? null : PLAIN[cookie ? 'csrf/sent' : 'csrf']));
+    if (cookie?.mixed && said.severity === 'error') said.severity = 'warning';
+    if (!cookie) keepReason(said, PLAIN.csrf);
     findings.push(held ? leftToPerson(said, held) : said);
   };
   const files = jsFiles(root);
@@ -521,13 +574,13 @@ export function run(root) {
       if (asked && !r.kind && readsOnlyJson(follow, proj) && [reach, ...layersOn(follow, home, r)].some(({ bodies }) => bodies.some(({ ctx: at, range }) => at.tokens.slice(range[0], range[1] + 1).some((t, k, all) => isName(t, 'body') && isPunct(all[k - 1], '.'))))) { signs.push([{ ...r, ctx }, 'only a body sent as JSON is read, which a page on another site has to ask for first, and whether it does anything without one was not followed']); continue; }
       open.push({ ...r, ctx });
     }
-    for (const [why, list] of Map.groupBy(signs, ([, why]) => why)) unguarded(file, list.map(([r]) => r), false, null, why);
-    if (!open.length) { if (later.length) unguarded(file, later, false, null, ASKED_FIRST); return; }
+    for (const [why, list] of Map.groupBy(signs, ([, why]) => why)) unguarded(file, list.map(([r]) => r), { held: why, seen: true });
+    if (!open.length) { if (later.length) unguarded(file, later, { held: ASKED_FIRST }); return; }
     const passes = (r) => { const { from, to } = r.handler; return !r.kind && writesIn(r.ctx, from, to) < 0 && r.ctx.tokens.slice(from, to + 1).some((t, k, all) => isName(t, 'next') && isPunct(all[k + 1], '(') && isPunct(all[k + 2], ')')); };
     const does = open.filter((r) => !passes(r));
     const held = HELD_BACK[sameSiteOf(follow, proj)] ?? null;
-    if (does.length) unguarded(file, does, false, null, held ?? (does.every((r) => ENTRY.test(r.path)) ? AT_THE_DOOR : null));
-    else unguarded(file, open, false, null, held ?? PASSED_ON);
+    if (does.length) unguarded(file, does, { held: held ?? (does.every((r) => ENTRY.test(r.path)) ? AT_THE_DOOR : null) });
+    else unguarded(file, open, { held: held ?? PASSED_ON });
   });
   // A wildcard in serverActions.allowedOrigins hands Next.js's Origin check
   // to every host it matches: one finding per wildcard entry.
@@ -576,8 +629,8 @@ export function run(root) {
   const sure = new Set();
   const set = new Map();
   for (const { trace } of apps(root).routes) for (const e of trace.events) if (e.type === 'cookie' && !e.gone) { const name = e.name && isStr(settled(e.name)) ? settled(e.name).v : null; set.set(name, [...(set.get(name) ?? []), ...sitesOf(e)]); }
-  const strictly = (facts) => { const names = namesOf(facts); return apps(root).routes.flatMap(({ trace }) => trace.events).find((e) => e.type === 'cookie' && !e.gone && names.includes(isStr(settled(e.name ?? NO_NAME)) ? settled(e.name).v : null)); };
-  const wide = new Set();
+  const cookieAt = (facts, site = null) => { const names = namesOf(facts); return apps(root).routes.flatMap(({ trace }) => trace.events).find((e) => e.type === 'cookie' && !e.gone && names.includes(isStr(settled(e.name ?? NO_NAME)) ? settled(e.name).v : null) && (!site || sitesOf(e).includes(site))); };
+  const wide = new Map();
   // A header written by hand sets a cookie with no call to read SameSite from.
   let byHand = false;
   // A subdomain for each customer: another customer's page is the same site,
@@ -586,21 +639,38 @@ export function run(root) {
   for (const file of files) if (!TEST.test(file)) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
     if (/['"`]set-cookie['"`]/i.test(text)) byHand = true;
-    if (HOST.test(text) && TENANT.test(text)) shared = true;
+    if (hostPerCustomer(text)) shared = true;
     const read = /sameSite/.test(text) && readJs(root, file, notes);
-    if (read && wideIn(read.tokens)) wide.add(projectOf(root, file) ?? '.');
+    const at = read && wideIn(read.tokens);
+    if (at && !wide.has(projectOf(root, file) ?? '.')) wide.set(projectOf(root, file) ?? '.', { file, line: at.line });
   });
   // The SameSite of what proves the caller, where the code says it.
   const parent = new Set(apps(root).routes.flatMap(({ trace }) => trace.events.filter((e) => e.type === 'cookie' && !e.gone && widened(e)).map((e) => (isStr(settled(e.name ?? NO_NAME)) ? settled(e.name).v : null))));
-  const oneSite = (facts) => shared || parent.has(null) || namesOf(facts).some((name) => parent.has(name));
-  const strict = new Set();
+  const acrossHosts = (project) => textsOf(follow, project).some(({ text }) => /crossSubDomainCookies|same_?site/i.test(text));
+  // @fastify/multipart leaves the body empty unless it is told to fill it, and
+  // an empty one does not pass a schema that asks for something.
+  const filesApart = (r) => { const all = textsOf(follow, projectOf(root, r.file) ?? '.'); return r.framework === 'Fastify' && all.some(({ text }) => text.includes('@fastify/multipart')) && !all.some(({ text }) => /attachFieldsToBody|addContentTypeParser|formbody|urlencoded/i.test(text)); };
+  const oneSite = (project, facts) => shared || sharesDomain(follow, project) || parent.has(null) || namesOf(facts).some((name) => parent.has(name));
+  const cookies = new Map();
+  // { site, at }: 'none', 'absent', 'lax' or 'strict', and where the
+  // code says so; says: what every SameSite in the code is, where that the
+  // user's cookie has one was not settled.
   const siteOf = (r, facts) => {
-    const all = namesOf(facts).map((name) => {
+    const project = projectOf(root, r.file) ?? '.';
+    const told = cookieSite(follow, project);
+    const all = authsIn(facts).filter(byCookie).map((a) => {
+      const name = a.by && find(a.by, inCookie)?.src.path[0];
       const ways = name ? set.get(name) : null;
-      if (!ways) return wide.has(projectOf(root, r.file) ?? '.') ? 'none' : null;
-      return ways.includes('none') ? 'none' : ways.every((w) => w === 'strict') && !set.has(null) && !wide.size && !byHand ? 'strict' : null;
+      const library = !ways && !!a.by && !!find(a.by, (w) => !!w.session || KEEPS_COOKIE.test(specOf(w) ?? ''));
+      for (const loose of ['none', 'absent']) if (ways?.includes(loose)) return { site: loose, at: cookieAt(facts, loose), mixed: ways.some((w) => w === 'lax' || w === 'strict') };
+      if (!ways && library && wide.has(project)) return { site: 'none', at: wide.get(project), library };
+      if (ways?.every((w) => w === 'strict' || w === 'lax') && (told || !set.has(null) && !wide.size && !byHand)) return { site: ways.includes('lax') ? 'lax' : 'strict', at: cookieAt(facts) };
+      if (ways) return null;
+      if (told && !told.site.startsWith('says') && name && told.names.has(name)) return { site: told.site, at: told };
+      return library && !told && sameSiteOf(follow, project) === 'library' && !acrossHosts(project) ? { site: 'lax', at: a.by.file ? a.by : null, library } : null;
     });
-    return all.length && all.every((w) => w === all[0]) ? all[0] : null;
+    if (all.length && all[0] && all.every((w) => w?.site === all[0].site)) return all[0];
+    return { site: null, says: told ? { site: told.site.replace('says ', ''), at: told } : null };
   };
   findings.push(...judgeApps(root, CHECK, meta, 'whether a request from another site can change data with the visitor\'s cookie', (r, unknown, on) => {
     const { trace } = r;
@@ -612,14 +682,18 @@ export function run(root) {
         if (auth.maybe) { on.unsure(auth.maybe); continue; }
         if (!auth.ok || !rides(e.facts)) { known(auth); continue; }
         if (cached(op) || touch(op)) { on.safe('only-noted', e); continue; }
-        const refused = trace.socket && refusesOthers(e.facts, trace);
+        if (onlyMissing(op)) { on.safe('only-missing', e); continue; }
+        const refused = opensSocket(r) && refusesOthers(e.facts, trace, r.framework, filesApart(r));
         if (refused) { on.safe('refuses-others', shownIn(trace, refused)); continue; }
+        // A link brings a Lax cookie along, and a socket opened from another site does not.
+        const { site, at } = siteOf(r, e.facts);
+        if ((site === 'strict' || site === 'lax' && opensSocket(r)) && !oneSite(projectOf(root, r.file) ?? '.', e.facts)) { on.safe(`${site}-cookie`, at); continue; }
         if (PROTOCOL.test(r.path) || BOOKKEEPING.test(op.table ?? '') && !lessons(op)) {
           if (signsIn(trace.events)) on.safe('signs-in', e); else on.unsure(`it changes ${op.table ?? 'something'} on a GET (${e.file}:${e.line}): whether that is a part of signing in could not be told`);
           continue;
         }
         on.hit(e);
-        reads(r, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
+        reads({ framework: r.framework, path: r.path, file: r.file, socket: opensSocket(r) }, e, [{ file: r.file, line: r.line }, ...(e.line !== r.line || e.file !== r.file ? [placeOf(e)] : [])]);
         return true;
       }
       if (!writes.length) on.safe('changes-nothing', r);
@@ -642,11 +716,13 @@ export function run(root) {
       if (!auth.ok || !rides(e.facts)) { known(auth); continue; }
       // A browser asks first before it sends one of these from another site.
       if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) { on.safe('asked-for-first', r); continue; }
-      const refused = refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace);
+      const refused = refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace, r.framework, filesApart(r));
       if (refused) { if (refused.type) on.safe('read-as-json', restsOn(refused) ? refused : r); else on.safe('refuses-others', shownIn(trace, refused)); continue; }
-      const site = siteOf(r, e.facts);
-      if (site === 'strict') { if (!oneSite(e.facts)) { on.safe('strict-cookie', strictly(e.facts)); continue; } strict.add(r); }
-      if (site === 'none' && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);
+      const { site, at, says, mixed = false } = siteOf(r, e.facts);
+      // A route for every method answers a link as well, and a link brings a Lax cookie along.
+      if (site === 'strict' || site === 'lax' && r.method !== 'ALL') { if (!oneSite(projectOf(root, r.file) ?? '.', e.facts)) { on.safe(`${site}-cookie`, at); continue; } }
+      if (at || says) cookies.set(r, { site: site ?? `says ${says.site}`, ...placeOf(at ?? says.at), mixed });
+      if ((site === 'none' || site === 'absent') && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);
       return !!on.hit(r);
@@ -655,7 +731,11 @@ export function run(root) {
     return false;
   }, null, REASONS));
   // One middleware on the app guards them all, wherever they are written.
-  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) unguarded(core.file ?? list[0].file, list, sure.has(list[0]), list.every((r) => strict.has(r)) ? 'its cookie is SameSite=Strict, which stops other sites, and not a page on another subdomain of this one' : null);
+  for (const [core, open] of byApp) for (const list of [open.filter((r) => sure.has(r)), open.filter((r) => !sure.has(r))]) if (list.length) {
+    const all = list.map((r) => cookies.get(r));
+    const same = all.every((k) => k?.site === all[0]?.site) ? all[0] ?? null : null;
+    unguarded(core.file ?? list[0].file, list, { cookie: same, certain: sure.has(list[0]), doubt: same && /^(?:lax|strict)$/.test(same.site) ? HELD_BACK.near : null, held: list.every((r) => ENTRY.test(r.path)) ? AT_THE_DOOR : null });
+  }
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its cookie-authenticated routes that change data refuse cross-site requests'));
   return { findings, run: { cookieProjects: cookieProjects.size, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

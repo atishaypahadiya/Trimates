@@ -377,14 +377,14 @@ function missing(p, rs, isOpen, now) {
     const anyone = methods.filter((m) => live.some((st) => st.methods.includes(m) && decide(st.cond, selfProbe(rs, st, m, 'signed-in', now), st.fns).verdict === 'allow'));
     const path = relText(rs, b.rel);
     const key = path.slice(1);
-    const where = p.briefFile ?? `${BRIEF} (beside ${p.config ?? 'the rules'})`;
+    const where = p.briefFile ?? `a ${BRIEF} (beside ${p.config ?? 'the rules'})`;
     const today = anyone.length ? ` Any signed-in user can ${verbs(anyone)} ${NOUN[rs.service]} here today. ${anonymousSentence(p.brief, p.briefFile ?? BRIEF)}` : '';
     out.push(finding({
       specialist: 'kerckhoffs',
       check: MISSING,
       severity: 'warning',
       fingerprint: fingerprint(MISSING, rs.file, path),
-      message: `${rs.file}:${b.line}: ${rs.service === 'database' ? 'the rules at' : 'match'} ${path} ${rs.service === 'database' ? 'grant' : 'grants'} ${and(methods)} to clients, and ${p.briefFile ?? BRIEF} does not say who may reach it, so its rules cannot be judged against an intent.${today} Add "${key}" to ${where} under "${rs.service}" as owner, public-read, signed-in-read, signed-in, public or server.`,
+      message: `${rs.file}:${b.line}: ${rs.service === 'database' ? 'the rules at' : 'match'} ${path} ${rs.service === 'database' ? 'grant' : 'grants'} ${and(methods)} to clients, and ${p.briefFile ? `${p.briefFile} does not say who may reach it` : `there is no ${BRIEF} that says who may reach it`}, so whether its rules let in the right people was not judged.${today} Add "${key}" to ${where} under "${rs.service}" as owner, public-read, signed-in-read, signed-in, public or server.`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-10'],

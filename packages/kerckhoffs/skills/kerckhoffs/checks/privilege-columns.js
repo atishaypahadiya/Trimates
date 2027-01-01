@@ -249,6 +249,8 @@ function gate(tokens, functions, t, about) {
       continue;
     }
     const at = isP(c[1], '.') ? 2 : 0;
+    // Postgres writes (select f()) back as (select f() as f).
+    if (isW(c.at(-2), 'as') && bracketed(c.slice(at + 1, -2))) c = c.slice(0, -2);
     if (!isId(c[at]) || !bracketed(c.slice(at + 1))) continue;
     const name = c[at].value;
     const args = commaSplit(c.slice(at + 2, -1));

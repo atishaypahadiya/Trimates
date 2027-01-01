@@ -42,7 +42,7 @@ const URL_PARTS = /^([a-z][a-z0-9+]*):\/\/(?:([^\s/@]*)@)?([^\s/?#]*)([^\s]*)$/i
 const DATABASE = /^(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|cockroachdb|sqlserver|libsql)$/i;
 // A database address: { user, password, host }, with password '' when none is written. null for any other text.
 export function databaseUrl(text) {
-  const m = typeof text === 'string' ? text.match(URL_PARTS) : null;
+  const m = typeof text === 'string' ? text.replace(/^jdbc:/i, '').match(URL_PARTS) : null;
   if (!m || !DATABASE.test(m[1])) return null;
   const at = m[2] ?? '';
   const colon = at.indexOf(':');

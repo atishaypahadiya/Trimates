@@ -16,6 +16,9 @@
 //                          a Next.js server action (its value goes to the
 //                          browser) counts as a response, and a TypeScript
 //                          cast ((e as Error).message) is read through.
+//                          What is run once an answer is sent is no part of it.
+//                          To be checked by hand: what a React component gives
+//                          to something of its own.
 //   debug-mode     ERR-02  configuration that runs development mode or
 //                          ships source maps: a start script (package.json
 //                          scripts.start, a Procfile web line, a Dockerfile
@@ -57,6 +60,7 @@ import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts, flat } from '../lib/js.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { bodyOfSignIn, carryNames, databaseIsAFile, heldAt, inHook, isCredential, linkHanded, saysCredential, takenOut, takesPassword } from '../lib/logged.js';
+import { keepReason } from '../lib/reasons.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
@@ -74,6 +78,7 @@ import { byDefault } from '../lib/app/notes.js';
 import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
 import { isAside, isMinified as isPacked, isTool, outsideRoutes } from '../lib/aside.js';
 import { ErrorText } from '../lib/error-text.js';
+import { errorFrom, errorTaken } from '../lib/error-from.js';
 import { onlyHere } from '../lib/headers.js';
 import { COMPOSE } from '../lib/compose.js';
 import { get, parse as parseYaml } from '../lib/yaml.js';
@@ -135,14 +140,18 @@ export function run(root) {
     const key = `${check}|${file}`;
     counts[key] = (counts[key] ?? 0) + 1;
     const locations = [{ file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
-    const f = weigh(check === 'error-detail' ? frameworkAt(root, file) ?? (doubt && NAMES[found.used[0]]) : null, finding({
+    const framework = check === 'error-detail' ? frameworkAt(root, file) ?? (doubt && NAMES[found.used[0]]) : null;
+    const { seen = message, fault = message, open = null, harm = null } = message;
+    if (framework) doubt ??= open;
+    const f = weigh(framework, finding({
       specialist: 'kerckhoffs', check, severity: 'warning',
       fingerprint: fingerprint(check, file, String(counts[key])),
-      message, floor: 'security', detection: [detection], rules: [m.rule], where: { locations },
+      message: doubt || person || sign ? seen : fault, floor: 'security', detection: [detection], rules: [m.rule], where: { locations },
       extension: checked({ strength: 'SHOULD', cwe: m.cwe, asvs: m.asvs, top10: m.top10, fix: { kind: 'guided', locations, note } }, file),
     }), doubt);
     const why = doubt || person;
-    findings.push(sign ? aside(f, sign) : why ? byHand(f, why) : f);
+    findings.push(sign ? aside(f, sign) : why ? byHand(f, why) : framework ? f : keepReason(f, open));
+    if (harm && f.kerckhoffs.byHand) f.message += ` ${harm}`;
   };
   const codeFiles = walk(root, (n) => CODE.test(n)).filter((f) => outside(f) && !TESTY.test(f));
   const texts = new ErrorText(root, codeFiles);
@@ -180,7 +189,7 @@ export function run(root) {
     }
   });
   debugConfig(root, push, gaps);
-  for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt);
+  for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt, l.said, l.from);
   // An app kept both as source and as what it compiles to: a line is said once.
   const twice = copied(root, found, findings.filter((f) => f.check === 'error-detail'));
   if (twice.size) findings.splice(0, findings.length, ...findings.filter((f) => !twice.has(f)));
@@ -396,7 +405,7 @@ function byClass(of, v, f) {
 // whose own request was refused.
 function byStatus(v, f) {
   const thrown = thrownIn(v);
-  if (!thrown) { const by = stranger(clients); return by ? `an error of ${by} may have a status too, and whether one of those gets here was not seen` : ownBy(v, 'status-of-its-own', f); }
+  if (!thrown) { const by = stranger(clients); return by ? `${by} is used on these routes, and whether an error of it that has a status can get here was not followed` : ownBy(v, 'status-of-its-own', f); }
   const others = [...thrown.outside.keys()].filter((s) => !/^(?:fetch|a binding)$/.test(s) && !FOR_ALL.test(s));
   if (others.some(LIBRARY)) return false;
   return others.length || thrown.lost.size ? 'an error with a status may be of something else that is asked there' : safe('status-of-its-own', f);
@@ -491,6 +500,8 @@ function thrownIn(v) {
 }
 // An Error's message and stack are not enumerable: JSON has only what a
 // library sets on it besides. These set nothing.
+const ROWS_ONLY = /^(?:@prisma\/|drizzle-orm|kysely|knex|mongoose|typeorm|pg$|postgres$|mysql2|mongodb$)/;
+const COLUMN = 'the column error of a stored row';
 const BARE = /^(?:fetch|a binding|drizzle-orm(?:\/d1)?|hono(?!\/client)(?:\/.*)?)$/;
 // Drizzle's own error, which has the query on it, came with 0.44.
 const isBare = (spec, file) => BARE.test(spec) && (!/^drizzle/.test(spec) || ((v) => !!v && Number(v[1]) === 0 && Number(v[2]) < 44)(String(reading.modules.version(file, 'drizzle-orm').version ?? '').match(/(\d+)\.(\d+)/)));
@@ -570,8 +581,8 @@ function leakOf(body, facts, json = false, quiet = []) {
     const said = by === false || alone?.reason ? alone : ((q) => (q?.reason ? by : q))(repeated(known, err, part));
     const doubt = said ?? (known.some(unset) ? UNSET : switched(known) ? SWITCHED : null);
     if (doubt?.reason) { quiet.push(doubt); return null; }
-    if (doubt === null) return { text, doubt };
-    maybe ??= { text, doubt };
+    if (doubt === null) return { text, doubt, of: err };
+    maybe ??= { text, doubt, of: err };
     return null;
   };
   const walk = (value, held, depth, bare = false) => {
@@ -600,7 +611,12 @@ function leakOf(body, facts, json = false, quiet = []) {
       if (v.k === 'tpl') { for (const p of v.parts) if (typeof p !== 'string') { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.k !== 'x') continue;
       // const { error } = await supabase.from(...): the database's answer.
-      if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) return { text: 'error', doubt: null };
+      if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) {
+        // These throw their errors, so what stands under that name is a column of a row.
+        if (!ROWS_ONLY.test(specOf(v.recv) ?? '')) return { text: 'error', doubt: null };
+        maybe ??= { text: COLUMN, doubt: 'who writes that, and whether it is ever the text of a database or a library, was not followed' };
+        continue;
+      }
       if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w))) return { text: `${v.recv.name}.${v.name}`, doubt: null };
       // const { error } = await mailer.send(...): the package's own.
       const from = v.recv?.name === 'error' && !v.recv.err && !PLAINLY.test(v.name ?? '') ? v.recv : v.name === 'error' && !v.err ? v : null;
@@ -609,7 +625,7 @@ function leakOf(body, facts, json = false, quiet = []) {
       if ((v.told || v.recv?.told) && !['stack', 'cause'].includes(v.name) && onlyToken(v.told ? v : v.recv)) { quiet.push(safe('fixed-text-of-the-plugin', v)); continue; }
       // err[key], for each of its names.
       if (v.recv?.err && v.name === '[]') { const l = told(`${v.recv.name ?? 'err'}[...]`, v.recv, known); if (l) return l; }
-      if (v.recv?.err && !v.args) { if (isWritten(known, v)) { quiet.push(safe('compared-with-its-text', v)); continue; } const text = `${v.recv.name ?? 'err'}.${v.name}`; if (tells(known, v)) { if (![...known].some((f) => ofStatus(f, v.recv))) return { text, doubt: null }; maybe ??= { text, doubt: 'some of that class are given a library\'s text there, and whether one of those has such a status was not seen' }; continue; } if (v.name === 'errors' && !raised(known, v.recv).reason && !thrownIn(v.recv)?.parsed.some((p) => p.name === 'a schema')) { maybe ??= { text, doubt: `what ${text} holds was not seen` }; continue; } if (PLAINLY.test(v.name ?? '')) { const l = told(text, v.recv, known, 'field'); if (l) maybe ??= { text, doubt: `only its name says that ${text} is not the error's text` }; continue; } const l = told(text, v.recv, known, ['stack', 'cause', 'message'].includes(v.name) ? v.name : 'field'); if (l && (SENT.has(v.name) || l.doubt)) return l; if (l) maybe ??= { text, doubt: `what ${text} holds was not seen` }; continue; }
+      if (v.recv?.err && !v.args) { if (isWritten(known, v)) { quiet.push(safe('compared-with-its-text', v)); continue; } const text = `${v.recv.name ?? 'err'}.${v.name}`; if (tells(known, v)) { if (![...known].some((f) => ofStatus(f, v.recv))) return { text, doubt: null }; maybe ??= { text, doubt: 'some of that class are given a library\'s text there, and whether one of those has such a status was not seen' }; continue; } if (v.name === 'errors' && !raised(known, v.recv).reason && !thrownIn(v.recv)?.parsed.some((p) => p.name === 'a schema')) { maybe ??= { text, doubt: `what ${text} says was not seen` }; continue; } if (PLAINLY.test(v.name ?? '')) { const l = told(text, v.recv, known, 'field'); if (l) maybe ??= { text, doubt: `only its name says that ${text} is not the error's text` }; continue; } const l = told(text, v.recv, known, ['stack', 'cause', 'message'].includes(v.name) ? v.name : 'field'); if (l && (SENT.has(v.name) || l.doubt)) return l; if (l) maybe ??= { text, doubt: `what ${text} says was not seen` }; continue; }
       if (v.each) { const l = walk(v.each, known, depth + 1, bare); if (l) return l; continue; }
       if (v.err) { const text = v.name && v.name !== 'err' ? v.name : 'the caught error'; if (known.some((f) => f.inst === v && f.t && outspoken.has(f.of))) return { text, doubt: null }; const l = told(text, v, known, bare ? 'json' : 'message'); if (l) return l; continue; }
       if (v.when || YES_NO.has(v.name)) continue;
@@ -729,14 +745,86 @@ function leaksOf(root) {
     const key = `${at.file}:${at.line}`;
     if (!answered.has(of)) answered.set(of, []);
     answered.get(of).push({ e: at, leak, lost: leak ? null : lostIn(beside, e) ?? lostIn(body ?? (e.type === 'respond' && e.v.k === 'x' ? e.v : null), e), quiet: why, failed: left || !!e.node && !!found.ev.files.get(e.file)?.program && failing(found.ev.files.get(e.file).program, e.node.start) });
-    if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt });
+    if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt, from: whenceErr(leak, e, found), ...whence(leak, at, e, found, t) });
   } }
   return { followed, leaks: [...leaks.values()], answered };
 }
 
-function sayLeak(push, at, verb, leak, doubt = null) {
-  push('error-detail', at.file, place(at), `${at.file}:${at.line} ${verb} ${leak} to the client. Error text names the query, the table, the file and the framework, and a stack trace maps the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
-    "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.", 'static', doubt);
+// Where the error in a followed answer may come from: what stands around the answer, or around the place that takes it.
+function whenceErr({ of: err }, e, found) {
+  const mod = found.ev.files.get(e.file);
+  const taken = err?.file && err.line ? err : null;
+  const near = mod?.program && e.node && (!taken || taken.file === e.file) ? errorFrom(mod.program, mod.text ?? '', e.node.start, null, taken?.line) : null;
+  if (near || !taken) return near;
+  const far = found.ev.files.get(taken.file);
+  return errorTaken(far?.program, offset(far?.text ?? '', taken), `${taken.file}:${taken.line}`);
+}
+
+// How an answer is said to hold an error where its own line does not show it:
+// by what the line calls it, or by where the error was caught.
+function whence(leak, at, e, found, t) {
+  const program = found.ev.files.get(at.file)?.program;
+  const text = found.ev.files.get(at.file)?.text ?? '';
+  // What a route that fails is answered with is said of the line that adds it.
+  const adds = at !== e || !!t.entry?.r && t.entry.r.file === at.file && t.entry.r.line === at.line && !/\b(?:json|text|html|body|send|code|status)\s*\(/.test(text.split('\n')[at.line - 1] ?? '');
+  const node = adds ? null : e.node;
+  const line = program && node ? text.slice(node.start, node.end) : '';
+  const field = /\.([\w$]+)$/.exec(leak.text)?.[1];
+  const shown = field && new RegExp(`(?<![\\w$])[\\w$]{0,40}(?:err|error|^e|\\be|ex|reason|cause)\\)?[?!]?\\.${field}\\b`, 'i').exec(line)?.[0];
+  if (!line && !adds || shown || !field && new RegExp(`\\b${leak.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`).test(line)) return shown && !/^Error/.test(shown) ? ((name) => ({ leak: name, doubt: typeof leak.doubt === 'string' ? leak.doubt.replaceAll(leak.text, name) : leak.doubt }))(shown.replace(/[)?!]/g, '')) : {};
+  const err = leak.of;
+  const caught = err?.file && err.line && failing(found.ev.files.get(err.file)?.program ?? { type: 'Program' }, offset(found.ev.files.get(err.file)?.text ?? '', err)) ? ` (caught at ${err.file === at.file ? `line ${err.line}` : `${err.file}:${err.line}`})` : '';
+  const what = field ? `the ${field} of an error` : caught ? 'an error' : leak.text === 'error' ? 'the error that a call gave back' : leak.text;
+  if (leak.text === COLUMN) return { said: adds ? `adds a route that answers with ${COLUMN}` : `sends the client ${COLUMN}` };
+  return { said: adds ? `adds a route that, where it fails, may answer with ${what} in it${caught}` : `sends the client an answer with ${what} in it${caught}` };
+}
+const offset = (text, { line, column = 1 }) => { let at = 0; for (let n = 1; n < line; n++) at = text.indexOf('\n', at) + 1; return at + column; };
+
+// What is open of every such answer in a Hono or Fastify app, where nothing more is known of this one.
+export const UNFOLLOWED = [
+  'no place that takes this error was seen, and what writes its text was not followed',
+  'nothing was seen that keeps it to development, and a setting outside the code that was read may',
+];
+const NAMED_SECRET = 'that it is a secret is read from its name, and what the value is was not followed';
+const ANSWER = ' Log that on the server, and answer with a message of your own.';
+const STACK_SHOWN = 'If it is sent in production it is a problem: it shows the files and packages the server runs. Log it there, and answer with a message of your own.';
+// What would make it a problem, by what was left open: only the errors that can get there count.
+const HARMS = [
+  [/^what \S+ (?:says|gives back) was not seen$/, `If it repeats what a database or a library said, it is a problem: that can name tables, files or queries.${ANSWER}`],
+  [/repeats? a library's text|given (?:a library's text|the text of another)/, `If one of those does, it is a problem: such a text can name tables, files or queries.${ANSWER}`],
+  [/where a part of it comes from|ever another error's/, `If it is what a database or a library said, it is a problem: that can name tables, files or queries.${ANSWER}`],
+  [/\bschema says\b|\.validation\b/, 'If it says more than which field of the request was wrong, it is a problem: name the field, in a message of your own.'],
+  [/another server answered/, 'If that server writes what its database or a library says there, it is a problem: show a message of your own for such an answer.'],
+  [/(?:)/, `If an error of a database or a library gets here it is a problem: its text can name tables, files or queries.${ANSWER}`],
+];
+const SHOWS_PLACE = /stack|cause/;
+// toBody() of err.toBody: where the project writes it, for a person to read.
+function writtenAt(name) {
+  const at = [];
+  for (const [file, mod] of reading?.ev.files ?? []) if (mod.program && (mod.text ?? '').includes(name)) {
+    const look = (n) => { if (/^(?:ClassMethod|ClassProperty)$/.test(n.type) && !n.computed && n.key?.name === name) at.push(`${file}:${n.loc.start.line}`); for (const v of Object.values(n)) for (const k of Array.isArray(v) ? v : [v]) if (typeof k?.type === 'string' && k.loc) look(k); };
+    look(mod.program);
+  }
+  return at;
+}
+// What ofSchema() in lib/app/caught.js says where one schema of several reads what the server keeps.
+const KEPT = 'it is what a schema says of something the server keeps, which names its fields and may have a part of it';
+function sayLeak(push, at, verb, leak, doubt = null, said = `${verb} ${leak} to the client`, from = null) {
+  if (doubt === KEPT) doubt = 'it is what a schema says, and one of the schemas that can fail before this reads something the server keeps, so it may name the fields of that';
+  const stack = SHOWS_PLACE.test(leak);
+  // A class is named as one of those the project has: this answer may be for others. Its text is not in a field such as kind.
+  const some = typeof doubt === 'string' && /^some (\S+) in this project (repeats a library's text, .*)$/.exec(doubt);
+  const field = /\.(\w+)$/.exec(leak)?.[1];
+  const own = field && doubt === `what ${leak} says was not seen` ? writtenAt(field) : [];
+  if (own.length) doubt = `${field} is written in the project (${own.slice(0, 2).join(', ')}), and whether all that it gives is a text of its own was not judged`;
+  if (some) doubt = field && !SENT.has(field) ? `what ${leak} says was not seen` : `an error of the project (${some[1]}, for one) ${some[2]}`;
+  push('error-detail', at.file, place(at), {
+    // What was caught in another file is known to get here by some way, not by this one.
+    seen: `${at.file}:${at.line} ${said.replace(/ an answer with (.+ in it \(caught at )(?!line )/, ' an answer that may have $1')}.`,
+    fault: `${at.file}:${at.line} ${said}. Error text can name the query, the table, the file and the framework, and a stack trace shows the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
+    open: stack ? UNFOLLOWED[1] : from ?? UNFOLLOWED[0],
+    harm: stack ? STACK_SHOWN : HARMS.find(([re]) => re.test(doubt ?? ''))[1],
+  }, "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.", 'static', doubt);
 }
 
 function errorNames(tokens) {
@@ -771,6 +859,28 @@ function withoutThrown(args) {
   return out;
 }
 
+// socket.send(bytes, (error) => { ... }): what is run once it is sent is no part of it, where it gives nothing back.
+function withoutCallback(args) {
+  let depth = 0;
+  for (let i = 0; i < args.length; i++) {
+    if (depth === 0 && isPunct(args[i], ',')) {
+      const n = isName(args[i + 1], 'async') ? i + 2 : i + 1;
+      // The brace that stands right after its own arrow or its own parameters: an arrow without one gives something back.
+      const own = isName(args[n], 'function') ? args.findIndex((a, k) => k > n && isPunct(a, '(')) : isPunct(args[n], '(') ? n : -1;
+      const close = own > 0 ? closing(args, own) : args[n]?.type === 'name' ? n : -1;
+      const from = close < 0 ? -1 : isName(args[n], 'function') ? close + 1 : isPunct(args[close + 1], '=>') ? close + 2 : -1;
+      if (from > 0 && isPunct(args[from], '{')) {
+        const body = closing(args, from);
+        const gives = body > 0 && args.slice(from, body).some((a, k, all) => isName(a, 'return') && !isPunct(all[k + 1], ';') && k + 1 < all.length && !isPunct(all[k + 1], '}'));
+        if (body > 0 && !gives) return [...args.slice(0, i), ...withoutCallback(args.slice(body + 1))];
+      }
+    }
+    if (['(', '[', '{'].some((x) => isPunct(args[i], x))) depth++;
+    else if ([')', ']', '}'].some((x) => isPunct(args[i], x))) depth--;
+  }
+  return args;
+}
+
 function leakIn(given, names, app = false, all = false) {
   const args = all ? given : withoutThrown(given);
   let other = null;
@@ -795,6 +905,8 @@ function leakIn(given, names, app = false, all = false) {
   return other;
 }
 
+const heldIn = ({ name, err, field }) => (err ? `sends the client ${name}, which holds ${err}.${field ?? 'message'}` : `sends the client ${name}, which is the ${field ?? 'message'} of a caught error`);
+
 // Where the error that leakIn() named stands.
 const placeOf = (args, leak) => args.findLast((a) => a.type === 'name' && a.value === leak.match(/^(?:String\()?([\w$]+)/)[1])?.start;
 
@@ -818,6 +930,9 @@ const hasActions = (tokens) => tokens.some((t, i) => t.type === 'str' && t.value
 
 // ipcRenderer.send(), window.ipcRenderer.send(): how a window of an Electron app talks to it.
 const inWindow = (tokens, i) => isPunct(tokens[i - 1], '.') && isName(tokens[i - 2], 'ipcRenderer');
+
+// A hook of React is called in a component: what a file with one gives an error to is seldom an answer.
+const pageHook = (tokens) => (tokens.some((t, i) => t.type === 'str' && t.value === 'react' && isName(tokens[i - 1], 'from')) ? tokens.find((t, i) => isName(t, ['useState', 'useEffect', 'useCallback', 'useMemo', 'useRef', 'useReducer']) && isPunct(tokens[i + 1], '(')) ?? null : null);
 
 function errorDetail(file, tokens, push, followed = null, quiet = null, beside = false, packed = null, texts = null) {
   let left = null;
@@ -851,15 +966,15 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     }
     const close = closing(tokens, i + 1);
     if (close < 0) continue;
-    const args = flat(tokens, i + 2, close - 1);
+    const args = withoutCallback(flat(tokens, i + 2, close - 1));
     const leak = leakIn(args, names, !!quiet);
     if (!leak && !quiet && leakIn(args, names, false, true) && proved({ check: 'error-detail', file, line: t.line }, 'the error is thrown on or let go inside what is sent, which holds nothing of it', { file, line: t.line })) continue;
     if (leak && packed?.(t)) { left ??= t; continue; }
-    if (leak) { found.push({ t, leak, verb: 'sends', told, at: placeOf(args, leak), span: [tokens[i + 1].start, tokens[close].start] }); continue; }
+    if (leak) { found.push({ t, leak, by: makerOf(args, leak), verb: 'sends', told, at: placeOf(args, leak), span: [tokens[i + 1].start, tokens[close].start] }); continue; }
     const as = quiet && (aliases ??= aliasesIn(quiet)).find((q) => q.from <= t.start && t.start < q.to && !PLAINLY.test(q.field ?? '') && args.some((a, k) => isName(a, q.name) && !isListed(quiet, a.start, a.value) && !isPunct(args[k - 1], '.') && !isPunct(args[k + 1], ':')));
-    if (as && packed?.(t)) left ??= t; else if (as) found.push({ t, leak: `${as.err ?? 'err'}.${as.field ?? 'message'}`, verb: 'sends', told, at: as.at });
+    if (as && packed?.(t)) left ??= t; else if (as) found.push({ t, leak: `${as.err ?? 'err'}.${as.field ?? 'message'}`, said: heldIn(as), verb: 'sends', told, at: as.at });
     const part = !quiet && standsFor(args, t.start);
-    if (part) found.push({ t, leak: `${part.err}.${part.field}`, verb: 'sends', told, span: [tokens[i + 1].start, tokens[close].start] });
+    if (part) found.push({ t, leak: `${part.err}.${part.field}`, said: heldIn(part), verb: 'sends', told, span: [tokens[i + 1].start, tokens[close].start] });
   }
   // A server action's return value goes back to the browser: a return in
   // a catch block, in a file with actions, is a response.
@@ -889,14 +1004,17 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
         if (leak && packed?.(tokens[k])) { left ??= tokens[k]; continue; }
         // const { message } = await error.response.json(), and message returned.
         const taken = !leak && !quiet && takenFrom(tokens, pe + 2, k, names).find((n) => said.some((u, q) => isName(u, n) && !isPunct(said[q - 1], '.') && !isPunct(said[q - 1], '?.') && !isPunct(said[q + 1], ':')));
-        if (taken && !found.some((f) => f.t.line === tokens[k].line)) { found.push({ t: tokens[k], leak: taken, verb: 'returns, from a server action,', carried: true, span: [tokens[k].start, tokens[Math.min(e, be)].start] }); continue; }
+        if (taken && !found.some((f) => f.t.line === tokens[k].line)) { found.push({ t: tokens[k], leak: taken, verb: 'returns, from a server action,', carried: tokens.slice(pe + 2, k).some((u, q, all) => isName(u, 'response') && isPunct(all[q - 1], '.')) ? 'answer' : true, span: [tokens[k].start, tokens[Math.min(e, be)].start] }); continue; }
         if (leak && !found.some((f) => f.t.line === tokens[k].line)) found.push({ t: tokens[k], leak, verb: 'returns, from a server action,', span: [tokens[k].start, tokens[Math.min(e, be)].start] });
       }
     }
   }
-  for (const { t, leak, verb, told = 'caller', at = t.start, span, carried = false } of found) {
+  const hook = !quiet && pageHook(tokens);
+  for (const { t, leak, verb, told = 'caller', at = t.start, span, carried = false, by = null, said: shown = undefined } of found) {
     // Followed as an answer of a route, which says more than its words do.
     if (followed?.has(t.line)) continue;
+    const on = tokens.indexOf(t) - 2;
+    const inPage = hook && verb === 'sends' && isPunct(tokens[on + 1], '.') && t.value !== 'json' && tokens[on]?.type === 'name' && !isName(tokens[on], ['res', 'reply', 'response', 'resp']);
     let doubt = null;
     if (quiet) {
       const name = leak.match(/^(?:String\()?([\w$]+)/)[1];
@@ -909,8 +1027,11 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       const by = weighed(thrown, file, part);
       doubt = own && !by?.reason ? own : by;
       const field = /\.(\w+)$/.exec(leak)?.[1];
-      if (doubt === null && field && !SENT.has(field) && !/^to(?:String|JSON)$/.test(field)) doubt = `what ${leak} holds was not seen`;
+      if (doubt === null && field && !SENT.has(field) && !/^to(?:String|JSON)$/.test(field)) doubt = `what ${leak} says was not seen`;
       if (doubt?.reason) continue;
+      const handed = doubt === null ? texts.handedOver(file, at, name) : null;
+      if (handed === true && proved({ check: 'error-detail', file, line: t.line }, 'every call hands it a text that is written there, and no error', { file, line: t.line })) continue;
+      if (typeof handed === 'string') doubt = handed;
       if (told === null) doubt ??= 'what it is sent on is handed in, and whether that leads to the caller was not seen';
     }
     // A server that no framework runs, in a project that uses one elsewhere.
@@ -922,10 +1043,20 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       doubt = said ?? (/(?:^|\/)(?:scripts|tools)\//.test(file) && onlyHere(tokens) ? 'a script starts this server for this machine alone, so whoever reads it may be who runs it' : null);
     }
     if (verb === 'sends' && !quiet && inWindow(tokens, tokens.indexOf(t))) doubt ??= 'it goes from a window of a desktop app to the app it belongs to, and no caller reads it';
-    if (carried) doubt ??= 'it is taken out of what the error carries, and whether that is made to be read by anyone was not followed';
-    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt);
+    if (carried) doubt ??= carried === 'answer' ? 'it is read from what another server answered, and what that one writes there was not followed' : 'it is taken out of what the error carries, and whether that is made to be read by anyone was not followed';
+    if (inPage) doubt ??= 'the file holds a part of a page, and whether what it gives this to hands it on to a caller was not followed';
+    const program = quiet ?? texts.program(file);
+    const from = program ? errorFrom(program, texts.text(file), at ?? t.start, /^(?:String\()?([\w$]+)/.exec(leak)?.[1] ?? null) ?? errorFrom(program, texts.text(file), t.start) : null;
+    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown ?? (by ? `sends the client what ${by}() makes of ${leak}` : inPage ? `gives ${leak} to ${tokens[on].value}.${t.value}()` : undefined), from);
   }
   return left;
+}
+
+// The function of the project that alone is handed the error in what is sent: { error: saveText(err) }.
+function makerOf(args, name) {
+  const at = args.flatMap((t, i) => (isName(t, name) && !isPunct(args[i - 1], '.') && !isPunct(args[i + 1], ':') ? [i] : []));
+  const by = at.map((i) => (isPunct(args[i - 1], '(') && isPunct(args[i + 1], ')') && args[i - 2]?.type === 'name' && !isPunct(args[i - 3], '.') && !isName(args[i - 3], 'new') ? args[i - 2].value : null));
+  return by.length && by.every((n) => n && n === by[0]) && !/^(?:String|Error|inspect|serializeError|structuredClone)$/.test(by[0]) ? by[0] : null;
 }
 
 // Whether the block around token i is the one taken when a check refused name.
@@ -949,7 +1080,7 @@ function hides(tokens, name) {
   return uses.length > 0 && uses.every(([a, b]) => isPunct(b, '?') || isPunct(a, '!') || isName(a, 'typeof'));
 }
 const MASKED = 'it goes through a function that is named like one that hides a value, and what that gives back was not followed';
-const COUNTED = 'beside a count of those that failed, pass is most likely a count too';
+const COUNTED = 'beside a count of the others, pass is most likely a count too';
 
 export function secretInLog(file, tokens, push, text, root, memo = {}) {
   const inBrowser = /x$/.test(file) && IN_BROWSER.test(text);
@@ -1016,9 +1147,12 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
         else if (/^(?:get|header)$/.test(last) && /^(?:req|request|headers?|c|ctx)$/.test(chain.at(-2) ?? '') && isPunct(arg[end + 1], '(') && arg[end + 2]?.type === 'str' && /^(?:authorization|cookie|x-api-key)$/i.test(arg[end + 2].value) && !TESTED.test(arg[end + 4]?.value ?? '') && !isPunct(arg[end + 4], '?')) what = `the ${arg[end + 2].value} header`;
         else if (SECRET_NAME.test(last) && !(chain.length === 1 && isPunct(arg[k + 1], ':'))) {
           const name = chain.join('.');
-          // Beside a count of those that failed, pass is a count too.
-          const counted = last === 'pass' && arg.some((y) => y.type === 'name' && /^fail/i.test(y.value));
-          const why = counted ? COUNTED : into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
+          // let pass = 0: a count of what went well, unless another pass stands in the same file.
+          const number = last === 'pass' && chain.length === 1 && tokens.find((y, q) => isName(y, 'pass') && (isPunct(tokens[q + 1], '=') && tokens[q + 2]?.type === 'num' || isPunct(tokens[q + 1], '++')));
+          const masks = k <= 2 && String(arg[0]?.value ?? '').startsWith('::add-mask::');
+          // Beside a count of the others, pass is a count too.
+          const counted = last === 'pass' && arg.some((y) => y.type === 'name' && /^(?:fail|total|count)/i.test(y.value));
+          const why = masks ? "::add-mask:: is GitHub's way to take a value out of the log of a build, and whether this runs there was not seen" : counted ? COUNTED : number ? 'pass is a number that is counted up elsewhere in this file, and whether it is the same one was not followed' : into ? `it is handed to ${into}, and what that gives back to be logged was not followed`
             : SESSION.test(last) && !fromSignIn(text, name) ? MAY_BE_A_RECORD
             : refused(tokens, i, last) ? 'the check around this line has just refused it, so it opens nothing here, though it may be an old one or one that was mistyped'
             : null;
@@ -1040,7 +1174,13 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
     what ??= unsure.what;
     if (COMMAND.test(file)) person ??= 'it is written to the screen of whoever runs this command, and whether it is ever run where the output is kept, as in CI, was not seen';
     else if (inBrowser && isName(tokens[i - 2], 'console')) person ??= "it is written to the console of the visitor's own browser, and whether a tool here collects that console was not seen";
-    push('secret-in-log', file, { line: t.line, column: t.column }, `${file}:${t.line} writes ${what} to the log. Logs are kept longer and read by more people and tools than the systems they record; a token, password or session id in them works for whoever reads it. Log that one was present, masked, never its value.`,
+    const spoken = /^the |^its /.test(what) ? what : `\`${what}\``;
+    push('secret-in-log', file, { line: t.line, column: t.column }, {
+      seen: `${file}:${t.line} writes ${spoken} to ${COMMAND.test(file) || inBrowser ? 'the console' : 'the log'}.`,
+      fault: `${file}:${t.line} writes ${what} to the log. Logs are kept longer and read by more people and tools than the systems they record; a token, password or session id in them works for whoever reads it. Log that one was present, masked, never its value.`,
+      open: NAMED_SECRET,
+      harm: 'If it opens anything, and others can read where that is kept, it is a problem: log that it was present, or a masked form.',
+    },
       "Log a masked form instead (a helper such as mask = (v) => (v ? '[present]' : '-')), or configure the logger to redact the field (pino: redact: ['req.headers.authorization', 'req.headers.cookie']).", 'static', null, person, sign);
   }
 }
@@ -1106,12 +1246,16 @@ function openLicence(root, dir) {
   }
 }
 
+// A development server that builds pages shows their source. One that answers JSON has none to show.
+const servesPages = (deps) => ['next', 'vite', 'nuxt', 'react-scripts', 'astro', '@sveltejs/kit', '@remix-run/dev', '@angular/cli', 'gatsby', 'webpack-dev-server'].some((d) => Object.hasOwn(deps, d));
+
 function debugConfig(root, push, gaps) {
   const files = walk(root, (n) => n === 'package.json' || n === 'Procfile' || /^Dockerfile(?:\..+)?$/.test(n) || /^(?:vite|next)\.config\.(?:[cm]?js|ts)$/.test(n)).filter(outside);
   const said = push;
   push = (check, file, loc, message, note, detection, doubt, person) => said(check, file, loc, message, note, detection, doubt, person, isAside(file) ? 'it stands in a test, a fixture or a tool that the repository carries, and whether anything is served from there was not seen' : null);
   const read = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return ''; } };
   const scriptsAt = (dir) => { for (let d = dir; ; d = posix.dirname(d)) { try { return JSON.parse(read(posix.join(d, 'package.json'))).scripts ?? {}; } catch {} if (d === '.' || d === '/') return {}; } };
+  const depsAt = (dir) => { for (let d = dir; ; d = posix.dirname(d)) { try { const p = JSON.parse(read(posix.join(d, 'package.json'))); return { ...p.dependencies, ...p.devDependencies }; } catch {} if (d === '.' || d === '/') return {}; } };
   const startIsRun = (dir) => files.some((f) => posix.dirname(f) === dir && (posix.basename(f) === 'Procfile' ? /^web\s*:.*/m.test(read(f)) && RUNS_START.test(read(f).match(/^web\s*:.*/m)[0]) : /^Dockerfile/.test(posix.basename(f)) && saidLast(read(f).split('\n')).some((i) => RUNS_START.test(read(f).split('\n')[i]))));
   const publicMaps = (file) => { const by = openLicence(root, posix.dirname(file)); return by ? `${by} gives the project an open licence, and maps show nothing new where the source is public` : null; };
   for (const file of files) perFile(gaps, file, () => {
@@ -1123,12 +1267,12 @@ function debugConfig(root, push, gaps) {
     if (base === 'package.json') {
       const pkg = JSON.parse(text);
       const start = pkg.scripts?.start;
+      const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
       const dev = typeof start === 'string' ? start.match(DEV_START)?.[0].trim() : null;
       const siteOnly = /^vite$|^vite\s+(?:dev|serve)$/.test(dev ?? '') && /\bvite\s+build\b/.test(pkg.scripts.build ?? '') && !startIsRun(posix.dirname(file));
       const unsure = !dev ? null : siteOnly ? 'the site is what the build script writes, and nothing that was read runs start where it is served' : WATCHER.test(dev) ? WATCHES : null;
       if (/^vite\s+preview\b/.test(start ?? '')) proved({ check: 'debug-mode', file, line: lineOf(/"start"\s*:/) }, 'vite preview serves what was built, and is not the development server', { file, line: lineOf(/"start"\s*:/) });
-      if (dev) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script runs in development mode (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production. Development mode shows full stack traces and source to the browser and skips production optimisations. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config', unsure);
-      const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+      if (dev) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script ${unsure === WATCHES ? 'starts the app under a watcher' : 'runs in development mode'} (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production unless told otherwise. ${unsure === WATCHES ? 'A watcher is made for the developer who changes the files, and does no work on a server' : servesPages(deps) ? 'A development server shows stack traces and source to the browser, and skips production optimisations' : 'Libraries that look at NODE_ENV then act as in development, where error answers often say more'}. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config', unsure);
       if (deps['react-scripts'] && typeof pkg.scripts?.build === 'string' && !/GENERATE_SOURCEMAP=false/.test(pkg.scripts.build)) {
         const dir = posix.dirname(file) === '.' ? '' : `${posix.dirname(file)}/`;
         const envs = walk(root, (n) => /^\.env(?:\.production)?$/.test(n)).filter((f) => f.startsWith(dir) && !f.slice(dir.length).includes('/'));
@@ -1139,7 +1283,7 @@ function debugConfig(root, push, gaps) {
     }
     if (base === 'Procfile') {
       const i = lines.findIndex((l) => /^web\s*:/.test(l) && (DEV_START.test(l.replace(/^web\s*:\s*/, '')) || /\b(?:npm|yarn|pnpm)\s+(?:run\s+)?dev\b/.test(l)));
-      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the web process runs the development server. Run the production build.`, 'Point web at the production start command.', 'config');
+      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the web process runs the development command (${(lines[i].match(/\b(?:npm|yarn|pnpm)\s+(?:run\s+)?dev\b/) ?? lines[i].replace(/^web\s*:\s*/, '').match(DEV_START))[0].trim()}), and web is the process that a host serves the site from. Run the production build there.`, 'Point web at the production start command.', 'config');
       return;
     }
     if (base.startsWith('Dockerfile')) {
@@ -1156,7 +1300,7 @@ function debugConfig(root, push, gaps) {
           : mounted ? `${mounted} mounts the source over this image, as is done for development, and whether it is deployed too was not seen`
             : by.length && by.every((f) => DEV_NAME.test(posix.basename(f))) ? `only ${by[0]} builds it, and whether it is deployed too was not seen`
               : /\bnodemon\b/.test(started) && !DEV_START.test(started.replace(/\bnodemon\b/g, '')) ? WATCHES : null;
-      push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the image runs in development mode (${(lines[i].match(/NODE_ENV[\s=]+\w+/i) ?? lines[i].replace(/["\[\],]/g, ' ').match(DEV_START) ?? lines[i].match(/\b(?:npm|yarn|pnpm)\b.*?\bdev\b/) ?? ['a development command'])[0].trim()}). Development mode shows stack traces and source to the browser. Build and start the production server in the image.`, 'Set ENV NODE_ENV=production and CMD the production start command.', 'config', unsure);
+      push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the image ${unsure === WATCHES ? 'starts the app by its development command' : 'runs in development mode'} (${(lines[i].match(/NODE_ENV[\s=]+\w+/i) ?? lines[i].replace(/["\[\],]/g, ' ').match(DEV_START) ?? lines[i].replace(/["',\[\]\s]+/g, ' ').match(/\b(?:npm|yarn|pnpm)\s+(?:run\s+)?dev\b/) ?? ['a development command'])[0].trim()}). ${unsure === WATCHES ? 'A watcher is made for the developer who changes the files, and does no work in an image' : servesPages(depsAt(dir)) ? 'A development server shows stack traces and source to the browser' : 'Libraries that look at NODE_ENV then act as in development, where error answers often say more'}. Build and start the production server in the image.`, 'Set ENV NODE_ENV=production and CMD the production start command.', 'config', unsure);
       return;
     }
     let tokens;

@@ -384,7 +384,7 @@ describe("the proving VM's settings", () => {
 
   it("goes on only once it has read the VM's mounts and its host agent's ports, never when it could not", () => {
     const launch = read('host/launch.sh');
-    const part = launch.slice(launch.indexOf('mounts=$('), launch.indexOf('limactl shell --workdir / "$name" sudo install -d -m 0755 /opt/vmrun'));
+    const part = launch.slice(launch.indexOf('mounts=$('), launch.indexOf('mac_prove "$ssh_port"'));
     const home = mkdtempSync(join(tmpdir(), 'trimates-lima-'));
     mkdirSync(join(home, 'vm'));
     const go = (o: { mounts?: string; shell?: number; pid?: boolean; listen?: string }) => {

@@ -26,7 +26,7 @@ import { closing, isName, isPunct, flat } from '../lib/js.js';
 import { bodyIn } from '../lib/body.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, keepsSecret, credential, filters, leaveAt, barredAt, isCaller, opaque, opens, place, find } from '../lib/app/judge.js';
+import { judgeApps, authAt, dataOp, unpushed, signedBy, signedOver, saysSigned, writes as rowsWritten, operations, adminAt, authsIn, callerOf, provedFor, rowOf, readFrom, columnsHeld, heldOn, keepsSecret, credential, filters, leaveAt, barredAt, isCaller, opaque, opens, place, find } from '../lib/app/judge.js';
 import { FLOW, powerOf, teamOf } from '../lib/app/authority.js';
 import { columnsIn, declared, ofMongoose, plain as bare, randomlyFilled, tableName } from '../lib/app/columns.js';
 import { schemaOf } from '../lib/app/schema.js';
@@ -34,12 +34,15 @@ import { alts, chain, isStr, keepEither, reaches, settled } from '../lib/app/val
 import { KEEPS_NO_ROW, MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTakenAway, isTally } from '../lib/app/left.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
+import { PLAIN } from '../lib/plain.js';
+import { refusedBefore, refusedIn } from '../lib/refusal.js';
+import { keepReason } from '../lib/reasons.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
 import { follower } from '../lib/follow.js';
-import { aboutWrite, heldToCaller, restrictedTo, takesMoney, wordsFor } from '../lib/guards.js';
+import { aboutWrite, heldToCaller, layersBefore, layersOn, restrictedTo, takesMoney, wordsFor } from '../lib/guards.js';
 import { projectOf } from '../lib/refs.js';
 import { Quiet } from '../lib/quiet.js';
 import { adminFor, everyPlace, heldToThem } from '../lib/proofs.js';
@@ -66,6 +69,14 @@ const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upse
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|upsert|merge)\b/i;
 const ADMIN = /admin|staff|role/i;
 const KIND = (f) => (/total|amount|price|subtotal|cost|discount|balance|credits/i.test(f) ? 'a price or amount' : /role|admin/i.test(f) ? 'a role' : /owner|user|author|sender|creator/i.test(f) ? 'an owner' : /status|paid/i.test(f) ? 'a payment or workflow state' : 'a score or plan');
+// Where each kind is to be taken from instead.
+const FROM = {
+  'a price or amount': 'Take prices and totals from the product records.',
+  'a role': 'Take roles from your own records, and let only an administrator change one.',
+  'an owner': 'Take the owner from the session.',
+  'a payment or workflow state': 'Take the payment state from the payment provider, and let only those move a state whose step it is.',
+  'a score or plan': 'Work it out on the server, from your own records.',
+};
 
 // Write calls in from..to: [{ at, from, to }] with their argument range.
 function writes(tokens, from, to) {
@@ -493,7 +504,7 @@ function judge(r, report, on, columnsOf, random) {
       || (e.v.name === 'fetch' ? [e.v] : chain(e.v).filter((l) => l.name === 'fetch' && l.args).map((l) => l.v ?? l)).flatMap((w) => w.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => PROVIDER.test(isStr(w) ? w.v : w.k === 'tpl' ? w.parts.filter((p) => typeof p === 'string').join(' ') : w.name ?? ''))));
     return pays;
   };
-  const kept = operations(r.trace).map((o) => ({ ...o, pays: paid(o) })).filter((o) => o.op?.write || o.pays);
+  const kept = operations(r.trace).map((o) => ({ ...o, pays: paid(o) })).filter((o) => o.op?.write || o.pays).map((o) => ({ ...o, e: atWrite(r.trace, o.e) }));
   if (!kept.length) { if (r.trace.opaque) on.unsure(r.trace.opaque); else on.safe('writes-nothing', r); }
   for (const { e, op, pays } of on.each(kept)) {
     // Every field of a body its sender signed is the sender's word.
@@ -532,13 +543,27 @@ function judge(r, report, on, columnsOf, random) {
     // A certain one further on goes before it.
     if (op && fields.every((q) => COLLEAGUE.test(q)) && ((rows) => rows.length > 0 && rows.every(inTheirOrg))(op.rows.filter((q) => settled(q).k === 'obj'))) { unsure ??= [fields, locations, WITHIN]; on.settle(); continue; }
     if (found.every((q) => q.doubt)) { unsure ??= [fields, locations, found[0].doubt]; on.settle(); continue; }
-    report(r, fields, locations);
+    const who = authAt(r.trace, e.facts);
+    report(r, fields, locations, null, { turned: refusedBefore(r.trace, r.trace.events.findIndex((q) => q === e || q.v === e.v), who.ok ? [403, 400] : [403, 400, 401]), asked: who.ok ? restsOn(who.from ?? who.by) ?? {} : null, picks: !!op?.sql && OWNERS.test(fields[0]) && fields.length === 1 && onlyPicks(op, v) });
     on.hit(e);
     return { found: true, judged: true };
   }
   if (unsure) { report(r, ...unsure); return { found: true, judged: true }; }
   return { found: false, judged: rowsWritten(r.trace).length > 0 };
 }
+// DELETE ... WHERE user_id = $2: the owner sent is not written, and says whose rows are meant.
+const onlyPicks = (op, v) => { const is = (w) => w === v || sameSent(w, v); return filters(op).some((w) => !!find(w, is)) && (/^delete$/i.test(op.verb ?? '') || !/\bset\b[^]*\b(?:owner|user|author|sender|creator)\w*["`\]]?\s*=[^]*\bwhere\b/i.test(op.sql) && /^update$/i.test(op.verb ?? '')); };
+const ASKS = /^(?:require|ensure|assert|authori[sz]e)[A-Z]\w*$/;
+// saved.email.subarray(0, 9): a call on what the write gave back, and the line
+// to name is the write's.
+const ON_ANSWER = /^(?:subarray|slice|substring|toString|trim|split|map|filter|find|forEach|join|replace|toLowerCase|toUpperCase|toISOString|getTime|includes|startsWith|endsWith)$/;
+const atWrite = (trace, e) => {
+  const links = chain(e.v);
+  const cut = links.findIndex((l) => l.args && ON_ANSWER.test(l.name ?? ''));
+  const own = cut > 0 && links.slice(0, cut).reverse().map((l) => dataOp(l.v)?.write && trace.events.find((q) => q.type === 'call' && q.v === l.v)).find(Boolean);
+  return own ? { ...e, file: own.file, line: own.line, column: own.column } : e;
+};
+const GUARD = /^(?:require|ensure|check|verify|assert|only|is|allow|authori[sz]e|guard)\w*(?:Admin|Owner|Staff|Manager|Role|Permission)|^(?:admin|owner|staff)(?:Only|Guard|Required)$/i;
 const words = (list) => { const out = []; for (const v of list) find(v, (w) => { if (isStr(w)) out.push(w.v); return false; }); return out.join(' '); };
 
 const RUNS_IT = /owner|manager|seller|vendor|merchant/i;
@@ -568,14 +593,39 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
-  const report = (r, fields, locations, doubt = null) => {
+  // requireAdmin, between the path and the handler: a name proves nothing, and a
+  // reader who sees it there should not be told that nothing was found.
+  const guardBy = (r, write) => {
+    const tokens = readJs(root, r.file, notes)?.tokens ?? [];
+    const at = tokens.findIndex((t) => t.line >= r.line);
+    const end = tokens.findIndex((t, k) => k > at && (isPunct(t, '=>') || isName(t, 'function')));
+    if (at < 0 || end < 0) return null;
+    const found = (from, to, is) => tokens.slice(from, to).filter((t, k) => t.type === 'name' && is(t, k + from)).sort((a, b) => GUARD.test(b.value) - GUARD.test(a.value)).find((t) => GUARD.test(t.value) || ASKS.test(t.value));
+    const layer = found(at, Math.min(end, at + 80), () => true);
+    if (layer) return layer;
+    // const denied = await requireAdmin(c), at the top of the handler itself.
+    const open = tokens.findIndex((t, k) => k > end && isPunct(t, '{') && (isPunct(tokens[k - 1], '=>') || isPunct(tokens[k - 1], ')')));
+    const close = open < 0 || open > end + 40 ? -1 : closing(tokens, open);
+    const last = write?.file === r.file ? tokens.findIndex((t) => t.line >= write.line) : close;
+    return close < 0 ? null : found(open, Math.min(close, last < open ? close : last), (t, k) => isPunct(tokens[k + 1], '('));
+  };
+  const report = (r, fields, locations, doubt = null, { asked = null, picks = false, turned = null } = {}) => {
     const kinds = [...new Set(fields.map(KIND))];
-    findings.push(weigh(r.framework, finding({
+    const guard = guardBy(r, locations[0]);
+    const them = fields.length > 1 ? 'them' : 'it';
+    const at = `${locations[0].file}:${locations[0].line}`;
+    const whom = turned && `${turned.says}, and whether that is for a value the sender may not choose was not judged`;
+    const before = guard ? `${guard.value} stands in front (${r.file}:${guard.line}), and whether it lets by only those who may choose ${them} was not settled`
+      : asked ? `Who is calling is asked first${asked.line ? ` (${asked.file}:${asked.line})` : ''}, and ${whom ?? `no check that this caller may choose ${them} was found before that`}`
+        : whom ?? `No check that the sender may choose ${them} was found before that`;
+    const open = doubt ?? (guard && GUARD.test(guard.value) ? `${guard.value} looks like the check that is asked for here, and whether it refuses everybody else was not followed` : PLAIN[CHECK]);
+    findings.push(keepReason(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} takes ${fields.join(', ')} from the request and writes ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')} the client chooses. A request can set its own ${fields.join(' or ')}. Derive ${fields.length > 1 ? 'these' : 'it'} on the server: prices and totals from the product records, the owner from the session, roles from your own records, payment state from the payment provider.`,
+      message: picks ? `${r.method} ${r.path} picks the rows it changes by ${fields[0]} as the request gives it (${at}): an owner. ${before}. Where nothing makes sure of that, any sender reaches the rows of whoever they name. Take the owner from the session.`
+        : `${r.method} ${r.path} writes ${fields.join(', ')} as the request gives ${them} (${at}): ${kinds.join(' and ')}. ${before}. Where nothing makes sure of that, any sender sets ${them} at will. ${kinds.map((k) => FROM[k]).join(' ')}`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-03'],
@@ -587,7 +637,7 @@ export function run(root) {
         top10: ['A06:2025', 'A01:2025'],
         fix: { kind: 'guided', locations, note: 'Stop reading the value from the request. Compute it on the server: look prices up by product id and add them up, take the owner from the session, keep roles in your own table, and mark orders paid only from the payment provider\'s verified webhook. A value the client sends for these may be compared and rejected, never used.' },
       }, r.file),
-    }), doubt));
+    }), open), open));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -625,7 +675,7 @@ export function run(root) {
         const b = locals.get(first.local);
         if (b.line !== locations[0].line) locations.push({ file, line: b.line, ...(b.column ? { column: b.column } : {}) });
       }
-      report({ ...r, file }, fields, locations);
+      report({ ...r, file }, fields, locations, null, { turned: refusedIn(follow, ctx, [from, first.w.at], [403, 400, 401], [...layersOn(follow, ctx, r), ...layersBefore(follow, ctx, r, appUses)]) });
       if (why) byHand(findings.at(-1), why);
       quiet.tell(findings.at(-1));
     }

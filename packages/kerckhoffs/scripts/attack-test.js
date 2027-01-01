@@ -8,8 +8,8 @@
 //
 // <expected> is the check that must report it, "<check>, problem" as an error or
 // a warning, or held back by nothing but the rate its whole check is wrong at
-// (UNSURE in lib/app/weigh.js), "<check>, error" where not even that may hold it
-// back, "<check>, by hand" as something to look at and no more; "<check>, not
+// (UNSURE in lib/app/weigh.js, lib/plain.js, UNFOLLOWED in checks/errors-and-logs.js, lib/error-from.js),
+// "<check>, error" where not even that may hold it back, "<check>, by hand" as something to look at and no more; "<check>, not
 // judged" when the most that can truly be said is that the route was not judged;
 // "<check>, said" when either will do, and only silence is wrong;
 // "<check>, <check>" where both must; "silent"
@@ -26,7 +26,10 @@ import { dirname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { scan } from '../bin/kerckhoffs.js';
+import { UNFOLLOWED } from '../checks/errors-and-logs.js';
 import { UNSURE } from '../lib/app/weigh.js';
+import { isPlain } from '../lib/plain.js';
+import { isWhence } from '../lib/error-from.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FROM = join(ROOT, 'fixtures', 'attacks');
@@ -52,6 +55,9 @@ function read(file) {
   return apps;
 }
 
+// Held back by what is open of its whole check, and by nothing seen of this one.
+const general = ({ check, kerckhoffs }) => { const why = kerckhoffs?.byHand?.why; return !!why && (why === UNSURE[check] || isPlain(why) || check === 'error-detail' && (UNFOLLOWED.includes(why) || isWhence(why))); };
+
 function run({ name, want, files }, dir) {
   for (const [path, text] of files) {
     const to = normalize(join(dir, path));
@@ -63,7 +69,7 @@ function run({ name, want, files }, dir) {
   const real = new Set(findings.filter((f) => !f.kerckhoffs?.notJudged).map((f) => f.check));
   const open = new Set(findings.filter((f) => f.kerckhoffs?.notJudged).map((f) => f.check));
   const [check, more] = want.split(', ');
-  const levels = new Set(findings.filter((f) => f.check === check && !f.kerckhoffs?.notJudged).map((f) => (f.severity !== 'info' ? 'problem' : f.kerckhoffs?.byHand?.why === UNSURE[f.check] ? 'held' : 'by hand')));
+  const levels = new Set(findings.filter((f) => f.check === check && !f.kerckhoffs?.notJudged).map((f) => (f.severity !== 'info' ? 'problem' : general(f) ? 'held' : 'by hand')));
   const as = { error: () => levels.has('problem'), problem: () => levels.has('problem') || levels.has('held'), 'by hand': () => (levels.has('by hand') || levels.has('held')) && !levels.has('problem'), 'not judged': () => open.has(check) && !real.has(check), said: () => open.has(check) || real.has(check) };
   const holds = check === 'silent' ? more === 'read' ? !real.size && !open.size : !(more ? real.has(more) : real.size) : more ? (as[more] ?? (() => real.has(check) && real.has(more)))() : real.has(check);
   // Silence is said to be safety, so a check with a list of reasons (lib/app/quiet.js) gives one each time.

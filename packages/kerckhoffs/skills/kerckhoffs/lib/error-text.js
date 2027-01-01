@@ -398,6 +398,20 @@ export class ErrorText {
     return calls ? `it is what ${called}() is handed as ${name}, and no call was seen to hand it a caught error` : null;
   }
 
+  // The same of a name that stands at a place, where it is a parameter.
+  handedOver(file, at, name) {
+    const program = this.program(file);
+    const path = program ? pathTo(program, at) : [];
+    const b = this.bound(name, path, -1);
+    const got = b?.how === 'param' ? this.handedIn(file, program, path, name, b.node) : null;
+    if (got !== true) return got;
+    // A template may hold the error under another name: only whole words settle it.
+    const called = b.node.id?.name ?? path[path.lastIndexOf(b.node) - 1].id.name;
+    const i = b.node.params.findIndex((p) => p.name === name);
+    const word = (n) => /^(?:String|Numeric)Literal$/.test(bare(n)?.type ?? '') || bare(n)?.type === 'TemplateLiteral' && !bare(n).expressions.length;
+    return some(program, (n) => isCall(n) && bare(n.callee).name === called && !word(n.arguments[i])) ? `it is what ${called}() is handed as ${name}, and what the texts put together for it hold was not followed` : true;
+  }
+
   isCaught(name, path) {
     for (let i = path.length - 1; i >= 0; i--) {
       const n = path[i];
@@ -431,7 +445,11 @@ export class ErrorText {
     const { file, program, caught, seen } = asked;
     const n = path.at(-1);
     const b = this.bound(n.name, path, from);
-    if (b?.how === 'inner' || b?.how === 'each') return caught.has(n.name) && !onlyAsked(path) ? `${n.name} is each of a list, and whether the project wrote what they say was not seen` : undefined;
+    if (b?.how === 'inner' || b?.how === 'each') {
+      if (!caught.has(n.name) || onlyAsked(path)) return undefined;
+      const by = b.how === 'inner' ? bare(path[path.lastIndexOf(b.node) - 1]?.callee)?.property?.name : 'map';
+      return /^(?:map|flatMap|filter|forEach|reduce|find|some|every)$/.test(by ?? '') ? `${n.name} is each of a list, and whether the project wrote what they say was not seen` : `${n.name} is what ${by ? `${by}()` : 'a call'} hands to the function there, and what that says was not seen`;
+    }
     if (b?.how === 'var') {
       if (seen.has(b.d)) return undefined;
       seen.add(b.d);
@@ -617,6 +635,15 @@ export class ErrorText {
     const loose = this.loose(file, program);
     if (loose) return loose;
     if (path.some((n) => (n.type === 'ObjectMethod' || n.type === 'ObjectProperty') && /^configure(?:Preview)?Server$/.test(n.key?.name ?? ''))) return 'by its name it is part of the development server of Vite, and that only that runs it was not followed';
+    // function serve(req, res) {}, which only a configureServer() in the same file calls.
+    const fn = path.find((n, i) => n.type === 'FunctionDeclaration' && n.id && path[i - 1]?.type === 'Program');
+    if (fn) {
+      const calls = [];
+      let more = false;
+      const visit = (n, at) => { const way = [...at, n]; if (n.type === 'Identifier' && n.name === fn.id.name && n !== fn.id && reads(n, at.at(-1))) { if (isCall(at.at(-1)) && at.at(-1).callee === n) calls.push(way); else more = true; } for (const k of kids(n)) visit(k, way); };
+      visit(program, []);
+      if (calls.length && !more && calls.every((way) => way.some((n) => (n.type === 'ObjectMethod' || n.type === 'ObjectProperty') && /^configure(?:Preview)?Server$/.test(n.key?.name ?? '')))) return `only configureServer() calls ${fn.id.name}(), which by its name is for the development server of Vite, and that only that runs it was not followed`;
+    }
     const ADMIN = /^(?:require|assert|ensure|verify|check|must|only|is)\w*Admin/i;
     for (let i = path.length - 1; i >= 0; i--) {
       if (!isFn(path[i])) continue;

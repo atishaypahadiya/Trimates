@@ -23,7 +23,8 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { joinsStaff, adds, shownBy, ownWrites, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE } from '../lib/app/judge.js';
+import { joinsStaff, adds, shownBy, ownWrites, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE, refusals, refusedAt } from '../lib/app/judge.js';
+import { refusedIn } from '../lib/refusal.js';
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { asked } from '../lib/app/left.js';
@@ -162,14 +163,22 @@ export function run(root) {
   const notes = [...apps(root).notes];
   const gaps = [];
   const follow = follower(root);
+  // A 401 or 403 in the route's own code, which its reader could not tell the meaning of.
+  const turnsAt = (r) => {
+    if (r.trace) return refusedAt(r.trace);
+    const q = r.from && refusedIn(follow, r.from, [r.handler.from, r.handler.to], [401, 403]);
+    return q ? `${q.file}:${q.line} answers ${q.status}` : null;
+  };
   const report = (file, key, how, open, locations, doubt = null) => {
+    const turned = open.filter((r) => turnsAt(r));
+    const turns = turned.length ? ` On ${turned.length === open.length ? turned.length === 1 ? 'it' : 'each of them' : `${turned.length} of them`} something does refuse some requests, and whether that is for want of a sign-in was not judged (${turned.slice(0, 3).map((r) => `${r.method} ${r.path}: ${turnsAt(r)}`).join(', ')}).` : '';
     const listed = open.slice(0, 5).map((r) => { const made = joinsStaff(r); return `${r.method} ${r.path} (line ${r.line}${made ? `: ${adds(made)}` : ''})`; }).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
   findings.push(weigh(open[0].framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
     fingerprint: fingerprint(CHECK, file, ...key),
-    message: `${file}: ${how}, so every other route starts open, including the next one anyone adds. Open now, with no auth of their own: ${listed}. Turn it round: authenticate every request, and list the few public paths (sign-in, sign-up, the public catalogue, webhooks with their own signature check) as the exceptions.`,
+    message: `${file}: ${how}, so every other route starts open, including the next one anyone adds. Open now, with no auth of their own found: ${listed}.${turns} Turn it round: authenticate every request, and list the few public paths (sign-in, sign-up, the public catalogue, webhooks with their own signature check) as the exceptions.`,
     floor: 'security',
     detection: ['config'],
     rules: ['AUZ-04'],
@@ -195,6 +204,7 @@ export function run(root) {
     if (!routes.length) return;
     const lists = protectedLists(tokens);
     const ctx = follow.own(file, text, tokens);
+    for (const r of routes) r.from = ctx;
     const authUses = uses.filter((u) => u.names.some((n) => authMiddleware(n) && !isRouter(follow, ctx, n)));
     const mounted = authUses.filter((u) => u.path !== null && u.path !== '/');
     let shape = null;
@@ -269,14 +279,17 @@ export function run(root) {
       const given = answers(r.trace);
       // c.json(c.get('user')): read on the way, and handed out here.
       const reads = accesses(r.trace).filter(({ e, op }) => !op.write && (e.own || e.mine || given.some((a) => !!find(a.v, (w) => w === e.v))));
-      const read = !saidPublic(r.method, r.path, CHECK) && reads[0];
+      const read = !saidPublic(r.method, r.path, CHECK) && (reads.find(({ e }) => given.some((a) => !!find(a.v, (w) => w === e.v))) ?? reads[0]);
+      // One of its own stands there: that is not a route that nobody guards.
+      const turned = read && refusals(r.trace).find((q) => q.status === 401 && q.i < r.trace.events.indexOf(read.e));
+      const unguarded = turned ? `the check at ${turned.e.file}:${turned.e.line} answers 401, and whether it turns away everyone who is not signed in was not followed to its end` : 'no guard stands before all routes of the app, and whether this one is for everyone could not be told';
       if (read && reads.every(({ op }) => catalogue(op))) { on.safe('a-catalogue', read.e); return false; }
       const wayIn = isPublic(r.path, r.method, data(r.trace), false);
-      if (read && (!wayIn || r.method !== 'POST' && read.op.table)) on.unsure(`it answers with what it reads at ${read.e.file}:${read.e.line}, the app has no guard, and whether that is for everyone could not be told`);
+      if (read && (!wayIn || r.method !== 'POST' && read.op.table)) on.unsure(`it answers with what it reads at ${read.e.file}:${read.e.line}, ${turned ? 'and ' : ''}${unguarded}`);
       else if (read && read.op.table) on.unsure(`its path says that people come in here, and what they have to prove could not be found at ${read.e.file}:${read.e.line}`);
       else {
         const got = !wayIn && r.trace.events.find((e) => (e.own || e.mine) && asked(e) && answers(r.trace).some((a) => !!find(a.v, (w) => w === e.v)));
-        if (got) on.unsure(`it answers with what ${asked(got)}() at ${got.file}:${got.line} gives, whose code is not here, and the app has no guard`); else on.safe('no-guard-for-more-than-one', r);
+        if (got) on.unsure(`it answers with what ${asked(got)}() at ${got.file}:${got.line} gives, whose code is not here, and no guard stands before all routes of the app`); else on.safe('no-guard-for-more-than-one', r);
       }
       return false;
     }

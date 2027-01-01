@@ -156,13 +156,15 @@ function firstHolding(ctx, from, w, test) {
 
 // What a NestJS route is sent that may be what lets the caller in, on any stage of its work.
 const KEY = /^(?:[\w-]*(?:token|password|secret|signature)(?:_?header)?|credential|assertion)$/i;
-const toldKey = (key) => `it is sent ${key}, and whether a wrong one is refused was not followed`;
+const toldKey = ({ key, turns }) => `it reads ${key} from the request${turns ? ` and turns some callers away (${turns})` : ''}, and whether ${turns ? 'each wrong one is among them' : 'a wrong one is refused'} was not followed`;
 function sentKey(follow, home, route) {
-  for (const { r: { handler: { from, to, req } }, ctx: { tokens } } of stagesOf(follow, home, route)) {
+  const stages = stagesOf(follow, home, route);
+  const turns = () => { for (const { r: { handler: { from, to } }, ctx: { file, tokens } } of stages) for (let i = from; i <= to; i++) if (isName(tokens[i], 'throw') && isName(tokens[i + 1], 'new') && isName(tokens[i + 2], ['UnauthorizedException', 'ForbiddenException'])) return `${file}:${tokens[i].line}`; return null; };
+  for (const { r: { handler: { from, to, req } }, ctx: { tokens } } of stages) {
     for (let i = from; req && i <= to; i++) {
       const t = tokens[i];
       if (!['name', 'str'].includes(t.type) || !KEY.test(t.value) || !dot(tokens[i - 1]) && !isPunct(tokens[i - 1], '[')) continue;
-      if (tokens.slice(Math.max(from, i - 8), i).some((x) => isName(x, req))) return /^[A-Z_]+$/.test(t.value) ? t.value.toLowerCase().replace(/_?header$/, '').replaceAll('_', ' ') : t.value;
+      if (tokens.slice(Math.max(from, i - 8), i).some((x) => isName(x, req))) return { key: /^[A-Z_]+$/.test(t.value) ? t.value.toLowerCase().replace(/_?header$/, '').replaceAll('_', ' ') : t.value, turns: turns() };
     }
   }
   return null;
@@ -262,11 +264,22 @@ const runsKnown = (follow, own, calls, w) => calls.find((c) => {
 });
 
 // fetch, a package that sends requests, or a client made with one.
+// export const api = ky.create({ ... }): what it is asked for, another server does.
+const clientOf = (follow, ctx, name) => {
+  const def = name ? follow.define(ctx, name) : null;
+  const made = def?.range && callsIn(def.ctx.tokens, ...def.range).find((x) => x.chain.length === 2 && SENDS.test(x.chain[0]) && /^(?:create|extend)$/.test(x.name));
+  return made ? { file: def.ctx.file, line: def.ctx.tokens[def.range[0]].line, name } : null;
+};
+export const sentElsewhere = (follow, ctx, at) => (ctx.tokens[at - 1]?.value === '.' && ctx.tokens[at - 2]?.type === 'name' && ctx.tokens[at - 3]?.value !== '.' ? clientOf(follow, ctx, ctx.tokens[at - 2].value) : null);
 const asksElsewhere = (follow, reach) => reach.lost.some((c) => c.name === 'fetch') || reach.packages.some((c) => SENDS.test(c.spec))
-  || reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => {
-    const def = c.chain.length > 1 && c.chain[0] ? follow.define(ctx, c.chain[0]) : null;
-    return !!def?.range && callsIn(def.ctx.tokens, ...def.range).some((x) => x.chain.length === 2 && SENDS.test(x.chain[0]) && /^(?:create|extend)$/.test(x.name));
-  }));
+  || reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => c.chain.length > 1 && !!clientOf(follow, ctx, c.chain[0])));
+
+const refusalIn = (reach) => {
+  for (const { ctx, range } of reach.bodies) for (const t of ctx.tokens.slice(range[0], range[1] + 1)) {
+    if (t.type === 'num' && /^40[13]$/.test(t.value) || t.type === 'name' && /^(?:Unauthorized|Forbidden)(?:Exception|Error)$/.test(t.value)) return `${ctx.file}:${t.line} answers ${/^(?:401|Un)/.test(t.value) ? 401 : 403}`;
+  }
+  return null;
+};
 
 export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   let h = handlerOf(r, ctx.file, tokens, flow);
@@ -323,6 +336,10 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   // Something it is sent may be what lets the caller in, and the refusal another's to throw.
   const may = r.kind === 'nest' && closed === null ? mayTurnAway(follow, ctx, r) : null;
   if (may) return answer({ says: 'unsure', why: may });
-  if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : answer({ says: 'open' });
+  if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : (() => {
+    // It turns some away, if not for who they are as far as could be seen.
+    const turns = refusalIn(follow.reach(own, [from, to]));
+    return answer(turns ? { says: 'unsure', turns, why: `${turns}, and whom it turns away was not judged` } : { says: 'open' });
+  })();
   return answer({ says: 'unsure', why: closed || (named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'something turns callers away before it, and where was not found') });
 }

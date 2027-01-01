@@ -8,8 +8,8 @@
 //   error  an advisory with a fix (DEP-01: with no remediation policy
 //          recorded, a known advisory that can be fixed is overdue);
 //   info   an advisory with no fix published.
-// With lockfiles and no advisory file, one info finding says dependencies
-// were not checked against advisories. A known advisory does not mean the
+// With lockfiles and no advisory file, one info finding says that only the
+// packages in Kerckhoffs's own table (dependency-advisory) were checked. A known advisory does not mean the
 // code reaches the vulnerable function; the finding says which advisory
 // and leaves reachability to the owner (reference/07-dependencies.md).
 
@@ -18,9 +18,11 @@ import { join, posix } from 'node:path';
 import { walk, within } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { readScope } from '../lib/scope.js';
-import { lockedPackages } from '../lib/lockfile.js';
+import { installing, lockedPackages } from '../lib/lockfile.js';
 import { entriesOf } from '../lib/advisories.js';
+import { packageAt, word } from '../lib/shell.js';
 import { perFile, decode, describe } from '../lib/isolate.js';
+import { readTable } from './dependency-advisory.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -59,11 +61,27 @@ function named(advisories) {
   return list.join('; ') + (advisories.length > 5 ? `; and ${advisories.length - 5} more` : '');
 }
 
-function fixText(name, fix) {
+function fixText(name, fix, { add, over }) {
   if (!fix) return { says: 'No fix is published yet; check whether the app reaches the affected code, and watch for one.', note: `No fix is published for ${name}: check whether the app reaches the affected code, and upgrade when a fix appears.` };
   if (fix.how === 'parent') return { says: `The fix is to upgrade ${fix.name}${fix.version ? ` to ${fix.version}` : ''}, which pulls it in${fix.major ? ' (a major version: check its changelog)' : ''}.`, note: `Upgrade ${fix.name}${fix.version ? ` to ${fix.version}` : ''}, which pulls ${name} in, then commit the lockfile.` };
+  const asked = packageAt(name, fix.version || null);
   const to = fix.version ? ` to ${fix.version} or later` : fix.range ? ` to a version in ${fix.range}` : '';
-  return { says: `Fixed${fix.version ? ` in ${fix.version}` : ''}: upgrade${to}.`, note: `Upgrade ${name}${to} (npm install ${name}${fix.version ? `@^${fix.version}` : '@latest'}; for a transitive dependency, upgrade the package that pulls it in, or add an overrides entry), then commit the lockfile and rerun the audit.` };
+  return { says: `Fixed${fix.version ? ` in ${fix.version}` : ''}: upgrade${to}.`, note: `Upgrade ${name}${to} (${asked ? `${add} ${asked}` : 'with the package manager of the lockfile'}; for a transitive dependency, upgrade the package that pulls it in, or add ${over}), then commit the lockfile and rerun the audit.` };
+}
+
+// The command that writes an advisory file for these lockfiles, and the files it
+// writes. npm audit reads npm's own lockfile and stops without one. A path that
+// cannot stand in a command gets words and none.
+function auditOf(files) {
+  const npm = files.every((f) => installing(f).npm);
+  const dirs = files.map(dirOf);
+  if (npm && files.length < 4) {
+    const where = dirs.map((d) => (d ? word(`${d}/`) : 'the root'));
+    if (where.every(Boolean)) return { run: `npm audit --json > audit.json${dirs.length > 1 || dirs[0] ? ` in ${where.join(' and in ')}` : ''}`, writes: dirs.map((d) => posix.join(d, 'audit.json')) };
+  }
+  const named = files.slice(0, 3).map(word);
+  if (named.every(Boolean)) return { run: `osv-scanner ${named.map((f) => `--lockfile ${f}`).join(' ')} --format json > osv.json${files.length > 3 ? ', with a --lockfile for each of the others too,' : ''}`, writes: ['osv.json'] };
+  return { run: 'osv-scanner over the lockfiles, with its answer as JSON in a file osv.json (a folder here has a character in its name that a shell may act on, so no command is written out),', writes: ['osv.json'] };
 }
 
 export function run(root) {
@@ -90,13 +108,16 @@ export function run(root) {
   if (!readable.length) return { findings, run: { lockfiles: locks.length, advisoryFiles: files, notes }, incomplete: gaps };
   if (!files.length) {
     const locations = readable.slice(0, 20).map((l) => ({ file: l.file, line: 1 }));
+    const table = readTable();
+    const audit = auditOf(readable.map((l) => l.file));
+    const known = [...new Set(table.rows.map((r) => r.package.replace(/^(react-server-dom)-.*/, '$1-*')))];
     const pinned = readable.reduce((n, l) => n + l.packages.length, 0);
     findings.push(finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'info',
       fingerprint: fingerprint(CHECK, 'not-checked'),
-      message: `Dependencies were not checked against advisories: ${readable.length === 1 ? `${readable[0].file} pins` : `${readable.length} lockfiles pin`} ${pinned} packages, and no advisory file is configured. Kerckhoffs never fetches advisories; run npm audit --json > audit.json (or osv-scanner --format json) and name the file in kerckhoffs.config.json under "advisories".`,
+      message: `${readable.length === 1 ? `${readable[0].file} pins` : `${readable.length} lockfiles pin`} ${pinned} ${pinned === 1 ? 'package' : 'packages'}, and no advisory file is configured, so only Kerckhoffs's own table was looked in. It holds the critical and high advisories for ${known.join(', ').replace(/, ([^,]*)$/, ' and $1')}, as of ${table.compiled}; other packages were not checked against advisories. Run ${audit.run} and name ${audit.writes.length > 1 ? 'the files' : audit.writes[0]} in kerckhoffs.config.json under "advisories".`,
       floor: 'security', detection: ['config'], rules: ['DEP-01'], where: { locations },
-      extension: ext(locations, 'Write an advisory file with your own tooling (npm audit --json > audit.json, or osv-scanner --format json --output osv.json) and add it to kerckhoffs.config.json: { "advisories": ["audit.json"] }.', { notJudged: { what: 'advisories', packages: pinned } }),
+      extension: ext(locations, `Write an advisory file with your own tooling (${audit.run}) and add it to kerckhoffs.config.json: { "advisories": ${JSON.stringify(audit.writes)} }.`, { notJudged: { what: 'advisories', packages: pinned } }),
     }));
     return { findings, run: { lockfiles: locks.length, advisoryFiles: [], notes }, incomplete: gaps };
   }
@@ -116,7 +137,7 @@ export function run(root) {
           if (reported.has(key)) continue;
           reported.add(key);
           const fix = entry.fixFor(p.version);
-          const { says, note } = fixText(p.name, fix);
+          const { says, note } = fixText(p.name, fix, installing(l.file));
           const locations = [{ file: l.file, line: p.line }];
           findings.push(finding({
             specialist: 'kerckhoffs', check: CHECK, severity: fix ? 'error' : 'info',

@@ -66,7 +66,7 @@ export function run(root) {
       const name = r.kind === 'action' ? r.path : `${r.method} ${r.path}`;
       const f = finding({
         specialist: 'kerckhoffs', check: CHECK, severity: 'error', fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: `${name} (${file}:${r.line}) sends a mail for anyone, signed in or not: the request says who gets it and what it says (${at.file}:${at.line}). Strangers can send their own words to anybody from your address, and your mail stops arriving once it is reported as spam. Send only to an address you hold, or ask who is calling and write the words yourself.`,
+        message: `${name} (${file}:${r.line}) ${quiet.front ? `sends a mail, and ${quiet.front}` : 'sends a mail for anyone, signed in or not'}: the request says who gets it and what it says (${at.file}:${at.line}). ${quiet.front ? 'If a stranger gets by, they can send their' : 'Strangers can send their'} own words to anybody from your address, and your mail stops arriving once it is reported as spam. Send only to an address you hold, or ask who is calling and write the words yourself.`,
         floor: 'security', detection: ['static'], rules: ['LIM-04'],
         where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
         extension: checked({

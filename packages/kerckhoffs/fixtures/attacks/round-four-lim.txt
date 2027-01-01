@@ -2520,3 +2520,44 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { integer, pgTable, text } from 'drizzle-orm/pg-core'
 export const db = drizzle(process.env.DATABASE_URL!)
 export const harbours = pgTable('harbours', { id: text('id').primaryKey(), balance: integer('balance').notNull() })
+@@ app how-old-a-kept-row-is | silent, limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { kept } from './kept'
+const app = new Hono()
+app.post('/lamps', async (c) => {
+  const berth = kept(c.req.header('x-berth') ?? '')
+  if (!berth) return c.json({ error: 'unknown berth' }, 404)
+  return c.json({ oil: berth.oil })
+})
+export default app
+@@ file src/kept.ts
+const all = new Map<string, { at: number; oil: number }>()
+export function kept(name: string) {
+  const one = all.get(name)
+  if (!one) return null
+  if ((Date.now() - one.at) / 1000 > 300) return null
+  return one
+}
+@@ app tries-of-a-header | limiter-spoofable-key
+@@ file package.json
+{"name": "lantern", "type": "module", "dependencies": {"hono": "^4.6.0", "@hono/node-server": "*"}}
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { kept } from './kept'
+const app = new Hono()
+app.post('/lamps', async (c) => {
+  if (kept(c.req.header('x-berth') ?? '') > 20) return c.json({ error: 'later' }, 429)
+  return c.json({ ok: true })
+})
+export default app
+@@ file src/kept.ts
+const all = new Map<string, { at: number; tries: number }>()
+export function kept(name: string) {
+  const one = all.get(name) ?? { at: Date.now(), tries: 0 }
+  one.tries += 1
+  all.set(name, one)
+  return one.tries
+}
