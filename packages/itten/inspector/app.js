@@ -481,7 +481,7 @@ export function judge(pages, code = null) {
 }
 
 // Past this the command line takes none of them (cli/src/inspectors/ready.ts).
-const MOST_EDITS = 400;
+export const MOST_EDITS = 400;
 export const TITLES = {
   'raw-answer': 'A link that answers raw data', 'field-text-phone': 'Fields the phone zooms into', 'label-loose': 'Labels joined to no field', 'nested-control': 'A control inside a control',
   'faint-text': 'Text too faint to read', 'faint-colour': 'Words too close to their colour', 'button-border': 'Outlined buttons are higher', 'button-height': 'Button heights that stray', 'button-twins': 'One button, two sizes', 'row-height': 'Neighbours that miss in height',
@@ -489,7 +489,7 @@ export const TITLES = {
   'filter-width': 'Search fields that differ', 'label-style': 'Labels out of your style', 'table-inset': 'Tables off their heading', 'field-outline': 'Fields with a faint edge',
 };
 
-function written(f, n) {
+export function written(f, n) {
   const { check, severity, key, head, message, count, pages, elements, cause, change, shown, at, fix } = f;
   const out = toFinding({
     id: `i${String(n + 1).padStart(3, '0')}`, fingerprint: `${check}|app${key ? `|${key}` : ''}`, check, severity, message, elements, count,

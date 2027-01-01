@@ -144,7 +144,7 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `shown.scale` | array of number | yes |  |  |
 | `fix` | object |  |  | On a finding about a whole app: the edits that settle it, in one shared place of the project's own source, to a value the app has already or a number a rule asks for. |
 | `fix.kind` | "auto" | yes |  |  |
-| `fix.edits` | array of object | yes | minItems 1; maxItems 40 |  |
+| `fix.edits` | array of object | yes | minItems 1; maxItems 400 |  |
 | `fix.edits[].file` | string | yes |  |  |
 | `fix.edits[].line` | integer | yes | minimum 1 |  |
 | `fix.edits[].column` | integer | yes | minimum 1 |  |
@@ -159,6 +159,16 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `offer.edits[].replace` | string | yes |  |  |
 | `offer.note` | string | yes |  |  |
 | `rest` | string |  |  | On a finding about a whole app, beside fix or offer: what of it they do not settle, by name, and why. |
+| `everywhere` | object |  |  | On a finding about a whole app, beside fix: the edits mend the mistake at every place where the code surely has it, and not only on the opened pages. |
+| `everywhere.places` | integer | yes | minimum 1 | How many places the edits mend. |
+| `everywhere.seen` | integer | yes | minimum 0 | How many of them are on a page that was opened. |
+| `everywhere.forms` | integer | yes | minimum 0 | How many of those can look otherwise where another part of the app asks for them. |
+| `everywhere.left` | array of object | yes | maxItems 50 | The places that have the mistake and keep it, each with the reason. |
+| `everywhere.left[].file` | string | yes |  |  |
+| `everywhere.left[].line` | integer | yes | minimum 1 |  |
+| `everywhere.left[].seen` | true |  |  |  |
+| `everywhere.left[].forms` | true |  |  |  |
+| `everywhere.left[].why` | string | yes |  |  |
 | `unready` | string |  |  | On a finding about a whole app: why it brings no edit, in one clause. |
 | `open` | "work" or "choice" |  |  | Beside unready: whether layout or structure holds the edit back (work), or the owner has to choose (choice). |
 | `spots` | array of object |  | maxItems 60 | Beside open, when it is work: the elements the finding is about, each with what it measures and the one line that surely writes it. |

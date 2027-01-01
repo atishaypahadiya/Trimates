@@ -424,7 +424,7 @@
       "additionalProperties": false,
       "properties": {
         "kind": { "enum": ["auto"] },
-        "edits": { "type": "array", "minItems": 1, "maxItems": 40, "items": { "type": "object", "required": ["file", "line", "column", "length", "replace"], "additionalProperties": false, "description": "Replace length UTF-16 code units at a 1-based line and column of file, relative to the project folder.", "properties": { "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 }, "column": { "type": "integer", "minimum": 1 }, "length": { "type": "integer", "minimum": 0 }, "replace": { "type": "string" } } } }
+        "edits": { "type": "array", "minItems": 1, "maxItems": 400, "items": { "type": "object", "required": ["file", "line", "column", "length", "replace"], "additionalProperties": false, "description": "Replace length UTF-16 code units at a 1-based line and column of file, relative to the project folder.", "properties": { "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 }, "column": { "type": "integer", "minimum": 1 }, "length": { "type": "integer", "minimum": 0 }, "replace": { "type": "string" } } } }
       }
     },
     "offer": {
@@ -441,6 +441,18 @@
       "type": "string",
       "minLength": 1,
       "description": "On a finding about a whole app, beside fix or offer: what of it they do not settle, by name, and why."
+    },
+    "everywhere": {
+      "type": "object",
+      "description": "On a finding about a whole app, beside fix: the edits mend the mistake at every place where the code surely has it, and not only on the opened pages.",
+      "required": ["places", "seen", "forms", "left"],
+      "additionalProperties": false,
+      "properties": {
+        "places": { "type": "integer", "minimum": 1, "description": "How many places the edits mend." },
+        "seen": { "type": "integer", "minimum": 0, "description": "How many of them are on a page that was opened." },
+        "forms": { "type": "integer", "minimum": 0, "description": "How many of those can look otherwise where another part of the app asks for them." },
+        "left": { "type": "array", "maxItems": 50, "description": "The places that have the mistake and keep it, each with the reason.", "items": { "type": "object", "required": ["file", "line", "why"], "additionalProperties": false, "properties": { "file": { "type": "string", "minLength": 1 }, "line": { "type": "integer", "minimum": 1 }, "seen": { "enum": [true] }, "forms": { "enum": [true] }, "why": { "type": "string", "minLength": 1 } } } }
+      }
     },
     "unready": {
       "type": "string",

@@ -9,10 +9,12 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MOST_EDITS, written } from '../inspector/app.js';
 import { apply } from '../inspector/edits.js';
 import { everywhere } from '../inspector/everywhere.js';
 import { held } from '../inspector/held.js';
 import { readArgs } from '../inspector/usage.js';
+import { validate } from './lib/schema.js';
 
 const roots = [];
 function planted(files) {
@@ -99,6 +101,12 @@ const CASES = [
     const page = '<div><label>Name</label><p></p><input name="a"><input name="b"></div>\n';
     const r = mended(LABEL, { 'in.ejs': '<div><label>Mail</label><input name="mail"></div>\n', 'two.ejs': page });
     return [r.places.length === 1, r.text('two.ejs') === page];
+  }],
+  ['what is written of it keeps the schema, at the most edits one fix may have', () => {
+    const r = mended(SIZE, { 'site.css': '.field { font-size: 14px; }\n', 'a.html': link('<input class="field" name="q"><input style="font-size:13px" name="r">') });
+    const fix = { edits: Array.from({ length: MOST_EDITS }, () => r.edits[0]), places: r.places, left: [{ ...r.places[0], why: 'its size is worked out as the app runs' }], rest: 'one more' };
+    const { itten } = written({ check: SIZE, severity: 'warning', head: 'h', message: 'm', count: 2, pages: ['/'], elements: [], change: 'c', fix }, 0);
+    return [itten.everywhere?.places === r.places.length, ...validate(JSON.parse(readFileSync(new URL('../schema/finding-itten.schema.json', import.meta.url), 'utf8')), itten)];
   }],
   ['nothing to mend', () => [Boolean(mended(SIZE, { 'site.css': '.field { font-size: 16px; }\n', 'a.html': link('<input class="field" name="q">') }).none)]],
 ];
