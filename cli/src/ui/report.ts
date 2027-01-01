@@ -187,11 +187,12 @@ function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean, 
     const test = TEST_FILE.test(f.file);
     const title = `${titleOf(f.rule)}${f.dark ? ', in dark mode' : ''}${test ? ', in test files' : ''}`;
     const detail = detailOf(f, section, unproved, expanded);
-    const same = rows.find((r) => r.title === title && r.severity === f.severity && r.detail === detail);
+    const same = rows.find((r) => r.title === title && r.severity === f.severity && (r.detail === detail || (f.closer && !r.test === !test)));
     if (same) same.findings.push(f);
     else rows.push({ severity: f.severity, title, placeIsPath: true, ...(detail ? { detail } : {}), findings: [f], ...(test ? { test } : {}) });
   }
   for (const r of rows) {
+    if (!expanded && r.detail && new Set(r.findings.map((f) => f.closer && detailOf(f, section, unproved, expanded))).size > 1) r.detail = `For one: ${r.detail}`;
     const files = [...new Set(r.findings.map((f) => f.file))];
     const named = files
       .map((file) => {

@@ -60,6 +60,15 @@ describe("a run's report", () => {
       expect(text(reportLines({ parts: [{ ...one, pages: { ...one.pages!, left: { acts: 1, more: 0, time: 0 } } }], plan }, 400)).join('\n')).not.toContain('Any other page');
     });
 
+    it('tells faults of one kind in a closer look in one row, with the words of one of them', () => {
+      const pale = (file: string, ratio: string) => k({ inspector: 'itten', rule: 'contrast', severity: 'high', file, closer: true, message: `Text measures ${ratio}:1 (needs 4.5:1).` });
+      const part: PartResult = { inspector: 'itten', findings: [pale('p > a:nth-of-type(1)', '3.50'), pale('p > a:nth-of-type(2)', '2.66')], pages: { read: ['/', '/a'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } };
+      const said = text(reportLines({ parts: [part], plan }, 400)).join('\n');
+      expect(said.match(/Contrast/g)).toHaveLength(1);
+      expect(said).toContain('For one: Text measures 3.50:1 (needs 4.5:1).');
+      expect(text(reportLines({ parts: [part], plan }, 400, true)).join('\n')).toContain('Text measures 2.66:1');
+    });
+
     it('tells a note that several files share once, with each of its places', () => {
       const note = (file: string, line: number, message = 'Nothing caps the requests in flight.') => k({ inspector: 'erlang', rule: 'no-load-shedding', severity: 'info', file, line, look: 'good-practice', message });
       const said = text(reportLines({ parts: [{ inspector: 'erlang', findings: [note('a/one.ts', 5), note('b/two.ts', 59), note('b/three.ts', 7, 'Another thing.')] }], plan: PLAN }, 400, true)).join('\n');

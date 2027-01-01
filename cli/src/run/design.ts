@@ -40,8 +40,10 @@ export function bothLooks(app: InspectorResult, close: InspectorResult): Inspect
   if (close.status === 'error') return { ...app, partial: [app.partial, `the closer look at ${first ?? 'the first page'} did not end: ${close.error ?? 'it was cut short'}`].filter(Boolean).join('; ') };
   const faint = new Set(app.findings.filter((f) => FAINT.has(f.rule) && first !== undefined && f.design?.pages.includes(first)).flatMap((f) => f.on ?? []));
   const told = (f: Finding) => f.rule === 'contrast' && !f.dark && Boolean(f.on?.length) && f.on!.every((sel) => faint.has(sel));
-  const kept = close.findings.filter((f) => ACTED_ON.has(f.rule) && !told(f)).map((f) => ({ ...f, closer: true as const }));
-  const smaller = close.findings.filter((f) => !ACTED_ON.has(f.rule)).length;
+  // A note is no fault, as a tap target of 40 px is none: it waits with the smaller ones.
+  const acted = (f: Finding) => ACTED_ON.has(f.rule) && f.severity !== 'info';
+  const kept = close.findings.filter((f) => acted(f) && !told(f)).map((f) => ({ ...f, closer: true as const }));
+  const smaller = close.findings.filter((f) => !acted(f)).length;
   const findings = [...app.findings, ...kept];
   const partial = [app.partial, close.partial && `the closer look at ${first ?? 'the first page'}: ${close.partial}`].filter(Boolean).join('; ');
   return { ...app, status: app.status === 'findings' || close.status === 'findings' ? 'findings' : 'pass', counts: countOf(findings), findings, ms: app.ms + close.ms, raw: [...app.raw, ...close.raw], ...(partial ? { partial } : {}), pages: { ...pages, ...(smaller ? { smaller } : {}) } };
