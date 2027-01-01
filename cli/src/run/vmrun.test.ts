@@ -327,13 +327,65 @@ describe("the proving VM's settings", () => {
     expect(guest).toMatch(/holds: \(\(\$probes \| length\) == \$asked and \(\$probes \| all\(\.result == "blocked"\)\)/);
   });
 
+  it('keeps the app up for its pages to be read only when the recipe asks, before anything else is sent to it', () => {
+    const guest = read('guest/guest.sh');
+    const run = guest.slice(guest.indexOf('run_stage() {'));
+    const line = `if [[ $ready == true && $(recipe '.hold // 0') != 0 && $port == $(recipe .port) ]]; then phase hold stay_up; fi`;
+    expect(run.indexOf(line)).toBeGreaterThan(run.indexOf('phase canary canary'));
+    expect(run.indexOf(line)).toBeLessThan(run.indexOf('echo "guest: stage probe" >&2'));
+    const body = guest.match(/^stay_up\(\) \{\n[\s\S]*?\n\}/m)![0];
+    const at = mkdtempSync(join(tmpdir(), 'trimates-hold-'));
+    const go = (hold: number, before: string) => {
+      const began = Date.now();
+      const r = spawnSync('bash', ['-c', `set -euo pipefail; recipe() { echo ${hold}; }; ${before}\n${body.replaceAll('/opt/vmrun/done', join(at, 'done'))}\nstay_up; echo over`], { encoding: 'utf8' });
+      return { said: r.stderr, out: r.stdout, ms: Date.now() - began };
+    };
+    // A time limit ends it, and so does the Mac's word, also one that came first.
+    expect(go(2, ':')).toMatchObject({ said: 'guest: stage up\n', out: 'over\n', ms: expect.toSatisfy((ms: number) => ms > 900 && ms < 8000) });
+    expect(go(60, `(sleep 1; touch ${join(at, 'done')}) &`).ms).toBeLessThan(8000);
+    expect(go(60, ':').ms).toBeLessThan(2000);
+    rmSync(at, { recursive: true, force: true });
+  });
+
+  it('takes a time to stay up of at most half an hour', () => {
+    const check = read('guest/guest.sh').match(/^valid_recipe\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    const rule = check.split('\n').find((l) => l.includes('.hold == null'))!;
+    const takes = (hold: unknown) => spawnSync('jq', ['-e', rule.trim().replace(/^and /, '')], { input: JSON.stringify({ hold }), encoding: 'utf8' }).status === 0;
+    expect([undefined, 60, 1800].map(takes)).toEqual([true, true, true]);
+    expect([0, -1, 1.5, 1801, '60', true].map(takes)).toEqual([false, false, false, false, false, false]);
+  });
+
+  it('tells the VM that the pages are read once Trimates says so or is gone, and reads nothing else from it', () => {
+    const launch = read('host/launch.sh');
+    const part = launch.slice(launch.indexOf('if [[ $hold == true ]]; then\n  ('), launch.indexOf('# What comes back is data'));
+    const head = launch.match(/^if \[\[ \$hold == true \]\]; then exec .*$/m)![0];
+    const at = mkdtempSync(join(tmpdir(), 'trimates-hold-'));
+    const go = (hold: boolean, feed: string) => {
+      rmSync(join(at, 'did'), { force: true });
+      const r = spawnSync('bash', ['-c', `${feed} | bash -c 'set -euo pipefail; hold=${hold}; log=${at}/log; guest() { echo "$*" >> ${at}/did; }; said() { sleep 1.5; cat; }; ${head}\n${part}\necho ended'`], { encoding: 'utf8', timeout: 20_000 });
+      return [r.stdout, existsSync(join(at, 'did')) ? readFileSync(join(at, 'did'), 'utf8') : ''];
+    };
+    expect(go(true, '(echo done; sleep 3)')).toEqual(['ended\n', 'touch /opt/vmrun/done\n']);
+    expect(go(true, 'true')).toEqual(['ended\n', 'touch /opt/vmrun/done\n']);
+    // Not told yet when the stage ended by itself: nothing is left waiting.
+    expect(go(true, 'sleep 3')).toEqual(['ended\n', '']);
+    expect(go(false, 'true')).toEqual(['ended\n', '']);
+    rmSync(at, { recursive: true, force: true });
+  });
+
+  it('opens nothing on this Mac itself, in any run', () => {
+    const launch = read('host/launch.sh');
+    expect(launch).not.toMatch(/ssh -|-W |-L |portForward|nc -l/);
+    expect(read('host/lima.yaml')).toMatch(/portForwards:\n  - guestPortRange: \[1, 65535\]\n    guestIPMustBeZero: false\n    ignore: true\n/);
+  });
+
   it('says when the probe starts, once the app answers, and only the run stage can say it, never the install stage', () => {
     const guest = read('guest/guest.sh');
     const run = guest.slice(guest.indexOf('run_stage() {'));
     expect(run.indexOf('echo "guest: stage probe" >&2')).toBeGreaterThan(run.indexOf('if [[ $ready == true ]]; then'));
     expect(run.indexOf('echo "guest: stage probe" >&2')).toBeLessThan(run.indexOf('as_probe 300 /opt/vmrun/control.mjs "$control_mode"'));
     const launch = read('host/launch.sh');
-    expect(launch).toMatch(/^said\(\) \{ guest \/opt\/vmrun\/guest\.sh "\$1" 2>&1 \| tee >\(grep --line-buffered -xE 'guest: stage \(probe\|checks\)' \| sed -u 's\/\^guest: stage \/launch: \/' >&2\) \| capped; return "\$\{PIPESTATUS\[0\]\}"; \}$/m);
+    expect(launch).toMatch(/^said\(\) \{ guest \/opt\/vmrun\/guest\.sh "\$1" 2>&1 \| tee >\(grep --line-buffered -xE 'guest: stage \(up\|probe\|checks\)' \| sed -u 's\/\^guest: stage \/launch: \/' >&2\) \| capped; return "\$\{PIPESTATUS\[0\]\}"; \}$/m);
     expect(launch).toMatch(/^said run$/m);
     expect(launch).toMatch(/^stage install$/m);
   });

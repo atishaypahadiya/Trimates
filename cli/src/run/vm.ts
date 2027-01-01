@@ -8,6 +8,7 @@ import { type CheckResult, readCheckResults } from './project-checks.js';
 import { gitHubLeftSaid, gitHubPrivateSaid } from './github-deps.js';
 import { type AppRecipe, REGISTRIES } from './recipe.js';
 import { oneLine } from '../tools/paths.js';
+import { type Door, type Way, waysInto, withDoor } from './look-door.js';
 import { readSeen, type Seen } from './started-app.js';
 // @ts-expect-error: the guest's own script, plain JavaScript, which the package ships beside dist
 import { plainWords } from '../../vmrun/guest/hide.mjs';
@@ -22,6 +23,8 @@ export const RUN_MINUTES = 25;
 const RUN_TIMEOUT_MS = RUN_MINUTES * 60_000;
 const PLANS_MS = 10 * 60_000;
 const KILL_GRACE_MS = 30_000;
+// The VM stays up this much longer than its pages may be read, so that the Mac is the one that ends it.
+const HOLD_MORE_S = 30;
 const MAX_JSON = 5 * 1024 * 1024;
 
 // vm: the VM the run made, and whether Lima no longer lists it once the runner has ended.
@@ -35,7 +38,8 @@ export type VmStart = { port?: number; status?: number; path?: string; address?:
 // addresses: what the app ships from other origins, as vmrun/guest/addresses.mjs read it, when it was asked.
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
 // appStarted: something answered. Whether that is the project's server is not known here (answered.ts).
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; plans?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
+// looked: whether the app's pages were read from this Mac, when the request asked.
+export type VmResult = { looked?: { error?: string }; appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; plans?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
 
 // What the VM says of starting comes in part from the app's own log, its secrets hidden there: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -350,6 +354,9 @@ export type VmRequest = {
   launcher?: string;
   timeoutMs?: number;
   onStage?: (stage: VmStage) => void;
+  // Read the app's pages from this Mac, once it is up and before anything else is sent to it: at is given the one port that
+  // leads there, for as long as it runs and at most seconds. ways stands in for ssh in a test.
+  look?: { seconds: number; at: (door: Door, signal: AbortSignal) => Promise<void>; ways?: Way[] };
 };
 
 export const VM_PROVER = { unavailable: (env: NodeJS.ProcessEnv, avoid: string[]) => vmUnavailable(env, avoid), tool: kerckhoffsTool, run: (r: VmRequest) => runInVm(r) };
@@ -394,6 +401,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.bun ? { bun: true } : {}),
       ...(r.recipe.shapes && Object.keys(r.recipe.shapes).length ? { shapes: r.recipe.shapes } : {}),
       ...(r.log ? { log: true } : {}),
+      ...(r.look ? { hold: r.look.seconds + HOLD_MORE_S } : {}),
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
       ...(r.carry?.routes.length ? { carry: r.carry } : {}),
@@ -416,42 +424,62 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
     VMRUN_WAIT_S: '30',
     ...(r.env.LIMA_HOME ? { LIMA_HOME: r.env.LIMA_HOME } : {}),
   };
-  const args = [r.launcher ?? LAUNCHER, '--bundle', r.bundle, '--recipe', recipeFile, '--tool', r.tool.dir, '--out', r.out];
+  const args = [r.launcher ?? LAUNCHER, '--bundle', r.bundle, '--recipe', recipeFile, '--tool', r.tool.dir, '--out', r.out, ...(r.look ? ['--hold'] : [])];
 
   return new Promise((settle) => {
     if (r.signal?.aborted) return settle({ error: 'the run was stopped before the VM was made', stage: 'stopped' });
     // From /, so nothing the runner runs reads the project's repository or its settings by where it started.
-    const child = spawn('/bin/bash', args, { cwd: '/', env, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn('/bin/bash', args, { cwd: '/', env, detached: true, stdio: [r.look ? 'pipe' : 'ignore', 'ignore', 'pipe'] });
+    child.stdin?.on('error', () => {});
     let said = '';
     let stopped: string | undefined;
     let killer: NodeJS.Timeout | undefined;
+    const ended = new AbortController();
+    let looking: Promise<{ error?: string }> | undefined;
     // TERM first: the runner's trap deletes the VM before it exits.
     // Once only: the signal goes to the whole group, so a second one would end the program that deletes the VM.
     const stop = (why: string) => {
       if (stopped) return;
       stopped = why;
+      ended.abort();
       if (child.pid) killGroup(child.pid, 'SIGTERM');
       killer ??= setTimeout(() => child.pid && killGroup(child.pid, 'SIGKILL'), KILL_GRACE_MS);
     };
-    const limit = (r.timeoutMs ?? RUN_TIMEOUT_MS) + (r.checks?.list.length ? r.checks.budget * 1000 : 0) + (r.plans ? PLANS_MS : 0);
+    const limit = (r.timeoutMs ?? RUN_TIMEOUT_MS) + (r.checks?.list.length ? r.checks.budget * 1000 : 0) + (r.plans ? PLANS_MS : 0) + (r.look ? (r.look.seconds + HOLD_MORE_S) * 1000 : 0);
     const timer = setTimeout(() => stop(`the VM run took longer than ${Math.round(limit / 60_000)} minutes`), limit);
     const onAbort = () => stop('the run was stopped while the app was being proved');
     r.signal?.addEventListener('abort', onAbort, { once: true });
+    const look = async ({ seconds, at, ways }: NonNullable<VmRequest['look']>): Promise<{ error?: string }> => {
+      const late = AbortSignal.timeout(seconds * 1000);
+      const signal = AbortSignal.any([ended.signal, late]);
+      try {
+        const name = /^launch: creating (trimates-[\w-]+) \(/m.exec(said)?.[1] ?? '';
+        await withDoor(ways ?? waysInto({ name, port: r.recipe.port ?? APP_PORT, limactl, limaHome, env }), signal, (door) => at(door, signal));
+        return {};
+      } catch (e) {
+        return { error: late.aborted ? `its pages were not read within ${seconds} second${seconds === 1 ? '' : 's'}` : (e as Error).message };
+      } finally {
+        child.stdin!.end('done\n');
+      }
+    };
     let partial = '';
     let at: VmStage | undefined;
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr!.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8');
       if (said.length < 64 * 1024) said += text;
-      if (!r.onStage) return;
+      if (!r.onStage && !r.look) return;
       const lines = (partial + text).split('\n');
       partial = lines.pop()!.slice(-256);
       for (const line of lines) {
+        if (r.look && line === 'launch: up' && !ended.signal.aborted) looking ??= look(r.look);
         const m = /^launch: (?:(creating) |(provision|install|run|probe|checks)$)/.exec(line);
         const stage = m ? (m[1] ? 'vm' : STAGE_SAID[m[2]!]) : undefined;
-        if (stage && stage !== at) r.onStage((at = stage));
+        if (stage && stage !== at) r.onStage?.((at = stage));
       }
     });
-    const finish = (code: number | null) => {
+    const finish = async (code: number | null) => {
+      ended.abort();
+      const looked = r.look && ((await looking) ?? { error: `the app did not answer on port ${r.recipe.port ?? APP_PORT} in the VM` });
       clearTimeout(timer);
       clearTimeout(killer);
       r.signal?.removeEventListener('abort', onAbort);
@@ -505,9 +533,9 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const start = past.length ? { ...told, needs: [...past, ...(told?.needs ?? []).filter((n) => !/ failed in the VM, so what it makes is missing$/.test(n))] } : told;
       const checks = r.checks?.list.length ? readCheckResults(parsed.checks, r.checks.list.length) : undefined;
       const log = typeof parsed.appLog === 'string' ? parsed.appLog.slice(-32 * 1024).split('\n').map(printable).join('\n').trim() : '';
-      done({ ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(seen ? { seen } : {}) });
+      done({ ...(looked ? { looked } : {}), ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(seen ? { seen } : {}) });
     };
-    child.on('error', () => finish(null));
-    child.on('close', finish);
+    child.on('error', () => void finish(null));
+    child.on('close', (code) => void finish(code));
   });
 }

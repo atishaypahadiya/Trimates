@@ -57,6 +57,7 @@ valid_recipe() {
     and (.shapes | forms) and (.spareShapes | forms)
     and (.node == null or .node == "22" or .node == "24" or .node == "26")
     and (.bun == null or .bun == true)
+    and (.hold == null or (.hold | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.beside == null or .beside == true)
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
@@ -816,6 +817,9 @@ run_stage() {
     listener=$(listeners "$port" 2>/dev/null | /usr/local/bin/node /opt/vmrun/hide.mjs listener "$SECRETS" 2>/dev/null) && jq -e 'type == "object"' >/dev/null 2>&1 <<<"$listener" || listener=null
   fi
 
+  # Before anything is sent to the app, so that its pages are as it starts with. Only on the port Trimates gave it.
+  if [[ $ready == true && $(recipe '.hold // 0') != 0 && $port == $(recipe .port) ]]; then phase hold stay_up; fi
+
   local probe_exit=null
   if [[ $ready == true ]]; then
     # The only line the launcher passes on from this stage: the app answers, so Trimates can say it is probing.
@@ -903,6 +907,13 @@ run_stage() {
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
   rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used "$OUT"/.fonts "$OUT"/.not-carried "$OUT"/.start-old
   chmod -R a+rX "$OUT"
+}
+
+# Until the launcher says the Mac has read the app's pages, or the time the recipe gives for it is over.
+stay_up() {
+  echo "guest: stage up" >&2
+  local until=$(( SECONDS + $(recipe .hold) ))
+  while [[ ! -e /opt/vmrun/done ]] && (( SECONDS < until )); do sleep 1; done
 }
 
 as_probe() { runuser -u "$PROBE_USER" -- timeout --kill-after=10 "$1" env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/node "${@:2}" >&2; }

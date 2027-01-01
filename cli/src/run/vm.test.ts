@@ -2,7 +2,11 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { type AddressInfo, connect } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Way } from './look-door.js';
 import { findLimactl, kerckhoffsTool, LAUNCHER, runInVm, vmUnavailable } from './vm.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-vm-')));
@@ -289,6 +293,51 @@ esac
     stop.abort();
     expect(await running).toMatchObject({ stage: 'stopped' });
     expect(existsSync(deleted)).toBe(true);
+  });
+});
+
+describe('reading the pages of the app in the VM', () => {
+  const up = `echo 'launch: creating trimates-20261222t101010z-42 (4 CPUs, 4 GiB)' >&2; echo 'launch: run' >&2; echo 'launch: up' >&2`;
+  const ended = `echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`;
+  const shut = (port: number) => new Promise((done) => connect(port, '127.0.0.1').on('connect', () => done('open')).on('error', (e) => done((e as NodeJS.ErrnoException).code)));
+  const app = createServer((_req, res) => res.end('the app'));
+  let way: Way;
+  beforeAll(async () => {
+    app.listen(0, '127.0.0.1');
+    await once(app, 'listening');
+    way = { program: '/usr/bin/nc', args: ['127.0.0.1', String((app.address() as AddressInfo).port)], env: {} };
+  });
+  afterAll(() => void (app.closeAllConnections(), app.close()));
+
+  it('opens the one port once the app is up, and says it is done when the pages are read', async () => {
+    let port = 0;
+    const r = await run(`${up}; read -r line; echo "$line" > "$out/told"; cat >> "$out/told"; ${ended}`, { look: { seconds: 60, ways: [way], at: async (door) => { port = door.port; expect(await (await fetch(door.url)).text()).toBe('the app'); } } });
+    expect(r).toMatchObject({ appStarted: true, looked: {} });
+    expect(readFileSync(join(lastOut, 'told'), 'utf8')).toBe('done\n');
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8')).hold).toBe(90);
+    expect(await shut(port)).toBe('ECONNREFUSED');
+  });
+
+  it('closes it when the reading fails, the runner fails, the time is over or the run is stopped', async () => {
+    const ports: number[] = [];
+    const waits = (door: { port: number }, signal: AbortSignal) => (ports.push(door.port), new Promise<void>((_, no) => signal.addEventListener('abort', () => no(new Error('stopped')))));
+    expect(await run(`${up}; read -r line; ${ended}`, { look: { seconds: 60, ways: [way], at: async (door) => { ports.push(door.port); throw new Error('no browser'); } } })).toMatchObject({ appStarted: true, looked: { error: 'no browser' } });
+    expect(await run(`${up}; sleep 0.7; exit 4`, { look: { seconds: 60, ways: [way], at: waits } })).toMatchObject({ stage: 'run' });
+    expect(await run(`${up}; read -r line; ${ended}`, { look: { seconds: 1, ways: [way], at: waits } })).toMatchObject({ appStarted: true, looked: { error: 'its pages were not read within 1 second' } });
+    const stop = new AbortController();
+    const stopped = run(`trap 'exit 143' TERM; ${up}; read -r line; sleep 30 & wait`, { signal: stop.signal, look: { seconds: 60, ways: [way], at: (door, signal) => (setTimeout(() => stop.abort(), 50), waits(door, signal)) } });
+    expect(await stopped).toMatchObject({ stage: 'stopped' });
+    expect(ports).toHaveLength(4);
+    for (const port of ports) expect(await shut(port)).toBe('ECONNREFUSED');
+  });
+
+  it('opens nothing where the app never came up on its port, and nothing in a run that does not ask', async () => {
+    let opened = false;
+    const r = await run(ended, { look: { seconds: 60, ways: [way], at: async () => void (opened = true) } });
+    expect([opened, r]).toEqual([false, expect.objectContaining({ looked: { error: 'the app did not answer on port 3000 in the VM' } })]);
+    const plain = await run(`${up}; ${ended}`);
+    expect(plain).not.toHaveProperty('looked');
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).not.toHaveProperty('hold');
   });
 });
 

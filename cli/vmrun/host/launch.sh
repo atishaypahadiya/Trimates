@@ -4,10 +4,12 @@
 # only target is the process the guest starts on its own loopback. Adapted
 # from Erlang's E01 spike (vmrun/, branch e01-spike).
 #
-# Usage: launch.sh --bundle <file> --recipe <file> --tool <dir> --out <dir> [--cpus <n>] [--memory <GiB>] [--keep]
+# Usage: launch.sh --bundle <file> --recipe <file> --tool <dir> --out <dir> [--cpus <n>] [--memory <GiB>] [--keep] [--hold]
 #
 # 2 CPUs and 4 GiB unless told otherwise: a proving run sends a few hundred
 # requests, not a load, so it does not need Erlang's 4 and 8.
+#
+# --hold: the recipe keeps the app up so that Trimates can read its pages, until a line comes on standard input or it ends.
 #
 # Exit codes: 0 the run finished (run.json says whether the app started and
 # the probe ran); 75 the machine was not free; 2 bad usage; 3 the VM had host
@@ -17,6 +19,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 bundle='' recipe='' tool='' out='' cpus=2 memory=4 keep=false
+hold=false
 while (( $# )); do
   case $1 in
     --bundle) bundle=$2; shift 2 ;;
@@ -26,10 +29,13 @@ while (( $# )); do
     --cpus) cpus=$2; shift 2 ;;
     --memory) memory=$2; shift 2 ;;
     --keep) keep=true; shift ;;
+    --hold) hold=true; shift ;;
     *) echo "launch: unknown argument $1" >&2; exit 2 ;;
   esac
 done
 [[ -f $bundle && -f $recipe && -d $tool && -n $out && $cpus =~ ^[0-9]+$ && $memory =~ ^[0-9]+$ ]] || { sed -n '7p' "$0" >&2; exit 2; }
+# Kept from every program started here, which would otherwise read it.
+if [[ $hold == true ]]; then exec 3<&0 </dev/null; fi
 # list-heads, not verify: verify reads whatever repository the runner was started in.
 git bundle list-heads "$bundle" 2>/dev/null | grep -q ' HEAD$' || { echo "launch: $bundle is not a git bundle with a HEAD" >&2; exit 2; }
 
@@ -51,9 +57,9 @@ guest() { limactl shell --workdir / "$name" sudo "$@"; }
 LOG_CAP=$(( 2 * 1024 * 1024 ))
 capped() { LC_ALL=C tr -cd '\11\12\40-\176' | { head -c "$LOG_CAP"; cat >/dev/null; } >>"$log"; }
 stage() { guest /opt/vmrun/guest.sh "$1" 2>&1 | capped; return "${PIPESTATUS[0]}"; }
-# The run stage, which also passes on the guest's lines saying the probe or the project's checks have started, matched whole. The
+# The run stage, which also passes on the guest's lines saying the app is up, or the probe or the project's checks have started, matched whole. The
 # app's own output goes to its journal, not here; install's does come here, so only this stage says it.
-said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -xE 'guest: stage (probe|checks)' | sed -u 's/^guest: stage /launch: /' >&2) | capped; return "${PIPESTATUS[0]}"; }
+said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -xE 'guest: stage (up|probe|checks)' | sed -u 's/^guest: stage /launch: /' >&2) | capped; return "${PIPESTATUS[0]}"; }
 
 bash "$here/shared-machine.sh" "$name"
 
@@ -170,7 +176,12 @@ guest rm -rf /opt/vmrun/in
 stage tool
 
 say "run"
+if [[ $hold == true ]]; then
+  ( IFS= read -r _ <&3 || true; guest touch /opt/vmrun/done ) >>"$log" 2>&1 &
+  telling=$!
+fi
 said run
+if [[ $hold == true ]]; then kill "$telling" 2>/dev/null || true; wait "$telling" 2>/dev/null || true; fi
 
 # What comes back is data from a machine that ran someone's code: fixed
 # names, a size cap, and it must parse. Nothing from it is executed.
