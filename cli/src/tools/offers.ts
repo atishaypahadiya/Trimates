@@ -12,7 +12,8 @@ import { type DiffFile, filesOfPatch, MAX_LINES } from './runs.js';
 import type { ToolContext } from './types.js';
 
 // One change to what the app's users get, which waits for the person's word: the findings it mends, and how the record keeps it.
-export type Offered = { findings: ProvedFinding[]; offer: Offer; change: RecordChange & { offer: OfferSaid } };
+// unprobed: why no security check on the copy can tell what the change opens.
+export type Offered = { findings: ProvedFinding[]; offer: Offer; change: RecordChange & { offer: OfferSaid }; unprobed?: string };
 
 // The findings that go with each offer: those that bring the same one, and those of one cause with them that bring no edits
 // of their own, since a model asked to fix that cause could make the same change with nobody asked.
@@ -49,8 +50,9 @@ function factsOf(o: Offered, diff: DiffFile[], hide: (s: string) => string): [st
     ['Files', names(files.length > 5 ? [...files.slice(0, 5), `${files.length - 5} more`] : files)],
     ...(o.offer.may.length ? [['May alter', said(besideList(o.offer.may), 300)] as [string, string]] : []),
     check ? ['Said by', `check ${check}`] : ['Edits by', `Trimates, for ${tradeNamed(o.findings[0]!.inspector)}`],
+    ...(o.unprobed === undefined ? [] : [['Not checked', `security: ${said(o.unprobed, 300)}. A fix you take stays marked as not checked for security`] as [string, string]]),
     // What was only found by reading has nothing a copy could show gone.
-    ['Tried', o.change.before.how === 'probe' ? 'not yet. A fresh copy tries it once you take it' : 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code'],
+    ['Tried', o.findings.some((f) => f.counted) ? 'not yet. Once you take it, a fresh copy is asked the same with as many rows in its tables, and it stays only if the count shows it mended and the app still answers as before' : o.change.before.how === 'probe' ? 'not yet. A fresh copy tries it once you take it' : 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code'],
     ...(cut ? [['Diff', `only its first ${MAX_LINES} lines are shown`] as [string, string]] : []),
   ];
 }

@@ -58,9 +58,9 @@ guest() { limactl shell --workdir / "$name" sudo "$@"; }
 LOG_CAP=$(( 2 * 1024 * 1024 ))
 capped() { LC_ALL=C tr -cd '\11\12\40-\176' | { head -c "$LOG_CAP"; cat >/dev/null; } >>"$log"; }
 stage() { guest /opt/vmrun/guest.sh "$1" 2>&1 | capped; return "${PIPESTATUS[0]}"; }
-# The run stage, which also passes on the guest's lines saying the app is up, or the probe or the project's checks have started, matched whole. The
+# The run stage, which also passes on the guest's lines saying the app is up, or the probe, the count or the project's checks have started, matched whole. The
 # app's own output goes to its journal, not here; install's does come here, so only this stage says it.
-said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -xE 'guest: stage (up|probe|checks)' | sed -u 's/^guest: stage /launch: /' >&2) | capped; return "${PIPESTATUS[0]}"; }
+said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -xE 'guest: stage (up|probe|count|checks)' | sed -u 's/^guest: stage /launch: /' >&2) | capped; return "${PIPESTATUS[0]}"; }
 
 . "$here/mac-wall.sh"
 
@@ -196,7 +196,7 @@ said run
 
 # What comes back is data from a machine that ran someone's code: fixed
 # names, a size cap, and it must parse. Nothing from it is executed.
-for f in run.json probe.json egress.json control.json addresses.json plans.json; do
+for f in run.json probe.json egress.json control.json addresses.json plans.json count.json accounts.json; do
   size=$(guest stat -c %s "/out/$f" 2>/dev/null || echo missing)
   [[ $size =~ ^[0-9]+$ ]] || { say "the guest wrote no $f"; exit 5; }
   (( size <= MAX_JSON_BYTES )) || { say "$f is $size bytes, over the cap"; exit 5; }

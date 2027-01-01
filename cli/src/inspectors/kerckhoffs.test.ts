@@ -281,3 +281,8 @@ describe('a Kerckhoffs check that did not run', () => {
     for (const bad of [{}, { notJudged: { what: 'routes' } }, { notJudged: { what: 'routes', framework: 'x'.repeat(41) } }, { notJudged: { what: 'advisories', packages: -1 } }, { notJudged: { what: 'pages' } }]) expect(parse(bad).notRun, JSON.stringify(bad)).toBeUndefined();
   });
 });
+
+it('has the time to read a large app', () => {
+  // A public calendar app of ordinary size took 141 s, and the limit for every check is 120.
+  expect(KERCKHOFFS.timeoutMs).toBeGreaterThanOrEqual(2 * 141_000);
+});

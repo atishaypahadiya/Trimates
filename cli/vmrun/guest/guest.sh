@@ -49,7 +49,10 @@ valid_recipe() {
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
     and (.carry == null or (.control.mode == "compare" and (.carry.sha | type == "string" and test("^[0-9a-f]{40}$")) and (.carry.routes | type == "array" and length > 0 and length <= 60 and all(type == "string" and test("^GET /[!-~]{0,200}$")))))
-    and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
+    and (.mark == null or (((.services // []) | index("postgres") != null) and (.mark | type == "string" and test("^[0-9a-f]{32}$"))))
+    and (.accounts == null or (.accounts | type == "object" and ([.signUp, .signIn, .asks, (.betterAuth // [])] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder))))
+    and (.count == null or ((.mark != null) and (.count.slow == null or .count.slow == true) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
+    and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and .count == null and .accounts == null and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
     and (.mail == null or .mail == true)
     and (.store == null or (.store.port | type == "number" and . == floor and . > 1024 and . < 65536))
     and (.addresses == null or ((.addresses.build // "" | type == "string" and test("^[ -~]{0,300}$")) and ((.addresses.out // []) | type == "array" and length <= 10 and all(folder))))
@@ -842,6 +845,18 @@ run_stage() {
       as_probe 300 /opt/vmrun/control.mjs "$control_mode" "$live" /srv/probe/control.json || echo "guest: the control stopped" >&2
       jq -n --arg name control --argjson ms "$(( $(now_ms) - cfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
     fi
+    # What the running app was given, for the two steps that hold its database's address against it.
+    if [[ -s $OUT/.env-used && $(recipe '.accounts != null or .count != null') == true ]]; then
+      jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.own" && chown "$PROBE_USER" "$live.own" && chmod 0400 "$live.own"
+    fi
+    # Two people made in the copy, after the ordinary answers, which are compared from one VM to another, and before the
+    # probe, which can use up what a limit on signing in allows.
+    if [[ $(recipe '.accounts != null') == true && -s $live.own ]]; then
+      local afrom; afrom=$(now_ms)
+      as_probe 180 /opt/vmrun/accounts.mjs "$live.own" /srv/probe/accounts.json /srv/probe || echo "guest: the signing in stopped" >&2
+      jq -n --arg name accounts --argjson ms "$(( $(now_ms) - afrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/accounts.json ]]; then hidden_json /srv/probe/accounts.json "$OUT/accounts.json"; fi
+    fi
     local from; from=$(now_ms)
     probe_exit=0
     runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin "$HEAP" /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
@@ -852,6 +867,16 @@ run_stage() {
       as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
     fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; carried_said; fi
+    # After all that judges the running app, since it fills the tables. The project's own checks run on them filled, as
+    # they do in every VM of a run that counts.
+    if [[ $(recipe '.count != null') == true && -s $live.own ]]; then
+      echo "guest: stage count" >&2
+      local nfrom; nfrom=$(now_ms)
+      as_probe 580 /opt/vmrun/count.mjs "$live.own" /srv/probe/count.json /srv/probe/session.json /srv/probe/admin.json || echo "guest: the counting stopped" >&2
+      jq -n --arg name count --argjson ms "$(( $(now_ms) - nfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/count.json ]]; then hidden_json /srv/probe/count.json "$OUT/count.json"; fi
+    fi
+    rm -f "$live.own"
     # Last of all, since a claim may be that one request ends the app. As the probe's user, who may read the copy and
     # write only its own folder. What the app was given says how a seed's account signs in, and whether it runs as in
     # production.
@@ -883,6 +908,8 @@ run_stage() {
   [[ -s $OUT/probe.json ]] || echo 'null' > "$OUT/probe.json"
   [[ -s $OUT/control.json ]] || echo 'null' > "$OUT/control.json"
   [[ -s $OUT/addresses.json ]] || echo 'null' > "$OUT/addresses.json"
+  [[ -s $OUT/count.json ]] || echo 'null' > "$OUT/count.json"
+  [[ -s $OUT/accounts.json ]] || echo 'null' > "$OUT/accounts.json"
   [[ -s $OUT/plans.json ]] || echo 'null' > "$OUT/plans.json"
 
   jq -n \

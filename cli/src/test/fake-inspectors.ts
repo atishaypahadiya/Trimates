@@ -3,14 +3,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll } from 'vitest';
 
+type Later = { file: string; has: string; report: unknown };
 // What a fake inspector does when it runs. report: what it writes to --out, as an object (JSON) or text as
 // it is; none writes nothing. lines: what it prints. The rest tries what an inspector must never manage:
 // writes, credential reads, the network, a child left behind.
 export type FakeInspectorPlan = {
   version?: string | 'hang';
   report?: unknown;
-  // Another report, once a file it reads holds this text: an inspector that no longer finds what a fix mended.
-  then?: { file: string; has: string; report: unknown };
+  // Another report, once a file it reads holds this text: an inspector that no longer finds what a fix mended. Of several the last that fits.
+  then?: Later | Later[];
   // Another report where it may read this file, its text put for @@ in it.
   ifRead?: { file: string; report: unknown };
   rawReport?: string;
@@ -72,8 +73,9 @@ for (const target of plan.readFrom ?? []) {
 let read;
 try { read = plan.ifRead && fs.readFileSync(plan.ifRead.file, 'utf8'); } catch {}
 const finish = () => setTimeout(() => {
+  const later = out && [plan.then ?? []].flat().findLast((t) => fs.readFileSync(t.file, 'utf8').includes(t.has));
   if (plan.linkReportTo) {}
-  else if (out && plan.then && fs.readFileSync(plan.then.file, 'utf8').includes(plan.then.has)) fs.writeFileSync(out, JSON.stringify(plan.then.report, null, 2));
+  else if (out && later) fs.writeFileSync(out, JSON.stringify(later.report, null, 2));
   else if (out && read !== undefined) fs.writeFileSync(out, JSON.stringify(plan.ifRead.report).replaceAll('@@', JSON.stringify(read).slice(1, -1)));
   else if (out && plan.rawReport !== undefined) fs.writeFileSync(out, plan.rawReport);
   else if (out && plan.report !== undefined) fs.writeFileSync(out, JSON.stringify(plan.report, null, 2));

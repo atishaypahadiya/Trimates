@@ -310,6 +310,9 @@ function cookiesIn(tokens, text, base = null, file = '', read = () => null) {
   return out;
 }
 
+// These leave a Secure cookie out where the request did not come over HTTPS as the app sees it.
+const BEHIND = new Set(['express-session', 'cookie-session']);
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -352,7 +355,10 @@ export function run(root) {
       const why = c.credential ? `${library ? `It is the cookie of ${c.lib}, which knows the user by it` : 'By its name it holds a credential, or a part of a sign-in'}: ${risks}.` : `${risks[0].toUpperCase()}${risks.slice(1)}.`;
       const named = `__Host-${c.name?.replace(/^[^A-Za-z0-9]+/, '') || 'session'}`;
       const set = [c.credential && !c.secure && 'Secure', c.credential && !c.httpOnly && 'HttpOnly', !same && (c.credential ? 'SameSite=Lax' : 'SameSite=Lax (or Strict)')].filter(Boolean);
-      const fix = [set.length && `Set ${set.join(', ')}.`, c.credential && !PREFIXED.test(c.name ?? '__Host-') && `Name it ${named}, with Path=/ and no Domain.`].filter(Boolean).join(' ');
+      const fix = [set.length && `Set ${set.join(', ')}.`, c.credential && !PREFIXED.test(c.name ?? '__Host-') && `Name it ${named}, with Path=/ and no Domain.`, c.credential && !c.httpOnly && 'With HttpOnly no script in the browser can read it: see first that none of the project\'s own does.', c.credential && !c.secure && BEHIND.has(c.lib) && `Behind a proxy that ends HTTPS, ${c.lib} sends a Secure cookie only once the app trusts that proxy (app.set('trust proxy', 1)).`].filter(Boolean).join(' ');
+      // Only what is missing: a stricter value that stands there is not to be loosened.
+      const options = [!c.secure && 'secure: true', !c.httpOnly && 'httpOnly: true', !same && "sameSite: 'lax'"].filter(Boolean);
+      const rename = !PREFIXED.test(c.name ?? '__Host-');
       const what = c.name ? `the cookie ${c.name}` : 'a cookie';
       const lacks = missing.join(', ');
       // Options that were not read are not said to lack anything.
@@ -372,7 +378,7 @@ export function run(root) {
           cwe: [rules.has('HDR-10') && 'CWE-614', rules.has('HDR-11') && 'CWE-1004', rules.has('HDR-12') && 'CWE-1275'].filter(Boolean),
           asvs: [rules.has('HDR-10') && 'v5.0.0-3.3.1', rules.has('HDR-11') && 'v5.0.0-3.3.4', rules.has('HDR-12') && 'v5.0.0-3.3.2'].filter(Boolean),
           top10: [must ? 'A02:2025' : 'A01:2025'],
-          fix: { kind: 'guided', locations, note: c.credential ? `Set { secure: true, httpOnly: true, sameSite: 'lax', path: '/' } and rename the cookie with the __Host- prefix (no Domain attribute), reading it under the new name everywhere. Signed-in users sign in again once.` : "Add sameSite: 'lax' (or 'strict'); use 'none' only for a cookie a cross-site request needs, and then with secure: true." },
+          fix: { kind: 'guided', locations, note: c.credential ? [options.length && `Set { ${options.join(', ')} }.`, rename && "Rename the cookie with the __Host- prefix (path: '/', no Domain attribute), reading it under the new name everywhere. Signed-in users sign in again once."].filter(Boolean).join(' ') || 'Set what is missing where the cookie is set.' : "Add sameSite: 'lax' (or 'strict'); use 'none' only for a cookie a cross-site request needs, and then with secure: true." },
         }, file),
       });
       const sign = unsure ? 'its options are built where they were not read, and they may set all of this' : c.sign ?? (isAside(file) ? ASIDE : null);

@@ -78,17 +78,19 @@ export function parseSetCookie(lines) {
 // A client for one target. Every request: { method, path, headers, body,
 // as } -> { status, headers, text, json, ms, cookies }. as names a session
 // (a cookie jar or a bearer token, from signIn); log records each request
-// (method, path, as, status), never bodies, cookies or tokens.
+// (method, path, as, status), never bodies, cookies or tokens. elsewhere: as a
+// page on another site sends it, with the cookies a browser adds to that.
 export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) {
   const sessions = new Map();
   const log = [];
   // Every request sent, answered or not: what a request budget counts.
   let sent = 0;
-  async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false }) {
+  async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false, elsewhere = false }) {
     const address = await resolveLoopback(target.host, resolver);
     const h = { host: target.hostHeader, 'user-agent': 'kerckhoffs-live', accept: 'application/json, text/html;q=0.9, */*;q=0.1', ...headers };
     const session = as ? sessions.get(as) : null;
-    if (session?.saved?.size) h.cookie = [...session.saved].map(([k, v]) => `${k}=${v}`).join('; ');
+    const kept = [...session?.saved ?? []].filter(([k]) => !elsewhere || !session.held.has(k));
+    if (kept.length) h.cookie = kept.map(([k, v]) => `${k}=${v}`).join('; ');
     if (session?.bearer) h.authorization = `Bearer ${session.bearer}`;
     let payload = null;
     if (body !== undefined) {
@@ -138,7 +140,10 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     });
     const ms = Number(process.hrtime.bigint() - started) / 1e6;
     const cookies = parseSetCookie(res.headers['set-cookie']);
-    if (session) for (const c of cookies) { if (c.value && !/^(?:0|-\d+)$/.test(String(c.attrs['max-age'] ?? '1'))) session.saved.set(c.name, c.value); else session.saved.delete(c.name); }
+    if (session) for (const c of cookies) {
+      session.held[/^(?:lax|strict)$/i.test(String(c.attrs.samesite ?? '')) ? 'add' : 'delete'](c.name);
+      if (c.value && !/^(?:0|-\d+)$/.test(String(c.attrs['max-age'] ?? '1'))) session.saved.set(c.name, c.value); else session.saved.delete(c.name);
+    }
     let json = null;
     // A cut body is not parsed: half a JSON document is not the answer.
     if (!res.cut && /json/i.test(res.headers['content-type'] ?? '')) { try { json = JSON.parse(res.text); } catch { json = null; } }
@@ -161,7 +166,7 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     // One pass, so a value holding {password} is never filled in turn.
     const fill = (v) => (typeof v === 'string' ? v.replace(/\{(username|password)\}/g, (_, k) => (k === 'username' ? username : password)) : v);
     const body = Object.fromEntries(Object.entries(live.signIn.body).map(([k, v]) => [k, fill(v)]));
-    sessions.set(name, { saved: new Map() });
+    sessions.set(name, { saved: new Map(), held: new Set() });
     const r = await request({ method: live.signIn.method, path: live.signIn.path, body, as: name });
     if (r.status < 200 || r.status >= 300) { sessions.delete(name); return { ok: false, why: `sign-in answered ${r.status}`, response: r }; }
     if (live.signIn.token) {
@@ -174,7 +179,13 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     if (!live.signIn.token && !sessions.get(name).saved.size) { sessions.delete(name); return { ok: false, why: 'the sign-in response set no cookie' }; }
     return { ok: true, response: r };
   }
-  return { request, signIn, log, target, sent: () => sent };
+  // Why no cookie of this account goes with what a page on another site sends, or null where one does.
+  const heldBack = (name) => {
+    const s = sessions.get(name);
+    if (!s?.saved.size || [...s.saved.keys()].some((k) => !s.held.has(k))) return null;
+    return 'every cookie the app gave is SameSite=Lax or Strict, and a browser adds none of them to what another site sends here';
+  };
+  return { request, signIn, heldBack, log, target, sent: () => sent };
 }
 
 // What a response says about a limit, before any timing (CONTRACT.md,

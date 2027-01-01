@@ -33,7 +33,7 @@ import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
 import { CHECKING, memory, NoRoom, noRoom } from '../lib/room.js';
 import { letGo } from '../lib/app/values.js';
-import { readScope, enter, leave } from '../lib/scope.js';
+import { readScope, currentScan, enter, leave, resume } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
 import { atEach, heed } from '../lib/word.js';
 import { apps } from '../lib/app/index.js';
@@ -125,7 +125,7 @@ const ROUTES_LISTED = 500;
 // `measured: false` leaves out lib/turned-down.js, so a test sees what a check
 // read and not how often it was right.
 
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true, reading = null } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -136,15 +136,18 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     return report({ ...base, status: 'refused', reason: `${subjectOf(given)} cannot be read as a directory (${e.code ?? e.message})` });
   }
   if (refuse) return report({ ...base, status: 'refused', reason: refuse });
-  const scope = readScope(root);
+  const scope = reading?.scope ?? readScope(root);
   if (scope.error) return report({ ...base, status: 'refused', reason: `${scope.error}; what is in scope is unknown, so nothing was scanned` });
   const findings = [];
   const incomplete = [];
   const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
-  const asked = new Map();
-  enter(root, scope.exclude, scope.word, asked);
-  takeSkipped();
-  takeProved();
+  const asked = reading?.scan.asked ?? new Map();
+  if (reading) resume(reading.scan);
+  else {
+    enter(root, scope.exclude, scope.word, asked);
+    takeSkipped();
+    takeProved();
+  }
   const known = [];
   let read = 0;
   let followed = false;
@@ -340,7 +343,12 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
   const scope = readScope(root);
   if (scope.error) return scan(dir, { started });
   const { brief, gaps: briefGaps } = briefFor(root, '.');
+  // The report after the probe goes on with the same scan: to follow a large project a second time takes as long
+  // again, and the memory of both.
   enter(root, scope.exclude, scope.word);
+  const reading = { scan: currentScan(), scope };
+  takeSkipped();
+  takeProved();
   let live = null;
   let fromDb = null;
   try {
@@ -351,7 +359,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
     }
   } finally { leave(); }
   if (fromDb?.refuse) return scan(dir, { started, refuse: fromDb.refuse });
-  return scan(dir, { started, only, modules, live, liveDb: fromDb, measured });
+  return scan(dir, { started, only, modules, live, liveDb: fromDb, measured, reading });
 }
 
 // What checks/live-db.js reads over one connection. A database that can't be

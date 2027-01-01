@@ -67,7 +67,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   const measure = async (before?: Measured): Promise<Measured | { error: string }> => {
     let looks: Looks | undefined;
     let why: string | undefined;
-    const copy = await tryCopy(proving, wt, folder, rel, before ? `design-${++copies}` : 'design-before', ctx, o.located, control, o.hide, undefined, undefined, {
+    const copy = await tryCopy(proving, wt, folder, rel, before ? `design-${++copies}` : 'design-before', ctx, o.located, control, o.hide, undefined, undefined, undefined, {
       seconds: LOOK_SECONDS + LOOK_MORE_S,
       at: async (door, signal) => {
         proving.step?.(before ? 'measuring the pages with the design fixes' : 'measuring the pages without the design fixes');

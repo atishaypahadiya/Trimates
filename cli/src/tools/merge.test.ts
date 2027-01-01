@@ -295,6 +295,14 @@ describe('merge_run', () => {
       if ('error' in state) throw new Error(state.error);
       return state;
     };
+    const all = { ...CHECKED.checked, measured: { pages: ['/'], widths: [390], beside: [] }, counted: { of: 'rows', before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } }, unprobed: true };
+    expect((await stateOf([{ ...CHECKED, checked: all }])).checked![0]!.checked).toMatchObject({ measured: all.measured, counted: all.counted, unprobed: true });
+    for (const lost of [{ measured: { pages: '/' } }, { counted: { of: 'rows' } }]) expect((await stateOf([{ ...CHECKED, checked: { ...all, ...lost } }])).checked).toBeUndefined();
+    const unprobed = await stateOf([{ ...CHECKED, checked: { ...CHECKED.checked, unprobed: true } }]);
+    expect(checkedText(unprobed)).toContain('Not checked on the copy: security.');
+    // A value that does not read back is taken for the one that says more is unchecked.
+    for (const said of ['read-in-part', 'x']) expect(checkedText(await stateOf([{ ...CHECKED, checked: { ...CHECKED.checked, unprobed: said } }]))).toContain('Not checked on the copy: security, and only part of the code was read again.');
+    expect(checkedText(await stateOf([CHECKED]))).not.toContain('Not checked on the copy');
     const named = await stateOf([{ ...CHECKED, where: 'src/café/Straße.ts:3', checked: { ...CHECKED.checked, own } }, CHECKED]);
     expect(named.checked?.map((f) => f.where)).toEqual(['src/café/Straße.ts:3', CHECKED.where]);
     expect(named.checked?.[0]!.checked.own).toEqual(own);

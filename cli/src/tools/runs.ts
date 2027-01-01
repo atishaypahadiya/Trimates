@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { measuredSaid, ownChecksSaid, READ_AGAIN_SAID, stillToCheck } from '../run/control.js';
+import { countedSaid } from '../run/count-again.js';
 import { allRecords, isLive, readRecord, type RecordFinding, RUN_ID, type RunRecord } from '../run/record.js';
 import type { Hunk } from '../ui/blocks.js';
 import { printable } from '../ui/printable.js';
@@ -206,7 +207,9 @@ function explained(rec: RunRecord, f: RecordFinding, moved: boolean, whole = fal
   const offer = rec.changes?.find((c) => c.offer && !c.held && c.mends.some((m) => m.inspector === f.inspector && m.rule === f.rule && m.file === f.file && m.line === f.line && m.app === f.app))?.offer;
   const proof =
     f.proof.state === 'proved'
-      ? f.seen?.where?.length
+      ? f.counted
+        ? `proved. ${countedSaid(f.counted)}.`
+        : f.seen?.where?.length
         ? `proved. Trimates probed the running copy in the VM and saw it on ${f.seen.where.join(', ')} (routes as the VM's report gave them).`
         : 'proved. Trimates probed the running copy in the VM and saw it.'
       : f.proof.state === 'not-reproducible'
@@ -218,7 +221,7 @@ function explained(rec: RunRecord, f: RecordFinding, moved: boolean, whole = fal
     : !fix
     ? [f.proof.state !== 'proved' ? (f.inspector === 'erlang' ? '- Fix: not tried: what is only found by reading is tried when Trimates has its own edits for it and the app runs in the VM.' : '- Fix: not tried: only what the VM proves is sent to be fixed.') : rec.fix ? `- Fix: not tried${rec.state === 'finished' ? '' : ' yet'}.` : '- Fix: none was asked for; this was a report-only run.']
     : fix.state === 'fixed'
-      ? [`- Fix: fixed${fix.checked?.read ? `: found by reading and not proved; ${READ_AGAIN_SAID}. The app answered as before` : fix.checked ? `: Trimates ran the check on ${fix.checked.routes.join(', ')} again and no longer saw it` : ''}.${stillToCheck(fix.checked)}`, ...(fix.patch ? ['- show_fix shows its diff.'] : [])]
+      ? [`- Fix: fixed${fix.checked?.read ? `: found by reading and not proved; ${READ_AGAIN_SAID}. The app answered as before` : fix.checked?.counted ? '. The app answered as before' : fix.checked ? `: Trimates ran the check on ${fix.checked.routes.join(', ')} again and no longer saw it` : ''}.${stillToCheck(fix.checked)}`, ...(fix.patch ? ['- show_fix shows its diff.'] : [])]
       : fix.attempts
         ? [
             `- Fix: still open after ${fix.attempts} ${fix.attempts === 1 ? 'attempt' : 'attempts'}. Why each did not hold, in Trimates' words (they can quote what the VM reported):`,

@@ -174,6 +174,34 @@ describe('a run record', () => {
     });
   });
 
+  it('reads what was measured, counted and not probed each by its own rule', () => {
+    const good = { measured: { pages: ['/'], widths: [390], beside: [] }, counted: { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } }, unprobed: true as const };
+    const read = (over: object) => {
+      const home = temp();
+      writeRecord(home, base({ findings: [{ ...base().findings[0]!, fix: { state: 'fixed', attempts: 0, checked: { routes: [], answers: [], ...good, ...over } as never } }] }), {});
+      return (readRecord(home, 'abcdefgh') as RunRecord).findings[0]!.fix?.checked;
+    };
+    expect(read({})).toEqual({ routes: [], answers: [], ...good });
+    expect(read({ measured: { pages: '/' } })).toBeUndefined();
+    expect(read({ counted: { of: 'rows' } })).toBeUndefined();
+    expect(read({ unprobed: 'x' })).toMatchObject({ measured: good.measured, counted: good.counted, unprobed: 'read-in-part' });
+  });
+  it('keeps what rows showed before a fix and after it, and calls no fix checked whose count does not read', () => {
+    const [home, half] = [temp(), temp()];
+    const [f] = base().findings;
+    const size = { first: 2, few: 750, many: 2250 };
+    const counted = { of: 'rows' as const, on: ['GET /lists'], reason: 'r', who: 'nobody', routes: [{ route: 'GET /lists', ids: ['1'], grew: ['1'], number: size, rows: size, bytes: size, tables: ['lists'] }], tables: { lists: 20_000 } };
+    const again = { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } };
+    writeRecord(home, base({ findings: [{ ...f!, counted, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: again, unprobed: true } } }] }), {});
+    const back = (readRecord(home, 'abcdefgh') as RunRecord).findings[0]!;
+    expect([back.counted, back.fix!.checked!.counted, back.fix!.checked!.unprobed]).toEqual([counted, again, true]);
+    const part = temp();
+    writeRecord(part, base({ findings: [{ ...f!, counted, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: again, unprobed: 'read-in-part' } } }] }), {});
+    expect((readRecord(part, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.unprobed).toBe('read-in-part');
+    writeRecord(half, base({ findings: [{ ...f!, counted: { ...counted, who: undefined } as never, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: { ...again, after: undefined } as never } } }] }), {});
+    const no = (readRecord(half, 'abcdefgh') as RunRecord).findings[0]!;
+    expect([no.counted, no.fix?.checked]).toEqual([undefined, undefined]);
+  });
   it('says why one cannot be read', () => {
     const home = temp();
     expect(readRecord(home, 'abcdefgh')).toEqual({ error: 'Trimates has no record of run abcdefgh' });
