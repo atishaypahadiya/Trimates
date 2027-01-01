@@ -185,7 +185,7 @@ function judge(r, unknown, root, on = REASONS.on(r, unknown)) {
   // A way in is open to anyone, and so must give no more than any account has.
   if (r.method === 'POST' && ENTRY.test(r.path ?? '')) {
     const made = signUpOf(r, []);
-    if (['raised', 'unclear'].includes(made?.kind)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) on.unsure(auth.maybe); else if (!auth.ok) return on.hit({ e: made.e, gives: made.kind, sure: made.sure === 'written' || !!made.sure?.some((q) => !limitedIn(root, [r.file, made.e.file], q)), judged: true }); }
+    if (['raised', 'unclear'].includes(made?.kind)) { const auth = authAt(r.trace, made.e.facts, made.i); if (auth.maybe) on.unsure(auth.maybe); else if (!auth.ok) return on.hit({ e: made.e, gives: made.kind, asks: made.asks, sure: made.sure === 'written' || !!made.sure?.some((q) => !limitedIn(root, [r.file, made.e.file], q)), judged: true }); }
   }
   const { trace } = r;
   const known = (v) => isKnown(v) && !!find(v, ofCaller);
@@ -257,7 +257,10 @@ const NEVER_ASKS = 'nothing on the way to it asks who is calling';
 const OTHERS_ASK = `${NEVER_ASKS}, though other code in the project signs people in`;
 const OPENS = /^(Check by hand: )(.*?) reaches its write \((.*?)\) with no authentication: (.*?)\. Anyone, signed in or not, can make this change\. Refuse .*? make the change\./;
 // What was seen, for a person who is to look: no more than that, and null for a fault the code shows.
-const leftToSee = (how) => {
+const MAY_ASK = /^\w+ runs before it, and whom|^it reads .* from the request|^the request carries a token|looks like a check of who is calling$|^it seems to ask who is calling|some of that may ask who is calling$/;
+const leftToSee = (how, why) => {
+  // To find nothing and to have seen something that may be it are not the same.
+  if (MAY_ASK.test(why)) return ', and whether something on the way turns strangers away was not told. See that it does, or that the change is meant for everyone.';
   const unless = ' If it is not meant for everyone, refuse whoever is not signed in before it.';
   if (how.startsWith(NEVER_ASKS) || how === 'nothing on the route authenticates the caller') return `, and no check of who is calling was found before it.${unless}`;
   if (how.startsWith("the handler reads the caller's")) return `. The handler reads the caller's credentials, and a request without them was not seen to be refused before the change.${unless}`;
@@ -308,14 +311,14 @@ export function run(root) {
   const stood = new Map();
   let judged = 0;
   const follow = follower(root);
-  const report = (r, write, how, named, locations, gives = null, open = null, staff = null, sure = false) => {
-    const doubt = open ?? (gives === 'unclear' ? 'it is a sign-up, and what the new account may do could not be read from the code' : r.framework && r.method === 'POST' && !/^(?:delete|remove|destroy|truncate)/i.test(dataOp(write.v)?.verb ?? '') && /\/public\//i.test(`${r.path}/`) && !/admin|private|internal/i.test(r.path) ? 'its path calls it public, and whether this change is meant for everyone is for whoever wrote it to say' : null);
+  const report = (r, write, how, named, locations, gives = null, open = null, staff = null, sure = false, asked = null) => {
+    const doubt = open ?? (gives === 'unclear' ? `it is a sign-up, and ${asked ? `which ${asked} a caller may ask for` : 'what the new account may do'} could not be read from the code` : r.framework && r.method === 'POST' && !/^(?:delete|remove|destroy|truncate)/i.test(dataOp(write.v)?.verb ?? '') && /\/public\//i.test(`${r.path}/`) && !/admin|private|internal/i.test(r.path) ? 'its path calls it public, and whether this change is meant for everyone is for whoever wrote it to say' : null);
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: staff ? `${r.method} ${r.path} asks nobody who they are, and ${adds(staff)} (${write.file}:${write.line}). Refuse everyone who is not already an admin before the row is written, and make the first one with a script or a setting.` : gives ? `${r.method} ${r.path} is open to anyone, and ${gives === 'raised' ? 'the account it makes is given more than an ordinary one, or as much as the request asks for' : 'what the account it makes may do could not be read'} (${write.file}:${write.line}). Give a new account the least there is, in the code and not from the request, and let someone who is already an admin raise it.` : `${r.method} ${r.path} reaches its write (${write.file}:${write.line}) with no authentication: ${how}. Anyone, signed in or not, can make this change. Refuse unauthenticated requests before the handler runs (auth middleware on the route${named ? '' : ', such as requireUser'}) or at its top (if (!session) return 401), and then check the caller may make the change.`,
+      message: staff ? `${r.method} ${r.path} asks nobody who they are, and ${adds(staff)} (${write.file}:${write.line}). Refuse everyone who is not already an admin before the row is written, and make the first one with a script or a setting.` : gives ? `${r.method} ${r.path} is open to anyone, and ${gives === 'raised' ? 'the account it makes is given more than an ordinary one, or as much as the request asks for' : asked ? `the account it makes takes its ${asked} from the request` : 'what the account it makes may do could not be read'} (${write.file}:${write.line}). Give a new account the least there is, in the code and not from the request, and let someone who is already an admin raise it.` : `${r.method} ${r.path} reaches its write (${write.file}:${write.line}) with no authentication: ${how}. Anyone, signed in or not, can make this change. Refuse unauthenticated requests before the handler runs (auth middleware on the route${named ? '' : ', such as requireUser'}) or at its top (if (!session) return 401), and then check the caller may make the change.`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-02'],
@@ -443,7 +446,7 @@ export function run(root) {
     const how = hit.link ? 'nothing on the route authenticates the caller' : stands ? `${STANDS} ${stands.e.file}:${stands.e.line} answers 401, and a way to the write that goes past it was found` : hit.doubt ? 'whether the check of who is calling stands in its way could not be told' : raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare ${r.framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path'} instead)`
       : hit.decoded ? 'the handler reads a token and never checks its signature, so anyone can write one'
       : hit.reads ? 'the handler reads the caller\'s credentials, and a request without them, or with ones that are not good, still gets to it' : 'nothing on the route authenticates the caller';
-    report(r, { ...hit.e, ...place(hit.e) }, how, false, place(hit.e).file === r.file && place(hit.e).line === r.line ? [route] : [route, place(hit.e)], hit.gives, hit.doubt, hit.staff, hit.sure);
+    report(r, { ...hit.e, ...place(hit.e) }, how, false, place(hit.e).file === r.file && place(hit.e).line === r.line ? [route] : [route, place(hit.e)], hit.gives, hit.doubt, hit.staff, hit.sure, hit.asks);
     return true;
   }, null, REASONS));
   // A check that stands there is not one that was not found. Said route by
@@ -469,7 +472,7 @@ export function run(root) {
   for (const f of findings) {
     if (!f.kerckhoffs.byHand) continue;
     const said = f.message.match(OPENS);
-    const seen = said && leftToSee(said[4]);
+    const seen = said && leftToSee(said[4], f.kerckhoffs.byHand.why);
     if (seen) f.message = `${said[1]}${said[2]} changes data (${said[3]})${seen}${f.message.slice(said[0].length)}`;
   }
   return { findings, run: { judged, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };

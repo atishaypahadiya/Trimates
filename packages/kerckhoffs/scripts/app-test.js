@@ -596,6 +596,11 @@ for (const [name, line] of [
   const unfronted = at('unfronted', people(''), ['unauthenticated-read']);
   ok('true: with nothing before them they are', unfronted.length === 1 && /answers anyone/.test(unfronted[0].message), JSON.stringify(unfronted.map((f) => f.message)));
 
+  const joins = (role) => at(`joins-${role.length}`, { 'package.json': JSON.stringify({ type: 'module', dependencies: { fastify: '5.12.10', '@prisma/client': '6.0.0', bcryptjs: '2.4.3', kilnkit: '1.0.0' } }), 'index.js': `import Fastify from 'fastify'\nimport bcrypt from 'bcryptjs'\nimport { PrismaClient } from '@prisma/client'\nconst prisma = new PrismaClient()\nconst app = Fastify()\nconst body = { type: 'object', additionalProperties: false, required: ['email', 'password'], properties: { email: { type: 'string' }, password: { type: 'string' }, role: { type: 'string', enum: ['GUEST', 'ORGANIZER'] } } }\napp.post('/register', { schema: { body } }, async (request, reply) => { const { email, password, role } = request.body; await prisma.user.create({ data: { email, password: await bcrypt.hash(password, 12), role: ${role} } }); return reply.code(201).send({}) })\napp.listen({ port: 3000 })\n` }, ['unauthenticated-write']).map((f) => f.message);
+  const picks = joins('role');
+  ok('true: a sign-up whose role the request has a say in is told as that', picks.length === 1 && /takes its role from the request/.test(picks[0]) && !/could not be read \(/.test(picks[0]), JSON.stringify(picks));
+  ok('true: one whose role is written in the code is not', joins("'GUEST'").every((t) => !/from the request \(/.test(t)));
+
   const folders = { 'package.json': JSON.stringify({ private: true }), 'api/package.json': JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0' } }), 'api/index.js': "import { Hono } from 'hono'\nconst app = new Hono()\napp.get('/', (c) => c.text('x'))\nexport default app\n", 'start/package.json': JSON.stringify({ dependencies: { hono: '4.9.0' }, scripts: { start: 'node ../api/index.js' } }) };
   const bareFolder = at('folders', folders).filter((f) => f.check === 'routes-not-judged' && /\bstart\b/.test(f.message));
   ok('true: a folder with no code is said to have no route that was found', bareFolder.length === 1 && /^No Hono route was found in start/.test(bareFolder[0].message), JSON.stringify(bareFolder.map((f) => f.message)));

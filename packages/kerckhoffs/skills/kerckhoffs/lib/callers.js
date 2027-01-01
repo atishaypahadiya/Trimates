@@ -156,13 +156,15 @@ function firstHolding(ctx, from, w, test) {
 
 // What a NestJS route is sent that may be what lets the caller in, on any stage of its work.
 const KEY = /^(?:[\w-]*(?:token|password|secret|signature)(?:_?header)?|credential|assertion)$/i;
-const toldKey = (key) => `it reads ${key} from the request, and whether a wrong one is refused was not followed`;
+const toldKey = ({ key, turns }) => `it reads ${key} from the request${turns ? ` and turns some callers away (${turns})` : ''}, and whether ${turns ? 'each wrong one is among them' : 'a wrong one is refused'} was not followed`;
 function sentKey(follow, home, route) {
-  for (const { r: { handler: { from, to, req } }, ctx: { tokens } } of stagesOf(follow, home, route)) {
+  const stages = stagesOf(follow, home, route);
+  const turns = () => { for (const { r: { handler: { from, to } }, ctx: { file, tokens } } of stages) for (let i = from; i <= to; i++) if (isName(tokens[i], 'throw') && isName(tokens[i + 1], 'new') && isName(tokens[i + 2], ['UnauthorizedException', 'ForbiddenException'])) return `${file}:${tokens[i].line}`; return null; };
+  for (const { r: { handler: { from, to, req } }, ctx: { tokens } } of stages) {
     for (let i = from; req && i <= to; i++) {
       const t = tokens[i];
       if (!['name', 'str'].includes(t.type) || !KEY.test(t.value) || !dot(tokens[i - 1]) && !isPunct(tokens[i - 1], '[')) continue;
-      if (tokens.slice(Math.max(from, i - 8), i).some((x) => isName(x, req))) return /^[A-Z_]+$/.test(t.value) ? t.value.toLowerCase().replace(/_?header$/, '').replaceAll('_', ' ') : t.value;
+      if (tokens.slice(Math.max(from, i - 8), i).some((x) => isName(x, req))) return { key: /^[A-Z_]+$/.test(t.value) ? t.value.toLowerCase().replace(/_?header$/, '').replaceAll('_', ' ') : t.value, turns: turns() };
     }
   }
   return null;

@@ -13,7 +13,7 @@ import { describe } from '../isolate.js';
 import { apps, tooLarge } from './index.js';
 import { NoRoom } from '../room.js';
 import { walked, cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
-import { carries, idsMade, isTeam, ofSql, rights, surely } from './authority.js';
+import { askedRight, carries, idsMade, isTeam, ofSql, rights, surely } from './authority.js';
 import { PAYMENTS, specOf, verifies, HARMLESS } from './known.js';
 
 // What a caller can only know or have been given. Any other header, field or
@@ -1061,7 +1061,7 @@ export const signUpOf = (r, routes) => {
   const left = said.filter((w) => !isFirst(w.e.facts));
   const plainly = left.find((w) => w.said === 'more' && plainlyMore(r, w, all, ask));
   const at = plainly ?? left.find((w) => w.said === 'more') ?? left.find((w) => w.said === 'unknown');
-  return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', e: at?.e, i: at?.i, sure: plainly ? plainlyMore(r, plainly, all, ask) : null };
+  return { kind: at ? { more: 'raised', unknown: 'unclear' }[at.said] : 'ordinary', asks: at?.said === 'unknown' ? askedRight(at.op, ask) : null, e: at?.e, i: at?.i, sure: plainly ? plainlyMore(r, plainly, all, ask) : null };
 };
 // What may be somebody's say in who gets here, without being a check of the
 // caller: a setting, an invitation, one address, a refusal for a reason that

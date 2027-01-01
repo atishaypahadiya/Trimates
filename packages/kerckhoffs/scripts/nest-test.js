@@ -163,6 +163,7 @@ is('ssrf', 'and not one whose address is written there', web("@Post('test') test
 {
   const told = (method, service = ADD, more) => { const all = app(method, service, more); const f = all.find((x) => x.check === 'unauthenticated-write' && x.where.endpoints?.length); return [f?.kerckhoffs.byHand?.why ?? null, /never ask|ask nobody/.test(all.find((x) => x.check === 'route-callers')?.message ?? '')]; };
   is('unauthenticated-write', 'a hook that is sent a signature says so', told("@Post('hook') hook(@Headers('x-signature') signature: string, @Body() dto: NoteDto) { this.checks.hold(signature); return this.notes.add(dto); }"), ['it reads x-signature from the request, and whether a wrong one is refused was not followed', false]);
+  is('unauthenticated-write', 'and names the refusal that stands there', /reads signature from the request and turns some callers away \(\S+:\d+\)/.test(told("@Post('hook') hook(@Req() req: any, @Body() dto: NoteDto) { if (!this.checks.hold(req.headers[SIGNATURE_HEADER])) throw new UnauthorizedException(); return this.notes.add(dto); }")[0]), true);
   is('unauthenticated-write', 'and where the header has a name of its own', told("@Post('hook') hook(@Req() req: any, @Body() dto: NoteDto) { const signature = req.headers[SIGNATURE_HEADER]; this.checks.hold(signature); return this.notes.add(dto); }")[0], 'it reads signature from the request, and whether a wrong one is refused was not followed');
   is('unauthenticated-write', 'one whose address is internal is not said to be for visitors', /calls it internal/.test(told("@Post('internal/checkout') add(@Body() dto: NoteDto) { return this.notes.add(dto); }", `signIn() {} ${ADD}`)[0] ?? ''), true);
   is('route-callers', 'an internal route is not said to sound like one for everyone', /sounds? by name/.test(app("@Post('internal/reset') reset() { return this.notes.reset(); }", 'reset() { return this.prisma.note.deleteMany({}); }').find((x) => x.check === 'route-callers')?.message ?? 'sounds by name'), false);
@@ -192,7 +193,7 @@ is('ssrf', 'and not one whose address is written there', web("@Post('test') test
   const LOGIN = "@Post('login') async login(@Body() dto: { token: string }) { const who = await this.checks.enter(dto.token); return this.notes.add(who); }";
   const all = app(LOGIN, ADD);
   const f = all.find((x) => x.check === 'unauthenticated-write');
-  is('unauthenticated-write', 'what is left to a person does not say that nobody asks', /no check of who is calling was found/.test(f?.message) && !/nothing on the way/.test(f.message), true);
+  is('unauthenticated-write', 'what is left to a person does not say that nobody asks', /whether something on the way turns strangers away was not told/.test(f?.message) && !/nothing on the way/.test(f.message), true);
   is('route-callers', 'one that is sent a token is not said to ask nobody', !/never ask/.test(all.find((x) => x.check === 'route-callers')?.message ?? ''), true);
   const parts = app(`${PLAIN} @UseGuards(AuthGuard) @Post('b') b(@Tenant() of: string, @Body() dto: NoteDto) { return this.notes.add(dto); }`, ADD).find((x) => x.check === 'ssrf');
   is('ssrf', 'counts the routes that were not read among all of them', /^Of the 2 NestJS routes in this project, 1 was not read whole/.test(parts?.message), true);
