@@ -1094,7 +1094,8 @@ export function secretInLog(file, tokens, push, text, root, memo = {}) {
           // let pass = 0: a count of what went well, unless another pass stands in the same file.
           const number = last === 'pass' && chain.length === 1 && tokens.find((y, q) => isName(y, 'pass') && (isPunct(tokens[q + 1], '=') && tokens[q + 2]?.type === 'num' || isPunct(tokens[q + 1], '++')));
           // ::add-mask:: tells the runner of a build to take the value out of its log.
-          const hidden = typeof arg[0]?.value === 'string' && arg[0].value.startsWith('::add-mask::') && !arg.some((y) => isPunct(y, ',')) ? arg[0] : null;
+          // Only the one value right after it, and no second line.
+          const hidden = end === arg.length - 1 && (arg[0]?.type === 'tpl' ? arg[0].value === '::add-mask::${}' && k === 1 : arg[0]?.type === 'str' && arg[0].value === '::add-mask::' && k === 2 && isPunct(arg[1], '+')) ? arg[0] : null;
           if (hidden && proved({ check: 'secret-in-log', file, line: t.line }, 'the line is a command to the build runner, which hides the value from then on', { file, line: hidden.line })) { k = end; continue; }
           // Beside a count of the others, pass is a count too.
           const counted = last === 'pass' && arg.some((y) => y.type === 'name' && /^(?:fail|total|count)/i.test(y.value));
