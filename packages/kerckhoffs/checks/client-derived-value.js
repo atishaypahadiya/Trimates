@@ -35,13 +35,14 @@ import { KEEPS_NO_ROW, MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTakenAway, isTally } from '../lib/app/left.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
 import { PLAIN } from '../lib/plain.js';
+import { refusedBefore, refusedIn } from '../lib/refusal.js';
 import { keepReason } from '../lib/reasons.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
 import { follower } from '../lib/follow.js';
-import { aboutWrite, heldToCaller, restrictedTo, takesMoney, wordsFor } from '../lib/guards.js';
+import { aboutWrite, heldToCaller, layersBefore, layersOn, restrictedTo, takesMoney, wordsFor } from '../lib/guards.js';
 import { projectOf } from '../lib/refs.js';
 import { Quiet } from '../lib/quiet.js';
 import { adminFor, everyPlace, heldToThem } from '../lib/proofs.js';
@@ -543,7 +544,7 @@ function judge(r, report, on, columnsOf, random) {
     if (op && fields.every((q) => COLLEAGUE.test(q)) && ((rows) => rows.length > 0 && rows.every(inTheirOrg))(op.rows.filter((q) => settled(q).k === 'obj'))) { unsure ??= [fields, locations, WITHIN]; on.settle(); continue; }
     if (found.every((q) => q.doubt)) { unsure ??= [fields, locations, found[0].doubt]; on.settle(); continue; }
     const who = authAt(r.trace, e.facts);
-    report(r, fields, locations, null, { asked: who.ok ? restsOn(who.from ?? who.by) ?? {} : null, picks: !!op?.sql && OWNERS.test(fields[0]) && fields.length === 1 && onlyPicks(op, v) });
+    report(r, fields, locations, null, { turned: refusedBefore(r.trace, r.trace.events.findIndex((q) => q === e || q.v === e.v), who.ok ? [403, 400] : [403, 400, 401]), asked: who.ok ? restsOn(who.from ?? who.by) ?? {} : null, picks: !!op?.sql && OWNERS.test(fields[0]) && fields.length === 1 && onlyPicks(op, v) });
     on.hit(e);
     return { found: true, judged: true };
   }
@@ -608,14 +609,15 @@ export function run(root) {
     const last = write?.file === r.file ? tokens.findIndex((t) => t.line >= write.line) : close;
     return close < 0 ? null : found(open, Math.min(close, last < open ? close : last), (t, k) => isPunct(tokens[k + 1], '('));
   };
-  const report = (r, fields, locations, doubt = null, { asked = null, picks = false } = {}) => {
+  const report = (r, fields, locations, doubt = null, { asked = null, picks = false, turned = null } = {}) => {
     const kinds = [...new Set(fields.map(KIND))];
     const guard = guardBy(r, locations[0]);
     const them = fields.length > 1 ? 'them' : 'it';
     const at = `${locations[0].file}:${locations[0].line}`;
+    const whom = turned && `${turned.says}, and whether that is for a value the sender may not choose was not judged`;
     const before = guard ? `${guard.value} stands in front (${r.file}:${guard.line}), and whether it lets by only those who may choose ${them} was not settled`
-      : asked ? `Who is calling is asked first${asked.line ? ` (${asked.file}:${asked.line})` : ''}, and no check that this caller may choose ${them} was found before that`
-        : `No check that the sender may choose ${them} was found before that`;
+      : asked ? `Who is calling is asked first${asked.line ? ` (${asked.file}:${asked.line})` : ''}, and ${whom ?? `no check that this caller may choose ${them} was found before that`}`
+        : whom ?? `No check that the sender may choose ${them} was found before that`;
     const open = doubt ?? (guard && GUARD.test(guard.value) ? `${guard.value} looks like the check that is asked for here, and whether it refuses everybody else was not followed` : PLAIN[CHECK]);
     findings.push(keepReason(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
@@ -673,7 +675,7 @@ export function run(root) {
         const b = locals.get(first.local);
         if (b.line !== locations[0].line) locations.push({ file, line: b.line, ...(b.column ? { column: b.column } : {}) });
       }
-      report({ ...r, file }, fields, locations);
+      report({ ...r, file }, fields, locations, null, { turned: refusedIn(follow, ctx, [from, first.w.at], [403, 400, 401], [...layersOn(follow, ctx, r), ...layersBefore(follow, ctx, r, appUses)]) });
       if (why) byHand(findings.at(-1), why);
       quiet.tell(findings.at(-1));
     }

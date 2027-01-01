@@ -1541,7 +1541,7 @@ const saysOf = (name, check, files, expected, wording = null) => {
   reads('only that the highest value is open where the lowest is held', 'input-bounds', order("if (typeof quantity !== 'number' || quantity < 1) return c.json({ error: 'no' }, 400)"), /no check of a highest value was found/, /-3/);
   const pays = (call) => lamps(`app.post('/orders/:id/paid', async (c) => {\n  ${call}\n  await db.query("update orders set status = 'paid' where id = $1", [c.req.param('id')])\n  return c.json({ ok: true })\n})\n`);
   const through = (call) => { const files = pays(call); return { ...files, 'src/index.ts': `import { gateway } from '@lamps/gateway'\n${files['src/index.ts']}` }; };
-  reads('which call of the project said that it is paid', 'flow-order', through("const pix = await gateway.checkPix(c.req.param('id'))\n  if (pix.status !== 'PAID') return c.json({ error: 'no' }, 402)"), /did not judge .*what checkPix\(\) answers .*says that it is paid/, /marks something as paid/);
+  reads('which call of the project said that it is paid', 'flow-order', through("const pix = await gateway.checkPix(c.req.param('id'))\n  if (pix.status !== 'PAID') return c.json({ error: 'no' }, 402)"), /marks something as paid .*what checkPix\(\) answers \(src\/index\.ts:\d+\) says that it is paid/, /no lookup of the payment/);
   reads('of a request that says so itself', 'flow-order', through("const pix = await c.req.json()\n  if (pix.status !== 'PAID') return c.json({ error: 'no' }, 402)"), /marks something as paid/, /answers/);
   reads('of a call whose answer is not looked at', 'flow-order', through("const pix = await gateway.checkPix(c.req.param('id'))\n  if (!pix) return c.json({ error: 'no' }, 402)"), /marks something as paid/, /says that it is paid/);
   reads('that no payment was looked up', 'flow-order', pays(''), /no lookup of the payment/);
@@ -1549,7 +1549,7 @@ const saysOf = (name, check, files, expected, wording = null) => {
   const shop = (body, more = '') => ({ 'package.json': '{"name":"shop","dependencies":{"express":"5","stripe":"*","knex":"*"}}', 'src/shop.js': `const express = require('express')\nconst db = require('./db')\n${more}const router = express.Router()\nrouter.post('/checkout/order', async (req, res) => {\n${body}\n  res.json({ ok: true })\n})\nmodule.exports = router\n`, 'src/db.js': "module.exports = require('knex')({})\n" });
   const gift = (test, write) => shop(`  const { gift, id } = req.body\n  const order = await db('orders').where({ id }).first()\n  if (${test}) {\n    ${write}\n  }`);
   for (const [what, files, expected, text] of [
-    ['a new row for an amount of 0', gift('gift === 0', "await db('orders').insert({ amount: gift, status: 'paid' })"), ''],
+    ['a new row for an amount of 0', gift('gift === 0', "await db('orders').insert({ amount: gift, status: 'paid' })"), 'hand src/shop.js:4', /a new row whose amount is 0/],
     ['the same where the 0 is only one of two ways', gift('gift === 0 || order.free', "await db('orders').insert({ amount: gift, status: 'paid' })"), 'problem src/shop.js:4'],
     ['a new row for another amount than the one that is 0', gift('gift === 0', "await db('orders').insert({ amount: order.total, status: 'paid' })"), 'problem src/shop.js:4'],
     ['an order that was there, where the request says 0', gift('gift === 0', "await db('orders').where({ id }).update({ status: 'paid' })"), 'problem src/shop.js:4'],
@@ -1594,6 +1594,28 @@ const saysOf = (name, check, files, expected, wording = null) => {
   reads('of a guard that is asked only after the write that none stood before it', 'client-derived-value', inHand("app.put('/members/:id', async (c) => {", `${PROMOTE}\n  await requireAdmin(c)`), /No check that the sender may choose it was found before that/, /stands in front/);
   reads('that an owner picks the rows', 'client-derived-value', inHand("app.delete('/notes/:id', async (c) => {", "await db.query('delete from notes where id = $1 and user_id = $2', [c.req.param('id'), userId])"), /picks the rows it changes by userId/, /writes userId/);
   reads('that an owner is written', 'client-derived-value', inHand("app.put('/notes/:id', async (c) => {", "await db.query('update notes set user_id = $2 where id = $1', [c.req.param('id'), userId])"), /writes userId/, /picks the rows/);
+  const LOGIN_BODY = '  const { email, password } = req.body\n  await db.check(email, password)';
+  const named = (limit) => { const files = post('/login', LOGIN_BODY); return { ...files, 'src/shop.js': files['src/shop.js'].replace("'/login', ", `'/login', ${limit}`) }; };
+  reads('not that none was found where a layer is named for one', 'auth-rate-limit', named('loginLimiter, '), /^(?!.*no rate limit was found)/, /no rate limit was found/);
+  reads('that none was found where there is no such layer', 'auth-rate-limit', named('audit, '), /no rate limit was found/);
+  reads('of a log-in that reads an address alone that no password was seen', 'auth-rate-limit', lamps("app.post('/dev/login', async (c) => {\n  const { email } = await c.req.json()\n  const { rows } = await db.query('select id from members where email = $1', [email])\n  return c.json({ token: rows[0].id })\n})\n"), /No password, code or token was seen/, /try passwords/);
+  // Something turns callers away before it, and what for was not judged: said in both readers.
+  const gate = (status, test = 'body.size > 9') => `if (${test}) return c.json({ error: 'no' }, ${status})`;
+  const asked = (path, first, write) => lamps(`app.post('${path}', async (c) => {\n  const body = await c.req.json()\n  ${first}\n  ${write}\n  return c.json({ ok: true })\n})\n`);
+  const older = (path, first, write) => post(path, `  ${first}\n  ${write}`);
+  const turn = (status) => `if (req.body.size > 9) return res.status(${status}).end()`;
+  for (const [check, status, late, said, none, follow_, old] of [
+    ['client-derived-value', 403, 404, 'a value the sender may not choose', /No check that the sender may choose it/, "await db.query('insert into orders (total) values ($1)', [body.total])", "await db.insert({ total: req.body.total })"],
+    ['input-bounds', 400, 404, 'a number that is too low or too high', /no check of both a lowest and a highest/, "await db.query('insert into orders (quantity) values ($1)', [body.quantity])", "await db.insert({ total: 3 * req.body.quantity })"],
+    ['mass-assignment', 400, 404, "a field that is not the sender's to set", /nothing that takes the fields out/, null, "await db.insert(req.body)"],
+  ]) for (const [reader, make, turned, write] of [['followed', asked, gate, follow_], ['read', older, turn, old]]) if (write) {
+    const at = reader === 'followed' ? 'src\\/index\\.ts:\\d+' : 'src\\/shop\\.js:6';
+    reads(`what is refused before it, where the route is ${reader}`, check, make('/orders', turned(status), write), new RegExp(`${at} answers ${status} before that.*whether that is for ${said}`), none);
+    reads(`that none was found where nothing is refused, and the route is ${reader}`, check, make('/orders', '', write), none, /answers \d+ before/);
+    reads(`that none was found where the refusal comes after, and the route is ${reader}`, check, make('/orders', '', `${write}\n  ${turned(status)}`), none, /answers \d+ before/);
+  }
+  reads('who is turned away before a paid call', 'costly-unlimited', post('/ask', `  ${turn(403)}\n  await openai.chat.completions.create({ model: 'x', messages: [] })`, "const OpenAI = require('openai')\nconst openai = new OpenAI()\n"), /no rate limit was found before that\. src\/shop\.js:\d+ answers 403 before it/);
+  reads('of a status that is only compared nothing', 'costly-unlimited', post('/ask', "  if (req.body.size === 403) await db.log()\n  await openai.chat.completions.create({ model: 'x', messages: [] })", "const OpenAI = require('openai')\nconst openai = new OpenAI()\n"), /no rate limit was found before that\. With none/, /answers 403/);
   const signs = (path) => lamps(`app.post('${path}', async (c) => {\n  const { password } = await c.req.json()\n  const { rows } = await db.query('select * from lamps where id = $1', [c.req.param('id') ?? 1])\n  if (!(await compare(password, rows[0].password_hash))) return c.json({ error: 'no' }, 401)\n  return c.json({ ok: true })\n})\n`);
   reads('what a sign-in can be used for', 'auth-rate-limit', signs('/login'), /POST \/login is a part of signing in, and no rate limit was found .* a script can try passwords/);
   reads('of another route only that it compares a password', 'auth-rate-limit', signs('/lamps/:id'), /POST \/lamps\/:id compares a password or a code/, /signing in/);

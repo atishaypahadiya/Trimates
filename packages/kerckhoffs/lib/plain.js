@@ -1,8 +1,8 @@
 // What is open of a finding where the code settles all it can: nothing that
 // was seen of this one, and only what no reader of code can see.
 export const PLAIN = {
-  'auth-rate-limit': 'what the app itself runs before it was read and holds no limit, and one set outside this code, at a proxy or the host, would not show here',
-  'costly-unlimited': 'what the app itself runs before it was read and holds no limit, and one set outside this code, at a proxy or in the account at the provider, would not show here',
+  'auth-rate-limit': 'all that the app runs before it was read and holds no limit, and one set outside this code, at a proxy or the host, would not show here',
+  'costly-unlimited': 'all that the app runs before it was read and holds no limit, and one set outside this code, at a proxy or in the account at the provider, would not show here',
   'limiter-spoofable-key': 'whether a proxy in front writes that header anew for each request, whatever the sender put there, is not in the code',
   'client-derived-value': 'who is meant to call this, and that they may choose the value, is not said in the code that was read',
   'flow-order': 'whether what it marks is something that money is owed for, and who may mark it by hand, was not settled',

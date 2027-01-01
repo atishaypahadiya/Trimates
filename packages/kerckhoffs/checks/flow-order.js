@@ -12,8 +12,8 @@
 // lookup of the payment itself (sessions.retrieve, paymentIntents.retrieve, a
 // capture) is left to a person: whether it is the one for this order was not
 // followed. Admin routes, which mark payments
-// by hand (a bank transfer), are not judged, and nor is a new row whose own
-// amount was asked to be 0. A state that is taken from the body of a provider's
+// by hand (a bank transfer), are not judged. A row that is
+// paid only where an amount is 0 is left to a person. A state that is taken from the body of a provider's
 // event, with no check of its signature, is reported as well.
 //
 // On Hono and Fastify a project that names no payment provider, in a route
@@ -105,8 +105,8 @@ function callAround(tokens, from, i) {
   return -1;
 }
 // if (donation === 0) { insert({ amount: donation, status: 'paid' }) }: a new
-// row that itself says nothing is owed. { proof } there, and only a sign where
-// the amount that is 0 is not the one the row is given, and is not the request's.
+// row that itself says nothing is owed, or an amount of 0 that is not the
+// request's. A sign and no proof: a cart that the sender calls free is not.
 function nothingDue(ctx, r, from, w) {
   const { tokens } = ctx;
   for (const { at, cond: [a, b] } of holding(ctx, from, w)) {
@@ -120,7 +120,7 @@ function nothingDue(ctx, r, from, w) {
       const end = call < 0 ? -1 : closing(tokens, call + 1);
       const given = own && end > 0 && /^(?:insert|create|add)(?:One|AndFetch|Graph)?$/.test(tokens[call].value) && !tokens.slice(call, end).some((t) => isPunct(t, '...'))
         && tokens.slice(call, end).some((t, i, all) => t.type === 'name' && AMOUNT.test(t.value) && isPunct(all[i + 1], ':') && isName(all[i + 2], name) && (isPunct(all[i + 3], ',') || isPunct(all[i + 3], '}')));
-      if (given && !tokens.slice(b, w).some((t, i, all) => isName(t, name) && isPunct(all[i + 1], '='))) return { proof: true, at: place, says: `the row it puts in has an amount of 0 (${name}), so nothing is owed for it` };
+      if (given && !tokens.slice(b, w).some((t, i, all) => isName(t, name) && isPunct(all[i + 1], '='))) return { proof: false, at: place, says: `it puts in a new row whose amount is 0 (${name}), and whether anything else is owed for what comes with it was not followed` };
       if (AMOUNT.test(name) && !fromRequest(ctx, r, from, at, k - 1)) return { proof: false, at: place, says: `it runs only where ${name} is 0, and that this is all that is owed for it was not followed` };
     }
   }
@@ -493,9 +493,6 @@ export function run(root) {
       const c = confirmation(r.trace, e.facts, i, op);
       if (c.maybe) { on.unsure(c.maybe); continue; }
       if (c.ok) { on.safe(c.key ?? 'provider-said-so', c.by); continue; }
-      // ctx.gateway.checkPix(id), a call of the project's own, whose answer says that it is paid.
-      const own = c.lacks ? null : [...e.facts].filter((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^(?:paid|succeeded|approved|captured|confirmed|completed?)$/i.test(q.v))).map((f) => f.eq.map((q) => answerOf(q)).find(Boolean)).find(Boolean);
-      if (own) { const at = restsOn(own); on.unsure(`what ${own.name || 'a call'}() answers${at?.line ? ` (${at.file}:${at.line})` : ''} says that it is paid, and whether that is the word of the payment provider was not followed`); continue; }
       if (team) { on.unsure(team.why); continue; }
       if (may) { on.unsure(`whether ${op.table ? `a row of ${op.table}` : 'what it marks'} is done only once it is paid for could not be told`); continue; }
       if (filters(op).some(owed)) { on.unsure('whether the caller, whose row it is, is the one the money is owed to could not be told'); continue; }
@@ -504,8 +501,12 @@ export function run(root) {
       const asks = leaveAt(e.facts);
       if (asks) { on.unsure(asks); continue; }
       const route = { file: r.file, line: r.line };
+      // ctx.gateway.checkPix(id), a call of the project's own, whose answer says that it is paid.
+      const own = c.lacks ? null : [...e.facts].filter((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^(?:paid|succeeded|approved|captured|confirmed|completed?)$/i.test(q.v))).map((f) => f.eq.map((q) => answerOf(q)).find(Boolean)).find(Boolean);
+      const at = restsOn(own);
+      const told = own && `what ${own.name || 'a call'}() answers${at?.line ? ` (${at.file}:${at.line})` : ''} says that it is paid, and whether that is the word of the payment provider was not followed`;
       const took = c.lacks ? null : r.trace.events.slice(0, i).find(takes);
-      report(r, e, e.file === r.file && e.line === r.line ? [route] : [route, place(e)], c.lacks ?? (took ? `${took.v.name}() at ${took.file}:${took.line} looks like a call to take the payment, and no test of what it answers was seen` : undefined));
+      report(r, e, e.file === r.file && e.line === r.line ? [route] : [route, place(e)], c.lacks ?? told ?? (took ? `${took.v.name}() at ${took.file}:${took.line} looks like a call to take the payment, and no test of what it answers was seen` : undefined));
       on.hit(e);
       return true;
     }
