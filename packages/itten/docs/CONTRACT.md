@@ -78,7 +78,7 @@ Every Itten command uses these, shared with Kerckhoffs and Erlang (`inspector/us
 | 3 | `partial`, and no failing finding. |
 | 64 | the command was given wrongly: an unknown flag, a bad flag value, or a file named on the command line, other than the directory to scan, that is missing, unreadable or the wrong kind, including an --out path that can't be written. This is checked before any work starts, and nothing is written. |
 | 70 | a failure outside the checks, including a report that can't be written once the run has finished. |
-| 75 | Temporarily blocked: nothing was judged, and trying again may work. The page gave no answer, the connection was reset, or the page answered 5xx, 408, 425 or 429 (an error page is never inspected as the page); `report.json` is `refused` with `blocked: true`. (`EX_TEMPFAIL`.) |
+| 75 | Temporarily blocked: nothing was judged, and trying again may work. The page gave no answer, the connection was reset, or the page answered 5xx, 408, 425 or 429 (an error page is never inspected as the page; a 429, or a 503 with Retry-After, is waited out first, for two minutes at most); `report.json` is `refused` with `blocked: true`. (`EX_TEMPFAIL`.) |
 | 124 | The watchdog stopped a run that made no progress; `report.json` is `refused`. |
 
 **Severity.** Errors and warnings fail a run; info never does. An info-only run exits 0 when complete and 3 when partial. `--fail-on error` lets warnings pass, and `--fail-on never` lets everything pass; with a baseline, only new findings and findings that got worse count. The summary counts errors, warnings and info apart (`summary.error`, `summary.warning`, `summary.info`, and the last line the command prints).
