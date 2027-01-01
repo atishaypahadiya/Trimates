@@ -281,7 +281,7 @@ describe('start_run', () => {
       const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
       expect(asked).toHaveLength(1);
       expect(Object.fromEntries(asked[0]!.facts!).Reads).toBe(`the last commit, ${head.slice(0, 7)}, in a checkout of its own, and up to 10 pages of your running app, from http://localhost:5173/`);
-      expect(asked[0]!.reason).toMatch(/and changes nothing\. For the design check \(Itten\), Trimates opens up to 10 pages of your running app in a headless browser, starting at http:\/\/localhost:5173\/\. The others are links on that page and pages your code names\. It clicks and types nothing, signs in nowhere, and leaves out any address that looks like it may change something\. The browser can reach port 5173 on this computer and nothing else\. To say where a fix goes, Trimates also reads that checkout\.$/);
+      expect(asked[0]!.reason).toMatch(/and changes nothing\. For the design check \(Itten\), Trimates opens up to 10 pages of your running app in a headless browser, starting at http:\/\/localhost:5173\/\. The others are links on that page and pages your code names\. It clicks nothing and types nothing: the one key it presses is Tab, to see where the focus goes\. It signs in nowhere, and leaves out any address that looks like it may change something\. The browser can reach port 5173 on this computer and nothing else\. To say where a fix goes, Trimates also reads that checkout\.$/);
       expect(outcome.run!.plan.parts[0]!.reads).toBe('up to 10 pages of the running app, from http://localhost:5173/');
     });
 

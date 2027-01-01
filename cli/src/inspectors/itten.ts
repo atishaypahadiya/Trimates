@@ -70,7 +70,7 @@ export const ITTEN_PAGES: InspectorAdapter = {
   ...ITTEN,
   entry: 'inspector/pages.js',
   timeoutMs: 300_000,
-  scope: `At most ${PAGES_MOST} pages of the running app at 390 and 1280 px in Chromium: fields, labels, buttons, tables and faint text, held to the sizes the app itself uses. The first page was also looked at closely, from 320 to 1920 px: what sticks out or is cut off, text at 200%, dark mode. Nothing was clicked or typed and nobody was signed in, so what shows only then was not checked.`,
+  scope: `At most ${PAGES_MOST} pages of the running app at 390 and 1280 px in Chromium: fields, labels, buttons, tables and faint text, held to the sizes the app itself uses. The first page was also looked at closely, from 320 to 1920 px: what sticks out or is cut off, text at 200%, dark mode. Nothing was clicked, no key but Tab was pressed and nobody was signed in, so what shows only then was not checked.`,
   args: ({ out, target, url, also, files }) => [url ?? '', '--out', dirname(out), ...(files ? ['--src', target, '--files', files] : []), '--seconds', String(PAGES_SECONDS), ...(also ?? []).flatMap((p) => ['--also', p])],
   parse: parsePages,
 };
