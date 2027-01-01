@@ -35,7 +35,9 @@ const parsed = (v) => {
 };
 
 const ours = new WeakSet();
-const run = (psql, url, sql, ms) => spawnSync(psql, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', url], { input: sql, encoding: 'utf8', timeout: ms, maxBuffer: 1 << 27 });
+// The app may give its database another encoding, in which a letter of ours swallows the quote after it.
+const ENV = { ...process.env, PGCLIENTENCODING: 'UTF8' };
+const run = (psql, url, sql, ms) => spawnSync(psql, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', url], { input: sql, encoding: 'utf8', env: ENV, timeout: ms, maxBuffer: 1 << 27 });
 
 // The one way to a database that rows may be written to. It must be the one Trimates made in this copy: on this
 // machine, at the address it was made at, the address every setting of the app names, and holding the mark Trimates
@@ -66,10 +68,12 @@ function sql(db, text, { ms = 60_000, on = db.url } = {}) {
   if (r.status !== 0) throw new Error(/ERROR:\s*(.*)/.exec(r.stderr ?? '')?.[1]?.slice(0, 200) ?? 'the database gave no answer');
   return r.stdout;
 }
-const rowsOf = (db, query, o) => JSON.parse(sql(db, `select coalesce(json_agg(t), '[]') from (${query}) t`, o).trim() || '[]');
+export const rowsOf = (db, query, o) => JSON.parse(sql(db, `select coalesce(json_agg(t), '[]') from (${query}) t`, o).trim() || '[]');
 
 const name = (s) => `"${String(s).replace(/"/g, '""')}"`;
-const text = (s) => `'${String(s).replace(/'/g, "''")}'`;
+// The app may turn standard_conforming_strings off in its own database, and a backslash in one of its rows would then
+// end a plain quote early. This form reads the same either way.
+export const text = (s) => `E'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
 const full = (t) => `${name(t.schema)}.${name(t.table)}`;
 
 export function tableOf(db, schema, table) {
@@ -277,7 +281,7 @@ export async function hold(db, tables, base, path, { headers, ms = HELD_MS } = {
   const waiting = `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and application_name <> ${text(HOLDER)}`;
   const ask = (q) => rowsOf(db, q, { ms: 10_000 })[0].n;
   ask(held);
-  const holder = spawn(db.psql, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', db.url], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, PGAPPNAME: HOLDER } });
+  const holder = spawn(db.psql, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', db.url], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...ENV, PGAPPNAME: HOLDER } });
   holder.on('error', () => {});
   holder.stdin.on('error', () => {});
   holder.stdin.end(`set lock_timeout = '10s'; begin; lock table ${tables.map(full).join(', ')} in access exclusive mode; select pg_sleep(${Math.ceil(ms / 1000) + 60});`);
