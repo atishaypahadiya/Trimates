@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
-import { CHECKING, NoRoom, noRoom } from '../lib/room.js';
+import { CHECKING, memory, NoRoom, noRoom } from '../lib/room.js';
 import { letGo } from '../lib/app/values.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
@@ -164,6 +164,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
       short.push(...notes);
     }
     if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
+    if (live) run.memory = memory();
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
     const proven = takeProved();
     if (proven.length) run.proved = proven;

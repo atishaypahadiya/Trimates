@@ -24,7 +24,7 @@ import { Web, plainSpec } from './web.js';
 import { FastifyModel } from './fastify.js';
 import { HonoModel, pathOf, samplePath } from './hono.js';
 import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
-import { afresh, rest, cut, UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
+import { afresh, rest, startOver, cut, UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
 import { authFact, maybeFact, specOf } from './known.js';
 import { covers, middlewareFor } from '../next.js';
 
@@ -54,6 +54,7 @@ export function apps(root) {
 // project it did not judge, said once for each file, never an empty one.
 function whole(root) {
   rest(false);
+  startOver();
   try { const all = read(root); rest(true); return all; } catch (e) {
     if (process.env.KERCKHOFFS_DEBUG) throw e;
     const files = mentions(root).filter((f) => !isTest(root, f.file));
