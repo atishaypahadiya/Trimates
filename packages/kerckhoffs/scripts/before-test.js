@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { scan } from '../bin/kerckhoffs.js';
+import { OwnThrows, settledError } from '../lib/own-throws.js';
 
 let failed = 0;
 const is = (name, ok, saw = '') => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `: ${saw}`}`); if (!ok) failed++; };
@@ -227,6 +228,59 @@ fails('a promise handed back by a condition', filled('    try { return list ? db
 fails('a call outside of the try that nobody waits for', filled('    const rows = parse(list);\n    try { await db.insert(rows); } catch (e) { console.error(e); }'), /outside of that it calls parse\(\) at line 4/, /no wait and no throw/);
 fails('a loop that waits outside of the try', filled('    for await (const x of list) {\n      try { await db.insert(x); } catch (e) { console.error(e); }\n    }'), /waits for something at line 4/, /no wait and no throw/);
 fails('only the place of a function that catches nothing', filled('    return db.insert(list);'), /\(fill\(\) is at src\/store\.ts:3\)/, /itself/);
+
+// What an error in an answer can say is settled only where everything on the way was followed to its end.
+const SETTLED = /Nothing is to be changed for it\./;
+const inAnswer = (deps, files) => reported(deps, files, 'error-detail');
+const settles = (name, got, re) => is(`${name}: the report says what it can say, and asks nothing`, got.length === 1 && re.test(got[0].message) && SETTLED.test(got[0].message) && /^Change nothing here/.test(got[0].kerckhoffs.fix.note), got[0]?.message ?? 'gone');
+const asks = (name, got, re = /was not followed/) => is(`${name}: the question stays`, got.length === 1 && !SETTLED.test(got[0].message) && re.test(got[0].message), got[0]?.message ?? 'gone');
+const store = ({ top = '', fields = 'slips = new Map();', first = '', made = 'new SlipStore()', call = 'slips.add(request.body)', more = {}, thrown = "throw new Error(`${field} is missing`);" } = {}) => inAnswer({ fastify: '5.0.0' }, {
+  'src/app.ts': `import Fastify from 'fastify';\nimport { SlipStore } from './slips.js';\n${top}const app = Fastify();\nconst slips = ${made};\napp.post('/slips', async (request, reply) => {\n  try { return reply.status(201).send({ slip: ${call} }); }\n  catch (error) { return reply.status(400).send({ error: error instanceof Error ? error.message : 'Not a slip' }); }\n});\napp.listen({ port: 3000 });\n`,
+  'src/slips.ts': `${more.imports ?? ''}const text = (value: unknown, field: string) => { if (typeof value !== 'string') ${thrown} return value.trim(); };\nexport class SlipStore {\n  ${fields}\n  add(input: any) { ${first} const slip = { name: text(input.name, 'name') }; this.slips.set(slip.name, slip); return slip; }\n}\n${more.after ?? ''}`,
+  ...more.files,
+});
+settles('a store in memory with texts of its own', store(), /add\(\) \(src\/slips\.ts:4\) uses no database and no library, as far down as it calls, and what is thrown there is written out \(src\/slips\.ts:1\)/);
+settles('a clock it is given by default', store({ fields: 'slips = new Map();\n  constructor(private now: () => Date = () => new Date()) {}', first: 'const at = this.now();' }), /uses no database/);
+asks('a clock that is handed in', store({ fields: 'slips = new Map();\n  constructor(private now: () => Date = () => new Date()) {}', first: 'const at = this.now();', top: "import { tide } from './tide.js';\n", made: 'new SlipStore(tide)', more: { files: { 'src/tide.ts': "import pg from 'pg';\nexport const tide = () => pg.now();\n" } } }));
+asks('a database that answers at once', store({ more: { imports: "import Database from 'better-sqlite3';\nconst db = new Database('a.db');\n" }, first: "db.prepare('insert into slips values (?)').run(input.name);" }));
+asks('a field that is no Map', store({ more: { imports: "import { Cache } from 'berth-cache';\n" }, fields: 'slips = new Cache();' }));
+asks('another error in its text', store({ thrown: "{ try { JSON.parse(String(value)); } catch (err) { throw new Error(`${err}`); } }" }));
+asks('a store under it that does it another way', store({ more: { after: "import pg from 'pg';\nexport class Kept extends SlipStore { add(input: any) { return pg.add(input); } }\n" } }));
+asks('a function that is handed to it', store({ call: 'slips.add(request.body, request.server.save)', first: 'save(input);', fields: 'slips = new Map();' }));
+const named = store({ top: "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n", call: 'await prisma.slip.add(request.body)' });
+asks('a call of the same name on a database', named);
+is('a call of the same name on a database: no function of the project is named for it', named.length === 1 && !/add\(\) is at/.test(named[0].message), named[0]?.message);
+
+// Where the route can be followed, such a class is quiet already; this is the report of one that could not be.
+function classed(cls, { extra = {}, sent = 'err.message' } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'before-'));
+  try {
+    const files = { 'told.ts': `import { BusyError } from './busy.js';\nexport function told(reply, err) {\n  if (err instanceof BusyError) return reply.tooManyRequests(${sent});\n}\n`, 'busy.ts': cls, ...extra };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    return settledError(new OwnThrows(dir, Object.keys(files)), { message: `told.ts:3 sends ${sent} to the client. This is not counted as a problem: this line sends it only where \`err instanceof BusyError\` holds (line 3), and what the errors that are left say was not followed (BusyError comes from './busy.js').`, where: { locations: [{ file: 'told.ts', line: 3 }] } });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const fixed = "export class BusyError extends Error { constructor(readonly wait: number) { super(wait > 9 ? 'Busy' : 'Busy for a while'); this.name = 'BusyError'; } }\n";
+const open = (name, got) => is(`${name}: the question stays`, got === null, got);
+is('a class whose texts are written out in it says only those', /that class of the project's own \(busy\.ts:1\) says only one of 2 texts that are written out in it$/.test(classed(fixed)), String(classed(fixed)));
+is('a class whose every maker writes its text out says only those', /says only what is written out at each place that makes one$/.test(classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError } from './busy.js';\nthrow new BusyError('Busy');\n" } })));
+open('a class that one maker hands a text', classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError } from './busy.js';\nexport const no = (e) => { if (e) throw new BusyError(e.message); throw new BusyError('Busy'); };\n" } }));
+open('a class that repeats what it is given', classed('export class BusyError extends Error { constructor(text: string) { super(text); } }\n'));
+open('a class with a value in its text', classed('export class BusyError extends Error { constructor(row) { super(`Busy: ${row}`); } }\n'));
+open('a class whose text is changed afterwards', classed("export class BusyError extends Error { constructor(text: string) { super('Busy'); this.message = text; } }\n"));
+open('a class with one under it', classed(`${fixed}export class Worse extends BusyError { get message() { return 'x'; } }\n`));
+open('two classes of that name', classed(fixed, { extra: { 'more.ts': 'export class BusyError extends Error { constructor(text) { super(text); } }\n' } }));
+open('a class that is made under another name', classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError as Busy, BusyError } from './busy.js';\nexport const no = (e) => { throw new Busy(e.message); };\nthrow new BusyError('Busy');\n" } }));
+open('its stack and not its text', classed(fixed, { sent: 'err.stack' }));
+
+const checked = ({ schema = 'z.object({ name: z.string() })', from = 'const body = await c.req.json();', on = 'await next();' } = {}) => inAnswer({ hono: '4.6.0', zod: '3.23.0' }, {
+  'src/app.ts': `import { Hono } from 'hono';\nimport { z } from 'zod';\nimport { load } from './load.js';\nconst app = new Hono();\nconst slip = ${schema};\napp.use('/slips', async (c, next) => {\n  try {\n    ${from}\n    slip.parse(body);\n    ${on}\n  } catch (err) {\n    return c.json({ err }, 400);\n  }\n});\napp.post('/slips', async (c) => c.json(await load()));\nexport default app;\n`,
+  'src/load.ts': "import pg from 'pg';\nconst db = new pg.Pool();\nexport async function load() { return (await db.query('select 1')).rows; }\n",
+});
+settles('a check of the body in front of a Hono route', checked(), /slip\.parse\(\) \(line 9\) says what a schema refuses in the request; what goes wrong behind next\(\) \(line 10\) goes to the app's error handler in Hono/);
+asks('a schema that runs code of its own', checked({ schema: 'z.object({ name: z.string() }).superRefine((v) => load(v))' }));
+asks('a schema that is laid to what a database gave', checked({ from: 'const body = await load();' }));
+is('in Hono, next() is not named as what the error may come from', checked({ from: 'const body = await load();' }).every((f) => !/come from next\(\)/.test(f.message)));
 
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');

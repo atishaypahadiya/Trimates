@@ -16,7 +16,7 @@ const mayBeKey = (text) => /['"`]/.test(text.replace(LITERAL, '')) || (text.matc
 export const HIDDEN = "a part of the line isn't shown, because it looks like a key";
 
 const programs = new Map();
-function read(root, file) {
+export function read(root, file) {
   const key = join(root, file);
   if (!programs.has(key)) { let p = null; try { if (within(root, key)) { const text = decode(readFileSync(key)); p = { text, program: parseText(file, text) }; } } catch {} programs.set(key, p); }
   return programs.get(key);
