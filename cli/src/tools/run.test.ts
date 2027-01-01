@@ -1246,6 +1246,28 @@ describe('start_run on a repository with two apps', () => {
     return { ...made, vms };
   }
 
+  it('counts in the VM of the app that holds the problem, and in no other, and again with its offer in', async () => {
+    const report = structuredClone(erlangReport([{ check: 'unbounded-query', severity: 'info', file: 'apps/api/list.js', line: 1, message: 'This list has no end.' }])) as unknown as { findings: { where: object; erlang: object }[] };
+    Object.assign(report.findings[0]!.where, { endpoints: [{ method: 'GET', route: '/' }] });
+    Object.assign(report.findings[0]!.erlang, { byHand: true, fix: { kind: 'guided', note: 'End it.' }, offer: { note: 'GET / ends at the first 200 rows', edits: [{ file: 'apps/api/list.js', line: 1, column: 1, length: 0, replace: '/* limit 200 */ ' }] } });
+    const pg = { 'apps/api/package.json': JSON.stringify({ name: '@shop/api', scripts: { start: 'node server.js' }, dependencies: { pg: '^8' } }), 'apps/api/server.js': `process.env.DATABASE_URL\n${SERVER}`, 'apps/api/list.js': 'list()\n' };
+    const m = twoApps({ fixes: {} }, { files: { ...FILES, ...pg }, erlang: { report, exit: 1, then: { file: 'apps/api/list.js', has: 'limit 200', report: erlangReport([]) } } });
+    m.ctx.permit = { ...m.ctx.permit!, offer: async () => 'take' };
+    const run = m.ctx.inspectors!.prover!.run;
+    const counts: [string, boolean][] = [];
+    m.ctx.inspectors!.prover!.run = async (r) => {
+      const out = await run(r);
+      counts.push([r.recipe.appDir!, r.count !== undefined]);
+      if ('error' in out || !r.count) return out;
+      const ends = r.sha !== m.head;
+      const at = (rows: number) => ({ bytes: 1000 + rows * 100, statements: [{ id: ends ? 'ended' : 'all', calls: 1, rows }] });
+      return { ...out, count: JSON.stringify({ format: 'trimates-count/1', tables: { 'public.lists': { rows: 20_000 } }, routes: [{ route: 'GET /', tables: ['public.lists'], reads: [], first: at(2), few: at(ends ? 200 : 750), many: at(ends ? 200 : 2250) }] }) };
+    };
+    const { outcome } = await start(m.ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
+    expect(new Set(counts.map(String))).toEqual(new Set(['apps/api,true', 'apps/web,false']));
+    expect(outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]).toMatchObject({ proof: { state: 'proved' }, fix: { state: 'fixed', checked: { counted: { after: { few: 200, many: 200 } } } } });
+  });
+
   it('asks once, naming each app with its start command and where it came from, then proves each in a VM of its own, the most findings first', async () => {
     const { ctx, asked, vms, project } = twoApps({});
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
