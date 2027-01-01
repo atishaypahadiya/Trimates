@@ -120,7 +120,7 @@ const taken = (r, file, { at, who, doubt }) => {
   const locations = at.file === file && at.line === r.line ? [route] : [route, at];
   const f = finding({
     specialist: 'kerckhoffs', check: CHECK, severity: 'error', fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`, 'password'),
-    message: `${r.kind === 'action' ? r.path : `${r.method} ${r.path}`} (${file}:${r.line}) sets a new password for whichever account the request names: it takes the ${who} it is sent and keeps the new password (${at.file === file ? 'line ' : `${at.file}:`}${at.line}), and no mailed code or token, old password or signed-in caller was found to be asked for. Anyone who knows the ${who} of somebody can take their account. Send a link with a random token that runs out to the address on file, and set the password only for the account that token belongs to.`,
+    message: `${r.kind === 'action' ? r.path : `${r.method} ${r.path}`} (${file}:${r.line}) sets a new password for whichever account the request names: it takes the ${who} it is sent and keeps the new password (${at.file === file ? 'line ' : `${at.file}:`}${at.line}), and no mailed code or token, old password or signed-in caller was found to be asked for. ${doubt ? `If nothing asks for one, anyone who knows the ${who} of somebody can` : `Anyone who knows the ${who} of somebody can`} take their account. Send a link with a random token that runs out to the address on file, and set the password only for the account that token belongs to.`,
     floor: 'security', detection: ['static'], rules: ['AUZ-02'],
     where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
     extension: checked({

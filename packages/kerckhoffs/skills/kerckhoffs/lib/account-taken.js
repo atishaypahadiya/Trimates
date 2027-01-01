@@ -18,6 +18,10 @@ const NO_CODE = /status|error|err|http|country|zip|postal|area|language|lang|cur
 const proves = (name) => PROOF.test(name) || CODE.test(name) && !NO_CODE.test(name);
 const CHECKS = /verif|compare|validat(?!ion)|authenticate|introspect|decode|check_?(?:pass|otp|code|token|cred)|isValid|timingSafeEqual|recover(?:Address|PublicKey)/i;
 
+// An account whose address nobody confirmed yet holds nothing of its owner: a sign-up made again renews it.
+const FRESH = /^(?:is_?)?(?:un|not_?)?(?:(?:e?_?mail|phone|account)_?)?(?:is_?)?(?:un)?(?:pending|verified|confirmed|activated|invited)(?:_?(?:at|on))?$/i;
+const fresh = (name, at) => `whether the account is confirmed yet is asked before that (${name}${at ? `, ${at}` : ''}), and if only one that is not gets the new password, nobody's account is taken`;
+
 const sent = (v, test) => find(v, (w) => ['body', 'query', 'param', 'form'].includes(w.src?.in) && test(w.src.path.at(-1) ?? ''));
 
 // { at, who, doubt } of the write that does it in an app that was followed, or null.
@@ -36,7 +40,8 @@ export function takenInApp(r) {
       || accesses(r.trace).some((a) => a.i < i && filters(a.op).some(other)) || r.trace.events.slice(0, i).some((q) => q.type === 'call' && !dataOp(q.v) && (q.v.args ?? []).some(other));
     if (asked) continue;
     const named = r.trace.events.slice(0, i).find((q) => (q.own || q.mine) && q.type === 'call' && !dataOp(q.v) && CHECKS.test(q.v.name ?? ''));
-    const doubt = r.trace.spent || r.trace.cut ? 'the way to it is too long to follow to its end' : named ? `${named.v.name}() at ${named.file}:${named.line} may be what checks a proof, and that was not followed` : null;
+    const state = [...e.facts].flatMap((f) => f.eq ?? [f.v]).map((v) => v && find(v, (w) => [w.name, w.src?.path?.at(-1), w.k === 'c' ? w.v : null].some((n) => typeof n === 'string' && FRESH.test(n)))).find(Boolean);
+    const doubt = state ? fresh([state.name, state.src?.path?.at(-1), state.v].find((n) => typeof n === 'string' && FRESH.test(n))) : r.trace.spent || r.trace.cut ? 'the way to it is too long to follow to its end' : named ? `${named.v.name}() at ${named.file}:${named.line} may be what checks a proof, and that was not followed` : null;
     return { at: { file: e.file, line: e.line }, who: who.src.path.at(-1), doubt };
   }
   return null;
@@ -58,6 +63,20 @@ function keeps({ ctx, range: [a, b] }) {
   return null;
 }
 
+// What an if asks before the write, about whether the account is confirmed.
+function asksFresh({ ctx, range: [a, b] }, until) {
+  const { tokens } = ctx;
+  for (let k = a; k < Math.min(b, until); k++) {
+    if (!isName(tokens[k], ['if']) || !isPunct(tokens[k + 1], '(')) continue;
+    for (let q = k + 2, deep = 1; q < b && deep; q++) {
+      if (isPunct(tokens[q], '(')) deep++;
+      else if (isPunct(tokens[q], ')')) deep--;
+      else if (['name', 'str'].includes(tokens[q].type) && FRESH.test(tokens[q].value)) return fresh(tokens[q].value, `${ctx.file}:${tokens[q].line}`);
+    }
+  }
+  return null;
+}
+
 // The same by the code as it is written, for the routes that were not followed:
 // silent as soon as any word in it may be a proof.
 export function takenIn(follow, { r, ctx, uses }) {
@@ -75,5 +94,5 @@ export function takenIn(follow, { r, ctx, uses }) {
   const line = kept.ctx === ctx ? kept.c.at : to - 1;
   if (bestOf(callerFor(follow, { r, ctx, home: ctx, uses }, line), proofAsked(follow, ctx, from, line), programFor(follow, ctx, from, line))) return null;
   const lost = reach.lost.find((c) => c.chain.length === 1 && !/^(?:\w*(?:Error|Exception)|String|Number|Boolean|Date|parseInt)$/.test(c.name) || CHECKS.test(c.name));
-  return { at: { file: kept.ctx.file, line: kept.ctx.tokens[kept.c.at].line }, who, doubt: lost ? `${lost.name}() is called on the way, and its code was not found` : null };
+  return { at: { file: kept.ctx.file, line: kept.ctx.tokens[kept.c.at].line }, who, doubt: reach.bodies.map((body) => asksFresh(body, body.ctx === kept.ctx ? kept.c.at : Infinity)).find(Boolean) ?? (lost ? `${lost.name}() is called on the way, and its code was not found` : null) };
 }
