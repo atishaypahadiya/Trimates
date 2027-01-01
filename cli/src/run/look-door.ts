@@ -3,6 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { Agent, createServer, type IncomingMessage, request, type ServerResponse } from 'node:http';
 import { type AddressInfo, connect, type Socket } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { Duplex } from 'node:stream';
 
@@ -127,14 +128,18 @@ async function firstThatAnswers(ways: Way[], all: Set<Pipe>, signal: AbortSignal
   return undefined;
 }
 
-// The fence knows an address on this Mac only as localhost, so the browser may also reach the same number on [::1]: nothing may
-// answer there. No word in time counts as an answer.
-const takenOnIpv6 = (port: number) =>
+// The fence knows an address on this Mac only as localhost, and by that lets the browser reach the same number on every
+// address the Mac has: nothing may answer on any of them but the door.
+const answers = (host: string, port: number) =>
   new Promise<boolean>((done) => {
-    const s = connect({ port, host: '::1', timeout: 1000 });
+    const s = connect({ port, host, timeout: 1000 });
     const say = (taken: boolean) => (s.destroy(), done(taken));
-    s.on('connect', () => say(true)).on('timeout', () => say(true)).on('error', () => say(false));
+    s.on('connect', () => say(true)).on('timeout', () => say(false)).on('error', () => say(false));
   });
+const takenElsewhere = async (port: number) => {
+  const own = Object.entries(networkInterfaces()).flatMap(([name, list]) => (list ?? []).map((a) => (a.family === 'IPv6' && a.scopeid ? `${a.address}%${name}` : a.address)));
+  return (await Promise.all([...new Set(['::1', ...own])].filter((a) => a !== '127.0.0.1').map((a) => answers(a, port)))).includes(true);
+};
 
 const cookies = (req: IncomingMessage) => (req.headers.cookie ?? '').split(';').map((c) => c.trim()).filter(Boolean);
 
@@ -233,13 +238,13 @@ export async function withDoor<T>(ways: Way[], signal: AbortSignal, use: (door: 
     if (!way) throw new Error('the app in the VM could not be reached');
     for (let n = 0; !port; n++) {
       if (signal.aborted) throw new Error('the run was stopped');
-      if (n === PORTS_TRIED) throw new Error('no port was free on both addresses of this Mac');
+      if (n === PORTS_TRIED) throw new Error('no port was free on every address of this Mac');
       server.listen(0, '127.0.0.1');
       await once(server, 'listening');
       const at = server.address() as AddressInfo;
       if (at.address !== '127.0.0.1') throw new Error('the port was opened on another address');
       await listening?.(at.port);
-      const taken = await takenOnIpv6(at.port);
+      const taken = await takenElsewhere(at.port);
       if (signal.aborted) throw new Error('the run was stopped');
       if (!taken) port = at.port;
       else {

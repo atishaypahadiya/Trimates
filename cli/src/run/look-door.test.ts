@@ -172,8 +172,9 @@ describe('who may come in', () => {
   });
 });
 
-// The fence knows an address on this Mac only as localhost, which is both.
-describe('a port whose number is taken on the other loopback address', () => {
+// The fence knows an address on this Mac only as localhost, which is each one it has.
+const lan = Object.values(networkInterfaces()).flat().find((a) => a?.family === 'IPv4' && !a.internal)?.address;
+describe.each([['::1', '::1'], ...(lan ? [['its own in the network', lan]] : [])])('a port whose number is taken on another address of this Mac, %s', (_, address) => {
   it('is given back for another, and with none free nothing is opened', async () => {
     const app = await guest();
     const taken: number[] = [];
@@ -182,7 +183,7 @@ describe('a port whose number is taken on the other loopback address', () => {
       return opened([nc(app.port)], never, async (d) => d.port, { listening: async (port) => {
         if (taken.length >= most) return;
         taken.push(port);
-        const s = createNet().listen(port, '::1');
+        const s = createNet().listen(port, address);
         nets.push(s);
         await once(s, 'listening');
       } });
@@ -190,7 +191,7 @@ describe('a port whose number is taken on the other loopback address', () => {
     const port = await held(2);
     expect(taken).toHaveLength(2);
     expect(taken).not.toContain(port);
-    await expect(held(99)).rejects.toThrow('no port was free on both addresses of this Mac');
+    await expect(held(99)).rejects.toThrow('no port was free on every address of this Mac');
     expect(taken).toHaveLength(5);
     for (const p of taken) await shut(p);
   });
