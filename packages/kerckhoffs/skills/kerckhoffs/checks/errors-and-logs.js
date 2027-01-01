@@ -1008,7 +1008,6 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
       doubt = said ?? (/(?:^|\/)(?:scripts|tools)\//.test(file) && onlyHere(tokens) ? 'a script starts this server for this machine alone, so whoever reads it may be who runs it' : null);
     }
     if (verb === 'sends' && !quiet && inWindow(tokens, tokens.indexOf(t))) doubt ??= 'it goes from a window of a desktop app to the app it belongs to, and no caller reads it';
-    if (by && quiet) doubt ??= `what ${by}() gives back was not seen`;
     if (carried) doubt ??= carried === 'answer' ? 'it is read from what another server answered, and what that one writes there was not followed' : 'it is taken out of what the error carries, and whether that is made to be read by anyone was not followed';
     if (inPage) doubt ??= 'the file holds a part of a page, and whether what it gives this to hands it on to a caller was not followed';
     sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown ?? (by ? `sends the client what ${by}() makes of ${leak}` : inPage ? `gives ${leak} to ${tokens[on].value}.${t.value}()` : undefined));
