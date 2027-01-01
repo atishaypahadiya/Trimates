@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Finding, RoutesFollowed } from '../inspectors/types.js';
 import { type Inspector } from '../ui/theme.js';
+import { againSaid, type CountedAgain } from './count-again.js';
 import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
 // The positive control (vmrun/guest/control.mjs): a fix holds only when the probe ran its check where the
@@ -572,8 +573,9 @@ export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; 
 // when Trimates found no test script or CI step of the project's own to run.
 export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
 // read: the finding was made by reading and never proved; the inspector named no longer reports it, and no more is known.
+// counted: the same requests counted again with the fix in, beside what they came to before it.
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true };
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; counted?: CountedAgain };
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
 // boolean, which reads as a yes when what is left to check is dropped on the way.
@@ -599,7 +601,8 @@ export const besideSaid = (c: Checked | undefined): string => (c?.besides?.lengt
 // Only what is written while the old code is asked ends the comparison: what it writes before it listens looks like a seed.
 export const ON_ONE = 'its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference';
 export const onOneSaid = (c: Checked | undefined): string => (c?.onOne ? ` I${ON_ONE.slice(1)}.` : '');
-export const stillToCheck = (c: Checked | undefined): string => `${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
+export const countedAgainSaid = (c: Checked | undefined): string => (c?.counted ? ` ${againSaid(c.counted)}.` : '');
+export const stillToCheck = (c: Checked | undefined): string => `${countedAgainSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
 export const besidesOf = (plan: Pick<Plan, 'may'>, changes: Changes | undefined): Beside[] =>
   (plan.may ?? []).filter((b) => {
     const c = changes?.[b.route];

@@ -50,7 +50,7 @@ function factsOf(o: Offered, diff: DiffFile[], hide: (s: string) => string): [st
     ...(o.offer.may.length ? [['May alter', said(besideList(o.offer.may), 300)] as [string, string]] : []),
     check ? ['Said by', `check ${check}`] : ['Edits by', `Trimates, for ${tradeNamed(o.findings[0]!.inspector)}`],
     // What was only found by reading has nothing a copy could show gone.
-    ['Tried', o.change.before.how === 'probe' ? 'not yet. A fresh copy tries it once you take it' : 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code'],
+    ['Tried', o.findings.some((f) => f.counted) ? 'not yet. Once you take it, a fresh copy is asked the same with as many rows in its tables, and it stays only if the count shows it mended and the app still answers as before' : o.change.before.how === 'probe' ? 'not yet. A fresh copy tries it once you take it' : 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code'],
     ...(cut ? [['Diff', `only its first ${MAX_LINES} lines are shown`] as [string, string]] : []),
   ];
 }

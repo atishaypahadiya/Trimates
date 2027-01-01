@@ -82,6 +82,8 @@ export function countAgain(f: Finding, before: CountProof, mended: Finding[], al
     const said = judgeCount({ ...f, routes: before.on }, all, after);
     if (said.state === 'seen') return still(said.reason);
     if (said.state !== 'not-seen') return unsure(said.reason);
+    const untold = before.on.find((route) => !said.on.includes(route));
+    if (untold) return unsure(`${untold} was not looked at again`);
   }
   const worst = [...numbers].sort((a, b) => b.before.many - a.before.many)[0];
   if (!worst) return unsure('none of its routes was asked');

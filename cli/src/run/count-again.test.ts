@@ -49,6 +49,10 @@ describe('the same counted again with a fix in', () => {
     expect(again(count({ route: 'GET /other' }))).toMatchObject({ state: 'unsure', reason: expect.stringContaining('was not asked') });
     expect(again(count({ ...capped(), why: 'with 3,000 rows it answered 500' }))).toMatchObject({ state: 'unsure' });
   });
+  it.each(['the time for it ran out', 'the app had stopped answering', 'it began an answer and did not end it'])('tells nothing when the counting ended early: %s', (why) => {
+    const { first, few } = capped();
+    for (const route of [{ why }, { first, why }, { first, few, why }, { ...capped(), why }]) expect(again(count(route))).toMatchObject({ state: 'unsure', reason: expect.stringContaining(why) });
+  });
   it('tells nothing with fewer rows in the tables, another person, or a table no longer read', () => {
     expect(again(count(capped(), { tables: { 'public.lists': { rows: 400 } } }))).toMatchObject({ state: 'unsure', reason: expect.stringContaining('held 400 rows, and 20,000 before') });
     expect(again(count(capped(), { tables: { 'public.lists': { rows: 20_000, why: 'the database let no copies in' } } }))).toMatchObject({ state: 'unsure' });
@@ -102,6 +106,16 @@ describe('the other rules a count can prove', () => {
     expect(again(count(list('together', 4, 50, 50)), o)).toMatchObject({ state: 'fixed', counted: { of: 'calls', after: { few: 1, many: 1 } } });
     expect(again(count(loop(4, 50, 50)), o)).toMatchObject({ state: 'still' });
     expect(again(count(list('together', 4, 50, 50, 10)), o)).toMatchObject({ state: 'still', reason: expect.stringContaining('less of each row') });
+  });
+  it('an answer sent as it is: the same route has to be asked for a compressed one again, and not only others', () => {
+    const big = f({ rule: 'oversized-payload', about: { payload: 'uncompressed' } });
+    const sent = (packed?: boolean) => ({ ...list('all', 2, 20, 20), ...(packed === undefined ? {} : { sent: { bytes: 90_000, text: true, packed } }) });
+    const both = (mine?: boolean) => count(sent(mine), { routes: [{ route: PAGE, tables: ['public.lists'], reads: [], ...sent(mine) }, { route: 'GET /b', tables: [], reads: [], ...sent(true) }] });
+    const was = countProof(big, [big], count(sent(false)), ANN)!;
+    const o = { was, mended: [big], of: big };
+    expect(again(both(true), o)).toMatchObject({ state: 'fixed' });
+    // The time ran out after the sizes: nothing says so on the route, and another one was still asked.
+    expect(again(both(), o)).toMatchObject({ state: 'unsure' });
   });
   it('a missing index, and a pool with no limit: the same rows, and the judge no longer sees it', () => {
     const missing = f({ rule: 'missing-index', routes: undefined as never, about: { table: 'lists', columns: ['owner_id'] } });

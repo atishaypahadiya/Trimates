@@ -93,7 +93,7 @@ export const mergeRun: Tool = {
     const fixes = state.fixes.count - (subjects.length - mends.length);
     const offers = mends.filter((s) => s.startsWith(OFFER_SUBJECT)).length;
     const [mended, taken] = [fixes - offers, `${offers} offer${offers === 1 ? '' : 's'}`];
-    const title = fixes <= 1 ? (mends[0] ?? subjects[0]!) : !mended ? `Take ${taken}` : `Fix ${mended} ${state.checked?.some((f) => f.checked.read) ? '' : 'security '}finding${mended === 1 ? '' : 's'}${offers ? ` and take ${taken}` : ''}`;
+    const title = fixes <= 1 ? (mends[0] ?? subjects[0]!) : !mended ? `Take ${taken}` : `Fix ${mended} ${state.checked?.some((f) => f.checked.read || f.checked.counted) ? '' : 'security '}finding${mended === 1 ? '' : 's'}${offers ? ` and take ${taken}` : ''}`;
     const body = [checkedText(state), '', listed(state.fixes)].join('\n');
     const yes = await asked(
       `Open a pull request for ${branch}`,

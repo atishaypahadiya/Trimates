@@ -4,6 +4,7 @@ import type { PagesRead, Severity, ToldEdit } from '../inspectors/types.js';
 import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { NOT_PUT_IN } from '../run/design.js';
 import { type ComparedSummary, leftToCheck, type Left, besideSaid, ON_ONE, refusedSaid, routesSaid, unsafeSaid } from '../run/control.js';
+import { againSaid, countedSaid } from '../run/count-again.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -116,6 +117,9 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
   if (section === 'To review' && f.design) return expanded ? undefined : designSaid(f, false).join(' ');
   const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `Trimates found it by reading the code and no longer finds it there; the app answers as before${f.fix.checked.onOne ? `; ${ON_ONE}` : ''}` : undefined;
   if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}`;
+  const counts = f.counted ? printable(countedSaid(f.counted)) : undefined;
+  const again = f.fix?.state === 'fixed' && f.fix.checked?.counted ? `${counts ? `${counts}. ` : ''}${againSaid(f.fix.checked.counted)}` : undefined;
+  if (section === 'Fixed' && again && f.fix?.state === 'fixed') return `${again}${passSaid(f.fix.checked?.own)}`;
   if (section === 'Fixed' && f.fix?.state === 'fixed') {
     const answers = f.fix.checked?.answers ?? [];
     const dev = f.proof.state === 'proved' && f.proof.dev ? '; it was seen only on the dev server' : '';
@@ -123,7 +127,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     if (answers.length) return `${listed(answers.map((a) => a.route))} still ${answers.length === 1 ? 'answers as it' : 'answer as they'} did before the fix${dev}${own}`;
     return f.fix.checked?.routes.length ? `Trimates no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
   }
-  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check) return `${read ? `${read}.` : ''}${printable(refusedSaid(f.fix.checked))}${printable(besideSaid(f.fix.checked))}${ownSaid(f.fix.checked?.own, expanded)}`.trim();
+  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check) return `${read ? `${read}.` : again ? `${again}.` : ''}${printable(refusedSaid(f.fix.checked))}${printable(besideSaid(f.fix.checked))}${ownSaid(f.fix.checked?.own, expanded)}`.trim();
   if (section === 'To check' && f.fix?.state === 'fixed' && f.fix.checked?.check) {
     const { hosts, unread, text = [], uses = [], unsafe = [] } = f.fix.checked.check;
     const did = f.rule === 'csp-missing' ? 'Added a Content-Security-Policy' : 'Changed the Content-Security-Policy';
@@ -144,7 +148,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     return `${what}${why}${printable(refusedSaid(f.fix.checked))}${printable(besideSaid(f.fix.checked))}${ownSaid(f.fix.checked.own, expanded)} To see on the live site what it would block before it blocks anything, ship it first as Content-Security-Policy-Report-Only.`;
   }
   if (section === 'Still open' && f.fix?.state === 'open' && FROM_THE_STOP.test(f.fix.reason)) return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}, ` : ''}not checked: the run was stopped`;
-  if (section === 'Still open' && f.fix?.state === 'open') return `${f.inspector === 'erlang' && f.proof.state !== 'proved' ? 'found by reading the code, not seen happen. ' : ''}${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
+  if (section === 'Still open' && f.fix?.state === 'open') return `${f.inspector === 'erlang' && f.proof.state !== 'proved' ? 'found by reading the code, not seen happen. ' : ''}${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}${counts ? `. ${counts}` : ''}`;
   // A place in the page says little to a person, so what was seen there stands under it; opened, the whole of it does.
   if (f.closer) return expanded ? undefined : firstSentence(f.message);
   // With several apps each says why it was not tried under its own rows, and the one thing to do when known.
@@ -154,6 +158,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     return `${/^(?:not )?seen on the copy(?:, but| with) /.test(f.proof.reason) ? '' : 'not tested: '}${printable(f.proof.reason)}${can ? `. What you can do: ${can}` : ''}`;
   }
   if (section === 'Ruled out' && f.proof.state === 'not-reproducible' && f.proof.reason) return printable(f.proof.reason);
+  if (section === 'Proved' && counts) return counts;
   if (section === 'Proved' && f.proof.state === 'proved' && f.proof.dev) return 'seen only on the dev server, which your live site does not run';
   if (section === 'Proved' && f.proof.state === 'proved' && f.proof.turned) return `${printable(f.proof.turned)}${f.proof.unset ? ', and without NODE_ENV=production, since the app did not start with it' : ''}`;
   if (section === 'Proved' && f.proof.state === 'proved' && f.proof.unset) return 'seen on a copy that ran without NODE_ENV=production, since the app did not start with it';
@@ -328,10 +333,11 @@ function headline(part: PartResult, sections: Map<Section, ProvedFinding[]>, sto
 // What was seen and sent for one finding, as the run recorded it, for Ctrl+O.
 function evidenceOf(f: ProvedFinding): string | undefined {
   const parts: string[] = [];
-  if (f.proof.state === 'proved') parts.push(f.seen?.length ? `Trimates saw it live on ${listed(f.seen)}` : 'Trimates saw it on the running copy of the app');
+  if (f.proof.state === 'proved' && f.counted) parts.push(`Trimates asked ${listed(f.counted.on)} on the running copy, and again with more rows in its tables`);
+  else if (f.proof.state === 'proved') parts.push(f.seen?.length ? `Trimates saw it live on ${listed(f.seen)}` : 'Trimates saw it on the running copy of the app');
   if (f.proof.state === 'not-reproducible') parts.push('Trimates probed the running copy of the app and did not see it');
   if (f.fix?.state === 'fixed' && f.fix.checked && !f.fix.checked.read) {
-    parts.push(`after the fix it ran the check on ${listed(f.fix.checked.routes)} again and no longer saw it`);
+    parts.push(f.fix.checked.counted ? `after the fix it counted the same on ${listed(f.fix.checked.routes)} again` : `after the fix it ran the check on ${listed(f.fix.checked.routes)} again and no longer saw it`);
     const signIns = f.fix.checked.answers.filter((a) => a.signIn);
     if (signIns.length) parts.push(`${listed(signIns.map((a) => `${a.route} answered ${a.status}`))} to a sign-in with a wrong password, as before`);
   }

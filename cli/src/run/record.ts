@@ -8,6 +8,7 @@ import { type Baselines, type Beside, type Checked, isBeside, KEY, type Left, LO
 import { type CheckResult, MAX_CHECKS } from './project-checks.js';
 import { MAX_SAID } from './offers.js';
 import { noLongerInDoubt, type SeenLive } from './live-proof.js';
+import { countedAgainOf, type CountProof, countProofOf } from './count-again.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
 // What Trimates keeps of a run in ~/.trimates/runs/<id>/record.json, so a stopped or crashed run can be
@@ -18,7 +19,7 @@ export type RunState = 'running' | 'finished' | 'stopped' | 'continued';
 // patch and patches name files under ~/.trimates/runs, as <run id>/fixes/… or <run id>/patches/….
 export type RecordFix = { state: 'fixed' | 'open'; attempts: number; reason?: string; reasons?: string[]; commit?: string; patch?: string; patches?: string[]; checked?: Checked };
 // live: seen only by the probe in the VM, so a read on this Mac does not find it again.
-export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; fix?: RecordFix; design?: RecordDesign };
+export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; counted?: CountProof; fix?: RecordFix; design?: RecordDesign };
 // What a design finding asks for, as the person was told it: none of it went in.
 export type RecordDesign = Omit<DesignSaid, 'head' | 'pages'>;
 // The same measurement before a change and after it. how: Kerckhoffs' probe on a running copy, or the code read again.
@@ -194,8 +195,10 @@ function checkedOf(v: unknown): Checked | undefined {
   const own = c.own === undefined ? undefined : { passed, unchecked: some ? [...unchecked, "part of what the project's own checks said could not be read back"] : unchecked.length || reads ? unchecked : ["what the project's own checks said could not be read back"], ...(none ? { none: true as const } : {}) };
   // Without who read it, the fix would be told as one Kerckhoffs checked.
   if (c.read !== undefined && !(typeof c.read === 'string' && Object.hasOwn(INSPECTORS, c.read))) return undefined;
+  const again = c.counted === undefined ? undefined : countedAgainOf(c.counted);
+  if (c.counted !== undefined && !again) return undefined;
   const besides = Array.isArray(c.besides) ? c.besides.filter(isBeside).map(({ route, part }) => ({ route, part })) : [];
-  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}) };
+  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(again ? { counted: again } : {}) };
 }
 function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {
   const c = obj(v);
@@ -285,6 +288,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
   const fix = fixOf(f.fix);
   const design = designOf(f.design);
   const list = routeList(f.routes);
+  const counted = countProofOf(f.counted);
   return {
     inspector: f.inspector as Inspector,
     rule,
@@ -297,6 +301,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
     ...(f.live === true ? { live: true } : {}),
     proof,
     ...(seenList ? { seen: { where: where!, seen: seenList } } : {}),
+    ...(counted ? { counted } : {}),
     ...(fix ? { fix } : {}),
     ...(design ? { design } : {}),
   };
@@ -463,7 +468,7 @@ export function recordedFindings(parts: PartResult[], trail: (f: ProvedFinding) 
             ...(t.patches?.length ? { patches: t.patches } : {}),
           };
           const { head: _h, pages: _p, ...design } = f.design ?? { head: '', pages: [], change: '' };
-          return { inspector: f.inspector, rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(fix ? { fix } : {}), ...(f.design ? { design } : {}) };
+          return { inspector: f.inspector, rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(f.counted ? { counted: f.counted } : {}), ...(fix ? { fix } : {}), ...(f.design ? { design } : {}) };
         }),
   );
 }

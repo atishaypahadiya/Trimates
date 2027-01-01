@@ -4,6 +4,7 @@ import { changesOf, commitMessage, offerMessage, readyOf, shownSaid, where } fro
 import { type Beside, besidesOf, type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readCarried, readChanges, readFileCounts, routeChanges } from './control.js';
 import { answerOther, askedOnOne, seenOnOne } from './unasked.js';
 import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
+import type { AgainSaid } from './count-again.js';
 import type { Load, Use, UseKind } from './page-loads.js';
 
 // The fresh VMs one fix run may start, the person's consent promises at most this many. A finding still seen
@@ -38,7 +39,9 @@ export type FixSteps = {
   // proof's.
   // own: the project's own checks after the fix, as judgeChecks found them against the same before it.
   // onOne: routes to ask of the code before every fix too, on the same database.
-  reprove(onOne: string[]): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string } | { error: string }>;
+  // counted: of a finding that rows proved, what they say with the changes for mended in; nothing of any other. lost: why a
+  // fix that an earlier count kept no longer holds.
+  reprove(onOne: string[]): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string; counted?: (f: Finding, mended: Finding[]) => AgainSaid | undefined; lost?: string } | { error: string }>;
   tell(phase: 'fix' | 'reprove'): void;
   // An attempt that did not hold, and why, in Trimates' words: a run's record keeps each one.
   gaveUp?(finding: Finding, reason: string): void;
@@ -80,6 +83,8 @@ export const RETRY = {
   unclear: 'nothing could tell whether the app still answers as it did',
   added: (what: string) => `${what}, which it did not before`,
   apart: 'its change no longer applied once another attempt was taken out',
+  counted: 'with more rows in the tables of a running copy, it still costs more as they grow, or no longer gives what it gave before',
+  uncounted: 'the same requests could not be counted again on a running copy',
   unproved: 'it could not be reproved',
   broken: (why: string) => `it broke the app: ${why}. Keep every route answering an ordinary request as it did before`,
   refused: 'Trimates did not commit it: links, nested repositories, files named as credentials and changes to .gitattributes, .gitmodules or trimates.lock.json are never committed',
@@ -275,7 +280,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const whole = held && tree !== undefined && proved.has(tree);
     const files = held && tree !== undefined ? filesOn.get(tree) : undefined;
     const unsure = held && !whole ? [`Each fix kept was seen to hold, but not reproved together once the attempts that failed were taken out${vms >= most ? `: the run had used its ${most} VMs` : ''}.`] : [];
-    const proof: BranchProof = !whole ? 'not-reproved' : targets.some((t) => fixed(t) && t.checked!.some(leftToCheck)) ? 'to-check' : targets.some((t) => fixed(t) && t.by) ? 'part-read' : 'proved';
+    const proof: BranchProof = !whole ? 'not-reproved' : targets.some((t) => fixed(t) && t.checked!.some(leftToCheck)) ? 'to-check' : targets.some((t) => fixed(t) && t.by && !t.checked!.every((c) => c.counted)) ? 'part-read' : 'proved';
     steps.kept?.(held ? chain.map((t) => ({ commit: t.commit!, findings: t.findings })) : []);
     return { outcomes, ...(held ? { head } : {}), proof, vms, notes: [...notes, ...extra, ...unsure], ...(files ? { files } : {}), ...(noVm !== undefined ? { untried: noVm } : {}) };
   };
@@ -402,10 +407,18 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       const other = p.state === 'fixed' ? answerOther(reading[i]!, changes, carried) : undefined;
       return other ?? (p.state === 'fixed' && seenOnOne(reading[i]!, carried) ? { ...p, checked: { ...p.checked, onOne: true } } : p);
     };
+    const mended = targets.filter((t) => t.by && t.state !== 'open').flatMap((t) => t.findings);
+    const countedToo = (p: Reproof & { retry?: string }, i: number): Reproof & { retry?: string } => {
+      const said = p.state === 'fixed' ? again.counted?.(reading[i]!, mended) : undefined;
+      if (p.state !== 'fixed' || !said) return p;
+      if (said.state !== 'fixed') return { ...said, retry: said.state === 'still' ? RETRY.counted : RETRY.uncounted };
+      const { read: _, ...checked } = p.checked;
+      return { ...p, checked: { ...checked, routes: said.on, counted: said.counted } };
+    };
     const altered = offer ? besidesOf(offer, changes) : [];
-    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
+    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map(countedToo).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
     const judged = 'error' in tried || lost < 0 ? tried : tried.map((): Reproof => ({ state: 'broken', reason: `with it, the fix for ${offer!.standing[lost]!.finding.rule} no longer held: ${(stood[lost] as { reason: string }).reason}` }));
-    const proofs = 'error' in judged || !own ? judged : judged.map((p): Reproof => (p.state !== 'fixed' ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
+    const proofs = 'error' in judged || !own && again.lost === undefined ? judged : judged.map((p): Reproof => (p.state !== 'fixed' ? p : again.lost !== undefined ? { state: 'broken', reason: again.lost } : !own ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
     const routes = compared ? routeChanges(compared, changes, may) : { broken: [], unsure: [{ route: 'GET /', reason: 'nothing recorded how the routes answered before the fix, so Trimates could not tell whether the app still works' }] };
     const policy = policyCheck(changes, { ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) });
     return 'error' in proofs ? proofs : { proofs, policy, tree: again.tree, ...routes };
@@ -420,7 +433,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   };
   // Never the reason itself, which can hold what an inspector wrote.
   const unsureOf = (t: Target, p: { retry?: string }) => (t.by ? (p.retry ?? RETRY.unclear) : RETRY.unsure);
-  const stillOf = (t: Target) => (t.by ? RETRY.read : RETRY.still);
+  const stillOf = (t: Target, p: { retry?: string }) => (t.by ? (p.retry ?? RETRY.read) : RETRY.still);
   // What one VM says of each target it can judge. A fix kept from before and seen live again was undone by
   // this round's attempts, which are blamed for it.
   const judge = async (r: Seen, label: string) => {
@@ -435,8 +448,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       return;
     }
     for (const t of undone) {
-      const p = proofOf(r.proofs, t) as { state: 'still' | 'broken'; reason: string };
-      await giveUp(t, `it did not hold once the attempts that failed were taken out: ${p.reason}`, p.state === 'broken' ? RETRY.broken(p.reason) : stillOf(t), label);
+      const p = proofOf(r.proofs, t) as { state: 'still' | 'broken'; reason: string; retry?: string };
+      await giveUp(t, `it did not hold once the attempts that failed were taken out: ${p.reason}`, p.state === 'broken' ? RETRY.broken(p.reason) : stillOf(t, p), label);
     }
     for (const t of kept.filter((x) => !undone.includes(x))) {
       const p = proofOf(r.proofs, t);
@@ -454,7 +467,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
         t.on = r.tree;
       } else if (p.state === 'broken') await giveUp(t, p.reason, RETRY.broken(p.reason), label);
       else if (t.state === 'waiting') await giveUp(t, p.state === 'still' ? nothingBy(t) : p.reason, p.state === 'still' ? RETRY.nothing : unsureOf(t, p), label);
-      else await giveUp(t, p.reason, p.state === 'still' ? stillOf(t) : unsureOf(t, p), label);
+      else await giveUp(t, p.reason, p.state === 'still' ? stillOf(t, p) : unsureOf(t, p), label);
     }
     // What the policy did in this VM goes with a policy fix that held. When none did, another change of the tree
     // made it, so every fix kept carries it: it is never lost with a policy finding still open.
