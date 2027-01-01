@@ -45,6 +45,17 @@ function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   return { finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}) };
 }
 
+// What the probe did from the app's own machine, asked again from another address of the VM. A finding without this was
+// seen from both, or needs no second asking.
+const BESIDE = {
+  own: "on the copy this worked only from the app's own machine, and from another address it did nothing",
+  unknown: "on the copy this worked from the app's own machine, and Trimates can't tell whether it works from anywhere else",
+};
+export const besideOf = (v: unknown): keyof typeof BESIDE | undefined => {
+  const b = record(record(record(v).kerckhoffs).live).beside;
+  return b === undefined ? undefined : b === 'own' ? 'own' : 'unknown';
+};
+
 const onlyLive = (e: Entry) => e.detection.every((d) => d === 'live');
 const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file === b.file && a.line === b.line;
 
@@ -54,7 +65,7 @@ const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file
 // and the .env files; each is looked up in that report by check and place.
 // probed: each check and route the probe ran (Kerckhoffs 0.7.1), absent from an older Kerckhoffs.
 type Probed = { check: string; route: string; at?: string; answered?: number; noToken?: true; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
-type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; unjoined?: string; probed?: Probed[]; lost: number; left?: Set<string> };
+type Live = { entries: Entry[]; near: { finding: Finding; from: keyof typeof BESIDE }[]; partial?: string; unread: number; requests: number; notes: string[]; unjoined?: string; probed?: Probed[]; lost: number; left?: Set<string> };
 const OUTCOMES = new Set(['seen', 'not-seen', 'skipped', 'unclear']);
 
 // One live report as Kerckhoffs in the VM wrote it, read as far as it can be relied on.
@@ -74,10 +85,14 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
   const live = record(record(r.kerckhoffs).live);
   if (!Object.keys(live).length) return { error: 'the live report says no probe was sent' };
   const entries: Entry[] = [];
+  // Kept out of what was seen, so that it proves no other report and counts for no fix.
+  const near: Live['near'] = [];
   let unread = 0;
   for (const v of r.findings) {
     const e = entryOf(v, text);
-    if (e) entries.push(e);
+    const from = besideOf(v);
+    if (e && from) near.push({ finding: e.finding, from });
+    else if (e) entries.push(e);
     else unread++;
   }
   const probed = Array.isArray(live.probed)
@@ -89,6 +104,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     : undefined;
   return {
     entries,
+    near,
     unread,
     ...(probed ? { probed } : {}),
     lost: probed ? (live.probed as unknown[]).length - probed.length : 0,
@@ -319,6 +335,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     ...fromHost,
     // Seen at a place of the code that no report here starts at, as one of several under one doubt: it is told by itself.
     ...entries.filter((e) => e.detection.includes('live') && (onlyLive(e) || !host.some((h) => samePlace(e.place, h))) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...told(e), inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
+    ...read.near.map(({ finding, from }) => ({ ...finding, inspector: 'kerckhoffs' as const, proof: { state: 'couldnt-test' as const, reason: BESIDE[from] } })),
   ];
   const said = [...(partial ? [partial] : []), ...(unread ? [`${unread} finding${unread === 1 ? '' : 's'} in the live report could not be read`] : [])];
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };

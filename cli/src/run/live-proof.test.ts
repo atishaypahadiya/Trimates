@@ -8,7 +8,7 @@ import { readFinding } from '../inspectors/report.js';
 import { reportText } from '../inspectors/runner.js';
 import type { Finding } from '../inspectors/types.js';
 import { checkSaid, comparedSet, type Plan, planFor, readBaselines, readChanges } from './control.js';
-import { LIVE, proveLive as prove, reproveLive, routesProved, strangersAt, strangersSaid } from './live-proof.js';
+import { LIVE, proveLive as prove, reproveLive, routesProved, seenLive, strangersAt, strangersSaid } from './live-proof.js';
 import { productionOf } from './production-headers.js';
 import type { AppScope } from './started-app.js';
 
@@ -145,6 +145,15 @@ describe('proving Kerckhoffs findings from its live report', () => {
     const lines = (host: Partial<Finding>[]) => { const out = proveLive(JSON.stringify(json), 1, host as Finding[]); return 'error' in out ? out.error : out.findings.map((f) => `${f.line} ${f.proof.state}`); };
     expect(lines([at(4), at(5), at(6)])).toEqual(['4 couldnt-test', '5 couldnt-test', '6 proved']);
     expect(lines([at(4)])).toEqual(['4 couldnt-test', '6 proved']);
+  });
+  it("tells what worked only from the app's own machine, or perhaps only there, and calls neither seen", () => {
+    const json = JSON.parse(report([['/login', 'info', 'only from its own machine.'], ['/token', 'error', 'from its own machine.'], ['/reset', 'error', 'from anywhere.']].map(([route, severity, message]) => ({ check: 'limiter-spoofable-key', detection: ['live'], severity: severity!, endpoints: [{ method: 'POST', route: route! }], message: message! }))));
+    ['own', 'unknown', undefined].forEach((beside, i) => (json.findings[i].kerckhoffs = { live: { ...(beside ? { beside } : {}), requests: [] } }));
+    const out = proveLive(JSON.stringify(json), 1, []);
+    if ('error' in out) throw new Error(out.error);
+    expect(out.findings.map((f) => [f.message, f.severity, f.proof.state]).sort()).toEqual([['from anywhere.', 'high', 'proved'], ['from its own machine.', 'high', 'couldnt-test'], ['only from its own machine.', 'info', 'couldnt-test']]);
+    expect(out.findings.filter((f) => f.proof.state !== 'proved').map((f) => 'reason' in f.proof && f.proof.reason)).toEqual([expect.stringMatching(/only from the app's own machine/), expect.stringMatching(/can't tell whether it works from anywhere else/)]);
+    expect(seenLive(JSON.stringify(json), out.findings, TEXT)[0]!.seen).toEqual(['POST /reset']);
   });
   it('names no place in an app that was not started, and tells what was seen by its route', () => {
     const json = JSON.parse(report(['y', 'x'].map((app, i) => ({ check: 'mass-assignment', detection: i ? ['static'] : ['static', 'live'], endpoints: [{ method: 'POST', route: '/orders' }], message: i ? 'x reads it.' : 'apps/y/server.js:3 reads it. Confirmed live: POST /orders took it.' }))));

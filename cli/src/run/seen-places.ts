@@ -1,4 +1,5 @@
 import type { CommitFiles } from './commit-files.js';
+import { besideOf } from './live-proof.js';
 
 // Kerckhoffs in the VM only asks the running app. What it saw is joined here to what Kerckhoffs read on this Mac, as its
 // own mergeLive would: by check and route, or by the line of the code. The places are this Mac's own. From the VM come
@@ -69,7 +70,8 @@ export function joinSeen(report: string, places: Places | undefined, inCopy: ((f
     const got = v as Seen;
     const on = routesOf(got).map(key);
     const same = on.length ? sameAs(all.filter(isPlace), got, on, answersAt) : undefined;
-    if (!same || got.severity === 'info') {
+    // Not seen from where a caller would be, it confirms nothing that was read.
+    if (!same || got.severity === 'info' || besideOf(v)) {
       joined.push(got);
       continue;
     }

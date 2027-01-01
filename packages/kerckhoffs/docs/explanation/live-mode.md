@@ -4,7 +4,7 @@ With `--live <url>`, Kerckhoffs 0.5.0 also sends requests to your app running on
 
 ## Loopback only
 
-The target must be `127.0.0.1`, `::1` or `localhost`, and `localhost` must resolve to those addresses only. The host is resolved again before every request, and no redirect is ever followed: a 3xx response is read as an answer and not obeyed. Any other target is refused, with exit code 2, before a request is sent.
+The target must be `127.0.0.1`, `::1` or `localhost`, and `localhost` must resolve to those addresses only. The host is resolved again before every request, and no redirect is ever followed: a 3xx response is read as an answer and not obeyed. Any other target is refused, with exit code 2, before a request is sent. In a throwaway copy alone, a request may also go to that machine's own address on its network, which does not leave the machine.
 
 The reason is that a tool that sends attack-shaped requests is only safe when it cannot be pointed at someone else's server, by mistake or by a redirect. Testing an app on loopback still finds what matters, because the code under test is the code that ships. A request is never sent to a deployment, a database or any third party.
 
