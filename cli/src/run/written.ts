@@ -32,6 +32,10 @@ function whyNot(routes: string[], as: WriteSeen['as'], w: Written): string | und
   return undefined;
 }
 
+// A table that names no person has no owner to compare with, so what the code's reading asks about one is left out.
+const whoseGone = (message: string) =>
+  message.replace(/, and no check that what it reaches at \S+ is the caller's own was recognised\.[^]*$| and never compares what it reaches at \S+ with the signed-in caller:[^]*$/, '. Its table has no column for a person, so nobody owns a row of it: see that the roles the route lets by are the ones meant to do this.');
+
 export function asWritten(findings: ProvedFinding[], w: Written | undefined): ProvedFinding[] {
   if (!w) return findings;
   return findings.map((f) => {
@@ -42,6 +46,7 @@ export function asWritten(findings: ProvedFinding[], w: Written | undefined): Pr
     if (shown.length) return { ...noLongerInDoubt(f, 'high'), inspector: f.inspector, proof: { state: 'proved' as const }, seen: [...new Set(shown.map((s) => s.route))], wrote: shown };
     const reason = seen.length && seen[0]!.nobodys ? `in the copy, ${didSaid(seen[0]!)}. ${seen[0]!.table ? `The table ${seen[0]!.table}` : 'That table'} has no column for a person, so it does not say whose a row is: what holds is which roles the route lets by`
       : seen.length ? `in the copy, ${didSaid(seen[0]!)}, and only you know whether ${as === 'a stranger' ? 'it is meant to be open' : 'people share these'}` : whyNot(f.routes, as, w);
-    return reason ? { ...f, proof: { state: 'couldnt-test' as const, reason } } : f;
+    const asked = seen[0]?.nobodys && reason ? { message: whoseGone(f.message) } : {};
+    return reason ? { ...f, ...asked, proof: { state: 'couldnt-test' as const, reason } } : f;
   });
 }

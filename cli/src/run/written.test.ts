@@ -30,6 +30,16 @@ it('leaves a row that a stranger made, or that a second person changed, to a per
   expect(shared.proof).toEqual({ state: 'couldnt-test', reason: 'in the copy, PUT /reeds/:id from a second person (role: OPERATOR) changed is_active of a row of public.reeds that the first had made. The table public.reeds has no column for a person, so it does not say whose a row is: what holds is which roles the route lets by' });
 });
 
+it('asks nobody whose row it is where the table names no person', () => {
+  const says = "Check by hand: PUT /reeds/:id changes the reeds row whose id the request names (id, server.js:4), and no check that what it reaches at server.js:4 is the caller's own was recognised. server.js:9 answers 403 to some requests: see whether that is for a record that is not theirs. If it belongs to one user, any other who changes the id reaches it: then scope the query to the caller.";
+  const seen = { route: PUT, as: 'another person', did: 'changed', table: 'public.reeds', fields: [] } as const;
+  const after = (more: object, message = says) => only(open(PUT, { rule: 'object-ownership', message }), did({ seen: [{ ...seen, ...more, fields: [] }] })).message;
+  const roles = ' changes the reeds row whose id the request names (id, server.js:4). Its table has no column for a person, so nobody owns a row of it: see that the roles the route lets by are the ones meant to do this.';
+  expect(after({ nobodys: true })).toBe(`Check by hand: PUT /reeds/:id${roles}`);
+  expect(after({ nobodys: true }, 'PUT /reeds/:id changes the reeds row whose id the request names (id, server.js:4) and never compares what it reaches at server.js:4 with the signed-in caller: if it belongs to one user, any other reaches it.')).toBe(`PUT /reeds/:id${roles}`);
+  expect(after({})).toBe(says);
+});
+
 it('never takes what a second person did for a stranger’s, nor one route’s for another’s', () => {
   const w = did({ seen: [{ route: PUT, as: 'another person', did: 'changed', fields: [] }, { route: 'DELETE /reeds/:id', as: 'a stranger', did: 'deleted', fields: [] }] });
   expect(only(open(PUT), w).proof.state).toBe('couldnt-test');
