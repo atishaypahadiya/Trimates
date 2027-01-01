@@ -43,6 +43,7 @@ const yes = (r: ReturnType<typeof renderAt>) => answer(r, 'Ask Claude Code (read
 const steady = (text: string) =>
   text
     .replace(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g, '⠋')
+    .replace(/Worked for \d+s\b/g, 'Worked for 1s')
     .replace(/· \d+s\b/g, '· 8s')
     .replace(/\d+\.\ds\b/g, '6.4s');
 const CTRL_B = '\x02';
