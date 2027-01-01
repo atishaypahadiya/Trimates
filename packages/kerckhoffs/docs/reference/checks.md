@@ -1143,7 +1143,9 @@ Per route, in such an app, two findings:
     route, since one middleware fixes them all;
   - a GET route that writes (an insert, update or delete, as
     unauthenticated-write reads them), which no forgery check can
-    protect: a link or an image tag sends it. One finding per route.
+    protect: a link sends it, with the cookie unless that is Strict. Not one
+    that only notes when a session was last seen or puts off its end, or adds
+    a row that was missing and is the same whoever asks. One finding per route.
 A route is left out where the code shows that another site cannot use it:
 nothing it runs knows the caller by a cookie, a layer before its router
 compares the Origin, or a Next.js handler refuses all but JSON. Where its
@@ -1151,8 +1153,11 @@ method or its JSON body makes a browser ask first and no answer in the code
 says yes, it is left to a person.
 SameSite cookies are a second layer, not the control (HDR-13): where the
 code sets Lax or Strict, the finding is left to a person.
-On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
-code shows no page of someone else's on the same site. The browser still
+On Hono and Fastify, a SameSite=Strict cookie is taken for enough, and a Lax
+one for a form and a WebSocket, where the code sets it on the cookie that
+knows the user, or on every cookie it sets (lib/cookie-site.js), and shows no
+page of someone else's on the same site. A link brings a Lax cookie along, so
+a GET that changes something is still reported. The browser still
 sends it along from another subdomain and from another port of the host:
 where someone else's pages run there, compare the Origin header as well.
 Next.js: route handlers are judged, and middleware.ts counts as the

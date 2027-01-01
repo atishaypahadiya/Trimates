@@ -272,7 +272,7 @@ export const signIn = new Hono().post('/', async (c) => {
   setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Strict' })
   return c.json({ ok: true })
 })
-@@ app rta-h-cookie-strict-or-lax | csrf, by hand
+@@ app rta-h-cookie-strict-or-lax | silent, csrf
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc
@@ -344,7 +344,7 @@ app.post('/plants/:id/hide', async (c) => {
   return c.json({ ok: true })
 })
 export default app
-@@ app rta-h-library-cookie-as-it-is | csrf, by hand
+@@ app rta-h-library-cookie-as-it-is | silent, csrf
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc

@@ -2097,7 +2097,7 @@ app.post('/session', async (request, reply) => {
   const { secret } = request.body as { secret: string }
   const found = await prisma.session.findUnique({ where: { secret: String(secret) } })
   if (!found) return reply.code(401).send({ error: 'Sign in' })
-  reply.setCookie('kiln', found.secret, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' })
+  reply.setCookie('kiln', found.secret, { httpOnly: true, secure: true, sameSite: 'none', path: '/' })
   return { ok: true }
 })
 app.register(async (kilns) => {
