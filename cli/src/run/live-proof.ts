@@ -12,6 +12,8 @@ import type { ProofState, ProvedFinding } from './types.js';
 // pages. Only these can be ruled out, and only for a finding on no route. Every other live check depends
 // on which routes were probed and as whom, which the report does not say finding by finding.
 export const ROUTE_FREE = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'nosniff', 'referrer-policy', 'stack-headers']);
+// Headers again: which origins may read an answer is most often set once, for every route.
+const OF_THE_APP = new Set([...ROUTE_FREE, 'cors-origin']);
 // Checks whose answer a dev server shapes on its own: headers, CORS, error pages, rate limits, dotfiles served
 // from the project folder, cookies over plain http. One seen only live, on a dev server, says so.
 const DEV_SHAPED = new Set([...ROUTE_FREE, 'cors-origin', 'error-detail', 'auth-rate-limit', 'limiter-spoofable-key', 'served-dotfiles', 'cookie-flags']);
@@ -279,9 +281,9 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       return { state: 'proved' };
     }
     const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
-    // A header is the whole app's, whatever line of it lacks one. Any other report is of its own place, and what was seen
+    // A header is the whole app's, whatever line of it is at fault. Any other report is of its own place, and what was seen
     // on a route that is not known to lead there may come from another.
-    if (!own.routes.length && live.length && ROUTE_FREE.has(h.rule)) {
+    if (!own.routes.length && live.length && OF_THE_APP.has(h.rule)) {
       // Seen live or not, it is one finding: what keeps this one from being proved holds for them too.
       const same = () => live.forEach((e) => confirming.add(e));
       const front = SET_IN_FRONT.exec(h.message)?.[1];
