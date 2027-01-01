@@ -51,7 +51,7 @@ const ERLANG = erlangReport([{ check: 'no-timeout', severity: 'warning', file: '
 // Erlang's report with advice in place of edits.
 const guided = (report: ReturnType<typeof erlangReport>) => ({ ...report, findings: report.findings.map((f) => ({ ...f, erlang: { ...f.erlang, fix: { kind: 'guided', note: 'Give it a timeout.' } } })) });
 
-type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan & { pages?: FakeInspectorPlan }; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none'; files?: Record<string, string> };
+type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan & { pages?: FakeInspectorPlan; look?: FakeInspectorPlan }; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none'; files?: Record<string, string> };
 
 // A home with a project in it, committed, fake inspectors on PATH, and questions answered by answer. onAsk sees
 // the project as it stands while the question is up.
@@ -2449,6 +2449,93 @@ describe('start_run fixing what it proves', () => {
     const branch = git(made.project, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/trimates');
     expect(git(made.project, 'show', `${branch}:api/pay.js`)).toBe("fetch('https://pay.example')");
     expect(forModel).not.toMatch(/faint-text[^\n]*fixed/);
+  });
+
+  describe('with ready design edits', () => {
+    const SITE = '.field { font-size: 14px; }\n.card { gap: 8px; }\n';
+    const FILES = { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n', 'site.css': SITE };
+    const edit = (line: number, column: number, length: number, replace: string) => ({ file: 'site.css', line, column, length, replace });
+    const finding = (check: string, line: number, itten: Record<string, unknown>) => ({ schema: 'finding/1', specialist: 'itten', check, severity: 'warning', fingerprint: check, message: `${check}.`, measured: [], floor: null, detection: ['rendered'], where: { locations: [{ file: 'site.css', line }] }, itten: { head: `${check}.`, pages: ['/'], change: 'Change it.', cause: { kind: 'rule', name: `.${check}`, file: 'site.css', line }, ...itten } });
+    const FIELD = finding('field-text-phone', 1, { fix: { kind: 'auto', edits: [edit(1, 21, 4, '16px')] } });
+    const GAP = finding('gap', 2, { fix: { kind: 'auto', edits: [edit(2, 14, 3, '12px')] }, offer: { edits: [edit(2, 14, 3, '40px')], note: 'it sets 2 places' } });
+    const pages = (findings: unknown[]) => ({ report: { ...ittenReport([]), findings, pages: { read: ['/', '/orders'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } }, exit: 1 });
+    const WHO = { tag: 'p', classes: '', words: 'Invoices' };
+    const looksAt = (found: string[], cut = false) => {
+      const look = { seen: ['/', '/orders'].flatMap((page) => [390, 1280].map((width) => ({ page, width, landed: page, status: 200, controls: [], rows: [], lines: [], faults: cut ? [{ check: 'cut', who: WHO, by: 3 }] : [] }))), found: found.map((check) => ({ check, cause: `rule|.${check}`, file: 'site.css', head: `${check}.`, pages: ['/'] })) };
+      return { ...ittenReport([]), looks: [look, look] };
+    };
+    const designSetup = (findings: unknown[], look: FakeInspectorPlan, plan: FakeAgentPlan = { fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, s: Setup = {}) => {
+      const made = fixSetup(plan, { files: FILES, itten: { pages: pages(findings), look }, ...s });
+      const { run } = made.ctx.inspectors!.prover!;
+      const asked: NonNullable<Parameters<typeof run>[0]['look']>[] = [];
+      made.ctx.inspectors!.prover!.run = async (r) => {
+        let looked: { error?: string } = {};
+        if (r.look) {
+          asked.push(r.look);
+          await r.look.at({ port: 4173, url: 'http://127.0.0.1:4173/' }, new AbortController().signal).catch((e: Error) => (looked = { error: e.message }));
+        }
+        return { ...(await run(r)), ...(r.look ? { looked } : {}) };
+      };
+      const branch = () => git(made.project, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/trimates');
+      return { ...made, looked: asked, branch };
+    };
+    const go = (ctx: ToolContext) => start(ctx, { inspectors: ['kerckhoffs', 'itten'], fix: true, url: 'http://localhost:5173/' });
+    const designOf = (o: Awaited<ReturnType<typeof go>>['outcome']) => o.run!.parts[1]!.findings.map((f) => [f.rule, f.fix?.state, f.fix?.state === 'open' ? f.fix.reason : f.fix?.checked?.measured]);
+
+    it('puts them on the fix branch after the code fixes, measured beside the pages without them, each in a commit of its own', async () => {
+      const made = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } });
+      const { outcome } = await go(made.ctx);
+      expect(designOf(outcome)).toEqual([['field-text-phone', 'fixed', { pages: ['/', '/orders'], widths: [390, 1280], beside: [] }]]);
+      expect(git(made.project, 'show', `${made.branch()}:site.css`)).toBe(SITE.replace('14px', '16px').trimEnd());
+      expect(git(made.project, 'log', '--format=%s', '-1', made.branch())).toBe('Fix field-text-phone in site.css:1');
+      expect(git(made.project, 'show', `${made.branch()}:server.js`)).toContain('Content-Security-Policy');
+      expect(readFileSync(join(made.project, 'site.css'), 'utf8')).toBe(SITE);
+      // One VM without the edit and one with it, both with the code fix in, and the pages of the person's own app opened by neither.
+      expect(made.looked).toHaveLength(2);
+      expect(made.vms.slice(-2).map((v) => v.server.includes('Content-Security-Policy'))).toEqual([true, true]);
+      expect(made.i!.lookCalls().map((c) => [c.argv[0], c.argv.slice(c.argv.indexOf('--also')), c.cwd === made.project])).toEqual(Array.from({ length: 2 }, () => ['http://127.0.0.1:4173/', ['--also', '/', '--also', '/orders'], false]));
+      expect(JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'proved', fixes: [{ rule: 'csp-missing' }, { rule: 'field-text-phone', where: 'site.css:1', checked: { measured: { widths: [390, 1280] } } }] });
+    });
+
+    it('puts back the one that makes a page worse, tells it as before with what it did, and never puts an offer in', async () => {
+      const made = designSetup([FIELD, GAP], { report: looksAt(['field-text-phone', 'gap']), then: { file: 'site.css', has: '12px', report: looksAt([], true) } });
+      // With the field's edit alone its point is gone and nothing is cut off.
+      const plain = made.ctx.inspectors!.runs.inspect.bind(made.ctx.inspectors!.runs);
+      made.ctx.inspectors!.runs.inspect = (r, ...rest) => {
+        const css = r.adapter.entry.endsWith('look.js') ? readFileSync(join(r.target, 'site.css'), 'utf8') : '';
+        const got = plain(r, ...rest);
+        return css.includes('16px') && !css.includes('12px') ? { ...got, done: got.done.then((x) => ({ ...x, looks: looksAt(['gap']).looks as never })) } : got;
+      };
+      const { outcome } = await go(made.ctx);
+      expect(designOf(outcome)).toEqual([
+        ['field-text-phone', 'fixed', { pages: ['/', '/orders'], widths: [390, 1280], beside: [] }],
+        ['gap', 'open', 'its edit was put back: with it, "Invoices" is cut off on / at 390 px; "Invoices" is cut off on / at 1280 px; "Invoices" is cut off on /orders at 390 px; and 1 more'],
+      ]);
+      expect(outcome.run!.parts[1]!.findings[1]!.design!.edits).toHaveLength(1);
+      expect(git(made.project, 'show', `${made.branch()}:site.css`)).toBe(SITE.replace('14px', '16px').trimEnd());
+    });
+
+    it('measures them where the security check found nothing, and makes a branch of them alone', async () => {
+      const made = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET } });
+      const { outcome } = await go(made.ctx);
+      expect(designOf(outcome).map((f) => f[1])).toEqual(['fixed']);
+      expect(made.fakes.calls()).toHaveLength(0);
+      expect(git(made.project, 'log', '--format=%s', `${made.head}..${made.branch()}`)).toBe('Fix field-text-phone in site.css:1');
+    });
+
+    it('makes no branch when none holds, and says why when its pages could not be measured', async () => {
+      const made = designSetup([FIELD], { rawReport: 'no', exit: 70 }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET } });
+      const { outcome } = await go(made.ctx);
+      expect(designOf(outcome)).toEqual([['field-text-phone', 'open', expect.stringMatching(/^its edit was put back: the pages could not be measured without it: The design check failed \(exit 70\)/)]]);
+      expect(made.branch()).toBe('');
+      expect(made.looked).toHaveLength(1);
+    });
+
+    it('opens no way into a VM in a run that only reports', async () => {
+      const made = designSetup([FIELD], { report: looksAt(['field-text-phone']) });
+      const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs', 'itten'], url: 'http://localhost:5173/' });
+      expect([made.looked.length, designOf(outcome)]).toEqual([0, [['field-text-phone', undefined, undefined]]]);
+    });
   });
 
   it('takes up what a check handed over: the edits first, and what it found that this run did not as not proved', async () => {

@@ -572,8 +572,10 @@ export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; 
 // when Trimates found no test script or CI step of the project's own to run.
 export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
 // read: the finding was made by reading and never proved; the inspector named no longer reports it, and no more is known.
+// measured: a design edit's, the pages and widths it was measured on and what changed there beside it.
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true };
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; measured?: MeasuredOn };
+export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[] };
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
 // boolean, which reads as a yes when what is left to check is dropped on the way.

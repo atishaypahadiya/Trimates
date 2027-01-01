@@ -7,7 +7,7 @@ import { fileShown, ownFix } from '../agents/own-fixer.js';
 import type { Brain } from '../brain/brain.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
-import { ITTEN_CLOSE, ITTEN_PAGES, PAGES_MOST, pagesScript } from '../inspectors/itten.js';
+import { besideInspect, ITTEN_CLOSE, ITTEN_PAGES, PAGES_MOST, pagesScript } from '../inspectors/itten.js';
 import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
 import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
@@ -44,6 +44,7 @@ import { gitFence } from '../sandbox/git-programs.js';
 import { type Inspector, INSPECTORS, capital, checksNamed, theCheck, tradeNamed } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
+import { putDesignIn } from './design-on-branch.js';
 import { lookAtApp, type OnPages } from './app-pages.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
@@ -240,7 +241,7 @@ function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, show
       adapter: on?.adapter ?? part.adapter,
       path: on?.path ?? part.path!,
       target: folder,
-      ...(part.page ? { url: part.page.url } : {}),
+      ...(part.page ? { url: on?.url ?? part.page.url } : {}),
       ...(on?.also?.length ? { also: on.also } : {}),
       ...(on?.files ? { files: on.files } : {}),
       ...(wt && (!part.page || inside(folder, real(wt.path))) ? { worktree: { path: wt.path, gitDir: wt.gitDir, commonDir: wt.commonDir } } : {}),
@@ -545,6 +546,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
 // offer: what it changes for the users, when it was an offer the person took.
 export type FixRecord = { rule: string; where: string; checked: Checked; offer?: string };
 
+const designRecords = (p: PartResult | undefined): FixRecord[] => (p?.findings ?? []).flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked?.measured ? [{ rule: f.rule, where: f.cause ? `${f.cause.file}:${f.cause.line}` : f.file, checked: f.fix.checked }] : []));
+
 // What tells an inspector what to report: a change to it can hide a problem and mend none.
 const STEERS = new Set(['erlang.config.json', 'kerckhoffs.config.json', 'kerckhoffs.brief.json', 'itten.system.json', 'itten.config.json']);
 
@@ -774,6 +777,8 @@ export const startRun: Tool = {
       : stale;
     // What of the folder git has committed: the only code the design check is given, since the fence starts no git to say what is ignored.
     const committed = itten?.pages ? filesIn(target, ctx.home) : undefined;
+    // An older copy of Itten measures no page twice, and its edits are told as in a run that only reports.
+    const lookScript = fixing && itten?.pages && committed ? besideInspect(itten.path!, 'look.js') : undefined;
     const permit = ctx.permit;
     const asking: ToolContext = told ? { ...ctx, permit: { ...permit, ask: (r) => permit.ask({ ...r, ...(from && r.title ? { title: `Continue run ${from.id}: ${r.title[0]!.toLowerCase()}${r.title.slice(1)}` } : {}), reason: `${told} ${r.reason}` }) } } : ctx;
     const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, provings, fixing, chromium, asking, [
@@ -912,6 +917,15 @@ export const startRun: Tool = {
       }
       const erlang = results.get('erlang');
       toRead = erlang && !erlang.couldntTest ? erlang.findings.filter((f) => (f.ready || f.offer) && !f.look && !f.notRun) : [];
+    };
+    // The design edits that are fixes and not choices, which go in only while the pages can be measured with them.
+    const designed = (): ProvedFinding[] => {
+      const p = lookScript ? results.get('itten') : undefined;
+      return p && !p.couldntTest ? p.findings.filter((f) => f.ready && f.design?.edits) : [];
+    };
+    const designFixed = (fixes: Map<ProvedFinding, NonNullable<ProvedFinding['fix']>>) => {
+      const p = results.get('itten');
+      if (p) results.set('itten', { ...p, findings: p.findings.map((f) => (fixes.has(f) ? { ...f, fix: fixes.get(f)! } : f)) });
     };
     const fixedByReading = (list: ProvedFinding[]) => {
       const p = results.get('erlang');
@@ -1189,7 +1203,7 @@ export const startRun: Tool = {
       first = readingOf([...results.values()].flatMap((p) => p.findings));
       prepare();
       const read = results.get('kerckhoffs');
-      if (read && !read.couldntTest && (read.findings.length || toRead.length) && !ctx.signal.aborted) {
+      if (read && !read.couldntTest && (read.findings.length || toRead.length || designed().length) && !ctx.signal.aborted) {
         // What the run it continues proved stands in for the VM, when Kerckhoffs finds the same here.
         // The project's own checks are read here, before any fix the earlier run kept goes back on the checkout.
         if (from && proving && wt && fixing) proving.checks = checksOf(proving, wt, repo!.rel);
@@ -1201,6 +1215,7 @@ export const startRun: Tool = {
         if (reuse?.control?.checks && proving?.checks) proving.checks.before = reuse.control.checks.before.map((c) => c ?? undefined);
         if (reuse) continued.push(`This run continued run ${from!.id}: the security findings (Kerckhoffs) were not proved again; their proof is the one run ${from!.id}'s VM gave.`);
         if (proving && wt && several) {
+          if (designed().length) shown.push(`The design fixes were not put in, since this run started ${provings.length} apps and the pages are of one of them: start the run on that app's folder to have them measured.`);
           await proveApps(read, wt, inCheckout!, repo!.rel, repo!.head);
         } else if (proving && wt) {
           tell('prove');
@@ -1215,13 +1230,14 @@ export const startRun: Tool = {
           if (proved.ask) asks.push(proved.ask);
           if (proved.report) remember(proving);
           else if (proving.startLog) shown.push(`What the app printed as it failed to start is in ${proving.startLog}.`);
+          if (fixing && !proved.report && !reuse) designFixed(new Map(designed().map((f) => [f, { state: 'open' as const, attempts: 0, reason: `not tried: ${proved.part.unproved ?? 'the app was not proved in the VM'}` }])));
           const seen = reuse ? reuse.seen : proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(inCheckout!, located, proved.report, ctx.env)) : [];
           const found = new Set(read.findings.map(findingKey));
           proved.part.findings.forEach((f, i) => trails.set(findingKey(f), { ...(f.proof.state === 'proved' && seen[i] ? { seen: seen[i] } : {}), ...(found.has(findingKey(f)) ? {} : { live: true }) }));
           const baselines = proved.control ? readBaselines(proved.control) : undefined;
           const control = reuse ? reuse.control : baseline && baselines ? { salt, left: baseline.left, baselines, ...(proving.checks?.list.length ? { checks: { key: checksKey(proving.checks.list), before: Array.from(proving.checks.before ?? [], (c) => c ?? null) } } : {}) } : undefined;
           save({ proved: !!(reuse || proved.report), findings: recorded(proved.part), ...(proved.part.partial ? { partial: proved.part.partial } : {}), ...(control ? { control } : {}) });
-          if (fixing && (proved.report || reuse) && (toRead.length || proved.part.findings.some((f) => f.proof.state === 'proved')) && !ctx.signal.aborted) {
+          if (fixing && (proved.report || reuse) && (toRead.length || designed().length || proved.part.findings.some((f) => f.proof.state === 'proved')) && !ctx.signal.aborted) {
             tell('fix');
             // Read before the fixes a continued run carries go back on the checkout, which can move its secrets.
             const hide = projectHider(inCheckout!, located, proved.report ?? '');
@@ -1292,13 +1308,38 @@ export const startRun: Tool = {
             if (fixed && fixHead) fixHead = await withLocks(wt, inCheckout!, fixHead, hide);
             // This run's reproofs judge only the fixes it made, so a fix carried from the run it continues could
             // be undone by one made on top of it unseen: such a branch is never called proved as a whole.
-            const tipProof: BranchProof = !carried.length && !carriedRead.length && fixed && fixHead ? branchProofOf([[...(stood ? [fixed.result.proof] : []), ...(offered?.held ?? []).map((h) => h.fixed.result.proof)].reduce((a, b) => worstProof(a, b))], beside) : 'not-reproved';
+            const codeProof: BranchProof | undefined = !fixHead ? undefined : !carried.length && !carriedRead.length && fixed ? branchProofOf([[...(stood ? [fixed.result.proof] : []), ...(offered?.held ?? []).map((h) => h.fixed.result.proof)].reduce((a, b) => worstProof(a, b))], beside) : 'not-reproved';
+            // Last, so that what is measured is the branch as it ends.
+            const baselinesThen = reuse?.control?.baselines ?? (proved.control ? readBaselines(proved.control) : undefined);
+            const toMeasure = fixed && fixWt && !ctx.signal.aborted ? designed() : [];
+            const design = toMeasure.length
+              ? await putDesignIn({
+                  findings: toMeasure,
+                  pages: results.get('itten')!.pages?.read ?? [],
+                  script: lookScript!,
+                  look: (on, signal) => inspectIn(itten!, on.folder, wt, on.url, { ...ctx, signal: AbortSignal.any([ctx.signal, signal]) }, undefined, on),
+                  proving,
+                  wt: { ...wt, head: fixHead ?? repo!.head },
+                  folder: inCheckout!,
+                  rel: repo!.rel,
+                  located,
+                  ...(baselinesThen ? { control: { baselines: baselinesThen, left: reuse?.control?.left ?? baseline?.left ?? [], salt, examples } } : {}),
+                  hide,
+                }, ctx)
+              : undefined;
+            if (design) designFixed(design.fixes);
+            if (design?.head) {
+              fixHead = design.head;
+              compared ??= mergeCompared(design.compared ? [design.compared] : [], beside);
+              alsoBy({ model: false, edits: true });
+            }
+            const tipProof: BranchProof = !design?.head ? (codeProof ?? 'not-reproved') : codeProof ? worstProof(codeProof, design.proof!) : branchProofOf([design.proof!], beside);
             if (fixed && fixHead) {
               const made = await branchFromRunWorktree(wt, fixing.branch, fixHead, { home: ctx.home, signal: ctx.signal });
               if ('error' in made) fixNotes.push(`The fixes that held could not be put on a branch: ${made.error}.`);
               else {
                 const earlier = [...carried, ...carriedRead].flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked ? [{ rule: f.rule, where: `${f.file}${f.line ? `:${f.line}` : ''}`, checked: f.fix.checked }] : []));
-                const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixHead, repo: repo!.root, proof: tipProof, fixes: [...earlier, ...fixed.fixes, ...(offered?.held ?? []).flatMap((h) => h.fixed.fixes)], ...(compared ? { compared } : {}) });
+                const notKept = recordBranch(ctx.agents!.trimatesHome, { branch: made.branch, commit: fixHead, repo: repo!.root, proof: tipProof, fixes: [...earlier, ...fixed.fixes, ...(offered?.held ?? []).flatMap((h) => h.fixed.fixes), ...designRecords(results.get('itten'))], ...(compared ? { compared } : {}) });
                 if (notKept) fixNotes.push(`Trimates could not keep a record of ${made.branch}, so merge_run will not take it: ${notKept}.`);
                 branch = made.branch;
                 proven = tipProof;
