@@ -599,7 +599,10 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
   const made = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control, undefined, undefined, undefined, counting);
   const scopeIn = (seen: Seen | undefined) => (proving.app ? scopeOf(proving, folder, rel, seen) : appScope(folder, proving.start, seen, rel));
-  const joined = <C extends { report: string; head: string; seen?: Seen }>(c: C): C => ({ ...c, report: joinSeen(c.report, proving.places, inCommit(commitFiles(wt.path, c.head), rel), (file) => !otherApp({ file }, scopeIn(c.seen))) });
+  const joined = <C extends { report: string; head: string; seen?: Seen }>(c: C): C => {
+    const scope = scopeIn(c.seen);
+    return { ...c, report: joinSeen(c.report, proving.places, inCommit(commitFiles(wt.path, c.head), rel), (file) => !otherApp({ file }, scope)) };
+  };
   const tried = !('error' in made) ? joined(made) : made.rest ? { ...made, rest: joined(made.rest) } : made;
   const copy = 'error' in tried && tried.rest ? tried.rest : tried;
   if ('error' in copy) proving.notUp = copy.error;
