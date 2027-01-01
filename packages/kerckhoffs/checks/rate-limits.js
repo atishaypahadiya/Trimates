@@ -47,7 +47,7 @@ import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { bodyIn } from '../lib/body.js';
 import { byHand } from '../lib/by-hand.js';
 import { callsIn, follower } from '../lib/follow.js';
-import { NOT_BUILT, behind, boundTo, guessable, limitedFirst, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
+import { NOT_BUILT, behind, boundTo, guessable, sentNoSecret, limitedFirst, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
 import { Quiet } from '../lib/quiet.js';
 import { stagesOf } from '../lib/nest-handlers.js';
 import { adminFor, eachFrom, everyPlace, limitFor, limitIn, bestOf, programFor } from '../lib/proofs.js';
@@ -1094,11 +1094,12 @@ export function run(root, { only = null } = {}) {
       quiet.sign(first, 'something in it looks like a limit, and that tries are counted and refused was not followed');
       if (isAuth) {
         quiet.sign(MANAGED.test(body), 'it calls a managed auth service, whose own limits apply, and what they are is not in the code');
-        const takes = guessable(ctx, r, bodyIn(tokens, from, to, r.handler.req));
+        const sent = bodyIn(tokens, from, to, r.handler.req);
+        const takes = guessable(ctx, r, sent);
         if (quiet.proof(takes === 'nothing', 'it takes nothing that a script could try', { file, line: tokens[from].line })) continue;
         const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted && !first ? COUNTED_LATE : takes === 'long' ? 'all it is sent is a token or a key that is made by a program, which nobody guesses where it is long and random, and how long it is was not read' : quiet.seen;
         if (!openAuth.has(project)) openAuth.set(project, []);
-        openAuth.get(project).push({ r, file, why });
+        openAuth.get(project).push({ r, file, why, bare: r.kind !== 'action' && sentNoSecret(sent) });
         continue;
       }
       const c = costly;
@@ -1160,9 +1161,9 @@ export function run(root, { only = null } = {}) {
       `Pass ${d.name} to each route it protects, before the handler (app.post('/api/login', ${d.name}, handler)), or app.use it on their path; check the same for any WebSocket upgrade that reaches the same handlers.`,
       open.length ? open.map(({ r }) => ({ method: 'POST', route: r.path })) : null, open.map(({ r, file }) => ({ file, line: r.line })), framework);
   }
-  for (const [project, open] of openAuth) for (const { r, file, why } of open) {
+  for (const [project, open] of openAuth) for (const { r, file, why, bare } of open) {
     const said = push('auth-rate-limit', [file, `${r.method} ${r.path}`], project, { file, line: r.line },
-      `${r.method} ${r.path} is an authentication route with no rate limit: a script can try passwords, codes or sign-ups as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`,
+      `${r.method} ${r.path} is an authentication route with no rate limit: a script can ${bare ? 'call it' : 'try passwords, codes or sign-ups'} as fast as the server answers. Limit attempts per account (or email) and per client address, and say what the limits are.`,
       "Add a limiter before the handler, keyed on the client address (express-rate-limit's default, req.ip with trust proxy set right) and a second keyed on the normalized email or account, such as 5 attempts per 15 minutes.", [{ method: 'POST', route: r.path }], [], r.framework);
     if (why) byHand(said, why);
   }

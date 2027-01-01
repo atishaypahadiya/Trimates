@@ -3755,6 +3755,31 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the account is found, and no session given', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); res.json({ known: !!user });'), 'nothing');
   says(C, 'the token goes out by mail', app('const { email } = req.body; const user = await db.user.findUnique({ where: { email } }); const token = issue(user); await sendMail(user.email, token); res.json({ sent: true, token: null });'), 'by hand');
   says(C, 'a route only a known caller reaches', app(`const { email } = req.body; ${go}`, 'requireAdmin, '), 'by hand');
+  says(C, 'a session made of the address itself, with no account looked up', app('const { email } = req.body; if (!email) return res.status(400).end(); req.session.user = { email }; res.json({ ok: true });'), 'problem');
+  says(C, 'a token signed for the address itself', app('const { email } = req.body; const token = jwt.sign({ email }, process.env.JWT_SECRET); res.json({ token });'), 'problem');
+  says(C, 'the same after a password is asked for', app("const { email, password } = req.body; if (!(await bcrypt.compare(password, await hashOf(email)))) return res.status(401).end(); req.session.user = { email }; res.json({ ok: true });", '', "import bcrypt from 'bcrypt';"), 'nothing');
+  says(C, 'the same with a link sent by mail', app('const { email } = req.body; const token = jwt.sign({ email }, process.env.JWT_SECRET); await sendMail(email, token); res.json({ sent: true });'), 'nothing');
+  says(C, 'the same with a code that was sent', app('const { email, code } = req.body; if (!(await codes.check(email, code))) return res.status(401).end(); req.session.user = { email }; res.json({ ok: true });'), 'by hand');
+  says(C, "the address of the provider's answer", app('const { idToken } = req.body; const { email } = await verifyIdToken(idToken); req.session.user = { email }; res.json({ ok: true });'), 'nothing');
+  says(C, 'an address kept until the code comes', app('const { email } = req.body; req.session.pending = { email }; res.json({ ok: true });'), 'nothing');
+  says(C, 'a user name nobody may have an account for', app('const { username } = req.body; req.session.user = { username }; res.json({ ok: true });'), 'by hand');
+  const hono = (body) => ({ 'package.json': '{"dependencies":{"hono":"4.6.0","bcryptjs":"2.4.3"}}', 'src/app.ts': `import { Hono } from 'hono';\nimport { sign } from 'hono/jwt';\nimport { setCookie } from 'hono/cookie';\nimport bcrypt from 'bcryptjs';\nconst app = new Hono();\napp.post('/enter', async (c) => { ${body} });\nexport default app;\n` });
+  says(C, 'Hono: a token signed for the address', hono("const { email } = await c.req.json(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });"), 'problem');
+  says(C, 'Hono: the same after a password', hono("const { email, password } = await c.req.json(); const user = await c.env.DB.prepare('SELECT * FROM users WHERE email = ?').bind(email).first(); if (!user || !(await bcrypt.compare(password, user.password_hash))) return c.json({}, 401); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });"), 'nothing');
+  says(C, 'Hono: a token that only goes out by mail', hono("const { email } = await c.req.json(); const token = await sign({ email }, c.env.JWT_SECRET); await c.env.MAILER.send({ to: email, text: token }); return c.json({ sent: true });"), 'nothing');
+  says(C, 'Hono: a digest of the address, and no session', hono("const { email } = await c.req.json(); const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(c.env.PEPPER), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); const index = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(email)); return c.json({ index });"), 'nothing');
+  const made = hono("const { email, password } = await c.req.json(); await c.env.DB.prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)').bind(email, await bcrypt.hash(password, 10)).run(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });");
+  says(C, 'Hono: an account made with a password', { ...made, 'src/app.ts': made['src/app.ts'].replace('/enter', '/register') }, 'nothing');
+  says(C, 'Hono: an account made where the address has none', hono("const { email } = await c.req.json(); const had = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first(); if (had) return c.json({}, 409); await c.env.DB.prepare('INSERT INTO users (email) VALUES (?)').bind(email).run(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });"), 'nothing');
+  const dev = hono("const { email } = await c.req.json(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });")['src/app.ts'].replace('/enter', '/dev/login');
+  {
+    const dir = join(UNIT, 'login-for-developers');
+    for (const [name, text] of Object.entries({ ...hono(''), 'src/app.ts': dev.replace("app.post(", "app.use('/dev/*', async (c, next) => { if (c.env.MODE !== 'dev') return c.json({}, 404); return next(); });\napp.post(") })) { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text); }
+    const all = scan(dir, { only: [C], measured: true }).findings.filter((x) => x.check === C);
+    ok('sign-in-unproven: Hono: a login for developers that the app refuses elsewhere is one that was not judged', all.length === 1 && !all[0].kerckhoffs.byHand && all[0].kerckhoffs.notJudged?.routes.some((x) => x.path === '/dev/login' && /works on the app/.test(x.why)), all.map((x) => x.message).join('; '));
+  }
+  says(C, 'Hono: the same that nothing refuses', { ...hono(''), 'src/app.ts': dev }, 'by hand');
+  says(C, 'Hono: a cookie with the address in it', hono("const { email } = await c.req.json(); setCookie(c, 'session', email); return c.json({ ok: true });"), 'problem');
   says(C, 'the body is checked elsewhere', app(`const body = req.body; await screen(body); const user = await db.user.findUnique({ where: { email: body.email } }); res.json({ token: issue(user) });`), 'by hand');
 }
 

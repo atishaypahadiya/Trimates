@@ -145,14 +145,15 @@ export function unreadFrameworks(root) {
 
 const told = (r, file, why) => ({ method: r.method, path: r.path, file, line: r.line, why });
 
-// One note a project for the NestJS routes, [{ r, file }], that a check gave up on. why, one: the reason, of all and of one.
-export function untoldFindings(root, check, meta, all, why, one) {
-  return [...Map.groupBy(all, ({ file }) => projectOf(root, file) ?? '.')].map(([project, untold]) => finding({
+const frameworkOf = (r) => (r.kind === 'nest' ? 'NestJS' : r.kind ? 'Next.js' : 'Express');
+// One note a project and framework for the routes, [{ r, file }], that a check gave up on. why, one: the reason, of all and of one.
+export function untoldFindings(root, check, meta, all, why, one, tag = 'not-told') {
+  return [...Map.groupBy(all, ({ r, file }) => `${projectOf(root, file) ?? '.'}\0${frameworkOf(r)}`)].map(([key, untold]) => [...key.split('\0'), untold]).map(([project, framework, untold]) => finding({
     specialist: 'kerckhoffs', check, severity: 'info', floor: 'security', detection: ['static'], rules: [meta.rule],
-    fingerprint: fingerprint(check, 'not-told', project, 'nestjs'),
-    message: `NestJS routes that ${check} did not judge: ${untold.length}. They ${why}: ${untold.slice(0, 3).map(({ r, file }) => `${r.method} ${r.path} (${file}:${r.line})`).join(', ')}${untold.length > 3 ? ` and ${untold.length - 3} more` : ''}. Nothing here says they are safe: check them by hand.`,
+    fingerprint: fingerprint(check, tag, project, framework.toLowerCase()),
+    message: `${framework} routes that ${check} did not judge: ${untold.length}. They ${why}: ${untold.slice(0, 3).map(({ r, file }) => `${r.method} ${r.path} (${file}:${r.line})`).join(', ')}${untold.length > 3 ? ` and ${untold.length - 3} more` : ''}. Nothing here says they are safe: check them by hand.`,
     where: { locations: untold.slice(0, 20).map(({ r, file }) => ({ file, line: r.line })) },
-    extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: 'NestJS', routes: untold.map(({ r, file }) => told(r, file, one)) } }, untold[0].file),
+    extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework, routes: untold.map(({ r, file }) => told(r, file, one)) } }, untold[0].file),
   }));
 }
 
