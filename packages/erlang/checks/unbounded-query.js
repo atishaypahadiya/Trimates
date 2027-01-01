@@ -30,7 +30,9 @@
 //
 // Fixes: a page size from the client is capped automatically
 // (Math.min(Math.max(Number(x) || 50, 1), 200)). An unbounded list is
-// guided: paginate on the server, or aggregate in the database.
+// guided: paginate on the server, or aggregate in the database. Where the
+// rows are only shown and have an order, an offer goes with it: the list ends
+// at 200. It hides what comes after, so it is the owner's to take.
 
 import { ts, build, position, relOf } from '../lib/program.js';
 import { unwrap, declOf, nameOf, symbolAt, evalObject, lookup, isGlobal, isRequire, origin } from '../lib/resolve.js';
@@ -41,7 +43,7 @@ import { findHandlers, functionOf } from '../lib/handlers.js';
 import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
 import { indexCalls, tracer, short } from '../lib/trace.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { replaceNode } from '../lib/fix.js';
+import { insertAfter, insertProperty, replaceNode } from '../lib/fix.js';
 import { leftOut } from '../lib/left-out.js';
 import { readSchema, tableNamed, keyHeld, oneRowEach } from '../lib/schema.js';
 
@@ -111,7 +113,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     const endpoints = [...new Set(reach.map((h) => h.label))];
     const at = endpoints.length ? ` of ${endpoints.join(' and ')}` : '';
     const unsure = H.handlers.length ? null : 'Erlang found no request handler, so whether a request runs this is unknown (name entry points under handlers in erlang.config.json)';
-    let severity, message, fix;
+    let severity, message, fix, offer;
     if (v.client) {
       severity = 'error';
       message = `${who} lets the client choose how many rows it reads: ${v.what} is ${short(v.client)}, from request input (${v.source}), with no maximum, so a request${at} can read the whole table.`;
@@ -126,6 +128,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
         ? `Page the list on the server: ${d.db === 'supabase-js' ? '.limit() or .range()' : d.db === 'drizzle' ? 'limit' : d.db === 'prisma' && d.model ? 'take' : 'LIMIT'} a default page of ${PAGE} with a maximum of ${MAX_PAGE} the client cannot raise, and a cursor for the next page (keyset: where id < the last id seen, ordered by id).`
         : `Compute it in the database instead of loading every row: ${d.db === 'supabase-js' ? "select with { count: 'exact', head: true } for a count, or an rpc that aggregates" : d.db === 'drizzle' ? 'count(), sum() or avg() in the select' : d.db === 'prisma' && d.model ? 'aggregate with _sum, _count, _avg (or groupBy)' : 'SUM(), COUNT() or AVG() in the query'}, or page through the rows.`;
       fix = guided([d.node, ...flow.uses], note);
+      offer = reach.length ? endsHere(d, flow, endpoints) : undefined;
     }
     if (unsure) { severity = 'info'; message = `${message} Unknown: ${unsure}.`; }
     const locations = [locationOf(d.node)];
@@ -142,7 +145,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     findings.push({
       doubt, severity, message, fix, locations, endpoints: eps,
       keyParts: [key(locations[0]), d.db, d.model ? `${d.model}.${d.method}` : d.method, v.client ? 'page-size' : 'no-limit'],
-      extension: { strength: STRENGTH, client: d.db, rows: v.client ? 'client page size' : flow.sent ? 'sent' : 'loaded', ...(unsure ? { unresolved: true } : {}) },
+      extension: { strength: STRENGTH, client: d.db, rows: v.client ? 'client page size' : flow.sent ? 'sent' : 'loaded', ...(offer ? { offer } : {}), ...(unsure ? { unresolved: true } : {}) },
     });
   }
 
@@ -617,6 +620,38 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
     return { file: fileOf(node), line: p.line, column: p.column, ...(symbol ? { symbol } : {}) };
   }
   const key = (l) => `${l.file}#${l.symbol ?? '<module>'}`;
+  // Without an order, which rows are left out is chance; and where the rows are
+  // counted or handed to other code, a shorter list could be a wrong number.
+  function endsHere(d, flow, endpoints) {
+    if (!flow.sent || flow.returned || !flow.uses.every(onlyShown)) return undefined;
+    const file = fileOf(d.node);
+    let edit = null;
+    if (d.db === 'prisma' && d.model || d.db === 'drizzle' && d.method === 'findMany') {
+      const arg = d.db === 'prisma' ? d.node.arguments[0] : d.steps[0].args[0];
+      const order = arg && ts.isObjectLiteralExpression(arg) && arg.properties.some((p) => nameOf(p.name) === 'orderBy');
+      if (order) edit = insertProperty(file, arg, `${d.db === 'prisma' ? 'take' : 'limit'}: ${MAX_PAGE}`);
+    } else if (d.db === 'drizzle' || d.db === 'supabase-js') {
+      const last = d.steps.at(-1);
+      if (last.name === (d.db === 'drizzle' ? 'orderBy' : 'order') && last.node === d.node && last.args.length) {
+        const c = last.callee;
+        edit = insertAfter(file, d.node, `${c.getSourceFile().text.slice(c.expression.getEnd(), c.name.getStart())}limit(${MAX_PAGE})`);
+      }
+    }
+    if (!edit) return undefined;
+    const where = endpoints.length === 1 ? endpoints[0] : endpoints.length ? 'each of these pages' : 'the list';
+    const note = `${where} ends at the first ${MAX_PAGE} rows, in the order it has now; who has more no longer sees the rest there`;
+    return { edits: [edit], note: note.length <= 160 ? note : note.replace(where, 'the list') };
+  }
+  function onlyShown(use) {
+    for (let child = use, n = use.parent; n; child = n, n = n.parent) {
+      if (ts.isReturnStatement(n) || ts.isExpressionStatement(n) || ts.isArrowFunction(n)) return true;
+      if (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n) || ts.isObjectLiteralExpression(n) || ts.isParenthesizedExpression(n) || ts.isAwaitExpression(n) || ts.isAsExpression(n)) continue;
+      if (!ts.isCallExpression(n) || !n.arguments.includes(child)) return false;
+      const callee = unwrap(n.expression);
+      if (!ts.isPropertyAccessExpression(callee) || !(SINKS.has(callee.name.text) || /^(?:view|render)$/.test(callee.name.text))) return false;
+    }
+    return false;
+  }
   function guided(nodes, note) {
     const seen = new Set();
     const locations = [];

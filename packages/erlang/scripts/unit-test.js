@@ -1095,6 +1095,31 @@ console.log('\nunbounded-query: sinks, caps and statements');
   expectFindings('Next.js route returning Response.json(rows) of a findMany with no take: error', { 'db.js': PRISMA, 'app/events/route.ts': next }, [['error', 'app/events/route.ts', 3, 'guided']], UQ);
   const http = "import http from 'node:http';\nimport pg from 'pg';\nconst pool = new pg.Pool();\nhttp.createServer(async (req, res) => {\n  const { rows } = await pool.query('select * from events');\n  res.end(JSON.stringify(rows));\n}).listen(3000);\n";
   expectFindings('node:http: rows written with res.end(JSON.stringify(rows)): error', { 'server.js': http }, [['error', 'server.js', 5, 'guided']], UQ);
+  {
+    const DZ = "import Fastify from 'fastify';\nimport { drizzle } from 'drizzle-orm/node-postgres';\nimport { desc, eq } from 'drizzle-orm';\nimport { pgTable, serial, integer, text } from 'drizzle-orm/pg-core';\nconst notes = pgTable('notes', { id: serial('id').primaryKey(), kind: integer('kind'), text: text('text') });\nconst db = drizzle(process.env.DATABASE_URL);\nconst app = Fastify();\napp.post('/notes', async (q) => db.insert(notes).values(q.body));\n";
+    const PR = `import Fastify from 'fastify';\n${PRISMA.replace('export ', '')}const app = Fastify();\n`;
+    const offered = (name, head, body, want) => {
+      const files = { 'app.js': `${head}app.get('/notes', async (request, reply) => {\n${body}\n});\n` };
+      const r = scanOf(subject(files), UQ);
+      const f = r.findings[0];
+      const o = f?.erlang.offer;
+      if (!want) return ok(`no offer: ${name}`, r.status === 'complete' && f?.erlang.fix.kind === 'guided' && !o, `${summary(r)} ${JSON.stringify(o)}`);
+      if (!o) return ok(`an offer: ${name}`, false, `${r.status} ${summary(r)}`);
+      const dir = subject(files);
+      apply(dir, [{ kind: 'auto', edits: o.edits }]);
+      const text = readFileSync(join(dir, 'app.js'), 'utf8');
+      const after = scanOf(dir, UQ);
+      ok(`an offer that ends the list: ${name}`, f.erlang.fix.kind === 'guided' && text.includes(want) && !syntaxErrors('app.js', text).length && after.status === 'complete' && !after.findings.length && /^GET \/notes ends at the first 200 rows/.test(o.note), `${o.note}; after: ${summary(after)}`);
+    };
+    const ordered = 'await db.select().from(notes).orderBy(desc(notes.id))';
+    offered('drizzle, on a page', DZ, `  const rows = ${ordered};\n  return reply.view('notes', { notes: rows });`, 'orderBy(desc(notes.id)).limit(200)');
+    offered('drizzle, one step a line', DZ, `  const rows = await db\n    .select()\n    .from(notes)\n    .orderBy(desc(notes.id));\n  return rows;`, '    .orderBy(desc(notes.id))\n    .limit(200);');
+    offered('prisma', PR, "  return prisma.note.findMany({ orderBy: { id: 'desc' } });", "{ take: 200, orderBy: { id: 'desc' } }");
+    offered('no order', DZ, '  return await db.select().from(notes);', null);
+    offered('the rows are counted too', DZ, `  const rows = ${ordered};\n  return reply.view('notes', { notes: rows, total: rows.length });`, null);
+    offered('the rows are added up', DZ, `  const rows = ${ordered};\n  return { rows, sum: total(rows) };`, null);
+    offered('the rows are looked through', DZ, `  const rows = ${ordered};\n  const mine = rows.filter((r) => r.kind === 1);\n  return { rows, mine };`, null);
+  }
   const fastify = (body) => `import Fastify from 'fastify';\nimport pg from 'pg';\nconst pool = new pg.Pool();\nconst app = Fastify();\n${body}`;
   expectFindings('A LIMIT interpolated from the query string with no cap: error, auto', { 'app.js': fastify("app.get('/e', async function e(request) {\n  return (await pool.query(`select * from events limit ${request.query.n}`)).rows;\n});\n") }, [['error', 'app.js', 6, 'auto']], UQ);
   expectAutoFixHolds('  the cap applied to the interpolated value holds', { 'app.js': fastify("app.get('/e', async function e(request) {\n  return (await pool.query(`select * from events limit ${request.query.n}`)).rows;\n});\n") }, UQ);
