@@ -6,7 +6,7 @@ export const PLAIN = {
   'limiter-spoofable-key': 'whether a proxy in front writes that header anew for each request, whatever the sender put there, is not in the code',
   'client-derived-value': 'who is meant to call this, and that they may choose the value, is not said in the code that was read',
   'flow-order': 'whether what it marks is something that money is owed for, and who may mark it by hand, was not settled',
-  'input-bounds': 'the number is used as it was sent, and whether one out of range is refused later on, by the database for one, was not seen',
+  'input-bounds': 'whether the number is held to a range on the way, or refused later on, by the database for one, was not settled',
   'input-bounds/schema': 'which requests are read with this schema, and whether the number is held further on, was not settled',
   'mass-assignment': 'whether the row has a field that is not for the sender to set was not settled',
   csrf: 'the SameSite of the cookie that knows the user was not seen in the code, and a browser adds one that is Lax or Strict to no form of another site',

@@ -240,9 +240,13 @@ export function run(root) {
       const at = { file, line: seen.line, column: seen.column };
       const locations = at.line === route.line ? [route] : [route, at];
       const nobody = made !== null && !keepsAccounts(root, follow, file);
+      // What it is sent that may be the proof, and the call that is given it.
+      const proof = read2.find((x) => PROOF.test(x));
+      const compared = proof && callsIn(tokens, from, to).find((c) => c.args && VERIFIES.test(c.name) && flat(tokens, ...c.args).some((t) => t.type === 'name' && t.value === proof));
+      const asked = proof ? `and whether the ${proof} it is sent is proved right before that was not settled${compared ? `: ${compared.name}() is given it at line ${tokens[compared.at].line}` : ''}. Where it is not, anyone` : 'and asks for no password, code or token that proves who is calling. Anyone';
       const f = finding({
         specialist: 'kerckhoffs', check: CHECK, severity: nobody ? 'warning' : 'error', fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: nobody ? namedOnly(r, file, who, at) : made !== null ? believed(r, file, who, at, doubt ?? quiet.seen) : `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it finds the account by the ${who} it is sent (line ${at.line}) and hands back a session for it, and asks for no password, code or token that proves who is calling. Anyone who knows the ${who} of an account gets into it. Take the token the provider gave, verify it on the server, and read the ${who} from it.`,
+        message: nobody ? namedOnly(r, file, who, at) : made !== null ? believed(r, file, who, at, doubt ?? quiet.seen) : `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it finds the account by the ${who} it is sent (line ${at.line}) and hands back a session for it, ${asked} who knows the ${who} of an account gets into it. ${proof ? 'Refuse a wrong one before the session is made.' : `Take the token the provider gave, verify it on the server, and read the ${who} from it.`}`,
         floor: 'security', detection: ['static'], rules: ['AUZ-02'],
         where: { endpoints: [{ method: r.method, route: r.path }], locations },
         extension: extensionOf(locations, file),
