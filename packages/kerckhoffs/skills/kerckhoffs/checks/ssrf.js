@@ -531,7 +531,7 @@ export function run(root) {
       cwe: ['CWE-918'],
       asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'],
       top10: ['A01:2025'],
-      fix: { kind: 'guided', locations, note: "Parse the URL (new URL), refuse anything but https:, check the hostname against an allow-list, resolve it (dns.promises.lookup) and refuse private, loopback, link-local and metadata addresses, and fetch with redirect: 'manual' (axios: maxRedirects: 0). Fetching by the resolved address, or an agent that filters addresses (request-filtering-agent), closes the gap between the check and the request." },
+      fix: { kind: 'guided', locations, note: "Where the address is meant to be a server of your own, take it from a setting and never from the request (its Host header included), and leave http: and local addresses as they are for that one. Where a caller may name it: parse the URL (new URL), refuse anything but https:, check the hostname against an allow-list, resolve it (dns.promises.lookup) and refuse private, loopback, link-local and metadata addresses, and fetch with redirect: 'manual' (axios: maxRedirects: 0). Fetching by the resolved address, or an agent that filters addresses (request-filtering-agent), closes the gap between the check and the request." },
     }, r.file),
   }), held ? 'the host is looked at first, and what each of those hosts may redirect to was not seen' : own?.held ? `private addresses are refused where it connects${own.held.off.length ? ', unless a switch turns that off' : ''}` : 'whether the host is held to some of your own, in a way this reader does not follow, was not seen'));
   if (own?.held) {

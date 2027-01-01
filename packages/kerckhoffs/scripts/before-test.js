@@ -282,5 +282,15 @@ asks('a schema that runs code of its own', checked({ schema: 'z.object({ name: z
 asks('a schema that is laid to what a database gave', checked({ from: 'const body = await load();' }));
 is('in Hono, next() is not named as what the error may come from', checked({ from: 'const body = await load();' }).every((f) => !/come from next\(\)/.test(f.message)));
 
+// What mends one app can stop another: a fix says what to look at before it is put on.
+const noteOf = (deps, files, check) => reported(deps, files, check)[0]?.kerckhoffs.fix.note ?? 'nothing';
+const pageOf = { 'apps/web/package.json': '{"name":"web","dependencies":{"next":"15.0.0","react":"19.0.0"}}', 'apps/web/next.config.ts': "export default { async rewrites() { return [{ source: '/map', destination: '/quays' }]; } };\n", 'apps/web/src/app/page.tsx': 'export default function Page() { return <main>Berths</main>; }\n', 'apps/web/src/app/layout.tsx': 'export default function Layout({ children }) { return <html><body>{children}</body></html>; }\n' };
+const policy = noteOf({}, pageOf, 'csp-missing');
+is('a first policy is tried without blocking, and says what would stop the app', /Report-Only, which blocks nothing/.test(policy) && /Next\.js starts its pages with such scripts/.test(policy) && !/starting from: default-src 'self'/.test(policy), policy);
+const besideIt = noteOf({ hono: '4.6.0' }, { 'public/_headers': '/*\n  X-Frame-Options: DENY\n', 'public/index.html': '<html><body>Berths</body></html>\n', 'src/app.ts': "import { Hono } from 'hono';\nconst app = new Hono();\napp.use('*', async (c, next) => { await next(); c.header('Referrer-Policy', 'strict-origin-when-cross-origin'); });\napp.get('/', (c) => c.html('<p>Berths</p>'));\nexport default app;\n" }, 'referrer-policy');
+is('a header that another line sets is looked at before it is added', /^Look at src\/app\.ts:3 first: .*change nothing\. Where one does not: add Referrer-Policy/.test(besideIt), besideIt);
+const reach = noteOf({ express: '4.21.0' }, { 'server.js': "import express from 'express';\nconst app = express();\napp.get('/card', async (req, res) => { const r = await fetch(req.query.url); res.send(await r.text()); });\napp.listen(3000);\n" }, 'ssrf');
+is('an address of the app itself is not shut out by the fix for strangers', /^Where the address is meant to be a server of your own, take it from a setting and never from the request/.test(reach) && /refuse anything but https:/.test(reach), reach);
+
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');

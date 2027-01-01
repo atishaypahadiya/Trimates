@@ -598,7 +598,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const followed = c.hit(`/t/${id}`);
         add('ssrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
           message: `${r.method} ${r.path}, given a URL on a listener Kerckhoffs ran on 127.0.0.1, fetched it from the server${followed ? ', and followed its redirect' : ''}: a caller chooses where the server sends requests, internal addresses and cloud metadata included.`,
-          note: 'Allow only fixed hosts (compare the parsed URL\'s host with an allow-list), resolve and refuse private, loopback and link-local addresses, and do not follow redirects.' });
+          note: 'Allow only fixed hosts (compare the parsed URL\'s host with an allow-list), resolve and refuse private, loopback and link-local addresses, and do not follow redirects. Where the app has to reach a server of its own there, take that one address from a setting and never from the request.' });
       });
     } finally { await c.close(); }
   });
