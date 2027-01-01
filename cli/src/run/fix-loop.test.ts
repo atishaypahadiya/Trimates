@@ -573,11 +573,14 @@ describe('a finding made by reading, which nobody proved', () => {
   });
 
   it('keeps both sizes beside the change that compresses, and beside no other', async () => {
-    const sizes = { files: 2, before: 680_000, after: 204_000 };
+    const sizes = { files: 2, before: 680_000, after: 204_000, packed: 2, newly: 2 };
     const big: ReadFinding = { ...TIMEOUT, rule: 'oversized-payload', about: { payload: 'uncompressed' }, ready: edits('oversized-payload', 'fix') };
     const w = world({}, { sizes, reads: (c) => [TIMEOUT, big].filter((f) => !c.some((x) => x.rule === f.rule)) });
     const r = await fixLoop([], BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [TIMEOUT, big] });
-    expect(r.outcomes.map((o) => o.state === 'fixed' && o.checked.sizes)).toEqual([undefined, sizes]);
+    expect(r.outcomes.map((o) => o.state === 'fixed' && o.checked.sizes)).toEqual([undefined, { ...sizes, others: true }]);
+    const alone = await fixLoop([], BEFORE, TEXT, world({}, { sizes, reads: (c) => (c.length ? [] : [big]) }).steps, undefined, [], COMPARED, undefined, { reading: [big] });
+    expect(alone.outcomes).toMatchObject([{ checked: { sizes } }]);
+    expect(JSON.stringify(alone.outcomes)).not.toContain('others');
   });
 
   it('is fixed in a run whose VM proved nothing', async () => {

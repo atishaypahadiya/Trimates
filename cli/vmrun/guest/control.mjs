@@ -614,9 +614,12 @@ if (mode === 'baseline') {
   // As a browser asks: the requests above take no compressed answer, since they compare what it says.
   result = JSON.parse(readFileSync(a, 'utf8'));
   const { pageFiles } = await import('./count.mjs');
-  const { files } = await pageFiles(`http://${host.includes(':') ? `[${host}]` : host}:${port}`, {}, Date.now() + Math.min(PASS_MS, 60_000));
-  result.sizes = files.filter((f) => f.text).map((f) => ({ file: digest(f.path), bytes: f.bytes, packed: f.packed }));
-  save();
+  const { files, whole } = await pageFiles(`http://${host.includes(':') ? `[${host}]` : host}:${port}`, {}, Date.now() + Math.min(PASS_MS, 60_000), 100);
+  // A file left out in both copies would leave two sums that look like the whole page.
+  if (whole && files.every((f) => f.text)) {
+    result.sizes = files.map((f) => ({ file: digest(f.path), bytes: f.bytes, packed: f.packed }));
+    save();
+  }
 } else if (mode === 'compare') {
   result = { format: 'trimates-control/1', mode, answers: {} };
   // Counted only once every route was asked, so a comparison cut short claims nothing of the files.

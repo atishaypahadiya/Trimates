@@ -438,7 +438,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       const { read: _, ...checked } = p.checked;
       return { ...p, checked: { ...checked, routes: said.on, counted: said.counted } };
     };
-    const weighed = (p: Reproof & { retry?: string }, i: number): typeof p => (p.state === 'fixed' && again.sizes && uncompressed(reading[i]!) ? { ...p, checked: { ...p.checked, sizes: again.sizes } } : p);
+    const weighed = (p: Reproof & { retry?: string }, i: number): typeof p => (p.state === 'fixed' && again.sizes && uncompressed(reading[i]!) ? { ...p, checked: { ...p.checked, sizes: { ...again.sizes, ...(chain.length > 1 ? { others: true as const } : {}) } } } : p);
     const altered = offer ? besidesOf(offer, changes) : [];
     const marked = (p: Reproof): Reproof => (unprobed && p.state === 'fixed' ? { ...p, checked: { ...p.checked, unprobed: readAt?.reading.partial === undefined || 'read-in-part' } } : p);
     const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map(countedToo).map(weighed).map(marked).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];

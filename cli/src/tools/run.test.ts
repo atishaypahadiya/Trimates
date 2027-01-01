@@ -2606,7 +2606,8 @@ describe('start_run fixing what it proves', () => {
     const { outcome, forModel } = await start(ctx, BOTH);
     const asked = compresses ? true : undefined;
     expect(asks).toEqual([asked, asked, asked]);
-    const sizes = { files: 1, before: 680_123, after: 204_000 };
+    // The fix for the policy stands in that copy too.
+    const sizes = { files: 1, before: 680_123, after: 204_000, packed: 1, newly: 1, others: true };
     const fix = { state: 'fixed', checked: { read: 'erlang' } };
     const rec = recordIn(home, outcome.run!.plan.id);
     for (const f of [outcome.run!.parts[1]!.findings[0]!, rec.findings.find((x) => x.inspector === 'erlang')!]) {
@@ -2614,7 +2615,7 @@ describe('start_run fixing what it proves', () => {
       expect(f.fix?.state === 'fixed' && f.fix.checked?.sizes).toEqual(compresses ? sizes : undefined);
     }
     expect(rec.control?.sizes?.[0]?.bytes).toBe(compresses ? 680_123 : undefined);
-    expect(forModel.includes('680,123 bytes before the change and 204,000 after it')).toBe(compresses);
+    expect(forModel.includes('680,123 bytes before the fixes and 204,000 after them')).toBe(compresses);
   });
 
   const OUT: [string, (made: ReturnType<typeof fixSetup>) => void, string][] = [

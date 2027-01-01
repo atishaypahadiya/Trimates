@@ -333,7 +333,8 @@ type FixSoFar = { part: PartResult; reading: ProvedFinding[]; trail: Map<string,
 // routes the code of the commit shows; and the code read again as it stands.
 // counting: what the VM of a fix counts again, as the first one did, of all the findings rows could prove; stood: the
 // counted ones a change that is in the code already mended.
-type Besides = { reading: ProvedFinding[]; routes: string[]; read: NonNullable<FixSteps['read']>; counting?: Counting; all: ProvedFinding[]; stood: ProvedFinding[] };
+// proved: the commit that the proving copy ran.
+type Besides = { reading: ProvedFinding[]; routes: string[]; read: NonNullable<FixSteps['read']>; counting?: Counting; all: ProvedFinding[]; stood: ProvedFinding[]; proved: string };
 // Two inspectors can name a check alike, so what is not Kerckhoffs' says whose it is.
 // One offer the person took, tried alone: the findings it mends, which of the run's it is, and what the changes that already
 // stand were declared to alter.
@@ -434,7 +435,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       const counted = (f: ProvedFinding, mended: Finding[]) => f.counted && countAgain(f, f.counted, [...new Set([...besides.stood, ...mended.filter((m) => (m as ProvedFinding).counted)])], besides.all, counts, who);
       const undone = besides.stood.flatMap((f) => ((said) => (said && said.state !== 'fixed' ? [`with it, the fix for ${f.rule} no longer held: ${said.reason}`] : []))(counted(f, trying?.offered.findings ?? [])))[0];
       const sizes = sizesBetween(weighedIn(control.baselines), weighedIn(copy.control));
-      return { ...(sizes ? { sizes } : {}), ...(undone ? { lost: undone } : {}), counted: (f: Finding, mended: Finding[]) => counted(f as ProvedFinding, mended), report: copy.report, exit: copy.exit, tree: copy.tree, ...(copy.control ? { control: copy.control } : {}), ...(own ? { own } : {}), text: (s: string) => after(hideText(s)) };
+      return { ...(sizes ? { sizes: { ...sizes, ...(base === besides.proved ? {} : { others: true as const }) } } : {}), ...(undone ? { lost: undone } : {}), counted: (f: Finding, mended: Finding[]) => counted(f as ProvedFinding, mended), report: copy.report, exit: copy.exit, tree: copy.tree, ...(copy.control ? { control: copy.control } : {}), ...(own ? { own } : {}), text: (s: string) => after(hideText(s)) };
     },
     byCount: (f) => (f as ProvedFinding).counted !== undefined,
     tell: onFix,
@@ -983,7 +984,7 @@ export const startRun: Tool = {
     const besidesFor = (p: Proving, reading: ProvedFinding[], wt: RunWorktree, folder: string, base: string): Besides => {
       const before = [...results.values()];
       const [counting, all] = [countingOn(p), countables(p)];
-      return { ...(counting ? { counting } : {}), all, stood: all.filter((f) => f.counted && f.fix?.state === 'fixed'), reading, routes, read: () => readAgain(runnable, before, wt, folder, base, scope, ctx) };
+      return { ...(counting ? { counting } : {}), all, stood: all.filter((f) => f.counted && f.fix?.state === 'fixed'), reading, routes, proved: base, read: () => readAgain(runnable, before, wt, folder, base, scope, ctx) };
     };
 
     // The locks go in last, so that no fix is judged with one there, and each into the commit of its fix.
