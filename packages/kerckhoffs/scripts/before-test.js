@@ -340,5 +340,14 @@ const handed = (after) => { const root = mkdtempSync(join(tmpdir(), 'before-'));
 is('a router that is made by a function: the line that hands it on is named', /not reached: it stands in reeds, which line 5 of that file names/.test(handed('export const options = { mount: [{ path: "y", router: reeds }] };\n')), handed('export const options = { mount: [{ path: "y", router: reeds }] };\n'));
 for (const [name, after] of [['one that nothing names', ''], ['one that is named at two lines', 'use(reeds);\nalso(reeds);\n'], ['a field of the same name', 'use({ reeds: 1 }, x.reeds);\n']]) is(`no line is named for ${name}`, !/it stands in/.test(handed(after)), handed(after));
 
+// Where the host of a request that the server sends comes from.
+const asksOn = (url, before = '') => reported({ fastify: '5.0.0' }, { 'src/server.ts': `import Fastify from 'fastify';\nconst app = Fastify();\napp.post('/ask', async (req) => {\n  ${before}\n  const r = await fetch(${url});\n  return r.json();\n});\napp.listen({ port: 3000 });\n` }, 'ssrf')[0]?.message ?? 'nothing';
+const byHost = asksOn('`http://${host}/mcp`', "const host = req.headers.host ?? '127.0.0.1:4000';");
+is('a host from the Host header is said to come from there', /It takes the host from the host header, which whoever asks can send as they like\./.test(byHost), byHost);
+const byBody = asksOn('req.body.link');
+is('a host from a field is said to come from that field', /It takes the host from `link` of the body\./.test(byBody), byBody);
+const byTwo = asksOn('`https://${req.query.a}.${req.headers.host}/x`');
+is('of two places none is named alone', byTwo !== 'nothing' && !/It takes the host from/.test(byTwo), byTwo);
+
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');
