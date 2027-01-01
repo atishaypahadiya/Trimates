@@ -64,6 +64,19 @@ describe.skipIf(process.platform !== 'darwin')("the fence round Lima's own proce
     expect(await asked(['/usr/bin/sandbox-exec', '-f', 'fence.sb', process.execPath, '-e', script])).toEqual({ mac: every('EPERM'), ssh: hosts.map((h) => (h.includes(':') ? 'EPERM' : 'open')), path: ['EPERM', 'open'], udp: 'EPERM' });
   });
 
+  // With some orders of its rules Seatbelt refuses the allowed port for about half of all numbers.
+  it('leaves the ssh port open whatever its number is', async () => {
+    const at = folder();
+    const shut: number[] = [];
+    for (let n = 0; n < 24; n++) {
+      const ssh = portOf(await serve({ port: 0, host: '127.0.0.1' }));
+      writeFileSync(join(at, 'f.sb'), (await wall(`mac_fence ${ssh} ${at}`)).out);
+      const c = spawn('/usr/bin/sandbox-exec', ['-f', join(at, 'f.sb'), '/usr/bin/nc', '-z', '-w', '2', '127.0.0.1', `${ssh}`], { stdio: 'ignore' });
+      if ((await once(c, 'close'))[0] !== 0) shut.push(ssh);
+    }
+    expect(shut).toEqual([]);
+  });
+
   it('keeps what a program inside it starts, also once that program is gone', async () => {
     const at = folder();
     const canary = portOf(await serve({ port: 0, host: '127.0.0.1' }));

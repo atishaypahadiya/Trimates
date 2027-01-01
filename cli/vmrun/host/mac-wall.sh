@@ -8,18 +8,19 @@ mac_stop() { say "the wall on this Mac: $*"; exit 4; }
 # Seatbelt knows an address of this Mac only as localhost, which is each one it has, and can name no other address. The
 # ssh port is the one way Lima reaches the VM.
 # An IPv4 address of this Mac written as ::ffff:10.0.0.5 is no localhost to it, so IPv6 is shut whole: the VM's network
-# has none, and Lima reaches the VM over 127.0.0.1.
+# has none, and Lima reaches the VM over 127.0.0.1. That stands first: after the ssh port it would shut that one too, for
+# about half of all numbers.
 mac_fence() { # <ssh port> <Lima's folder>
   local lima=${2//\\/\\\\}
   cat <<FENCE
 (version 1)
 (allow default)
+(deny network-outbound (remote tcp6 "*:*"))
+(deny network-outbound (remote udp6 "*:*"))
 (deny network-outbound (remote ip "localhost:*"))
 (deny network-outbound (remote unix-socket))
 (allow network-outbound (literal "/private/var/run/mDNSResponder") (subpath "${lima//\"/\\\"}"))
 (allow network-outbound (remote tcp "localhost:$1"))
-(deny network-outbound (remote tcp6 "*:*"))
-(deny network-outbound (remote udp6 "*:*"))
 FENCE
 }
 
