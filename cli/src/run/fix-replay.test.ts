@@ -109,11 +109,11 @@ describe('fixes replayed on recorded apps: those that break the app stay open', 
 
   it('blames the CSP fix that deletes GET /orders, not the CORS fix on that route: each is tried alone, and only the CORS fix is kept', async () => {
     const r = await replay('orders-deleted-beside-cors', { 'cors-origin': 'cors', 'csp-missing': 'csp' });
-    // Kerckhoffs reports the CORS finding from the code and from the probe: one finding, proved, in both places.
-    expect(r.rules).toEqual(['cors-origin', 'csp-missing']);
-    expect(r.vms).toEqual(['cors+csp', 'cors', 'cors+csp']);
-    expect(r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { routes: ['GET /orders'], answers: [{ route: 'GET /orders', status: 200, signIn: false }] } });
-    expect(r.outcomes[1]).toMatchObject({ state: 'open', reason: 'GET /orders now answers 404 to an ordinary request; it answered 200 before the change' });
+    // The CORS finding is the one seen on GET /orders: nothing says that the line that was read is what answers there.
+    expect(r.rules).toEqual(['csp-missing', 'cors-origin']);
+    expect(r.vms).toEqual(['cors+csp', 'csp', 'cors']);
+    expect(r.outcomes[1]).toMatchObject({ state: 'fixed', checked: { routes: ['GET /orders'], answers: [{ route: 'GET /orders', status: 200, signIn: false }] } });
+    expect(r.outcomes[0]).toMatchObject({ state: 'open', reason: 'GET /orders now answers 404 to an ordinary request; it answered 200 before the change' });
     expect(r.outcomes).toHaveLength(2);
     expect(r.kept).toEqual(['cors']);
     expect(r.proof).toBe('proved');
