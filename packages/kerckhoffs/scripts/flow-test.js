@@ -472,8 +472,7 @@ for (const [name, files, want] of [
   ['what a change answers, from a server', { 'src/A.tsx': "import { useMutation } from '@tanstack/react-query';\nexport const useGo = () => useMutation({ mutationFn: async () => (await fetch('/go')).json(), onSuccess: (d) => { window.location.href = d.url; } });" }, /sends the browser to/],
   ['a status by name in front of a written address', LINK("res.redirect(StatusCodes.MOVED_TEMPORARILY, '/reeds');", "import { StatusCodes } from 'http-status-codes';"), null],
   ['a status by name in front of an address of the caller', LINK("res.redirect(StatusCodes.MOVED_TEMPORARILY, req.query.to);", "import { StatusCodes } from 'http-status-codes';"), /redirects to/],
-  ['a file the page made, opened in a text', { 'src/a.js': "export const start = `var b = new Blob([rows]); window.open(URL.createObjectURL(b)); l.href = URL.createObjectURL(b);`;" }, null],
-  ['the same beside an address that came in', { 'src/a.js': "export const start = `var b = new Blob([rows]); window.open(URL.createObjectURL(b)); l.href = row.url; l.click();`;" }, /holds a page or a script as text/],
+  ['a page that a text makes and opens', { 'src/a.js': "export const start = `var b = new Blob([rows], { type: 'text/html' }); window.open(URL.createObjectURL(b)); box.hidden = true;`;" }, /holds a page or a script as text/],
   ['a written text put into a page by a text', { 'src/a.js': "export const start = `var box = document.querySelector('#go'); box.innerHTML = '<b>none</b>'; document.write('<i>x</i>');`;" }, null],
   ['the same with a value put in by document.write', { 'src/a.js': "export const start = `var box = document.querySelector('#go'); document.write('<i>' + name + '</i>'); box.hidden = true;`;" }, /holds a page or a script as text/],
 ]) { const got = texts(files); say(want ? got.length === 1 && want.test(got[0]) : !got.length, `texts: ${name}`, got.join(' | ') || 'nothing'); }

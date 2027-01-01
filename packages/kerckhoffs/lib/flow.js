@@ -1516,8 +1516,8 @@ export class Flow {
     if (d?.ext === 'vitepress' && name === 'withBase' || !d && /^\$(?:derived|state)$/.test(name) && /\.svelte(?:\.[jt]s)?$/.test(f.file)) return args[0] ? this.at(args[0], f, ctx, path, depth) : this.start('fixed', n, f);
     if (!d && on?.name === '$derived' && name === 'by' && isFn(bare(args[0]))) return this.returns(bare(args[0]), f, ctx, path, depth, []);
     if (/^(?:format|formatRange|of|select)$/.test(name) && on && this.formats(on, f)) return this.start('fixed', n, f);
-    // The address of a picture that a canvas drew, and of a file the page made.
-    if (!d && on && (name === 'toDataURL' && !this.declares(name) || name === 'createObjectURL' && keyName(on.property ?? {}, on.computed) === 'URL' && this.builtin(bare(on.object), f, /^(?:window|self|globalThis)$/))) return this.start('fixed', n, f);
+    // The address of a picture that a canvas drew.
+    if (!d && on && name === 'toDataURL' && !this.declares(name)) return this.start('fixed', n, f);
     if (name === 'getItem' && /(?:^|\.)(?:local|session)Storage$/.test(f.text.slice(Math.max(on?.start ?? 0, (on?.end ?? 0) - 16), on?.end ?? 0))) return this.start('unknown', n, f, path, KEPT);
     if (MADE.test(name) && (MAKERS.test(d?.ext ?? '') || on && (this.builtin(on, f, /^(?:crypto|URL)$/) || name === 'digest' && this.hashes(on, f)))) return this.start('fixed', n, f);
     if (name === 'useLocation' && path[0] === 'state') return this.start('unknown', n, f, path, 'it is what this app gave the page as it went there');

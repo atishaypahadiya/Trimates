@@ -655,7 +655,7 @@ function judge(f, flow, kinds, push) {
 const IN_TEXT = [
   ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=|\s*(?:''|""|'[^'\n]*'|"[^"\n]*")[^\S\n]*(?:[;}]|\n(?!\s*\+)|\\?["'](?=[\s>/])))|insertAdjacentHTML\(|document\.write\((?!\s*(?:'[^'\n]*'|"[^"\n]*")\s*\))|\bv-html=/g, 'writes HTML into a page with a value in it'],
   ['dynamic-eval', /(?<![\w$.])(?:eval|Function)\(/g, 'runs code built at run time'],
-  ['unsafe-url-scheme', /window\.open\((?!\s*(?:['"`)]|(?:window\.)?URL\.createObjectURL))|\.href\s*=(?!=|\s*(?:['"`](?!\s*javascript:)|(?:window\.)?URL\.createObjectURL|(?:window\.)?location\.(?:origin|pathname|href)\s*[;+}]))|\bhref=\{(?!\s*['"`])|(?<=\s):href="/g, 'opens or links to an address that it works out'],
+  ['unsafe-url-scheme', /window\.open\((?!\s*(?:['"`)]))|\.href\s*=(?!=|\s*(?:['"`](?!\s*javascript:)|(?:window\.)?location\.(?:origin|pathname|href)\s*[;+}]))|\bhref=\{(?!\s*['"`])|(?<=\s):href="/g, 'opens or links to an address that it works out'],
 ];
 // l = document.createElement('link'); l.href = file: a page loads from it, and nobody follows it.
 function loadedIn(text, m, all) {
