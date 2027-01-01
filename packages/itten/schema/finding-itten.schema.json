@@ -437,6 +437,11 @@
         "note": { "type": "string", "minLength": 1 }
       }
     },
+    "rest": {
+      "type": "string",
+      "minLength": 1,
+      "description": "On a finding about a whole app, beside fix or offer: what of it they do not settle, by name, and why."
+    },
     "unready": {
       "type": "string",
       "minLength": 1,

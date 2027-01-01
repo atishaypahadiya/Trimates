@@ -65,6 +65,9 @@ export function measures() {
   const filled = (s) => col(s.backgroundColor)[3] > 0.02 || s.backgroundImage !== 'none';
   const boxed = (s) => filled(s) || drawn(s).filter(Boolean).length >= 3;
 
+  // What an element is known by in the source: its tag, its classes, its own names, and what it stands in.
+  const who = (el) => ({ tag: el.localName, classes: classes(el), attrs: Object.fromEntries(['id', 'name', 'type'].map((k) => [k, el.getAttribute(k) ?? ''])), up: near(el, 5).map((a) => ({ tag: a.localName, classes: classes(a) })) });
+
   const FIELD = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=range]):not([type=color]):not([type=file]), textarea, select';
   const BUTTON = 'button, [role=button], input[type=button], input[type=submit], input[type=reset], a[href]';
   const LISTED = 'nav, [role=menu], [role=menubar], [role=listbox], [role=tablist], [role=tree], [role=grid], [role=radiogroup], [role=navigation]';
@@ -115,7 +118,7 @@ export function measures() {
     const listed = !!el.closest(LISTED) || el.hasAttribute('aria-pressed') || /^(menuitem|option|tab|switch|radio|checkbox)/.test(el.getAttribute('role') || '');
     const at = box(el);
     const c = {
-      kind, tag: el.localName, type: el.getAttribute('type') || '', sel: sel(el), classes: classes(el), region: regionOf(el), listed,
+      kind, ...who(el), type: el.getAttribute('type') || '', sel: sel(el), region: regionOf(el), listed,
       text: say(el.localName === 'input' ? (kind === 'button' ? el.value : '') : kind === 'button' ? el.innerText : ''),
       name: say(el.getAttribute('aria-label') || el.labels?.[0]?.innerText || el.getAttribute('placeholder') || el.getAttribute('name')),
       ...at, font: r1(px(s.fontSize)), line: r1(px(s.lineHeight)), corner: r1(Math.min(px(s.borderTopLeftRadius), at.h / 2)),
@@ -135,15 +138,27 @@ export function measures() {
       c.opens = el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded') || el.localName === 'summary';
       c.spread = /space-|stretch/.test(s.justifyContent) && el.children.length > 1;
     } else if (kind === 'button') Object.assign(c, { lines: 1, card: false, icon: false });
-    if (kind === 'checkbox') Object.assign(c, { own: s.appearance === 'none', accent: s.accentColor === 'auto' ? null : col(s.accentColor) });
+    if (kind === 'checkbox') Object.assign(c, { own: s.appearance === 'none', accent: s.accentColor === 'auto' ? null : col(s.accentColor), held: getComputedStyle(el.parentElement).accentColor !== 'auto' });
     if (/field|select|text area/.test(kind)) c.at = document.activeElement === el ? null : shows(el, el.getBoundingClientRect());
     // What narrows a list has no label of its own and sends no form.
     if (kind === 'field' && /^(search|text)$/.test(el.type) && (el.type === 'search' || !el.labels?.length && !el.closest('form'))) {
       const capped = [el, ...near(el, 3)].find((e) => Math.abs(px(getComputedStyle(e).maxWidth) - e.getBoundingClientRect().width) < 1 && !getComputedStyle(e).maxWidth.endsWith('%'));
-      if (capped) c.cap = { sel: sel(capped), classes: classes(capped), w: r1(capped.getBoundingClientRect().width) };
+      if (capped) c.cap = { sel: sel(capped), ...who(capped), w: r1(capped.getBoundingClientRect().width) };
     }
     index.set(el, items.length);
     items.push(c);
+  }
+
+  // How many of the other controls in its own bar, menu or header are as high as it is.
+  const BARS = 'nav, aside, header, footer, [role=navigation], [role=toolbar], [role=complementary], [role=banner], [role=contentinfo]';
+  for (const [el, i] of index) {
+    if (items[i].kind !== 'button') continue;
+    for (let bar = el.parentElement?.closest(BARS); bar; bar = bar.parentElement?.closest(BARS)) {
+      const others = [...index].filter(([e, j]) => j !== i && bar.contains(e) && !el.contains(e));
+      if (others.length < 2) continue;
+      items[i].group = { same: others.filter(([, j]) => Math.abs(items[j].h - items[i].h) < 0.6).length, of: others.length };
+      break;
+    }
   }
 
   // The two that stand side by side with nothing between, in one short container.
@@ -199,7 +214,8 @@ export function measures() {
       }
     }
     const field = control ? index.get(control) : loose;
-    labels.push({ sel: sel(el), region: regionOf(el), words: sel(words), text: say(words.textContent, 40), classes: classes(words), points: el.getAttribute('for'), joined: !!control, field: field ?? null, kind: field == null ? null : items[field].kind, ...labelStyle(words) });
+    const sole = [...el.querySelectorAll('*'), el].every((e) => words.contains(e) || e.closest('select, textarea, button') || ![...e.childNodes].some((c) => c.nodeType === 3 && c.data.trim()));
+    labels.push({ sel: sel(el), region: regionOf(el), words: sel(words), text: say(words.textContent, 40), classes: classes(words), points: el.getAttribute('for'), joined: !!control, field: field ?? null, kind: field == null ? null : items[field].kind, label: { ...who(el), text: say(el.textContent, 40) }, worded: { ...who(words), text: say(words.textContent, 40) }, sole, ...labelStyle(words) });
   }
 
   const ACTS = 'a[href], button, input:not([type=hidden]), select, textarea';
@@ -219,7 +235,7 @@ export function measures() {
     const title = t.matches('h1, h2, h3, h4') ? t : t.querySelector('h1, h2, h3, h4');
     if (!title || !control || !index.has(control) || !items[index.get(control)].boxed) continue;
     const a = t.getBoundingClientRect(), b = c.getBoundingClientRect();
-    heads.push({ sel: sel(el), classes: classes(el), title: say(title.textContent, 40), text: say(control.innerText || control.getAttribute('aria-label'), 40), under: b.top >= a.bottom - 1, firm: getComputedStyle(control).whiteSpace === 'nowrap' || !/\s/.test(control.innerText.trim()), w: r1(el.getBoundingClientRect().width) });
+    heads.push({ ...who(el), sel: sel(el), title: say(title.textContent, 40), text: say(control.innerText || control.getAttribute('aria-label'), 40), under: b.top >= a.bottom - 1, firm: getComputedStyle(control).whiteSpace === 'nowrap' || !/\s/.test(control.innerText.trim()), w: r1(el.getBoundingClientRect().width) });
   }
 
   // Where a table's words begin against the heading above it, when nothing draws a box round the table.
@@ -258,6 +274,17 @@ export function measures() {
     }
     return runs.get(p).has(e);
   });
+  // What is painted behind a text by what it stands in, from the nearest to the first that hides the rest. Null with a picture.
+  const behind = new Map();
+  const grounds = (el) => {
+    if (!el) return [];
+    if (!behind.has(el)) {
+      const s = getComputedStyle(el), c = col(s.backgroundColor);
+      const below = c[3] > 0.99 && s.backgroundImage === 'none' ? [] : grounds(el.parentElement);
+      behind.set(el, s.backgroundImage !== 'none' || !below ? null : c[3] > 0.01 ? [{ sel: sel(el), colour: c, classes: classes(el) }, ...below] : below);
+    }
+    return behind.get(el);
+  };
   const LARGE = (size, weight) => size >= 24 || (size >= 18.66 && weight >= 700);
   const texts = [];
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -272,7 +299,7 @@ export function measures() {
     if (!q) continue;
     const size = r1(px(s.fontSize)), weight = px(s.fontWeight), moving = el.getAnimations({ subtree: false }).some((a) => a.playState === 'running');
     const [r, g, b, a] = col(s.webkitTextFillColor);
-    texts.push({ sel: sel(el), region: regionOf(el), widget: mark(el), classes: classes(el), text: say(n.data, 40), size, weight, large: LARGE(size, weight), colour: [r, g, b, Math.round(a * opacity(el) * 100) / 100], at: moving ? null : shows(el, q) });
+    texts.push({ sel: sel(el), region: regionOf(el), widget: mark(el), classes: classes(el), text: say(n.data, 40), size, weight, large: LARGE(size, weight), colour: [r, g, b, Math.round(a * opacity(el) * 100) / 100], at: moving ? null : shows(el, q), grounds: grounds(el) });
   }
 
   return {

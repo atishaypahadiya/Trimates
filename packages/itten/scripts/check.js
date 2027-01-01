@@ -89,6 +89,8 @@
 //   to the wrong line, or its clean twin is reported (scripts/app-test.js);
 // - the edit an app's finding brings does not settle it, brings another, or
 //   moves what the finding does not name (scripts/app-fix-test.js);
+// - an edit comes to a planted source where it would be wrong, or none where
+//   it is right (scripts/ready-test.js);
 // - skills/itten does not match the repository's protocol, inspector,
 //   schemas and lockfile, its SKILL.md breaks the Agent Skills
 //   specification, or a copy of it does not run on its own
@@ -524,6 +526,12 @@ try {
   for (const f of await appTest()) fail('App', f);
 } catch (e) {
   fail('App', `the app test could not run: ${e.message.split('\n')[0]}`);
+}
+try {
+  const { run: readyTest } = await import('./ready-test.js');
+  for (const f of await readyTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the test of edits on planted sources could not run: ${e.message.split('\n')[0]}`);
 }
 try {
   const { run: appFixTest } = await import('./app-fix-test.js');

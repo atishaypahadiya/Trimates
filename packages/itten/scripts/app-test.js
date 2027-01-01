@@ -30,7 +30,7 @@ const PLANTED = [
   ['row-offset', 1, /stand 24 px apart.*"Group name" and "Note"/, 'align-items: end'],
   ['button-words', 1, /"Create group".*"Save changes"/, 'btn full">Create group'],
   ['checkbox-blue', 1, /#6D28D9/, null],
-  ['head-wrap', 1, /"Invite" under "Invitations"/, 'class="head"'],
+  ['head-wrap', 1, /"Invite" under "Invitations"/, '.head { display: flex; flex-wrap: wrap'],
   ['filter-width', 1, /384 px wide on 2 pages and 448 px on \/settings\.html/, null],
   ['label-style', 1, /"Time zone" in 13 px Georgia/, 'text-serif" for="s3"'],
   ['button-twins', 1, /"Import" is (36 px on \/index\.html and 28|28 px on \/settings\.html and 36)/, 'padding: '],

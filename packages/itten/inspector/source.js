@@ -5,6 +5,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, extname } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { openMarkup } from './markup.js';
 
 const STYLE = new Set(['.css', '.scss', '.sass', '.less', '.pcss', '.postcss']);
 const MARKUP = new Set(['.html', '.htm', '.ejs', '.erb', '.hbs', '.handlebars', '.mustache', '.vue', '.svelte', '.astro', '.jsx', '.tsx', '.js', '.ts', '.mjs', '.php', '.twig', '.njk', '.liquid', '.jinja', '.jinja2', '.j2', '.pug', '.haml', '.slim', '.py', '.rb', '.ex', '.heex', '.templ', '.gohtml', '.tmpl', '.cshtml', '.razor']);
@@ -97,6 +98,7 @@ export function openSource(root) {
 
   // Which files a page was made from, told by the class lists and ids that only one file holds.
   const shownBy = new Map();
+  const markup = openMarkup(files, (page) => shownBy.get(page) ?? new Map());
   const made = (page) => { const all = page === undefined ? [...shownBy.values()] : [shownBy.get(page) ?? new Map()]; return (file) => all.reduce((n, m) => n + (m.get(file) ?? 0), 0); };
 
   // Whether two class lists are two answers to one question, as the sizes of a component are: `small ? 'h-9' : 'h-12'`.
@@ -115,6 +117,7 @@ export function openSource(root) {
   const entries = files.filter((f) => f.style && /@tailwind\s+utilities|@import\s+(url\()?['"]tailwindcss/.test(f.text));
   const shared = (a, b) => { const [x, y] = [a.split('/'), b.split('/')]; let n = 0; while (n < x.length - 1 && x[n] === y[n]) n++; return n; };
 
+  const BASE = /^(:root|:host|html|@theme.*)$/;
   const clean = (s) => s.replace(/\[data-v-[\w-]+\]/g, '').replace(/\s+/g, ' ').trim();
   return {
     files: files.length,
@@ -145,7 +148,7 @@ export function openSource(root) {
       let at = null;
       for (let hops = 0; hops < 5; hops++) {
         const set = styles.filter((d) => d.prop === name);
-        const base = set.length > 1 ? set.filter((d) => /^(:root|:host|html|@theme.*)$/.test(d.selector.split(',')[0].trim())) : set;
+        const base = set.length > 1 ? set.filter((d) => BASE.test(d.selector.split(',')[0].trim())) : set;
         if (base.length !== 1) return at;
         at = { name, value: base[0].value, themes: set.length, ...placed(base[0]), decl: base[0] };
         const next = /var\(\s*(--[\w-]+)/.exec(base[0].value);
@@ -171,8 +174,15 @@ export function openSource(root) {
     },
     holding: (token) => holding.get(token) ?? [],
     uses: (pattern) => [...holding.keys()].some((t) => pattern.test(t)),
-    // The custom properties of the page's root, those that a theme changes among them.
-    roots: () => styles.filter((d) => /^--/.test(d.prop) && /^(:root|html)$/.test(d.selector)),
+    markup,
+    at: ({ file, text }, at) => { const { line, reason } = placed({ file, text, at }); return { file, line, reason }; },
+    // The custom properties the page's root has, those that a theme changes among them.
+    roots: () => styles.filter((d) => /^--/.test(d.prop) && d.selector.split(',').some((s) => /^(:root|html)$/.test(s.trim()))),
+    // The other steps of the scale a custom property is one of: --gray-300 and --gray-500 for --gray-400.
+    steps(name) {
+      const stem = /^(--.*?-)\d+$/.exec(name)?.[1];
+      return stem ? [...new Set(styles.filter((d) => d.prop !== name && d.prop.startsWith(stem) && /^\d+$/.test(d.prop.slice(stem.length))).map((d) => d.prop))].map((p) => this.token(p)).filter(Boolean) : [];
+    },
     // How often a class list is written out just so, wherever it is.
     copies: (l) => (holding.get(l.tokens[0]) ?? []).filter((x) => x.tokens.length === l.tokens.length && x.tokens.every((t) => l.tokens.includes(t))).length,
     // Whether the first's class was chosen in the same component that gives the second its own.
@@ -191,7 +201,8 @@ export function openSource(root) {
       const longest = (ls) => { const most = Math.max(...ls.map((l) => l.tokens.length)); return ls.filter((l) => l.tokens.length === most); };
       const shown = [made(page), made()].map((of) => longest(fit.filter((l) => of(l.file) && l.tokens.length > 1)).sort((a, b) => of(b.file) - of(a.file))).find((ls) => ls.length) ?? longest(fit);
       const sites = shown.map((l) => { const { file, line } = placed(l); return { file, line }; });
-      return { ...placed(shown[0]), places: sites.length, sites, spot: shown[0] };
+      // sure: no other text in the whole project holds as much of it, so this is the place, whatever page it is on.
+      return { ...placed(shown[0]), places: sites.length, sites, spot: shown[0], sure: longest(fit).length === 1 };
     },
   };
 }
