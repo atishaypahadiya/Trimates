@@ -312,6 +312,7 @@ rate-limits.js	elsewhere	isAuth
 rate-limits.js	subject	!c
 rate-limits.js	subject	!c.arg
 rate-limits.js	subject	at === null
+rate-limits.js	subject	r.kind !== 'action' && (setsAnothers(says, sent) || otherSession(says, () => !sentNoSecret(sent) || opensSession(follow.reach(ctx, [from, to]))))
 rls-disabled.js	subject	t.rls.on
 rls-disabled.js	subject	!roles.length
 rls-disabled.js	subject	!t.opened

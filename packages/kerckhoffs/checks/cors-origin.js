@@ -19,7 +19,8 @@
 // An Origin echoed to anyone with no credentials gives no more than '*' does,
 // '*' with credentials: true is a pair browsers refuse, and where the caller is
 // told by its Authorization header alone another site has nothing to send:
-// each is to be checked by hand.
+// each is to be checked by hand. So is one where the code sets its cookies to
+// SameSite=Lax or Strict, which another site's fetch does not carry.
 // cors() with no options sends '*' without credentials: browsers send no
 // cookies with it, so it is not judged (HDR-08 asks that '*' cover only
 // public responses, which only a reading of every route's data could say).
@@ -40,6 +41,9 @@ import { echoed } from '../lib/origin-read.js';
 import { holdsOrigin } from '../lib/origin-pattern.js';
 import { parseText } from '../lib/parse.js';
 import { projectOf } from '../lib/refs.js';
+import { follower } from '../lib/follow.js';
+import { cookieSite, sharesDomain } from '../lib/cookie-site.js';
+import { sameSiteOf } from '../lib/guards.js';
 
 export const CHECK = 'cors-origin';
 // 'http://localhost:' ends the host, so nothing longer can follow it.
@@ -81,6 +85,8 @@ const readsOrigin = (tokens, a, b) => {
   return false;
 };
 
+const fixedOrigin = (t) => t?.type === 'str' && !['*', 'null', ''].includes(t.value);
+
 // How a cors origin option admits origins: 'any', 'loose', 'null', or null when exact.
 function originOption(tokens, a, b) {
   const v = tokens[a];
@@ -112,7 +118,14 @@ function originOption(tokens, a, b) {
     if (by && !by.doubt) return by;
     unsure ??= by;
   }
-  if (!isFn && a !== b && isName(range.at(-1), 'true') && ['||', '??', ':'].some((p) => isPunct(range.at(-2), p))) return { how: 'any', why: 'origin falls back to true, which reflects every origin', doubt: 'it reflects every origin only where a setting is missing, and whether it is missing where this runs was not seen' };
+  // NODE_ENV === 'production' ? false : true is open where it is developed, and only there.
+  const asks = range.findIndex((t) => isPunct(t, '?'));
+  const test = range.slice(0, Math.max(0, asks)).map((t) => (t.type === 'str' ? `'${t.value}'` : t.value)).join('');
+  const inProduction = range.slice(asks + 1, -2);
+  const closed = inProduction.length === 1 && (isName(inProduction[0], 'false') || fixedOrigin(inProduction[0]))
+    || isPunct(inProduction[0], '[') && closing(inProduction, 0) === inProduction.length - 1 && inProduction.slice(1, -1).every((t) => fixedOrigin(t) || isPunct(t, ','));
+  if (!isFn && isName(range.at(-1), 'true') && isPunct(range.at(-2), ':') && closed && /^(?:process\.env\.)?NODE_ENV===?'production'$/.test(test)) return null;
+  if (!isFn && a !== b && isName(range.at(-1), 'true') && ['||', '??', ':'].some((p) => isPunct(range.at(-2), p))) return { how: 'any', why: 'origin falls back to true, which reflects every origin', doubt: 'it reflects every origin only where what stands before that does not hold, and how it is where this runs was not seen' };
   if (!isFn) return unsure;
   let suffix = null;
   for (let k = 0; k < range.length; k++) {
@@ -293,6 +306,8 @@ function handed(tokens) {
   return out;
 }
 
+const READS = ' With credentials: true, a page of any such site can call this API from the browser of a signed-in user and read the answers, where the cookie that knows them goes along: one that is SameSite=Lax or Strict does not.';
+
 const extension = (locations, note, rules) => checked({ strength: 'MUST', cwe: ['CWE-942', 'CWE-346'], asvs: ['v5.0.0-3.4.2'], top10: ['A02:2025', 'A07:2025'], fix: { kind: 'guided', locations, note } });
 
 export function run(root) {
@@ -313,6 +328,14 @@ export function run(root) {
     findings.push(isAside(file) ? aside(f, ASIDE) : doubt ? byHand(f, doubt) : f);
   };
   const FIX = "Allow an exact list of origins: cors({ origin: ['https://app.example'], credentials: true }), or compare the request's Origin with a Set of full origins and set Access-Control-Allow-Origin only on a match, with Vary: Origin. Never echo the Origin unchecked, never allow 'null', never match by prefix, suffix or substring.";
+  // A page of another site cannot fetch with a cookie that is Lax or Strict:
+  // said only where each cookie the code sets is, one that signs in is among them,
+  // and no page of someone else's is the same site.
+  const heldBack = (file) => {
+    const [follow, project] = [follower(root), projectOf(root, file) ?? '.'];
+    const set = cookieSite(follow, project);
+    return /^(?:lax|strict)$/.test(set?.site) && sameSiteOf(follow, project) === set.site && !sharesDomain(follow, project) ? `the code sets its cookies to SameSite=${set.site === 'lax' ? 'Lax' : 'Strict'} (${set.file}:${set.line}), and what another site fetches does not carry such a cookie` : null;
+  };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
     if (!read) return;
@@ -338,10 +361,10 @@ export function run(root) {
         push(file, { line: tokens[o[0]].line, column: tokens[o[0]].column }, rules,
           how.how === 'star'
             ? `${file}:${tokens[o[0]].line}: cors() is given origin '*' with credentials: true. Browsers refuse that pair, so the usual next step is to reflect the Origin instead, which lets any site read signed-in users' responses. Name the origins that may call this API.`
-            : `${file}:${tokens[o[0]].line}: cors() admits more than a fixed list of origins: ${how.why}.${credentials ? ' With credentials: true, any site a signed-in user visits can call this API with their cookies and read the answers: their data, and any token in them.' : ' Any site can read these responses from a visitor\'s browser.'} Allow an exact list of origins instead.`, FIX, how.how === 'star' ? 'browsers refuse that pair, so no signed-in answer is read by another site while it stands' : how.doubt ?? (how.how !== 'any' ? null
+            : `${file}:${tokens[o[0]].line}: cors() lets in more than a fixed list of origins: ${how.why}.${credentials ? READS : " Any site can read these answers from a visitor's browser: that matters where they are not meant for everyone."} Name the origins that may call this API.`, FIX, how.how === 'star' ? 'browsers refuse that pair, so no signed-in answer is read by another site while it stands' : how.doubt ?? (how.how !== 'any' ? null
               : sends === null ? 'whether credentials go with it was not seen, and with none it gives another site no more than * would'
                 : sends === false ? 'with no credentials it gives another site no more than * would, and whether these answers are public was not seen'
-                : apart && !mayKeepCookies(root, file) ? 'nothing in the project was seen to use a cookie, and another site has nothing else to send for a visitor' : null));
+                : apart && !mayKeepCookies(root, file) ? 'nothing in the project was seen to use a cookie, and another site has nothing else to send for a visitor' : heldBack(file)));
         continue;
       }
       // Access-Control-Allow-Origin set in code.
@@ -378,15 +401,16 @@ export function run(root) {
       const exact = said.said === 'exact';
       if (exact && vary && proved({ check: CHECK, file, line: t.line }, 'the Origin is one of a fixed list where it is sent back, and caches are told so', { file, line: t.line })) continue;
       const rules = credentials ? ['HDR-08', 'HDR-09'] : ['HDR-08'];
-      const why = exact ? 'checked, but sent without Vary: Origin, so a cache can serve one origin\'s answer to another'
-        : said.said === 'loose' ? `matched with ${said.how}, so a look-alike origin passes` : 'echoed with no check against a list';
+      const why = exact ? "and compares it with fixed ones, but sends no Vary: Origin, so a cache can serve one origin's answer to another"
+        : said.said === 'loose' ? `and tests it with ${said.how}, which a look-alike origin passes`
+          : said.said === 'unread' ? `${said.asks ? `as ${said.asks}() gives it` : 'after something was asked about it'}, and which origins that lets through was not followed` : 'and no check of it against a list was found';
       const doubt = exact || said.said === 'loose' ? null
-        : said.said === 'unread' ? 'something is asked about the Origin first, and not all of what that lets through was read'
+        : said.said === 'unread' ? 'a fixed list may well be what is asked there, and then nothing is wrong'
           : !credentials && holds(tokens, /^access-control-allow-credentials$/i) ? 'whether Access-Control-Allow-Credentials goes with it was not seen'
           : !credentials ? 'with no Access-Control-Allow-Credentials it gives another site no more than * would, and whether these answers are public was not seen'
-            : byToken(root, file, tokens) ? 'this file knows its callers by the Authorization header and nothing in the project reads a cookie, and another site has no such header to send for a visitor' : null;
+            : byToken(root, file, tokens) ? 'this file knows its callers by the Authorization header and nothing in the project reads a cookie, and another site has no such header to send for a visitor' : heldBack(file);
       push(file, { line: t.line, column: t.column }, exact ? ['HDR-08'] : rules,
-        `${file}:${t.line} sets Access-Control-Allow-Origin from the request's Origin header, ${why}.${credentials && !exact ? ' With Access-Control-Allow-Credentials: true, any site a signed-in user visits can call this API with their cookies and read the answers.' : ''} Compare the Origin with an exact list of full origins, set the header only on a match, and send Vary: Origin.`, FIX, doubt);
+        `${file}:${t.line} sends the request's Origin back as Access-Control-Allow-Origin, ${why}.${credentials && !exact ? READS.replace('credentials: true', 'Access-Control-Allow-Credentials: true').replace('any such site', said.said === 'unread' ? 'a site it lets through' : 'any such site') : ''} ${said.said === 'unread' ? 'See that it compares the whole Origin with a fixed list, and that Vary: Origin is sent' : exact ? 'Send Vary: Origin too' : 'Compare the Origin with an exact list of full origins, set the header only on a match, and send Vary: Origin'}.`, FIX, doubt);
     }
   });
   // Header tables.

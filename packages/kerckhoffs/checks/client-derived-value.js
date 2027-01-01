@@ -66,6 +66,14 @@ const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upse
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|upsert|merge)\b/i;
 const ADMIN = /admin|staff|role/i;
 const KIND = (f) => (/total|amount|price|subtotal|cost|discount|balance|credits/i.test(f) ? 'a price or amount' : /role|admin/i.test(f) ? 'a role' : /owner|user|author|sender|creator/i.test(f) ? 'an owner' : /status|paid/i.test(f) ? 'a payment or workflow state' : 'a score or plan');
+// Where each kind is to be taken from instead.
+const FROM = {
+  'a price or amount': 'Take prices and totals from the product records.',
+  'a role': 'Take roles from your own records, and let only an administrator change one.',
+  'an owner': 'Take the owner from the session.',
+  'a payment or workflow state': 'Take the payment state from the payment provider, and let only those move a state whose step it is.',
+  'a score or plan': 'Work it out on the server, from your own records.',
+};
 
 // Write calls in from..to: [{ at, from, to }] with their argument range.
 function writes(tokens, from, to) {
@@ -493,7 +501,7 @@ function judge(r, report, on, columnsOf, random) {
       || (e.v.name === 'fetch' ? [e.v] : chain(e.v).filter((l) => l.name === 'fetch' && l.args).map((l) => l.v ?? l)).flatMap((w) => w.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => PROVIDER.test(isStr(w) ? w.v : w.k === 'tpl' ? w.parts.filter((p) => typeof p === 'string').join(' ') : w.name ?? ''))));
     return pays;
   };
-  const kept = operations(r.trace).map((o) => ({ ...o, pays: paid(o) })).filter((o) => o.op?.write || o.pays);
+  const kept = operations(r.trace).map((o) => ({ ...o, pays: paid(o) })).filter((o) => o.op?.write || o.pays).map((o) => ({ ...o, e: atWrite(r.trace, o.e) }));
   if (!kept.length) { if (r.trace.opaque) on.unsure(r.trace.opaque); else on.safe('writes-nothing', r); }
   for (const { e, op, pays } of on.each(kept)) {
     // Every field of a body its sender signed is the sender's word.
@@ -539,6 +547,17 @@ function judge(r, report, on, columnsOf, random) {
   if (unsure) { report(r, ...unsure); return { found: true, judged: true }; }
   return { found: false, judged: rowsWritten(r.trace).length > 0 };
 }
+const ASKS = /^(?:require|ensure|assert|authori[sz]e)[A-Z]\w*$/;
+// saved.email.subarray(0, 9): a call on what the write gave back, and the line
+// to name is the write's.
+const ON_ANSWER = /^(?:subarray|slice|substring|toString|trim|split|map|filter|find|forEach|join|replace|toLowerCase|toUpperCase|toISOString|getTime|includes|startsWith|endsWith)$/;
+const atWrite = (trace, e) => {
+  const links = chain(e.v);
+  const cut = links.findIndex((l) => l.args && ON_ANSWER.test(l.name ?? ''));
+  const own = cut > 0 && links.slice(0, cut).reverse().map((l) => dataOp(l.v)?.write && trace.events.find((q) => q.type === 'call' && q.v === l.v)).find(Boolean);
+  return own ? { ...e, file: own.file, line: own.line, column: own.column } : e;
+};
+const GUARD = /^(?:require|ensure|check|verify|assert|only|is|allow|authori[sz]e|guard)\w*(?:Admin|Owner|Staff|Manager|Role|Permission)|^(?:admin|owner|staff)(?:Only|Guard|Required)$/i;
 const words = (list) => { const out = []; for (const v of list) find(v, (w) => { if (isStr(w)) out.push(w.v); return false; }); return out.join(' '); };
 
 const RUNS_IT = /owner|manager|seller|vendor|merchant/i;
@@ -568,14 +587,23 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   let judged = 0;
+  // requireAdmin, between the path and the handler: a name proves nothing, and a
+  // reader who sees it there should not be told that nothing was found.
+  const guardBy = (r) => {
+    const tokens = readJs(root, r.file, notes)?.tokens ?? [];
+    const at = tokens.findIndex((t) => t.line >= r.line);
+    const end = tokens.findIndex((t, k) => k > at && (isPunct(t, '=>') || isName(t, 'function')));
+    return at < 0 || end < 0 ? null : tokens.slice(at, Math.min(end, at + 80)).filter((t) => t.type === 'name').map((t) => t.value).sort((a, b) => GUARD.test(b) - GUARD.test(a)).find((name) => GUARD.test(name) || ASKS.test(name)) ?? null;
+  };
   const report = (r, fields, locations, doubt = null) => {
     const kinds = [...new Set(fields.map(KIND))];
+    const guard = guardBy(r);
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} takes ${fields.join(', ')} from the request and writes ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')} the client chooses. A request can set its own ${fields.join(' or ')}. Derive ${fields.length > 1 ? 'these' : 'it'} on the server: prices and totals from the product records, the owner from the session, roles from your own records, payment state from the payment provider.`,
+      message: `${r.method} ${r.path} writes ${fields.join(', ')} as the request gives ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')}. ${guard ? `${guard} stands in front, and whether it lets by only those who may choose ${fields.length > 1 ? 'them' : 'it'} was not settled` : `No check that the sender may choose ${fields.length > 1 ? 'them' : 'it'} was found before that`}. Where nothing makes sure of that, any sender sets ${fields.length > 1 ? 'them' : 'it'} at will. ${kinds.map((k) => FROM[k]).join(' ')}`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-03'],

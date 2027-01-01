@@ -1147,7 +1147,9 @@ Per route, in such an app, two findings:
     route, since one middleware fixes them all;
   - a GET route that writes (an insert, update or delete, as
     unauthenticated-write reads them), which no forgery check can
-    protect: a link or an image tag sends it. One finding per route.
+    protect: a link sends it, with the cookie unless that is Strict. Not one
+    that only notes when a session was last seen or puts off its end, or adds
+    a row that was missing and is the same whoever asks. One finding per route.
 A route is left out where the code shows that another site cannot use it:
 nothing it runs knows the caller by a cookie, a layer before its router
 compares the Origin, or a Next.js handler refuses all but JSON. Where its
@@ -1155,8 +1157,11 @@ method or its JSON body makes a browser ask first and no answer in the code
 says yes, it is left to a person.
 SameSite cookies are a second layer, not the control (HDR-13): where the
 code sets Lax or Strict, the finding is left to a person.
-On Hono and Fastify, a SameSite=Strict cookie is taken for enough where the
-code shows no page of someone else's on the same site. The browser still
+On Hono and Fastify, a SameSite=Strict cookie is taken for enough, and a Lax
+one for a form and a WebSocket, where the code sets it on the cookie that
+knows the user, or on every cookie it sets (lib/cookie-site.js), and shows no
+page of someone else's on the same site. A link brings a Lax cookie along, so
+a GET that changes something is still reported. The browser still
 sends it along from another subdomain and from another port of the host:
 where someone else's pages run there, compare the Origin header as well.
 Next.js: route handlers are judged, and middleware.ts counts as the
@@ -1257,9 +1262,10 @@ a __Host- or __Secure- prefix (HDR-10) and HttpOnly (HDR-11): errors.
 Every cookie needs SameSite, and SameSite=None needs Secure (HDR-12): a
 warning when that is all that is missing. An attribute set to anything
 but a literal false (secure: process.env.NODE_ENV === 'production')
-counts as set; live mode (--live) shows what is sent. Options the code builds elsewhere (a spread, a variable not
-declared in the file as an object) leave the cookie unjudged, with a
-note. A cookie being cleared (maxAge: 0, clearCookie) is not judged, nor
+counts as set; live mode (--live) shows what is sent. Options built
+elsewhere are followed to the object or the function that gives them; where
+that was not done, the text says so, and the cookie is to be checked by
+hand. A cookie being cleared (maxAge: 0, clearCookie) is not judged, nor
 one put on a request that is passed on, in a map or in a client's own jar:
 no browser gets it. What @fastify/cookie is registered with as parseOptions
 holds for every cookie of its project. A session cookie with all of Secure,
@@ -1417,7 +1423,8 @@ app.enableCors({...}) and a name of the file that is handed to one of them.
 An Origin echoed to anyone with no credentials gives no more than '*' does,
 '*' with credentials: true is a pair browsers refuse, and where the caller is
 told by its Authorization header alone another site has nothing to send:
-each is to be checked by hand.
+each is to be checked by hand. So is one where the code sets its cookies to
+SameSite=Lax or Strict, which another site's fetch does not carry.
 cors() with no options sends '*' without credentials: browsers send no
 cookies with it, so it is not judged (HDR-08 asks that '*' cover only
 public responses, which only a reading of every route's data could say).

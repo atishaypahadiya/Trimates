@@ -412,7 +412,7 @@ function looseIn(value, given, unknown, shown = () => {}) {
     if (s?.type === 'choice' || s?.type === 'boolean' || s?.type === 'string' && (!madeNumber(s) || DIGITS.test(s.pattern ?? '')) || s?.changed && clamped(s.changed)) { shown('one-of-a-few', s); return; }
     if (w.src.valid && s && !s.type) { unknown(`the schema that checks ${field} could not be read`); return; }
     const ends = endsOf(w, facts);
-    if (madeNumber(s) ? !ends.lower || !ends.upper : !(ends.lower || typeof s?.min === 'number') || !(ends.upper || typeof s?.max === 'number' || !!s?.max?.v)) out.push({ field, v: w }); else shown('bounded', ends.by ?? s);
+    if (madeNumber(s) ? !ends.lower || !ends.upper : !(ends.lower || typeof s?.min === 'number') || !(ends.upper || typeof s?.max === 'number' || !!s?.max?.v)) out.push({ field, v: w, lower: ends.lower || typeof s?.min === 'number', upper: ends.upper || typeof s?.max === 'number' || !!s?.max?.v }); else shown('bounded', ends.by ?? s);
   };
   // A whole body its schema was meant to hold, and { quantity: body.tickets }.
   const fields = (w, s, depth) => {
@@ -470,7 +470,7 @@ function looseIn(value, given, unknown, shown = () => {}) {
     if (s?.type === 'string' && !(s.pattern && inPattern()) && !long && !ends.lower && !ends.upper && !clamps.length && typeof s.min === 'number' && (typeof s.max === 'number' || s.max?.v)) { unknown(`${field} is a text, and only how long it is was held: what number it says could not be told`); return false; }
     const lower = ends.lower || clamps.includes('max') || !long && typeof s?.min === 'number';
     const upper = ends.upper || clamps.includes('min') || !long && (typeof s?.max === 'number' || !!s?.max?.v);
-    if (!lower || !upper) out.push({ field, v: w }); else shown('bounded', ends.by ?? (clamps.length ? held : s));
+    if (!lower || !upper) out.push({ field, v: w, lower, upper }); else shown('bounded', ends.by ?? (clamps.length ? held : s));
     return false;
   }, (w) => !!w.clamp || partial(w) || opaque(w));
   walk(value, []);
@@ -616,12 +616,13 @@ export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
-  const report = (r, names, use, locations, why = null) => findings.push(((f) => (why ? byHand(f, why) : f))(weigh(r.framework, finding({
+  // sides: the end that is held for every one of them, where that was read.
+  const report = (r, names, use, locations, why = null, sides = {}) => findings.push(((f) => (why ? byHand(f, why) : f))(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
     fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-    message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${use.file}:${use.line}) without checking ${names.length > 1 ? 'their' : 'its'} range on both sides, so -3 or 1000000 is accepted: a negative quantity or amount lowers a total, a huge one inflates it. Check type and range on the server before use (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
+    message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${use.file}:${use.line}), and no check of ${sides.lower ? 'a highest' : sides.upper ? 'a lowest' : 'both a lowest and a highest'} value was found before that. ${sides.lower ? 'Where none is made, a huge one such as 1000000 gets through, and can inflate what it goes into.' : sides.upper ? 'Where none is made, a negative one such as -3 gets through, and can lower a total or a balance.' : 'Where it is a number that is counted with, a negative one that gets through can lower a total or a balance, and a huge one can inflate it.'} Check type and range on the server before use (Number.isInteger(quantity) && quantity >= 1 && quantity <= 99), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
     floor: 'security',
     detection: ['static'],
     rules: ['INP-01'],
@@ -661,7 +662,7 @@ export function run(root) {
         check: CHECK,
         severity: 'error',
         fingerprint: fingerprint(CHECK, file, f.schema, f.name),
-        message: `${file}:${t.line}: the schema ${f.schema} accepts ${f.name} as a number with ${missing}, so ${!f.lower ? 'a negative value lowers a total or a balance' : 'a huge value passes'}. Quantities and amounts need both bounds: .int().min(1).max(99) for a quantity, .min(0) and a ceiling for an amount.`,
+        message: `${file}:${t.line}: the schema ${f.schema.replace(/^line /, 'at line ')} takes ${f.name} as a number with ${missing}. Where a request is read with it and nothing else checks the number, ${!f.lower ? 'a negative value gets through and can lower a total or a balance' : 'a huge value gets through'}. Give quantities and amounts both bounds: .int().min(1).max(99) for a quantity, .min(0) and a ceiling for an amount.`,
         floor: 'security',
         detection: ['static'],
         rules: ['INP-01'],
@@ -718,7 +719,7 @@ export function run(root) {
   const meta = { rule: 'INP-01', strength: 'MUST', cwe: ['CWE-20', 'CWE-1284'], asvs: ['v5.0.0-2.2.1', 'v5.0.0-2.2.2'], top10: ['A05:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether the numbers read from the request are bounded', (r, unknown, on) => {
     const hit = judge(r, unknown, schemas, on);
-    if (hit) report(r, [...new Set(hit.loose.map((l) => l.field))], place(hit.e), [place(hit.e)]);
+    if (hit) report(r, [...new Set(hit.loose.map((l) => l.field))], place(hit.e), [place(hit.e)], null, { lower: hit.loose.every((l) => l.lower), upper: hit.loose.every((l) => l.upper) });
     return !!hit;
   }, null, REASONS));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes bound the numbers and sizes they read'));

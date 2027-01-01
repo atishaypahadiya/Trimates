@@ -1371,7 +1371,7 @@ export default app
 import { betterAuth } from 'better-auth'
 import { bearer } from 'better-auth/plugins'
 import { Pool } from 'pg'
-export const auth = betterAuth({ database: new Pool({ connectionString: process.env.DATABASE_URL }), plugins: [bearer()] })
+export const auth = betterAuth({ database: new Pool({ connectionString: process.env.DATABASE_URL }), advanced: { defaultCookieAttributes: { sameSite: 'none', secure: true } }, plugins: [bearer()] })
 @@ file src/checkout.ts
 import { zValidator } from '@hono/zod-validator'
 import { inArray } from 'drizzle-orm'

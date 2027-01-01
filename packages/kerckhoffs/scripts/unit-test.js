@@ -1462,7 +1462,11 @@ const saidOf = (() => {
   };
 })();
 const whyOf = (check, files) => saidOf(check, files, (f) => f.kerckhoffs?.byHand?.why ?? '');
-const saysOf = (name, check, files, expected) => { const got = saidOf(check, files); ok(`${check}: ${name}`, got === expected, got || 'nothing'); };
+const saysOf = (name, check, files, expected, wording = null) => {
+  const got = saidOf(check, files);
+  const text = wording ? saidOf(check, files, (f) => f.message) : '';
+  ok(`${check}: ${name}`, got === expected && (!wording || wording.test(text)), got !== expected ? got || 'nothing' : text);
+};
 {
   const pkg = { 'package.json': '{"name":"x"}' };
   const page = '<!doctype html><html><head><title>x</title></head><body><script src="/a.js"></script></body></html>';
@@ -1487,6 +1491,97 @@ const saysOf = (name, check, files, expected) => { const got = saidOf(check, fil
   saysOf('the same on the answer is', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token);\n}\n"), 'problem src/login.js:2');
   saysOf('only the prefix is missing', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'hand src/login.js:2');
   saysOf('HttpOnly is missing too', 'cookie-flags', app("export function login(req, res) {\n  res.cookie('session', token, { secure: true, sameSite: 'lax', path: '/' });\n}\n"), 'problem src/login.js:2');
+  const cookieFrom = (options, more) => ({ 'package.json': '{"name":"x"}', 'src/login.ts': `import { base, kept } from './cookie-options';\nexport function login(req, res, given) {\n  res.cookie('theme', 'dark', ${options});\n}\n`, 'src/cookie-options.ts': more });
+  const LAXLY = "export const base = (long) => ({ path: '/', sameSite: 'lax', maxAge: long });\nexport const kept = { path: '/', sameSite: 'strict' };\n";
+  for (const from of ['base(9)', 'kept', '{ ...base(9), httpOnly: true }']) {
+    saysOf(`cookie options from another file, ${from}, that set SameSite`, 'cookie-flags', cookieFrom(from, LAXLY), '');
+    saysOf(`the same, ${from}, that do not`, 'cookie-flags', cookieFrom(from, LAXLY.replace(/, sameSite: '\w+'/g, '')), 'problem src/login.ts:3');
+  }
+  saysOf('cookie options that are handed over are said not to have been followed, and nothing else', 'cookie-flags', cookieFrom('given', LAXLY), 'hand src/login.ts:3', /with given, and what that holds was not followed: see that it gives SameSite\./);
+  saysOf('a function handed over that only shares its name with one elsewhere', 'cookie-flags', cookieFrom('given(9)', `${LAXLY}export const given = (long) => ({ sameSite: 'lax', maxAge: long });\n`), 'hand src/login.ts:3', /was not followed/);
+  saysOf('the same spread beside others', 'cookie-flags', cookieFrom('{ ...given, httpOnly: true }', LAXLY), 'hand src/login.ts:3', /names no SameSite itself: see whether what it spreads/);
+  const whole = (line, type) => { return { 'package.json': '{"name":"x"}', 'src/named.ts': 'export const named = (o) => o;\n', 'src/serve.ts': `import { named } from './named';\nexport function serve(req, res, list${type}) {\n${line}\n  res.setHeader('Vary', 'Origin');\n}\n` }; };
+  const SENT = "  if (origin && list.includes(origin)) res.setHeader('Access-Control-Allow-Origin', origin);";
+  const TEXT = "  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';\n";
+  saysOf('the Origin is one of a list handed over, read behind typeof', 'cors-origin', whole(TEXT + SENT, ': string[]'), '');
+  saysOf('the same of a text handed over, which a part of an origin is in', 'cors-origin', whole(TEXT + SENT, ': string'), 'hand src/serve.ts:4', /which origins that lets through was not followed\. See that it compares/);
+  saysOf('what another function gives back is said not to have been followed', 'cors-origin', whole("  const origin = named(req.headers.origin);\n  if (origin) res.setHeader('Access-Control-Allow-Origin', origin);", ''), 'hand src/serve.ts:4', /as named\(\) gives it, and which origins that lets through was not followed/);
+  saysOf('the Origin as it is, with credentials', 'cors-origin', whole("  const origin = req.headers.origin;\n  res.setHeader('Access-Control-Allow-Origin', origin);\n  res.setHeader('Access-Control-Allow-Credentials', 'true');", ''), 'problem src/serve.ts:4', /no check of it against a list was found/);
+  const corsWith = (origin, more = '') => ({ 'package.json': '{"name":"x"}', 'src/serve.ts': `import cors from 'cors';\nimport express from 'express';\nconst app = express();\napp.use(cors({ origin: ${origin}, credentials: true }));\n${more}` });
+  saysOf('every origin only where it is not production', 'cors-origin', corsWith("process.env.NODE_ENV === 'production' ? false : true"), '');
+  saysOf('every origin in production', 'cors-origin', corsWith("process.env.NODE_ENV === 'production' ? true : false || true"), 'hand src/serve.ts:4');
+  for (const [what, origin, expected] of [
+    ['closed by a list in production', "process.env.NODE_ENV === 'production' ? ['https://app.example'] : true", ''],
+    ['a list in production that a setting fills', "process.env.NODE_ENV === 'production' ? [process.env.ORIGIN] : true", 'hand src/serve.ts:4'],
+    ['production asked beside something else', "process.env.LOCKED && process.env.NODE_ENV === 'production' ? false : true", 'hand src/serve.ts:4'],
+    ['one question inside another', "process.env.OPEN ? true : process.env.NODE_ENV === 'production' ? false : true", 'hand src/serve.ts:4'],
+    ['a name that only ends like it', "settings.MY.NODE_ENV === 'production' ? false : true", 'hand src/serve.ts:4'],
+  ]) saysOf(`every origin, ${what}`, 'cors-origin', corsWith(origin), expected);
+  const laxly = (cookie, more = '', options = "{ sameSite: 'lax', httpOnly: true, secure: true }") => corsWith('true', `${more}app.post('/enter', (req, res) => { res.cookie('${cookie}', make(), ${options}); res.end(); });\n`);
+  const whyHeld = (files) => saidOf('cors-origin', files, (f) => f.kerckhoffs?.byHand?.why ?? 'a problem');
+  for (const [what, files, held] of [
+    ['the cookie of the sign-in', laxly('session'), true],
+    ['a cookie that is something else', laxly('last_visit'), false],
+    ['a session library whose SameSite is not set', laxly('session', "import session from 'express-session';\napp.use(session({ secret: process.env.SECRET }));\n"), false],
+    ['a cookie for every subdomain', laxly('session', '', "{ sameSite: 'lax', httpOnly: true, secure: true, domain: '.app.example' }"), false],
+    ['a subdomain for each customer', laxly('session', "app.use((req, res, next) => { req.tenant = req.hostname.split('.')[0]; next(); });\n"), false],
+  ]) ok(`cors-origin: a Lax cookie holds other sites back, ${what}`, /SameSite=Lax/.test(whyHeld(files)) === held, whyHeld(files));
+  const branch = (test) => whole(`  const origin = ${test} ? req.headers.origin : '';\n${SENT}`, ': string[]');
+  saysOf('the Origin where there is one', 'cors-origin', branch('req.headers.origin'), '');
+  saysOf('the Origin where something else is so', 'cors-origin', branch('req.query.open'), 'hand src/serve.ts:4');
+  saysOf('cookie options a spread may take back', 'cookie-flags', cookieFrom("{ sameSite: 'lax', ...base(9) }", "export const base = (long) => ({ sameSite: false, maxAge: long });\nexport const kept = {};\n"), 'problem src/login.ts:3');
+  saysOf('the same the other way round', 'cookie-flags', cookieFrom("{ ...base(9), sameSite: 'lax' }", "export const base = (long) => ({ sameSite: false, maxAge: long });\nexport const kept = {};\n"), '');
+  saysOf('cookie options a spread that was not read may take back', 'cookie-flags', cookieFrom("{ sameSite: 'lax', ...given }", LAXLY), 'hand src/login.ts:3');
+  saysOf('a function that gives back one of two', 'cookie-flags', cookieFrom('base(9)', "const plain = { path: '/' };\nexport const base = (long) => { if (long) return plain; return { sameSite: 'lax' }; };\nexport const kept = {};\n"), 'hand src/login.ts:3');
+  const lamps = (route, more = '') => ({ 'package.json': '{"name":"lamps","type":"module","dependencies":{"hono":"4","stripe":"*","pg":"*","bcryptjs":"*"}}', 'src/index.ts': `import { Hono } from 'hono'\nimport { compare } from 'bcryptjs'\nimport pg from 'pg'\nconst db = new pg.Pool()\nconst app = new Hono()\n${more}${route}export default app\n` });
+  const textOf = (check, files) => saidOf(check, files, (f) => f.message);
+  const reads = (name, check, files, wanted, not = null) => { const text = textOf(check, files); ok(`${check}: says ${name}`, wanted.test(text) && !not?.test(text), text || 'nothing'); };
+  const order = (test) => lamps(`app.post('/orders', async (c) => {\n  const { quantity } = await c.req.json()\n  ${test}\n  await db.query('insert into orders (quantity) values ($1)', [quantity])\n  return c.json({ ok: true })\n})\n`);
+  reads('that both ends are open', 'input-bounds', order(''), /no check of both a lowest and a highest value was found/);
+  reads('only that the highest value is open where the lowest is held', 'input-bounds', order("if (typeof quantity !== 'number' || quantity < 1) return c.json({ error: 'no' }, 400)"), /no check of a highest value was found/, /-3/);
+  const pays = (call) => lamps(`app.post('/orders/:id/paid', async (c) => {\n  ${call}\n  await db.query("update orders set status = 'paid' where id = $1", [c.req.param('id')])\n  return c.json({ ok: true })\n})\n`);
+  reads('that no payment was looked up', 'flow-order', pays(''), /no lookup of the payment/);
+  reads('that the payment is taken, where it is, and its answer not looked at', 'flow-order', pays("await fetch(`https://api.pay.example/v2/checkout/orders/${c.req.query('token')}/capture`, { method: 'POST' })"), /looks like a call to take the payment, and no test of what it answers was seen/, /no lookup of the payment/);
+  const signs = (path) => lamps(`app.post('${path}', async (c) => {\n  const { password } = await c.req.json()\n  const { rows } = await db.query('select * from lamps where id = $1', [c.req.param('id') ?? 1])\n  if (!(await compare(password, rows[0].password_hash))) return c.json({ error: 'no' }, 401)\n  return c.json({ ok: true })\n})\n`);
+  reads('what a sign-in can be used for', 'auth-rate-limit', signs('/login'), /POST \/login is a part of signing in, and no rate limit was found .* a script can try passwords/);
+  reads('of another route only that it compares a password', 'auth-rate-limit', signs('/lamps/:id'), /POST \/lamps\/:id compares a password or a code/, /signing in/);
+  const visits = (sql) => ({ 'package.json': '{"name":"lamps","type":"module","dependencies":{"hono":"4","pg":"*"}}', 'src/index.ts': `import { Hono } from 'hono'\nimport { getCookie } from 'hono/cookie'\nimport pg from 'pg'\nconst db = new pg.Pool()\nconst app = new Hono()\napp.get('/lamps', async (c) => {\n  const { rows } = await db.query('select user_id from sessions where id = $1', [getCookie(c, 'sid')])\n  if (!rows.length) return c.json({ error: 'sign in' }, 401)\n  await db.query(${JSON.stringify(sql)}, [rows[0].user_id])\n  return c.json([])\n})\nexport default app\n` });
+  for (const [what, sql, expected] of [
+    ['notes when somebody was last here', 'insert into visits (user_id, last_seen_at) values ($1, now()) on conflict (user_id) do update set last_seen_at = now()', ''],
+    ['notes that and a name', "insert into visits (user_id, name, last_seen_at) values ($1, 'x', now()) on conflict (user_id) do update set last_seen_at = now()", 'hand src/index.ts:6'],
+    ['puts in a vote', 'insert into votes (user_id, lamp_id, updated_at) values ($1, 7, now()) on conflict (user_id, lamp_id) do update set updated_at = now()', 'hand src/index.ts:6'],
+    ['puts off the end of a session that is used', "update sessions set last_seen_at = now(), expires_at = now() + interval '1 day' where user_id = $1", ''],
+    ['puts off the end of something else', "update plans set updated_at = now(), expires_at = now() + interval '1 year' where user_id = $1", 'hand src/index.ts:6'],
+  ]) saysOf(`a GET that ${what}`, 'csrf', visits(sql), expected);
+  const counts = (step) => ({ ...lamps(`app.post('/lamps', async (c) => {\n  if (kept(c.req.header('x-berth') ?? '')) return c.json({ error: 'no' }, 403)\n  return c.json({ ok: true })\n})\n`, "import { kept } from './kept'\n"), 'src/kept.ts': `const all = new Map<string, { at: number; seen: number }>()\nexport function kept(name: string) {\n  const one = all.get(name) ?? { at: Date.now(), seen: 0 }\n  ${step}\n}\n` });
+  saysOf('a count of its own that turns away with a 403', 'limiter-spoofable-key', counts('one.seen += 1\n  all.set(name, one)\n  return one.seen > 20'), 'hand src/index.ts:7');
+  saysOf('how old something kept is', 'limiter-spoofable-key', counts('return (Date.now() - one.at) / 1000 > 300'), '');
+  const enters = (route, more = '') => ({ 'package.json': '{"name":"lamps","type":"module","dependencies":{"hono":"4","pg":"*"}}', 'src/index.ts': `import { Hono } from 'hono'\nimport { getCookie, setCookie } from 'hono/cookie'\nimport pg from 'pg'\nconst db = new pg.Pool()\nconst app = new Hono()\napp.post('/enter', async (c) => {\n  const { rows } = await db.query('insert into sessions (user_id) select id from users where secret = $1 returning id', [(await c.req.json()).secret])\n  setCookie(c, 'sid', rows[0].id, { httpOnly: true, secure: true, sameSite: 'Lax'${more} })\n  return c.json({ ok: true })\n})\napp.${route}('/lamps', async (c) => {\n  const { rows } = await db.query('select user_id from sessions where id = $1', [getCookie(c, 'sid')])\n  if (!rows.length) return c.json({ error: 'sign in' }, 401)\n  await db.query('delete from lamps where user_id = $1', [rows[0].user_id])\n  return c.json({ ok: true })\n})\nexport default app\n` });
+  saysOf('a POST behind a Lax cookie', 'csrf', enters('post'), '');
+  for (const [what, files] of [['a GET', enters('get')], ['a route for every method', enters('all')], ['a POST, the cookie sent to every subdomain', enters('post', ", domain: '.lamps.example'")]]) ok(`csrf: ${what} behind a Lax cookie is still said`, /^(?:hand|problem) /.test(saidOf('csrf', files, (f) => `${f.severity === 'info' ? 'hand' : 'problem'} ${f.message}`)), 'nothing');
+  const kept = (more) => ({ 'package.json': '{"name":"lamps","type":"module","dependencies":{"hono":"4","pg":"*","better-auth":"*"}}', 'src/index.ts': `import { Hono } from 'hono'\nimport { betterAuth } from 'better-auth'\nimport pg from 'pg'\nconst db = new pg.Pool()\nconst auth = betterAuth({ database: db${more} })\nconst app = new Hono()\napp.post('/lamps', async (c) => {\n  const session = await auth.api.getSession({ headers: c.req.raw.headers })\n  if (!session) return c.json({ error: 'sign in' }, 401)\n  await db.query('delete from lamps where user_id = $1', [session.user.id])\n  return c.json({ ok: true })\n})\nexport default app\n` });
+  saysOf('a library whose own cookie is Lax', 'csrf', kept(''), '');
+  ok('csrf: the same cookie sent to every subdomain is still said', !!saidOf('csrf', kept(', advanced: { crossSubDomainCookies: { enabled: true } }'), (f) => f.message), 'nothing');
+  const mounts = (from, use) => ({ 'package.json': '{"name":"all","workspaces":["core","web"]}', 'core/package.json': '{"name":"@lamps/core","dependencies":{"hono":"4"}}', 'core/src/limits.ts': "import { rateLimit } from './made'\nexport const lampLimit = rateLimit({ max: 5 })\n", 'core/src/made.ts': "export const rateLimit = ({ max }) => { const seen = new Map(); return async (c, next) => { const n = (seen.get('all') ?? 0) + 1; seen.set('all', n); if (n > max) return c.json({ error: 'later' }, 429); await next() } }\n", 'core/src/index.ts': "import { Hono } from 'hono'\nexport const core = new Hono()\ncore.get('/core', (c) => c.json({ ok: true }))\n", 'web/package.json': '{"name":"@lamps/web","dependencies":{"hono":"4","@lamps/core":"*"}}', 'web/src/index.ts': `import { Hono } from 'hono'\nimport { lampLimit } from '${from}'\nconst app = new Hono()\n${use}app.post('/lamps', (c) => c.json({ ok: true }))\nexport default app\n` });
+  const unmounted = (files) => saidOf('limiter-unmounted', files, (f) => f.message);
+  ok('limiter-unmounted: a limiter another package brings in and mounts is used', !/defines the limiter/.test(unmounted(mounts('@lamps/core/src/limits', "app.use('/lamps', lampLimit)\n"))), unmounted(mounts('@lamps/core/src/limits', "app.use('/lamps', lampLimit)\n")));
+  for (const [what, files] of [['brings in and leaves', mounts('@lamps/core/src/limits', '')], ['has of its own by that name', mounts('./limits', "app.use('/lamps', lampLimit)\n")]]) ok(`limiter-unmounted: one that another package ${what} is not`, /defines the limiter lampLimit/.test(unmounted(files)), unmounted(files) || 'nothing');
+  const asks = (at) => lamps(`app.post('/lamps/tell', async (c) => {\n  const { text } = await c.req.json()\n  await fetch(${at}, { method: 'POST', body: JSON.stringify({ text }) })\n  return c.json({ ok: true })\n})\n`, "import { wrap } from 'wrapped'\n");
+  reads('of an address beside that of a paid service only that', 'costly-unlimited', asks("wrap({ mail: 'https://api.resend.com/emails' }).lampUrl"), /comes from the same place as that of a paid API, and which of them it is was not followed/, /calls a paid API/);
+  reads('of a paid service that it is one', 'costly-unlimited', asks("'https://api.resend.com/emails'"), /calls a paid API/, /same place/);
+  const looks = (where) => ({ 'package.json': '{"name":"lamps","type":"module","dependencies":{"hono":"4","@prisma/client":"*"}}', 'src/index.ts': `import { Hono } from 'hono'\nimport { PrismaClient } from '@prisma/client'\nconst prisma = new PrismaClient()\nconst app = new Hono()\napp.post('/lamps/open', async (c) => {\n  const { id, pin } = await c.req.json()\n  const lamp = await prisma.lamp.findFirst({ where: ${where} })\n  return lamp ? c.json(lamp) : c.json({ error: 'no' }, 404)\n})\nexport default app\n` });
+  saysOf('a code that is looked up', 'auth-rate-limit', looks('{ id, pin }'), 'hand src/index.ts:5');
+  const gives = (before) => lamps(`app.put('/members/:id', ${before}async (c) => {\n  const { role } = await c.req.json()\n  await db.query('update members set role = $1 where id = $2', [role, c.req.param('id')])\n  return c.json({ ok: true })\n})\n`, "import { requireAdmin } from './guards'\n");
+  reads('which guard stands in front', 'client-derived-value', { ...gives('requireAdmin, '), 'src/guards.ts': "export const requireAdmin = async (c, next) => { console.log(c.req.path); await next() }\n" }, /requireAdmin stands in front, and whether it lets by only those/, /No check/);
+  reads('that none was found', 'client-derived-value', gives(''), /No check that the sender may choose it was found before that/);
+  const held = signs('/lamps/:id');
+  held['src/index.ts'] = held['src/index.ts'].replace("'/lamps/:id', async", "'/lamps/:id', ipLimiter(), async").replace("import pg", "import { ipLimiter } from './limits'\nimport pg");
+  held['src/limits.ts'] = "export const ipLimiter = () => async (c, next) => { console.log(c.req.header('x-forwarded-for')); await next() }\n";
+  reads('which limiter runs on the way', 'auth-rate-limit', held, /ipLimiter runs on the way, and that it holds back/, /no rate limit was found/);
+  const answers = lamps(`app.put('/members/:id', async (c) => {\n  const { role } = await c.req.json()\n  const [kept] = await db.update(members).set({ role }).where(eq(members.id, c.req.param('id'))).returning()\n  return c.json({ seal: seal(kept.seal) })\n})\n`, "import { drizzle } from 'drizzle-orm/node-postgres'\nimport { eq } from 'drizzle-orm'\nimport { pgTable, text } from 'drizzle-orm/pg-core'\nimport { seal } from './seal'\nconst members = pgTable('members', { id: text('id'), role: text('role'), seal: text('seal') })\n").valueOf();
+  answers['src/index.ts'] = answers['src/index.ts'].replace(/const db = .*/, 'const db = drizzle(process.env.DATABASE_URL)');
+  answers['src/seal.ts'] = 'export function seal(text: string) {\n  return text.slice(0, 4)\n}\n';
+  reads('the line of the write, not of what is done with its answer', 'client-derived-value', answers, /\(src\/index\.ts:\d+\)/, /src\/seal\.ts/);
   saysOf('a Map of this scope is no cookie jar', 'cookie-flags', app("export function keep() {\n  const cookies = new Map();\n  cookies.set('session', 'v');\n}\n"), '');
   saysOf('a Map of another function by the same name', 'cookie-flags', app("function keep() {\n  const cookieStore = new Map();\n  return cookieStore;\n}\nexport async function login() {\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:6');
   saysOf('the cookies of an answer, beside a Map of that name', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response.cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');

@@ -20,9 +20,10 @@
 // Every cookie needs SameSite, and SameSite=None needs Secure (HDR-12): a
 // warning when that is all that is missing. An attribute set to anything
 // but a literal false (secure: process.env.NODE_ENV === 'production')
-// counts as set; live mode (--live) shows what is sent. Options the code builds elsewhere (a spread, a variable not
-// declared in the file as an object) leave the cookie unjudged, with a
-// note. A cookie being cleared (maxAge: 0, clearCookie) is not judged, nor
+// counts as set; live mode (--live) shows what is sent. Options built
+// elsewhere are followed to the object or the function that gives them; where
+// that was not done, the text says so, and the cookie is to be checked by
+// hand. A cookie being cleared (maxAge: 0, clearCookie) is not judged, nor
 // one put on a request that is passed on, in a map or in a client's own jar:
 // no browser gets it. What @fastify/cookie is registered with as parseOptions
 // holds for every cookie of its project. A session cookie with all of Secure,
@@ -41,7 +42,8 @@ import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { boundAt } from '../lib/bindings.js';
 import { parseText } from '../lib/parse.js';
-import { isTool, outsideRoutes } from '../lib/aside.js';
+import { ASIDE, isAside, outsideRoutes } from '../lib/aside.js';
+import { callsIn, follower } from '../lib/follow.js';
 
 export const CHECK = 'cookie-flags';
 const CODE = /\.(?:[cm]?js|ts|jsx|tsx)$/;
@@ -53,16 +55,18 @@ const PREFIXED = /^__(?:Host|Secure)-/;
 const literal = (t) => (t?.type === 'str' ? t.value : t?.type === 'tpl' && !t.holes.length ? t.value : null);
 
 // The keys of an object literal: Map(key → { value: true | false |
-// string | 'expr', at }), or null when a spread hides some of them.
-function objectAt(tokens, open, consts) {
+// string | 'expr', at }), its partial the place of a spread that may hold more.
+function objectAt(tokens, open, consts, read = () => null) {
   const close = closing(tokens, open);
   if (close < 0) return null;
   const out = new Map();
   for (const [a, b] of parts(tokens, open, close)) {
     if (isPunct(tokens[a], '...')) {
       const inner = tokens[a + 1]?.type === 'name' && a + 1 === b ? consts.get(tokens[a + 1].value) : null;
-      const spread = inner !== undefined && inner !== null ? objectAt(tokens, inner, consts) : null;
-      if (!spread) return null;
+      const spread = inner !== undefined && inner !== null ? objectAt(tokens, inner, consts, read) : read([a + 1, b]);
+      // What it holds goes over the keys before it.
+      if (!spread) { if (out.size) return null; out.partial = a + 1; continue; }
+      if (spread.partial !== undefined) out.partial = a + 1;
       for (const [k, v] of spread) out.set(k, v);
       continue;
     }
@@ -97,12 +101,36 @@ function constsOf(tokens) {
 }
 
 // An options argument [a, b]: Map, or null when not readable.
-function optionsOf(tokens, arg, consts) {
+function ownOptions(tokens, arg, consts, read) {
   if (!arg) return new Map();
   const [a, b] = arg;
-  if (isPunct(tokens[a], '{')) return objectAt(tokens, a, consts.objects);
+  if (isPunct(tokens[a], '{')) return objectAt(tokens, a, consts.objects, read);
   if (a === b && tokens[a].type === 'name' && consts.objects.has(tokens[a].value)) return objectAt(tokens, consts.objects.get(tokens[a].value), consts.objects);
   return null;
+}
+
+// What a function at tokens a..b gives back where that is one object literal: its open brace, or -1.
+function givenBack(tokens, a, b) {
+  const all = [];
+  for (let i = a; i <= b; i++) {
+    const at = isName(tokens[i], 'return') && !isPunct(tokens[i - 1], '.') ? i + 1 : isPunct(tokens[i], '=>') && !isPunct(tokens[i + 1], '{') ? i + (isPunct(tokens[i + 1], '(') ? 2 : 1) : -1;
+    if (at > 0) all.push(at);
+  }
+  return all.length === 1 && isPunct(tokens[all[0]], '{') ? all[0] : -1;
+}
+// Options built somewhere else: the same Map, or null where that was not followed.
+function builtElsewhere(follow, ctx, arg, depth = 0) {
+  if (!ctx || !arg || depth > 3) return null;
+  const { tokens } = ctx;
+  const [a, b] = arg;
+  const call = callsIn(tokens, a, b).find((c) => c.start === a);
+  const def = a === b && tokens[a].type === 'name' ? follow.define(ctx, tokens[a].value) : call ? follow.target(ctx, call) : null;
+  if (!def?.range) return null;
+  const [x, y] = def.range;
+  const at = def.ctx.tokens;
+  const open = isPunct(at[x], '{') && a === b ? x : call ? givenBack(at, x, y) : -1;
+  if (open < 0) return a === b && (x !== a || def.ctx !== ctx) ? builtElsewhere(follow, def.ctx, [x, y], depth + 1) : null;
+  return objectAt(at, open, constsOf(at).objects);
 }
 
 const nameOf = (tokens, arg, consts) => {
@@ -137,7 +165,7 @@ function fastifyDefaults(tokens, text) {
   for (let i = 0; i + 4 < tokens.length; i++) {
     if (!isName(tokens[i], 'register') || !isPunct(tokens[i + 1], '(') || !isName(tokens[i + 2], name)) continue;
     const close = closing(tokens, i + 1);
-    const opts = close < 0 ? null : optionsOf(tokens, parts(tokens, i + 1, close)[1], consts);
+    const opts = close < 0 ? null : ownOptions(tokens, parts(tokens, i + 1, close)[1], consts);
     const of = opts?.get('parseOptions');
     const own = of?.value?.object !== undefined ? objectAt(tokens, of.value.object, consts.objects) : null;
     if (own) return own;
@@ -147,8 +175,9 @@ function fastifyDefaults(tokens, text) {
 const RESPONSE = /^(?:res|response|reply|resp|ctx|c)$/;
 
 // The cookies the file sets: [{ at, name, lib, secure, httpOnly, sameSite, credential, unreadable }].
-function cookiesIn(tokens, text, base = null, file = '') {
+function cookiesIn(tokens, text, base = null, file = '', read = () => null) {
   const consts = constsOf(tokens);
+  const optionsOf = (_, arg) => ownOptions(tokens, arg, consts, read) ?? read(arg);
   const out = [];
   const imported = (pkg) => {
     const names = new Set();
@@ -161,15 +190,15 @@ function cookiesIn(tokens, text, base = null, file = '') {
   const cookiePkg = imported('cookie');
   const serializeNamed = /import\s*\{[^}]*\bserialize\b[^}]*\}\s*from\s*['"]cookie['"]/.test(text);
   const iron = /['"]iron-session(?:\/[a-z]+)?['"]/.test(text);
-  const fromOpts = (at, name, lib, opts, defaults, credential = null) => {
-    if (!opts) { out.push({ at, name, lib, sign: doubt, unreadable: true, secure: false, httpOnly: false, sameSite: null, credential: credential ?? (name !== null && CREDENTIAL.test(name) && !NOT_CREDENTIAL.test(name)) }); return; }
+  const fromOpts = (at, name, lib, opts, defaults, credential = null, from = null) => {
+    if (!opts) { out.push({ at, name, lib, sign: doubt, unreadable: from ? text.slice(tokens[from[0]].start, tokens[from[1]].end) : 'options', secure: false, httpOnly: false, sameSite: null, credential: credential ?? (name !== null && CREDENTIAL.test(name) && !NOT_CREDENTIAL.test(name)) }); return; }
     const maxAge = get(opts, 'maxAge', 'max-age');
     if (maxAge === 0) return;
     const secure = get(opts, 'secure');
     const httpOnly = get(opts, 'httpOnly', 'httponly');
     const sameSite = get(opts, 'sameSite', 'samesite');
     out.push({
-      at, name, lib, sign: doubt,
+      at, name, lib, sign: doubt, partial: opts.partial !== undefined,
       secure: secure === undefined ? defaults.secure : on(secure),
       httpOnly: httpOnly === undefined ? defaults.httpOnly : on(httpOnly),
       sameSite: sameSite === undefined ? defaults.sameSite : sameSite === false ? null : sameSite === true ? 'strict' : sameSite,
@@ -218,7 +247,10 @@ function cookiesIn(tokens, text, base = null, file = '') {
       // sessions.setCookie(res, token): a helper, judged where it sets it.
       if (args[0][0] === args[0][1] && tokens[args[0][0]].type === 'name' && RESPONSE.test(tokens[args[0][0]].value) ) doubt = 'it is given a response, as a helper is that sets the cookie elsewhere, and that helper was not followed';
       else if (/jar$/i.test(tokens[i - 2]?.value ?? '')) doubt = "by its name it is a client's own store of cookies, which no browser gets";
-      fromOpts(i, nameOf(tokens, args[0], consts), `${t.value}()`, optionsOf(tokens, args[2], consts), t.value === 'setCookie' ? start : NONE);
+      // setCookie(request, reply, NAME, value, { ... }): what it adds of its own was not read.
+      if (args.length > 4) doubt = 'it is given more than a cookie is made of, as a helper is that sets the cookie elsewhere, and that helper was not followed';
+      const given = args.length > 4 ? args.at(-1) : args[2];
+      fromOpts(i, nameOf(tokens, args[0], consts), `${t.value}()`, optionsOf(tokens, given, consts), t.value === 'setCookie' ? start : NONE, null, given);
       continue;
     }
     // cookies().set(...), response.cookies.set(...), cookieStore.set(...)
@@ -228,13 +260,13 @@ function cookiesIn(tokens, text, base = null, file = '') {
       if (args.length === 1 && isPunct(tokens[args[0][0]], '{')) {
         const opts = optionsOf(tokens, args[0], consts);
         const n = opts?.get('name')?.value;
-        fromOpts(i, typeof n === 'string' ? n : null, 'cookies.set()', opts, NONE);
-      } else if (args.length >= 2) fromOpts(i, nameOf(tokens, args[0], consts), 'cookies.set()', optionsOf(tokens, args[2], consts), NONE);
+        fromOpts(i, typeof n === 'string' ? n : null, 'cookies.set()', opts, NONE, null, args[0]);
+      } else if (args.length >= 2) fromOpts(i, nameOf(tokens, args[0], consts), 'cookies.set()', optionsOf(tokens, args[2], consts), NONE, null, args[2]);
       continue;
     }
     // serialize(name, value, opts) from the cookie package
     if (t.value === 'serialize' && args.length >= 2 && ((dotted && cookiePkg.has(tokens[i - 2]?.value)) || (!dotted && serializeNamed))) {
-      fromOpts(i, nameOf(tokens, args[0], consts), 'serialize()', optionsOf(tokens, args[2], consts), NONE);
+      fromOpts(i, nameOf(tokens, args[0], consts), 'serialize()', optionsOf(tokens, args[2], consts), NONE, null, args[2]);
       continue;
     }
     // session({ name, cookie: {...} }) from express-session
@@ -283,6 +315,7 @@ export function run(root) {
   let cookies = 0;
   const files = walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)) );
   const starts = new Map();
+  const follow = follower(root);
   for (const file of files) if (!TESTY.test(file)) try {
     const text = decode(readFileSync(join(root, file)));
     const own = text.includes('@fastify/cookie') && text.includes('parseOptions') ? fastifyDefaults(tokenize(text), text) : null;
@@ -295,7 +328,7 @@ export function run(root) {
     let tokens;
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     const counts = {};
-    for (const c of cookiesIn(tokens, text, starts.size ? starts.get(projectOf(root, file)) : null, file)) {
+    for (const c of cookiesIn(tokens, text, starts.size ? starts.get(projectOf(root, file)) : null, file, (arg) => builtElsewhere(follow, follow.at(file), arg))) {
       cookies++;
       const t = tokens[c.at];
       const missing = [];
@@ -312,13 +345,24 @@ export function run(root) {
       counts[key] = (counts[key] ?? 0) + 1;
       const locations = [{ file, line: t.line, column: t.column }];
       const ordered = ['HDR-10', 'HDR-11', 'HDR-12'].filter((r) => rules.has(r));
-      const why = c.credential
-        ? `It carries the session${c.lib === 'express-session' || c.lib === 'cookie-session' || c.lib === 'iron-session' ? ` (${c.lib}'s cookie)` : ''}: ${[!c.secure && 'without Secure it is sent over plain HTTP to anyone on the network', c.name !== null && !PREFIXED.test(c.name) && 'without a __Host- prefix a sibling subdomain can set or shadow it', !c.httpOnly && 'without HttpOnly any injected script reads it', !same && 'without SameSite, older browsers send it with requests from any site'].filter(Boolean).join('; ')}.`
-        : 'Without SameSite, older browsers send it with requests from any site.';
+      const library = c.lib === 'express-session' || c.lib === 'cookie-session' || c.lib === 'iron-session';
+      const risks = [c.credential && !c.secure && 'without Secure a browser sends it over plain HTTP too, where the network can read it', c.credential && c.name !== null && !PREFIXED.test(c.name) && 'without a __Host- prefix a sibling subdomain can set one of the same name', c.credential && !c.httpOnly && 'without HttpOnly any injected script reads it', !same && 'without SameSite some browsers send it with requests from other sites'].filter(Boolean).join('; ');
+      const why = c.credential ? `${library ? `It is the cookie of ${c.lib}, which knows the user by it` : 'By its name it holds a credential, or a part of a sign-in'}: ${risks}.` : `${risks[0].toUpperCase()}${risks.slice(1)}.`;
+      const named = `__Host-${c.name?.replace(/^[^A-Za-z0-9]+/, '') || 'session'}`;
+      const set = [c.credential && !c.secure && 'Secure', c.credential && !c.httpOnly && 'HttpOnly', !same && (c.credential ? 'SameSite=Lax' : 'SameSite=Lax (or Strict)')].filter(Boolean);
+      const fix = [set.length && `Set ${set.join(', ')}.`, c.credential && !PREFIXED.test(c.name ?? '__Host-') && `Name it ${named}, with Path=/ and no Domain.`].filter(Boolean).join(' ');
+      const what = c.name ? `the cookie ${c.name}` : 'a cookie';
+      const lacks = missing.join(', ');
+      // Options that were not read are not said to lack anything.
+      const unsure = c.unreadable || c.partial;
+      const opens = c.unreadable ? `${file}:${t.line} sets ${what} (${c.lib}) with ${/^[\w$.]{1,40}(?:\(\w*\))?$/.test(c.unreadable) ? c.unreadable : 'options'}, and what that holds was not followed: see that it gives ${lacks}.`
+        : c.partial ? `${file}:${t.line} sets ${what} (${c.lib}) and names no ${lacks} itself: see whether what it spreads into its options does.`
+        : c.sign ? `${file}:${t.line} calls ${c.lib}${c.name ? ` for ${c.name}` : ''} without ${lacks}.`
+        : `${file}:${t.line} sets ${what} (${c.lib}) without ${lacks}.`;
       const f = finding({
         specialist: 'kerckhoffs', check: CHECK, severity: must ? 'error' : 'warning',
         fingerprint: fingerprint(CHECK, file, key, String(counts[key])),
-        message: `${file}:${t.line} sets ${c.name ? `the cookie ${c.name}` : 'a cookie'} (${c.lib}) without ${missing.join(', ')}. ${why} Set ${c.credential ? "Secure, HttpOnly, SameSite=Lax and Path=/, and name it __Host-" + (c.name && !PREFIXED.test(c.name) ? c.name.replace(/^[^A-Za-z0-9]+/, '') : 'session') : 'SameSite=Lax (or Strict)'}.`,
+        message: `${opens} ${why}${unsure ? '' : ` ${fix}`}`,
         floor: 'security', detection: ['static'], rules: ordered,
         where: { locations },
         extension: checked({
@@ -329,7 +373,7 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: c.credential ? `Set { secure: true, httpOnly: true, sameSite: 'lax', path: '/' } and rename the cookie with the __Host- prefix (no Domain attribute), reading it under the new name everywhere. Signed-in users sign in again once.` : "Add sameSite: 'lax' (or 'strict'); use 'none' only for a cookie a cross-site request needs, and then with secure: true." },
         }, file),
       });
-      const sign = c.unreadable ? 'its options are built where they were not read, and they may set what is missing' : c.sign ?? (isTool(file) ? 'it is in the folder of a tool that the repository carries, and whether the app runs it was not seen' : null);
+      const sign = unsure ? 'its options are built where they were not read, and they may set all of this' : c.sign ?? (isAside(file) ? ASIDE : null);
       findings.push(sign ? aside(f, sign) : lone && missing.length === 1 ? byHand(f, 'it is Secure, HttpOnly and has a SameSite, and the name matters only where a sibling subdomain is not trusted') : f);
     }
   });

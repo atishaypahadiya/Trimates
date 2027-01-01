@@ -171,7 +171,7 @@ const keeper = async (request: any, reply: any) => {
 }
 app.put<{ Params: { id: string } }>('/plants/:id', { preValidation: keeper }, async (request) => pool.query('UPDATE plants SET watered = true WHERE id = $1', [request.params.id]))
 app.listen({ port: 3000 })
-@@ app rtv-h-cookie-strict-and-by-hand | csrf, by hand
+@@ app rtv-h-cookie-strict-and-by-hand | silent, csrf
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc
@@ -796,7 +796,7 @@ app.delete('/plants/:id', async (c) => {
   return c.body(null, 204)
 })
 export default app
-@@ app rtv-h-cookie-lax-and-taken-away | csrf, by hand
+@@ app rtv-h-cookie-lax-and-taken-away | silent, csrf
 @@ file package.json = rh
 @@ file src/db.ts = rdb
 @@ file src/schema.ts = rsc
@@ -838,3 +838,535 @@ app.delete('/codes/:email', async (c) => {
   return c.json({ ok: true })
 })
 export default app
+@@ app lax-cookie-written-by-hand | silent, csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { deleteCookie } from 'hono/cookie'
+import { sidCookie } from './cookie-text'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  c.header('Set-Cookie', sidCookie(id))
+  return c.json({ ok: true })
+}).post('/out', async (c) => {
+  deleteCookie(c, 'sid')
+  return c.json({ ok: true })
+})
+@@ file src/cookie-text.ts
+const flags = (on: boolean) => `Path=/; HttpOnly; SameSite=Lax${on ? '; Secure' : ''}`
+export const sidCookie = (id: string) => `sid=${id}; ${flags(true)}; Max-Age=86400`
+@@ app cookie-written-by-hand-without-samesite | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { deleteCookie } from 'hono/cookie'
+import { sidCookie } from './cookie-text'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  c.header('Set-Cookie', sidCookie(id))
+  return c.json({ ok: true })
+}).post('/out', async (c) => {
+  deleteCookie(c, 'sid')
+  return c.json({ ok: true })
+})
+@@ file src/cookie-text.ts
+export const sidCookie = (id: string) => `sid=${id}; Path=/; HttpOnly; Secure; Max-Age=86400`
+@@ app lax-cookie-and-another-written-without | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { deleteCookie } from 'hono/cookie'
+import { sidCookie } from './cookie-text'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  c.header('Set-Cookie', sidCookie(id))
+  return c.json({ ok: true })
+}).post('/out', async (c) => {
+  deleteCookie(c, 'sid')
+  return c.json({ ok: true })
+})
+@@ file src/cookie-text.ts
+export const sidCookie = (id: string) => `sid=${id}; Path=/; HttpOnly; SameSite=Lax; Secure`
+export const keyCookie = (id: string) => `login=${id}; Path=/; HttpOnly`
+@@ app cookie-helper-told-none | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { deleteCookie } from 'hono/cookie'
+import { sidCookie } from './cookie-text'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  c.header('Set-Cookie', sidCookie(id))
+  return c.json({ ok: true })
+}).post('/out', async (c) => {
+  deleteCookie(c, 'sid')
+  return c.json({ ok: true })
+})
+@@ file src/cookie-text.ts
+type Site = 'Lax' | 'Strict' | 'None'
+export function sidCookie(id: string, sameSite: Site = 'Lax') { return [`sid=${id}`, 'Path=/', 'HttpOnly', 'Secure', `SameSite=${sameSite}`].join('; ') }
+export const shared = (id: string) => sidCookie(id, 'None')
+@@ app get-that-slides-the-session | silent, csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+export const sessions = sqliteTable('visits', { id: text('id').primaryKey(), userId: text('user_id').notNull(), expiresAt: integer('expires_at').notNull(), seenAt: integer('last_seen_at').notNull() })
+export const plants = sqliteTable('plants', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull(), name: text('name').notNull(), listed: integer('listed').notNull() })
+export const settings = sqliteTable('settings', { id: integer('id').primaryKey(), title: text('title').notNull(), by: text('by') })
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5, seenAt: Date.now() })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true })
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { and, eq, gt } from 'drizzle-orm'
+import { db } from './db'
+import { plants, sessions, settings } from './schema'
+import { signIn } from './sign-in'
+const garden = new Hono<{ Variables: { me: string } }>()
+async function known(sid: string | undefined) {
+  if (!sid) return null
+  const [row] = await db.select().from(sessions).where(and(eq(sessions.id, sid), gt(sessions.expiresAt, Date.now()))).limit(1)
+  if (!row) return null
+  await db.update(sessions).set({ seenAt: Date.now(), expiresAt: Date.now() + 864e5 }).where(eq(sessions.id, sid))
+  return row
+}
+garden.use('*', async (c, next) => {
+  const row = await known(getCookie(c, 'sid'))
+  if (!row) return c.json({ error: 'sign in' }, 401)
+  c.set('me', row.userId)
+  await next()
+})
+garden.get('/', async (c) => { const row = await known(getCookie(c, 'sid')); return c.json(await db.select().from(plants).where(eq(plants.ownerId, row!.userId))) })
+export default new Hono().route('/login', signIn).route('/plants', garden)
+@@ app get-that-slides-the-session-and-hides-a-plant | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+export const sessions = sqliteTable('visits', { id: text('id').primaryKey(), userId: text('user_id').notNull(), expiresAt: integer('expires_at').notNull(), seenAt: integer('last_seen_at').notNull() })
+export const plants = sqliteTable('plants', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull(), name: text('name').notNull(), listed: integer('listed').notNull() })
+export const settings = sqliteTable('settings', { id: integer('id').primaryKey(), title: text('title').notNull(), by: text('by') })
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5, seenAt: Date.now() })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true })
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { and, eq, gt } from 'drizzle-orm'
+import { db } from './db'
+import { plants, sessions, settings } from './schema'
+import { signIn } from './sign-in'
+const garden = new Hono<{ Variables: { me: string } }>()
+async function known(sid: string | undefined) {
+  if (!sid) return null
+  const [row] = await db.select().from(sessions).where(and(eq(sessions.id, sid), gt(sessions.expiresAt, Date.now()))).limit(1)
+  if (!row) return null
+  await db.update(sessions).set({ seenAt: Date.now(), expiresAt: Date.now() + 864e5 }).where(eq(sessions.id, sid))
+  return row
+}
+garden.use('*', async (c, next) => {
+  const row = await known(getCookie(c, 'sid'))
+  if (!row) return c.json({ error: 'sign in' }, 401)
+  c.set('me', row.userId)
+  await next()
+})
+garden.get('/:id/hide', async (c) => { await db.update(plants).set({ listed: 0 }).where(and(eq(plants.id, c.req.param('id')), eq(plants.ownerId, c.get('me')))); return c.json({ ok: true }) })
+export default new Hono().route('/login', signIn).route('/plants', garden)
+@@ app get-that-puts-the-settings-in-once | silent, csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+export const sessions = sqliteTable('visits', { id: text('id').primaryKey(), userId: text('user_id').notNull(), expiresAt: integer('expires_at').notNull(), seenAt: integer('last_seen_at').notNull() })
+export const plants = sqliteTable('plants', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull(), name: text('name').notNull(), listed: integer('listed').notNull() })
+export const settings = sqliteTable('settings', { id: integer('id').primaryKey(), title: text('title').notNull(), by: text('by') })
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5, seenAt: Date.now() })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true })
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { and, eq, gt } from 'drizzle-orm'
+import { db } from './db'
+import { plants, sessions, settings } from './schema'
+import { signIn } from './sign-in'
+const garden = new Hono<{ Variables: { me: string } }>()
+async function known(sid: string | undefined) {
+  if (!sid) return null
+  const [row] = await db.select().from(sessions).where(and(eq(sessions.id, sid), gt(sessions.expiresAt, Date.now()))).limit(1)
+  if (!row) return null
+  return row
+}
+garden.use('*', async (c, next) => {
+  const row = await known(getCookie(c, 'sid'))
+  if (!row) return c.json({ error: 'sign in' }, 401)
+  c.set('me', row.userId)
+  await next()
+})
+garden.get('/', async (c) => {
+  await db.insert(settings).values({ id: 1, title: 'Garden' }).onConflictDoNothing()
+  return c.json(await db.select().from(settings))
+})
+export default new Hono().route('/login', signIn).route('/plants', garden)
+@@ app get-that-puts-the-caller-in-once | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+export const sessions = sqliteTable('visits', { id: text('id').primaryKey(), userId: text('user_id').notNull(), expiresAt: integer('expires_at').notNull(), seenAt: integer('last_seen_at').notNull() })
+export const plants = sqliteTable('plants', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull(), name: text('name').notNull(), listed: integer('listed').notNull() })
+export const settings = sqliteTable('settings', { id: integer('id').primaryKey(), title: text('title').notNull(), by: text('by') })
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5, seenAt: Date.now() })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true })
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { and, eq, gt } from 'drizzle-orm'
+import { db } from './db'
+import { plants, sessions, settings } from './schema'
+import { signIn } from './sign-in'
+const garden = new Hono<{ Variables: { me: string } }>()
+async function known(sid: string | undefined) {
+  if (!sid) return null
+  const [row] = await db.select().from(sessions).where(and(eq(sessions.id, sid), gt(sessions.expiresAt, Date.now()))).limit(1)
+  if (!row) return null
+  return row
+}
+garden.use('*', async (c, next) => {
+  const row = await known(getCookie(c, 'sid'))
+  if (!row) return c.json({ error: 'sign in' }, 401)
+  c.set('me', row.userId)
+  await next()
+})
+garden.get('/', async (c) => {
+  await db.insert(settings).values({ id: 1, title: 'Garden', by: c.get('me') }).onConflictDoNothing()
+  return c.json(await db.select().from(settings))
+})
+export default new Hono().route('/login', signIn).route('/plants', garden)
+@@ app socket-with-a-lax-cookie | silent, csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+export const sessions = sqliteTable('visits', { id: text('id').primaryKey(), userId: text('user_id').notNull(), expiresAt: integer('expires_at').notNull(), seenAt: integer('last_seen_at').notNull() })
+export const plants = sqliteTable('plants', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull(), name: text('name').notNull(), listed: integer('listed').notNull() })
+export const settings = sqliteTable('settings', { id: integer('id').primaryKey(), title: text('title').notNull(), by: text('by') })
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5, seenAt: Date.now() })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'Lax' })
+  return c.json({ ok: true })
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { and, eq, gt } from 'drizzle-orm'
+import { db } from './db'
+import { plants, sessions, settings } from './schema'
+import { signIn } from './sign-in'
+import { upgradeWebSocket } from 'hono/cloudflare-workers'
+const garden = new Hono<{ Variables: { me: string } }>()
+async function known(sid: string | undefined) {
+  if (!sid) return null
+  const [row] = await db.select().from(sessions).where(and(eq(sessions.id, sid), gt(sessions.expiresAt, Date.now()))).limit(1)
+  if (!row) return null
+  return row
+}
+garden.use('*', async (c, next) => {
+  const row = await known(getCookie(c, 'sid'))
+  if (!row) return c.json({ error: 'sign in' }, 401)
+  c.set('me', row.userId)
+  await next()
+})
+garden.get('/live', upgradeWebSocket((c) => ({ async onMessage(event) { await db.update(plants).set({ listed: 0 }).where(and(eq(plants.id, String(event.data)), eq(plants.ownerId, c.get('me')))) } })))
+export default new Hono().route('/login', signIn).route('/plants', garden)
+@@ app socket-with-a-none-cookie | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts
+import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core'
+export const users = sqliteTable('users', { id: text('id').primaryKey(), email: text('email').notNull(), passwordHash: text('password_hash').notNull() })
+export const sessions = sqliteTable('visits', { id: text('id').primaryKey(), userId: text('user_id').notNull(), expiresAt: integer('expires_at').notNull(), seenAt: integer('last_seen_at').notNull() })
+export const plants = sqliteTable('plants', { id: text('id').primaryKey(), ownerId: text('owner_id').notNull(), name: text('name').notNull(), listed: integer('listed').notNull() })
+export const settings = sqliteTable('settings', { id: integer('id').primaryKey(), title: text('title').notNull(), by: text('by') })
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { setCookie } from 'hono/cookie'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5, seenAt: Date.now() })
+  setCookie(c, 'sid', id, { httpOnly: true, secure: true, sameSite: 'None' })
+  return c.json({ ok: true })
+})
+@@ file src/index.ts
+import { Hono } from 'hono'
+import { getCookie } from 'hono/cookie'
+import { and, eq, gt } from 'drizzle-orm'
+import { db } from './db'
+import { plants, sessions, settings } from './schema'
+import { signIn } from './sign-in'
+import { upgradeWebSocket } from 'hono/cloudflare-workers'
+const garden = new Hono<{ Variables: { me: string } }>()
+async function known(sid: string | undefined) {
+  if (!sid) return null
+  const [row] = await db.select().from(sessions).where(and(eq(sessions.id, sid), gt(sessions.expiresAt, Date.now()))).limit(1)
+  if (!row) return null
+  return row
+}
+garden.use('*', async (c, next) => {
+  const row = await known(getCookie(c, 'sid'))
+  if (!row) return c.json({ error: 'sign in' }, 401)
+  c.set('me', row.userId)
+  await next()
+})
+garden.get('/live', upgradeWebSocket((c) => ({ async onMessage(event) { await db.update(plants).set({ listed: 0 }).where(and(eq(plants.id, String(event.data)), eq(plants.ownerId, c.get('me')))) } })))
+export default new Hono().route('/login', signIn).route('/plants', garden)
+@@ app files-apart-and-a-schema-that-asks | silent, csrf
+@@ file package.json
+{"name": "files-apart", "type": "module", "dependencies": {"fastify": "5.0.0", "@fastify/cookie": "11.0.0", "@fastify/multipart": "9.0.0", "@fastify/formbody": "8.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import multipart from '@fastify/multipart'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(cookie)
+app.register(multipart, { limits: { fileSize: 1000000 } })
+app.post('/session', async (request, reply) => {
+  const { secret } = request.body as { secret: string }
+  const found = await prisma.session.findUnique({ where: { secret: String(secret) } })
+  if (!found) return reply.code(401).send({ error: 'Sign in' })
+  reply.setCookie('kiln', found.secret, { httpOnly: true, secure: true, sameSite: 'none', path: '/' })
+  return { ok: true }
+})
+app.register(async (kilns) => {
+  kilns.addHook('onRequest', async (request, reply) => {
+    const secret = request.cookies.kiln
+    const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+    if (!session || !session.admin) return reply.code(401).send({ error: 'Sign in' })
+  })
+  kilns.post('/kilns/remove', { schema: { body: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 40 } } } } }, async (request) => {
+    await removeKiln(request.body as { id: string })
+    return { ok: true }
+  })
+})
+async function removeKiln(kiln: { id: string }) { await prisma.kiln.delete({ where: { id: kiln.id } }) }
+app.listen({ port: 3000 })
+@@ app files-apart-and-a-schema-that-asks-beside-a-form-parser | csrf
+@@ file package.json
+{"name": "files-apart", "type": "module", "dependencies": {"fastify": "5.0.0", "@fastify/cookie": "11.0.0", "@fastify/multipart": "9.0.0", "@fastify/formbody": "8.0.0", "@prisma/client": "6.0.0"}}
+@@ file src/server.ts
+import Fastify from 'fastify'
+import cookie from '@fastify/cookie'
+import multipart from '@fastify/multipart'
+import formbody from '@fastify/formbody'
+import { PrismaClient } from '@prisma/client'
+const prisma = new PrismaClient()
+const app = Fastify()
+app.register(cookie)
+app.register(multipart, { limits: { fileSize: 1000000 } })
+app.register(formbody)
+app.post('/session', async (request, reply) => {
+  const { secret } = request.body as { secret: string }
+  const found = await prisma.session.findUnique({ where: { secret: String(secret) } })
+  if (!found) return reply.code(401).send({ error: 'Sign in' })
+  reply.setCookie('kiln', found.secret, { httpOnly: true, secure: true, sameSite: 'none', path: '/' })
+  return { ok: true }
+})
+app.register(async (kilns) => {
+  kilns.addHook('onRequest', async (request, reply) => {
+    const secret = request.cookies.kiln
+    const session = secret && (await prisma.session.findUnique({ where: { secret } }))
+    if (!session || !session.admin) return reply.code(401).send({ error: 'Sign in' })
+  })
+  kilns.post('/kilns/remove', { schema: { body: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 40 } } } } }, async (request) => {
+    await removeKiln(request.body as { id: string })
+    return { ok: true }
+  })
+})
+async function removeKiln(kiln: { id: string }) { await prisma.kiln.delete({ where: { id: kiln.id } }) }
+app.listen({ port: 3000 })
+@@ app lax-cookie-for-every-subdomain | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { deleteCookie } from 'hono/cookie'
+import { sidCookie } from './cookie-text'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  c.header('Set-Cookie', sidCookie(id))
+  return c.json({ ok: true })
+}).post('/out', async (c) => {
+  deleteCookie(c, 'sid')
+  return c.json({ ok: true })
+})
+@@ file src/cookie-text.ts
+const flags = (on: boolean) => `Path=/; HttpOnly; SameSite=Lax; Domain=garden.example${on ? '; Secure' : ''}`
+export const sidCookie = (id: string) => `sid=${id}; ${flags(true)}; Max-Age=86400`
+@@ app lax-cookie-that-is-another | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { deleteCookie } from 'hono/cookie'
+import { sidCookie } from './cookie-text'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  c.header('Set-Cookie', sidCookie(id))
+  return c.json({ ok: true })
+}).post('/out', async (c) => {
+  deleteCookie(c, 'sid')
+  return c.json({ ok: true })
+})
+@@ file src/cookie-text.ts
+const flags = (on: boolean) => `Path=/; HttpOnly; SameSite=Lax${on ? '; Secure' : ''}`
+export const sidCookie = (id: string) => `seen=${id}; ${flags(true)}; Max-Age=86400`
