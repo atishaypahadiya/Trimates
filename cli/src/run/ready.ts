@@ -63,7 +63,7 @@ function placesOf(text: string, lines: string): number[] {
 // Each finding with what its edits stand on, read from the commit the inspector read and never from a folder that can
 // have changed since. rel is the inspected folder in the repository. One whose place is not in the commit loses its edits, and an
 // offer with them.
-export function readBeside(findings: Finding[], files: CommitFiles, rel: string): Finding[] {
+export function readBeside(findings: Finding[], files: Pick<CommitFiles, 'read'>, rel: string): Finding[] {
   const inRepo = (path: string) => (rel ? `${rel}/${path}` : path);
   const beside = (e: ReadyEdit): ReadyEdit | undefined => {
     if (refusedPath(pathOf(e))) return undefined;
@@ -87,7 +87,7 @@ export function readBeside(findings: Finding[], files: CommitFiles, rel: string)
 type Refused = { refused: string };
 
 // Where a path is on the disk, with no link on the way and under the very name it was given.
-function placed(root: string, path: string): { at: string; there: boolean } | Refused {
+export function placed(root: string, path: string): { at: string; there: boolean } | Refused {
   const parts = path.split('/');
   let at = root;
   for (const [i, part] of parts.entries()) {
@@ -105,7 +105,7 @@ function placed(root: string, path: string): { at: string; there: boolean } | Re
 }
 
 // The place an edit was made for in the text as it is now, or undefined when that cannot be told.
-function placeNow(text: string, e: Extract<ReadyEdit, { file: string }>): { from: number; to: number } | undefined {
+export function placeNow(text: string, e: Extract<ReadyEdit, { file: string }>): { from: number; to: number } | undefined {
   if (digestOf(text) === e.was!.digest) return spanOf(text, e);
   // Of two like lines, the one left may be the other one.
   const { lines = '', once } = e.was!;

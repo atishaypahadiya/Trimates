@@ -29,7 +29,7 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat, parts } from '../lib/js.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { judgeApps, accesses, joinsStaff, adds, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION } from '../lib/app/judge.js';
+import { judgeApps, accesses, joinsStaff, adds, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION, TOO_LONG } from '../lib/app/judge.js';
 import { chain, isStr, reaches } from '../lib/app/values.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { TEST as TESTS, apps } from '../lib/app/index.js';
@@ -46,6 +46,7 @@ import { middlewareFor } from '../lib/next.js';
 import { projectOf } from '../lib/refs.js';
 import { sentNames, usesSent } from '../lib/standing.js';
 import { Quiet } from '../lib/quiet.js';
+import { mayTurnAway } from '../lib/callers.js';
 import { asksForCaller, bestOf, callerFor, programFor } from '../lib/proofs.js';
 
 const TEST = outsideRoutes(TESTS);
@@ -255,8 +256,9 @@ function meant(follow, home, { r, ctx, uses, layers, project }, at, sent) {
   const { from, to } = r.handler;
   const about = aboutWrite(at.ctx, at.from, at.w);
   const words = `${r.path} ${r.kind === 'action' ? r.handler.name : ''} ${about} ${at.ctx.tokens[at.w + 2]?.type === 'name' ? at.ctx.tokens[at.w + 2].value : ''}`.replace(/([a-z])([A-Z])/g, '$1 $2');
-  if (!signsPeopleIn(follow, project)) return 'no sign-in was found in the project, so it may be meant to be open, or to run where only its owner gets to it';
-  if (INTAKE.test(words) || [...sent.values()].some((f) => SAID.test(f))) return 'it looks like something a visitor with no account is meant to send';
+  if (!signsPeopleIn(follow, project)) return 'no sign-in that is known here was found in the project, so it may be meant to be open, or to run where only its owner gets to it';
+  if (/\/internal(?:\/|$)/i.test(r.path)) return 'its address calls it internal, and whether others are kept from reaching it is for the proxy or the compose file to say';
+  if (INTAKE.test(words) || [...sent.values()].some((f) => SAID.test(f))) return 'its name, or what it is sent, is of a kind that is often open on purpose';
   if (/supabase/i.test(about)) return CLIENT_POLICY;
   if ([follow.reach(ctx, [from, to]), ...layers].some(limits)) return 'it counts how often it is called, as a route that is open on purpose does';
   if (r.kind === 'action' && middlewareFor(follow.root, project === '.' ? '' : project)?.auth) return 'the middleware of the project asks for a sign-in on its pages, and whether a page it leaves open can reach this action could not be told';
@@ -350,12 +352,14 @@ export function run(root) {
       quiet.sign(asks, 'it seems to ask who is calling, and what it does with the answer was not followed');
       const sources = r.kind === 'action' && given ? given.flatMap(([a]) => (tokens[a].type === 'name' ? [[tokens[a].value]] : [])) : req ? ['params', 'body', 'query'].map((p) => [req, p]) : [];
       const sent = sentNames(ctx, from, to, sources);
-      if (ACCOUNT.test(aboutWrite(at.ctx, at.from, at.w)) && /^(?:create|insert)/.test(at.ctx.tokens[at.w].value)) quiet.sign(true, 'it makes an account, which is most often open to everyone');
+      const makes = ACCOUNT.test(aboutWrite(at.ctx, at.from, at.w)) && /^(?:create|insert)/.test(at.ctx.tokens[at.w].value);
+      quiet.sign(makes, 'it makes an account, which is most often open to everyone');
       if (FOR_VISITORS.test(`${file.split('/').at(-1)} ${r.path.replace(/\([^)]*\)$/, '')} ${r.handler.name ?? ''}`.replace(/([a-z])([A-Z])/g, '$1 $2'))) quiet.sign(true, 'by its name it is for visitors who are not signed in');
       const project = projectOf(root, file) ?? '.';
       const spoken = `${aboutWrite(at.ctx, at.from, at.w)} ${at.ctx.tokens[at.w + 2]?.type === 'name' ? at.ctx.tokens[at.w + 2].value : ''}`.replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
       quiet.sign(UNDER_WAY.test(spoken), 'by its name what it writes belongs to a sign-in that is under way');
-      const why = stored ? `it keeps this in memory only (${stored.name}), and what rests on it could not be told` : [...sent.values()].some((f) => PROOF.test(f)) ? 'the request carries a token, which the caller may have to know before anything is changed' : asks === null ? 'it runs more code than was followed, and some of that may ask who is calling' : meant(follow, home, { r, ctx, uses, layers, project }, at, sent);
+      const may = r.kind === 'nest' && !makes ? mayTurnAway(follow, home, r) : null;
+      const why = may ?? (stored ? `it keeps this in memory only (${stored.name}), and what rests on it could not be told` : [...sent.values()].some((f) => PROOF.test(f)) ? 'the request carries a token, which the caller may have to know before anything is changed' : asks === null ? 'it runs more code than was followed, and some of that may ask who is calling' : meant(follow, home, { r, ctx, uses, layers, project }, at, sent));
       const route = { file, line: r.line };
       const write = { file: at.ctx.file, line: at.ctx.tokens[at.w].line, column: at.ctx.tokens[at.w].column };
       report({ method: r.method, path: r.path, file }, write, signsPeopleIn(follow, project) ? OTHERS_ASK : NEVER_ASKS, false, write.file === file && write.line === route.line ? [route] : [route, write]);
@@ -409,7 +413,11 @@ export function run(root) {
     const plain = r.trace.coded ? apps(root).plainly(r) : null;
     let left = null;
     const same = !!plain && !!judge({ ...r, trace: plain }, (why) => { left ??= why; }, root)?.e;
-    const raw = way && !way.coded || same ? null : r.trace.coded ?? way?.trace.coded;
+    // Only a reading that came to its end can say that the other spelling is refused.
+    const short = !!(plain?.spent || plain?.cut);
+    const raw = way && !way.coded || same || short ? null : r.trace.coded ?? way?.trace.coded;
+    const turned = short && !same && refusals(r.trace).find((q) => q.status === 401 && q.i < hit.e.index);
+    if (short && !same) { unknown(turned ? `the check at ${turned.e.file}:${turned.e.line} answers 401, and the way past it is too long to follow to its end` : TOO_LONG); return false; }
     const asked = (r.trace.spent || r.trace.cut || plain?.spent) && refusals(r.trace).find((q) => q.status === 401 && !q.e.own && !q.e.mine);
     if (asked && (!raw || left || plain?.spent)) hit.doubt ??= `the check at ${asked.e.file}:${asked.e.line} answers 401, and the way past it is too long to follow to its end`;
     const how = hit.link ? 'nothing on the route authenticates the caller' : hit.doubt ? 'whether the check of who is calling stands in its way could not be told' : raw ? `the check at ${raw.file}:${raw.line} reads the path as the caller wrote it, and the router decodes it first, so a letter written as %61 gets past the check and still reaches this route (compare ${r.framework === 'Fastify' ? 'request.routeOptions.url' : 'c.req.path'} instead)`
@@ -429,6 +437,11 @@ export function run(root) {
     else if (FOR_VISITORS.test(words) || INTAKE.test(words)) byHand(said, 'its name says that a visitor with no account, or another service, is meant to call it');
   });
   // What is left to a person may have been asked in a way that was not followed: a password, a signature.
-  for (const f of findings) if (f.kerckhoffs.byHand) f.message = f.message.replace(`with no authentication: ${NEVER_ASKS}`, 'and no check of who is calling was found on the way to it').replace('Anyone, signed in or not, can make this change. Refuse', 'If there is none, anyone can make this change: refuse');
+  // One that names a fault of the check it saw keeps its words.
+  for (const f of findings) {
+    if (!f.kerckhoffs.byHand) continue;
+    const said = f.message.replace(`with no authentication: ${NEVER_ASKS}`, 'and no check of who is calling was found on the way to it').replace('with no authentication: nothing on the route authenticates the caller', 'and no check of who is calling was found on the route').replace('with no authentication: whether the check', 'and whether the check');
+    if (said !== f.message) f.message = said.replace('Anyone, signed in or not, can make this change. Refuse', 'If nothing turns a stranger away, anyone can make this change: refuse');
+  }
   return { findings, run: { judged, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

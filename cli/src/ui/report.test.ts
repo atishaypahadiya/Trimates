@@ -36,9 +36,95 @@ const PLAN: RunPlan = { id: 'fqsfd23p', scope: '~/grosher-tryout at 6c71aa3', pa
 const COMPARED: ComparedSummary = { compared: 2, left: [{ left: 'example', count: 4 }], signIn: false, pages: true };
 
 describe("a run's report", () => {
+  describe('of the design of the running app', () => {
+    const edit = (file: string, line: number, lines: string, from: string, to: string) => ({ file, line, from: lines, to: lines.replace(from, to) });
+    const d = (f: Partial<ProvedFinding> & Pick<ProvedFinding, 'rule' | 'design'>) => k({ inspector: 'itten', file: '#q', ...f });
+    const PART: PartResult = {
+      inspector: 'itten',
+      findings: [
+        d({ rule: 'field-text-phone', severity: 'info', cause: { file: 'src/site.css', line: 3 }, design: { edits: [edit('src/site.css', 3, '.field { font-size: 14px; }', '14px', '16px')], head: 'An iPhone zooms into 3 fields.', change: 'Set the text of fields to 16 px.', pages: ['/'] } }),
+        d({ rule: 'faint-text', severity: 'high', cause: { file: 'src/site.css', line: 1 }, design: { edits: [edit('src/a.css', 1, 'color: #999', '#999', '#666'), edit('src/b.css', 4, 'color: #aaa', '#aaa', '#666')], choice: 'it sets 2 places', offered: [edit('src/c.css', 9, '--faint: #bbb;', '#bbb', '#767676')], head: 'Some text is too faint.', change: 'Darken it.', pages: ['/', '/team'], rest: 'the footer' } }),
+        d({ rule: 'button-border', design: { head: 'Outlined buttons are 2 px higher.', change: 'Give all buttons a border.', pages: ['/', '/team'], unready: 'the buttons have padding of their own' } }),
+        k({ inspector: 'itten', rule: 'contrast', severity: 'high', file: 'body > p', closer: true, dark: true }),
+      ],
+      pages: { read: ['/', '/team'], door: ['/account'], failed: ['/gone answered 404'], held: ['/team'], left: { acts: 2, more: 1, time: 3 }, unread: 2, dropped: 1, smaller: 4 },
+    };
+    const plan: RunPlan = { ...PLAN, fix: false, parts: [{ inspector: 'itten', reads: 'up to 10 pages of the running app, from http://localhost:5173/' }] };
+
+    it('says that one page was all it found, and what the closer look saw in words', () => {
+      const one: PartResult = { inspector: 'itten', findings: [k({ inspector: 'itten', rule: 'overflow', severity: 'high', file: 'nav > a', message: 'Sticks out 31 px past the right edge; the page scrolls sideways (WCAG 1.4.10, LAY-03). Let it wrap.', closer: true })], pages: { read: ['/'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } };
+      const said = text(reportLines({ parts: [one], plan }, 400)).join('\n');
+      expect(said).toMatch(/Any other page +none is linked on \/ or named in the code Trimates can read, and it clicks nothing to find one/);
+      expect(said).toMatch(/Sticks out 31 px past the right edge; the page scrolls sideways\.\n/);
+      expect(said).not.toContain('not tested');
+      expect(text(reportLines({ parts: [{ ...one, pages: { ...one.pages!, left: { acts: 1, more: 0, time: 0 } } }], plan }, 400)).join('\n')).not.toContain('Any other page');
+    });
+
+    it('tells faults of one kind in a closer look in one row, with the words of one of them', () => {
+      const pale = (file: string, ratio: string) => k({ inspector: 'itten', rule: 'contrast', severity: 'high', file, closer: true, message: `Text measures ${ratio}:1 (needs 4.5:1).` });
+      const part: PartResult = { inspector: 'itten', findings: [pale('p > a:nth-of-type(1)', '3.50'), pale('p > a:nth-of-type(2)', '2.66')], pages: { read: ['/', '/a'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } };
+      const said = text(reportLines({ parts: [part], plan }, 400)).join('\n');
+      expect(said.match(/Contrast/g)).toHaveLength(1);
+      expect(said).toContain('For one: Text measures 3.50:1 (needs 4.5:1).');
+      expect(text(reportLines({ parts: [part], plan }, 400, true)).join('\n')).toContain('Text measures 2.66:1');
+    });
+
+    it('tells a note that several files share once, with each of its places', () => {
+      const note = (file: string, line: number, message = 'Nothing caps the requests in flight.') => k({ inspector: 'erlang', rule: 'no-load-shedding', severity: 'info', file, line, look: 'good-practice', message });
+      const said = text(reportLines({ parts: [{ inspector: 'erlang', findings: [note('a/one.ts', 5), note('b/two.ts', 59), note('b/three.ts', 7, 'Another thing.')] }], plan: PLAN }, 400, true)).join('\n');
+      expect(said.match(/Nothing caps the requests in flight\./g)).toHaveLength(1);
+      expect(said).toContain('no-load-shedding in a/one.ts:5 and b/two.ts:59');
+      expect(said).toContain('no-load-shedding in b/three.ts:7');
+    });
+
+    it('keeps the order of the list, tells each edit with its place, says once why none went in, and what nobody looked at', () => {
+      expect(text(reportLines({ parts: [PART], plan }, 400))).toMatchInlineSnapshot(`
+        [
+          "● Itten · 4 to review",
+          "  Opened 2 pages of your running app and clicked nothing: / and /team.",
+          "",
+          "  To review",
+          "    info    An iPhone zooms into 3 fields      src/site.css:3",
+          "            Set the text of fields to 16 px. In src/site.css:3, “.field { font-size: 14px; }” becomes “.field { font-size: 16px; }”.",
+          "    high    Some text is too faint             src/site.css:1",
+          "            Darken it. The edit is for src/a.css:1 and src/b.css:4. Ctrl+O shows it. Your choice, since it sets 2 places. In src/c.css:9, “--faint: #bbb;” becomes “--faint: #767676;”. Left without an edit: the footer.",
+          "    medium  Outlined buttons are 2 px higher   on / and /team",
+          "            Give all buttons a border. No edit is ready: the buttons have padding of their own.",
+          "",
+          "  In a closer look at the first page",
+          "    high    Contrast, in dark mode             body > p",
+          "            contrast message",
+          "",
+          "  Not checked",
+          "    1 page behind a sign-in                    /account; Trimates signs in nowhere",
+          "    1 page that could not be read              /gone answered 404",
+          "    1 page that tried to send something        /team; Trimates held it back, so it may look half empty",
+          "    2 addresses                                not opened, since they may change something",
+          "    1 more page                                Trimates opens up to 10, and one of each kind",
+          "    3 pages                                    no time was left",
+          "    2 files                                    could not be read, so an edit may miss a place",
+          "    The edits of 1 finding                     left out: they don’t fit the code in your folder",
+          "    4 smaller notes                            on /; ask for the design check of that page to see them",
+          "",
+          "  Trimates doesn't put design fixes in yet, because it can't measure the page again with the fix in it.",
+          "",
+          "  Nothing in your folder changed.",
+        ]
+      `);
+    });
+
+    it('shows every edit whole when opened, and says nothing of fixes where there is no edit', () => {
+      const open = text(reportLines({ parts: [PART], plan }, 400, true)).map((l) => l.trim());
+      for (const line of ['- color: #999', '+ color: #666', '+ --faint: #767676;', 'Left without an edit: the footer.']) expect(open).toContain(line);
+      const none = { ...PART, findings: PART.findings.slice(2) };
+      expect(flat(reportLines({ parts: [none], plan }, 400))).not.toContain('design fixes');
+      expect(flat(reportLines({ parts: [PART], plan }, 400)).split('put design fixes in yet')).toHaveLength(2);
+    });
+  });
+
   it('is drawn from the run, the same way every time: what was fixed, what is left to review, and what was not checked', () => {
     expect(text(reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 102))).toEqual([
-      '● Kerckhoffs fixed 1 problem · 2 to review',
+      '● Kerckhoffs · 1 problem fixed · 2 to review',
       '',
       '  Fixed',
       '    medium  No Content-Security-Policy         apps/web/public/_headers:26',
@@ -50,7 +136,7 @@ describe("a run's report", () => {
       '            not tested: this run started apps/web, not apps/resolver',
       '',
       '  Not checked',
-      '    14 route checks in apps/resolver           Kerckhoffs can’t read Hono routes yet',
+      '    14 route checks in apps/resolver           Trimates can’t read Hono routes yet',
       '    Known vulnerabilities in 607 packages      no advisory file',
       '    4 routes that change data, after the fix   no example request to compare',
       '',
@@ -76,7 +162,7 @@ describe("a run's report", () => {
       '    info  Taken on your word                 src/index.ts:7',
       '    info  No cross-site request protection   src/index.ts:9',
     ]);
-    expect(flat(reportLines({ parts: [part], plan: PLAN }, 110))).toMatch(/3 Hono routes in this folder +Kerckhoffs couldn’t follow them for 2 checks 14 route checks in apps\/b +Kerckhoffs can’t read Fastify routes yet/);
+    expect(flat(reportLines({ parts: [part], plan: PLAN }, 110))).toMatch(/3 Hono routes in this folder +Trimates couldn’t follow them for 2 checks 14 route checks in apps\/b +Trimates can’t read Fastify routes yet/);
     expect(flat(progressLine(part, undefined, 110))).toBe('● Kerckhoffs · 1 issue · 2 to check by hand · 14 checks not run · 3 routes not followed');
   });
 
@@ -92,7 +178,7 @@ describe("a run's report", () => {
     expect(said).not.toContain('  Proved');
     expect(said.slice(said.indexOf('  Good practice'), said.indexOf('  Good practice') + 3).map((l) => l.replace(/ +/g, ' '))).toEqual([' Good practice', ' info No X-Content-Type-Options header src/index.ts:2', ' info No Referrer-Policy header src/index.ts:2']);
     expect(flat(progressLine(part, undefined, 110))).toBe('● Kerckhoffs · 0 issues · 1 to check by hand · 2 good practice');
-    expect(text(reportLines({ parts: [{ ...part, findings: findings.slice(1) }], plan: PLAN }, 110))[0]).toBe('● Kerckhoffs found no problems · 2 good practice');
+    expect(text(reportLines({ parts: [{ ...part, findings: findings.slice(1) }], plan: PLAN }, 110))[0]).toBe('● Kerckhoffs · no problems found · 2 good practice');
   });
 
   it('puts the path under the title when the window is narrow, and cuts nothing off', () => {
@@ -101,7 +187,7 @@ describe("a run's report", () => {
       for (const l of lines) expect([...lineText(l)].length, `${width}: ${lineText(l)}`).toBeLessThanOrEqual(width);
       expect(text(lines).join('\n').replace(/\n\s*/g, '')).toContain('apps/resolver/scripts/ollama-gate.mjs:58');
       expect(flat(lines)).toContain('No X-Content-Type-Options header');
-      expect(flat(lines)).toContain('Kerckhoffs can’t read Hono routes yet');
+      expect(flat(lines)).toContain('Trimates can’t read Hono routes yet');
     }
     const narrow = text(reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 77));
     expect(narrow.slice(narrow.indexOf('  To review'), narrow.indexOf('  To review') + 6)).toEqual([
@@ -237,7 +323,7 @@ describe("a run's report", () => {
 
   it('lists proved findings for a run without fixes, and what is still open with why the attempts failed', () => {
     const proved = k({ rule: 'cors-origin', severity: 'high', file: 'server.js', line: 2, proof: { state: 'proved' }, seen: ['GET /orders'] });
-    expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [proved] }], plan: { ...PLAN, fix: false } }, 102)).slice(0, 4)).toEqual(['● Kerckhoffs proved 1 problem', '', '  Proved', '    high  Any site can read its answers   server.js:2']);
+    expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [proved] }], plan: { ...PLAN, fix: false } }, 102)).slice(0, 4)).toEqual(['● Kerckhoffs · 1 problem proved', '', '  Proved', '    high  Any site can read its answers   server.js:2']);
     const open = { ...proved, fix: { state: 'open' as const, attempts: 3, reason: 'the live probe still sees it' } };
     expect(text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [open] }], plan: { ...PLAN, parts: [{ inspector: 'kerckhoffs' }] } }, 102))).toEqual([
       '● Kerckhoffs · 1 still open',
@@ -280,7 +366,7 @@ describe("a run's report", () => {
   it('says a part that could not test at all, with its reason, and judges none of its findings', () => {
     const part: PartResult = { inspector: 'itten', findings: [k({ inspector: 'itten', rule: 'contrast', file: 'body', proof: { state: 'proved' } })], couldntTest: 'the dev server at localhost:3000 never answered' };
     const lines = reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 102);
-    expect(text(lines)[0]).toBe('✗ Itten couldn’t test: the dev server at localhost:3000 never answered');
+    expect(text(lines)[0]).toBe('✗ Itten · couldn’t test: the dev server at localhost:3000 never answered');
     expect(text(lines).join('\n')).not.toMatch(/proved|contrast/i);
   });
 
@@ -314,7 +400,7 @@ describe("a run's report", () => {
     const part: PartResult = { inspector: 'kerckhoffs', findings: [...Array.from({ length: 30 }, (_, i) => at(`tools/fixtures/f${i}`)), at('apps/api')] };
     const shown = text(reportLines({ parts: [part], plan: PLAN }, 140)).filter((l) => /route check/i.test(l)).map((l) => l.trim().replace(/\s{2,}/g, ' | '));
     expect(shown).toHaveLength(4);
-    expect(shown[0]).toBe('1 route check in apps/api | Kerckhoffs can’t read Fastify routes yet');
+    expect(shown[0]).toBe('1 route check in apps/api | Trimates can’t read Fastify routes yet');
     expect(shown[3]).toBe('Route checks in 28 more folders, all test files | Ctrl+O shows them');
     expect(text(reportLines({ parts: [part], plan: PLAN }, 140, true)).filter((l) => /route check in/.test(l))).toHaveLength(31);
   });
@@ -322,7 +408,7 @@ describe("a run's report", () => {
   it('counts a fault in many places once, and says apart the place that was proved', () => {
     const at = (file: string, more: Partial<ProvedFinding> = {}) => k({ rule: 'error-detail', file, line: 4, joined: 'error-detail 0', ...more });
     const shown = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings: [at('a.ts', { proof: { state: 'proved' } }), at('b.ts'), at('c.ts')] }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
-    expect(shown).toContain('proved 1 problem · 1 to review');
+    expect(shown).toContain('1 problem proved · 1 to review');
     expect(shown).toMatch(/Proved[^]*a\.ts:4[^]*To review[^]*b\.ts:4; c\.ts:4/);
   });
 
@@ -400,7 +486,7 @@ describe("a run's report", () => {
     const opened = flat(reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 102, true));
     expect(opened).toContain('csp-missing');
     expect(opened).toContain('apps/web serves HTML, and its header configuration sets no Content-Security-Policy.');
-    expect(opened).toContain('Kerckhoffs saw it live on GET / and GET /health; after the fix it ran the check on GET / and GET /health again and no longer saw it.');
+    expect(opened).toContain('Trimates saw it live on GET / and GET /health; after the fix it ran the check on GET / and GET /health again and no longer saw it.');
     const closed = text(reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED }, 102)).join('\n');
     expect(closed).not.toContain('csp-missing');
   });
@@ -424,7 +510,7 @@ describe('a report on several apps', () => {
       ],
     };
     expect(text(reportLines({ parts: [part] }, 100))).toEqual([
-      '● Kerckhoffs proved 2 problems · 1 to review',
+      '● Kerckhoffs · 2 problems proved · 1 to review',
       '',
       '  apps/api',
       '',
@@ -497,14 +583,14 @@ describe('a project Kerckhoffs can read little of', () => {
   const none: PartResult = { inspector: 'kerckhoffs', findings: [] };
   it('is never said to have no problems, and names what was not read', () => {
     const mostly = text(reportLines({ parts: [none], plan: { ...PLAN, unread: { languages: [{ name: 'Python', files: 201 }], mostly: true } } }, 110)).join('\n');
-    expect(mostly).toContain('Kerckhoffs checks JavaScript, TypeScript and HTML, and most of this project is Python, which it can’t read');
-    expect(mostly).toMatch(/Not checked\n +The code in 201 Python files +Kerckhoffs can’t read Python/);
+    expect(mostly.replace(/\n {2}(?=can’t)/, ' ')).toContain('Kerckhoffs · Trimates checks JavaScript, TypeScript and HTML, and most of this project is Python, which it can’t read');
+    expect(mostly).toMatch(/Not checked\n +The code in 201 Python files +Trimates can’t read Python/);
     expect(mostly).not.toContain('no problems');
     const some = text(reportLines({ parts: [none], plan: { ...PLAN, unread: { languages: [{ name: 'Go', files: 1 }], mostly: false } } }, 110)).join('\n');
-    expect(some).toContain('Kerckhoffs found no problems in the code it can read');
+    expect(some).toContain('Kerckhoffs · no problems found in the code Trimates can read');
     expect(some).toContain('The code in 1 Go file');
-    expect(text(reportLines({ parts: [none], plan: PLAN }, 110)).join('\n')).toContain('Kerckhoffs found no problems');
-    expect(text(reportLines({ parts: [{ ...none, partial: 'one file could not be read' }], plan: PLAN }, 110)).join('\n')).toContain('Kerckhoffs found no problems in the code it can read');
+    expect(text(reportLines({ parts: [none], plan: PLAN }, 110)).join('\n')).toContain('Kerckhoffs · no problems found');
+    expect(text(reportLines({ parts: [{ ...none, partial: 'one file could not be read' }], plan: PLAN }, 110)).join('\n')).toContain('Kerckhoffs · no problems found in the code Trimates can read');
   });
 });
 
@@ -515,7 +601,7 @@ describe('a part as the run goes', () => {
     expect(text(progressLine({ inspector: 'kerckhoffs', findings: [] }, undefined, 102))).toEqual(['● Kerckhoffs · 0 issues']);
     // Most of what a run proves is seen only on the running app, so none read yet is not said as none.
     expect(text(progressLine({ inspector: 'kerckhoffs', findings: [] }, 'proving', 102))).toEqual(['● Kerckhoffs · proving']);
-    expect(text(progressLine({ inspector: 'kerckhoffs', findings: [], couldntTest: 'the app didn’t start' }, 'proving', 102))).toEqual(['✗ Kerckhoffs couldn’t test: the app didn’t start']);
+    expect(text(progressLine({ inspector: 'kerckhoffs', findings: [], couldntTest: 'the app didn’t start' }, 'proving', 102))).toEqual(['✗ Kerckhoffs · couldn’t test: the app didn’t start']);
   });
 });
 
@@ -524,19 +610,59 @@ describe('what was fixed on a reading of the code', () => {
 
   it('stands apart from what was proved, and says what was checked and no more', () => {
     const said = text(reportLines({ parts: [GROSHER, erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', own: { passed: 2, unchecked: [] } } })], plan: PLAN, compared: COMPARED }, 102));
-    expect(said).toContain('● Kerckhoffs fixed 1 problem · 2 to review');
-    expect(said).toContain('● Erlang fixed 1 problem found by reading the code');
+    expect(said).toContain('● Kerckhoffs · 1 problem fixed · 2 to review');
+    expect(said).toContain('● Erlang · 1 problem found by reading the code and fixed');
     const at = said.indexOf('  Fixed, found by reading');
     expect(at).toBeGreaterThan(0);
-    expect(said.slice(at + 2, at + 4).map((l) => l.trim()).join(' ')).toBe("Erlang no longer reports it, and the app answers as before; the project's own 2 checks pass after it");
+    expect(said.slice(at + 2, at + 4).map((l) => l.trim()).join(' ')).toBe("Trimates found it by reading the code and no longer finds it there; the app answers as before; the project's own 2 checks pass after it");
     expect(said.slice(at).join('\n')).not.toMatch(/proved|live/);
     expect(flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang' } })], plan: PLAN }, 102, true))).not.toMatch(/ran the check|saw it/);
+  });
+
+  it('says what the comparison on one database can miss, only where it was made', () => {
+    const LIMIT = 'its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference';
+    const of = (checked: object) => flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', ...checked } })], plan: PLAN }, 102));
+    expect(of({ onOne: true })).toContain(`the app answers as before; ${LIMIT}`);
+    expect(of({ onOne: true })).toContain('Fixed, found by reading');
+    expect(of({ onOne: true, own: { passed: 0, unchecked: ['npm test (it failed before the fix too)'] } })).toContain(`the app answers as before; ${LIMIT}.`);
+    expect(of({})).not.toContain('one database');
+  });
+
+  describe('what was seen happen and what was only read', () => {
+    const BOTH = 'Trimates saw some of these problems happen on a copy of your app. Others it only found by reading your code. It can fix both, and tells you which is which.';
+    const READ = "Trimates found these problems by reading your code and hasn't seen them happen. It can fix them, and says so on each.";
+    const mended = erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang' } });
+    const said = (parts: PartResult[], plan = PLAN) => flat(reportLines({ parts, plan }, 102));
+
+    it('is said once for a run that fixed after both', () => {
+      const all = said([GROSHER, mended]);
+      expect(all.split(BOTH)).toHaveLength(2);
+      expect(all).not.toContain(READ);
+    });
+
+    it('is said under the part whose problems were only read, when the run saw none happen', () => {
+      const all = said([mended]);
+      expect(all.split(READ)).toHaveLength(2);
+      expect(all).not.toContain(BOTH);
+    });
+
+    it('is not said where it would not be true: nothing only read was fixed, or no fix was asked for', () => {
+      const open = erlang({ state: 'open', attempts: 1, reason: 'the agent changed nothing' });
+      for (const all of [said([GROSHER]), said([GROSHER, open]), said([open]), said([GROSHER, mended], { ...PLAN, fix: false })]) {
+        expect(all).not.toContain(BOTH);
+        expect(all).not.toContain(READ);
+      }
+    });
+
+    it('stands on each one that is still open too', () => {
+      expect(said([erlang({ state: 'open', attempts: 1, reason: 'the agent changed nothing' })])).toContain('found by reading the code, not seen happen. 1 attempt: the agent changed nothing');
+    });
   });
 
   it('is to be checked when one of the project’s own checks told nothing', () => {
     const said = flat(reportLines({ parts: [erlang({ state: 'fixed', checked: { routes: [], answers: [], read: 'erlang', own: { passed: 0, unchecked: ['npm test (it failed before the fix too)'] } } })], plan: PLAN }, 102));
     expect(said).toContain('To check');
-    expect(said).toContain('Erlang no longer reports it, and the app answers as before.');
+    expect(said).toContain('Trimates found it by reading the code and no longer finds it there; the app answers as before.');
     expect(said).toContain('npm test (it failed before the fix too)');
   });
 });

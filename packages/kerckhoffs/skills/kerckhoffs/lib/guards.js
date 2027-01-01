@@ -544,7 +544,7 @@ export const wantsJson = (ctx, from, to) => before(ctx, from, to).ifs.some(({ co
 
 // ---- What is written, and where ----
 
-const SIGNS_IN = /['"](?:@nestjs\/(?:jwt|passport)|next-auth(?:\/[^'"]*)?|@clerk\/[^'"]+|@auth\/[^'"]+|better-auth(?:\/[^'"]*)?|passport|express-session|cookie-session|iron-session|lucia|express-jwt|jsonwebtoken|@supabase\/(?:ssr|auth-helpers[^'"]*)|@workos-inc\/[^'"]+|@kinde-oss\/[^'"]+|@auth0\/[^'"]+|supertokens[^'"]*)['"]|\bjwtVerify\s*\(|\bSignJWT\b/;
+const SIGNS_IN = /['"](?:@nestjs\/(?:jwt|passport)|next-auth(?:\/[^'"]*)?|@clerk\/[^'"]+|@auth\/[^'"]+|better-auth(?:\/[^'"]*)?|passport|express-session|cookie-session|iron-session|lucia|express-jwt|jsonwebtoken|@supabase\/(?:ssr|auth-helpers[^'"]*)|@workos-inc\/[^'"]+|@kinde-oss\/[^'"]+|@auth0\/[^'"]+|supertokens[^'"]*)['"]|\bjwtVerify\s*\(|\bSignJWT\b|\b(?:req|request)\.session!?\.\w*user\w*\s*=(?!=)/i;
 // Whether anything in a project signs people in, from the code and not from
 // package.json: one with no accounts at all may be open on purpose.
 export const signsPeopleIn = (follow, project) => textsOf(follow, project).some(({ file, text }) => SIGNS_IN.test(text) && !TEST.test(file));
@@ -695,6 +695,9 @@ function besideBody(all, req) {
   });
   return out;
 }
+const A_SECRET = /pass|pwd|pin$|otp|code|secret|credential|answer|assertion|token|key|proof|signature/i;
+// Whether all that is read of a body was seen, and none of it is a secret.
+export const sentNoSecret = (body) => { const all = [...body.fields.values(), ...body.direct].map((f) => f.field); return all.length > 0 && !body.wholes.size && !body.through.size && !all.some((f) => A_SECRET.test(f) || LONG.test(f)); };
 // What a route takes that a script could try over and over: 'nothing',
 // 'long' where all it takes is a token that is made and not chosen, or
 // 'something'. fields: the names of what it reads, or null where it hands on

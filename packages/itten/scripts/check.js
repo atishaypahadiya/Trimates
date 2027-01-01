@@ -82,6 +82,15 @@
 // - a check on the page's text, images or focus misses its planted defect or
 //   reports on the clean twin, or a writing pattern misses its examples,
 //   matches a near miss or cites no listed source (scripts/content-test.js);
+// - a stray edge, a spill, a cut or a thin column is not told from what only
+//   looks like one (scripts/neighbours-test.js), or something nobody sees is
+//   told as a fault (scripts/unseen-test.js);
+// - a cause planted across the pages of an app is missed, told twice or laid
+//   to the wrong line, or its clean twin is reported (scripts/app-test.js);
+// - the edit an app's finding brings does not settle it, brings another, or
+//   moves what the finding does not name (scripts/app-fix-test.js);
+// - an edit comes to a planted source where it would be wrong, or none where
+//   it is right (scripts/ready-test.js);
 // - skills/itten does not match the repository's protocol, inspector,
 //   schemas and lockfile, its SKILL.md breaks the Agent Skills
 //   specification, or a copy of it does not run on its own
@@ -425,7 +434,7 @@ if (runs('fixtures') || runs('parity')) try {
   if (stillGuard({ page: d({ tiles: 3, unexplained: 1 }), twin: none, dPage: none, dTwin: none }).length !== 1) fail('Moving tiles', 'the guard lets an unexplained moving tile on the test print pass');
   if (stillGuard({ page: none, twin: none, dPage: none, dTwin: d({ tiles: 1, unexplained: 0 }) }).length !== 1) fail('Moving tiles', 'the guard lets a moving tile on a distinct page pass, explained or not');
   // The fixtures' 0.3.3 baseline matches these runs through fp/2: nothing
-  // new, nothing fixed, at whichever widths this check swept.
+  // new, and nothing gone but what is named there, at whichever widths this check swept.
   { const { against: againstBaseline } = await import('./fingerprint-test.js');
     for (const [k, pg] of [['test-print', '/fixtures/index.html'], ['clean-twin', '/fixtures/clean.html'], ['distinct-test-print', '/fixtures/distinct.html'], ['distinct-clean-twin', '/fixtures/distinct-clean.html']]) for (const x of againstBaseline(r.reports[k], pg, k)) fail('Fingerprints', x); }
   for (const pr of r.problems ?? []) fail('Fixtures', pr);
@@ -501,6 +510,48 @@ try {
   for (const f of await contentTest()) fail('Content', f);
 } catch (e) {
   fail('Content', `the content test could not run: ${e.message.split('\n')[0]}`);
+}
+
+// Faults, and what readers found mistaken for them (fixtures/neighbours.html and its twin).
+try {
+  const { run: neighboursTest } = await import('./neighbours-test.js');
+  for (const f of await neighboursTest()) fail('Neighbours', f);
+} catch (e) {
+  fail('Neighbours', `the neighbours test could not run: ${e.message.split('\n')[0]}`);
+}
+
+// An app's own measures over its pages (fixtures/app and its twin).
+try {
+  const { run: appTest } = await import('./app-test.js');
+  for (const f of await appTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the app test could not run: ${e.message.split('\n')[0]}`);
+}
+try {
+  const { run: readyTest } = await import('./ready-test.js');
+  for (const f of await readyTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the test of edits on planted sources could not run: ${e.message.split('\n')[0]}`);
+}
+try {
+  const { run: appFixTest } = await import('./app-fix-test.js');
+  for (const f of await appFixTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the test of an app's edits could not run: ${e.message.split('\n')[0]}`);
+}
+try {
+  const { run: pagesTest } = await import('./pages-test.js');
+  for (const f of await pagesTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the test of which pages are opened could not run: ${e.message.split('\n')[0]}`);
+}
+
+// What nobody sees, beside the fault it was mistaken for (fixtures/unseen.html).
+try {
+  const { run: unseenTest } = await import('./unseen-test.js');
+  for (const f of await unseenTest()) fail('Unseen', f);
+} catch (e) {
+  fail('Unseen', `the unseen test could not run: ${e.message.split('\n')[0]}`);
 }
 
 // -------------------------------------------------------- Moving background

@@ -1,5 +1,5 @@
 import type { ToolCall, ToolSpec } from '../brain/brain.js';
-import type { Finding } from '../inspectors/types.js';
+import { cleanPages, type DesignSaid, type Finding, type ToldEdit } from '../inspectors/types.js';
 import type { PartResult, RunPlan } from '../run/types.js';
 import { scrub } from '../term/errors.js';
 import { failed, FS_TOOLS } from './fs.js';
@@ -62,9 +62,12 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outco
   const tool = TOOLS.find((t) => t.spec.name === call.name);
   const clean = (t: string) => scrub(t, ctx.env);
   // The edits, and an offer whole, are for the run that applies them: the screen shows none, and a saved conversation keeps none.
-  const cleanFinding = <F extends Finding>({ ready: _, offer: _o, ...f }: F): Omit<F, 'ready' | 'offer'> => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}) });
+  // Those of a design finding no run applies, so the person is told them, as words and never as edits.
+  const cleanTold = (list: ToldEdit[] | undefined) => list?.map((e) => ({ ...e, file: clean(e.file), from: clean(e.from), to: clean(e.to) }));
+  const cleanDesign = ({ edits, offered, ...d }: DesignSaid): DesignSaid => ({ ...d, head: clean(d.head), change: clean(d.change), pages: d.pages.map(clean), ...(edits ? { edits: cleanTold(edits)! } : {}), ...(offered ? { offered: cleanTold(offered)! } : {}), ...(d.rest ? { rest: clean(d.rest) } : {}), ...(d.unready ? { unready: clean(d.unready) } : {}) });
+  const cleanFinding = <F extends Finding>({ ready: _, offer: _o, ...f }: F): Omit<F, 'ready' | 'offer'> => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}), ...(f.design ? { design: cleanDesign(f.design) } : {}) });
   const cleanPlan = (plan: RunPlan): RunPlan => ({ ...plan, scope: clean(plan.scope), parts: plan.parts.map((p) => ({ ...p, ...(p.reads ? { reads: clean(p.reads) } : {}) })), ...(plan.leftOut ? { leftOut: clean(plan.leftOut) } : {}) });
-  const cleanPart = (p: PartResult): PartResult => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}), ...(p.unproved ? { unproved: clean(p.unproved) } : {}) });
+  const cleanPart = (p: PartResult): PartResult => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}), ...(p.pages ? { pages: cleanPages(p.pages, clean) } : {}), ...(p.unproved ? { unproved: clean(p.unproved) } : {}) });
   // What it tells the screen as it goes is scrubbed as its outcome is.
   const told = ctx.progress;
   const inner: ToolContext = told ? { ...ctx, progress: (u) => told({ run: { ...u.run, plan: cleanPlan(u.run.plan), parts: u.run.parts.map((p) => (p.state === 'done' ? { ...p, result: cleanPart(p.result) } : p)) } }) } : ctx;

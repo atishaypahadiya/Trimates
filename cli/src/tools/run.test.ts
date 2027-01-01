@@ -51,7 +51,7 @@ const ERLANG = erlangReport([{ check: 'no-timeout', severity: 'warning', file: '
 // Erlang's report with advice in place of edits.
 const guided = (report: ReturnType<typeof erlangReport>) => ({ ...report, findings: report.findings.map((f) => ({ ...f, erlang: { ...f.erlang, fix: { kind: 'guided', note: 'Give it a timeout.' } } })) });
 
-type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none'; files?: Record<string, string> };
+type Setup = { kerckhoffs?: FakeInspectorPlan | 'none'; erlang?: FakeInspectorPlan | 'none'; itten?: FakeInspectorPlan & { pages?: FakeInspectorPlan }; mode?: SessionRules['mode']; answer?: Decision; repo?: 'git' | 'none'; files?: Record<string, string> };
 
 // A home with a project in it, committed, fake inspectors on PATH, and questions answered by answer. onAsk sees
 // the project as it stands while the question is up.
@@ -110,11 +110,11 @@ describe('start_run', () => {
         ['Folder', '~/shop'],
         ['Reads', `the last commit, ${head.slice(0, 7)}, in a checkout of its own`],
         ["Can't", 'try what it finds on a running app: proving on a copy of the app is not available here'],
-        ['Runs', 'Kerckhoffs and Erlang, read-only'],
+        ['Runs', 'the security (Kerckhoffs) and load (Erlang) checks, read-only'],
         ['Changes', 'nothing in your folder'],
         ['Costs', 'nothing but time'],
       ]);
-      expect(asked[0]!.reason).toBe(`The run makes a temporary git worktree of the last commit, ${head.slice(0, 7)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. Kerckhoffs and Erlang read it and change nothing.`);
+      expect(asked[0]!.reason).toBe(`The run makes a temporary git worktree of the last commit, ${head.slice(0, 7)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. Trimates reads it with the security (Kerckhoffs) and load (Erlang) checks, and changes nothing.`);
       for (const fake of [k!, e!]) {
         const [call] = fake.calls();
         expect(call!.cwd).toMatch(new RegExp(`^${runs(home)}/trimates-run-[a-z2-7]{8}-[^/]+/shop$`));
@@ -132,8 +132,8 @@ describe('start_run', () => {
       ]);
       expect(outcome).toMatchObject({ verb: 'Ran', target: 'a report-only run', summary: '1 high, 1 medium' });
       expect(forModel).toMatch(/^Report-only run on ~\/shop, read-only\./);
-      expect(forModel).toContain("Every finding of Kerckhoffs' is couldn't test: proving on a copy of the app is not available here.");
-      expect(forModel).toContain(`No finding of Erlang's was proved or ruled out: ${STATIC_REASON}.`);
+      expect(forModel).toContain("Every finding of the security check (Kerckhoffs) is couldn't test: proving on a copy of the app is not available here.");
+      expect(forModel).toContain(`No finding of the load check (Erlang) was proved or ruled out: ${STATIC_REASON}.`);
     }
   });
 
@@ -217,7 +217,7 @@ describe('start_run', () => {
 
   it('refuses no inspectors, and one it does not know', async () => {
     const { ctx, asked } = setup();
-    for (const inspectors of [[], ['kerckhoffs', 'nmap'], 'kerckhoffs']) expect((await start(ctx, { inspectors })).outcome.output).toMatch(/^Name the inspectors to run/);
+    for (const inspectors of [[], ['kerckhoffs', 'nmap'], 'kerckhoffs']) expect((await start(ctx, { inspectors })).outcome.output).toMatch(/^Name the checks to run/);
     expect(asked).toEqual([]);
   });
 
@@ -226,13 +226,13 @@ describe('start_run', () => {
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs', 'itten', 'erlang'] });
     const parts = outcome.run!.parts;
     expect(parts.map((p) => p.inspector)).toEqual(['kerckhoffs', 'itten', 'erlang']);
-    expect(parts[0]!.couldntTest).toMatch(/^Kerckhoffs cannot be run: the copy of Kerckhoffs bundled with Trimates is missing /);
+    expect(parts[0]!.couldntTest).toMatch(/^the security check cannot be run: the copy of Kerckhoffs bundled with Trimates is missing /);
     expect(parts[1]).toEqual({ inspector: 'itten', findings: [], couldntTest: 'this project has no page to look at', nothing: true });
     expect(parts[2]!.couldntTest).toBeUndefined();
     expect(outcome.run!.plan.parts).toEqual([{ inspector: 'kerckhoffs' }, { inspector: 'itten' }, { inspector: 'erlang', reads: expect.stringMatching(/^the code at /) }]);
     expect(e!.calls()).toHaveLength(1);
     expect(i!.calls()).toEqual([]);
-    expect(forModel).toContain('Itten was not run: this project has no page to look at.');
+    expect(forModel).toContain('Design (Itten): not checked: this project has no page to look at.');
   });
 
   it('looks at the page of the dev server already running from the project, in the one question a run asks', async () => {
@@ -260,11 +260,93 @@ describe('start_run', () => {
     const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url: 'http://localhost:5173/' });
     expect(asked).toHaveLength(1);
     expect(Object.fromEntries(asked[0]!.facts!).Reads).toMatch(/^the last commit, \w{7}, in a checkout of its own, and the page at http:\/\/localhost:5173\/$/);
-    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe('Erlang, read-only, then Itten in a headless browser');
-    expect(asked[0]!.reason).toMatch(/Erlang reads it and changes nothing\. Itten opens http:\/\/localhost:5173\/ in a headless browser, which can reach port 5173 on this computer and nothing else\.$/);
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe('the load check (Erlang), read-only, then the design check (Itten) in a headless browser');
+    expect(asked[0]!.reason).toMatch(/Trimates reads it with the load check \(Erlang\), and changes nothing\. For the design check \(Itten\), Trimates opens http:\/\/localhost:5173\/ in a headless browser, which can reach port 5173 on this computer and nothing else\.$/);
     expect(i!.calls()[0]!.cwd).toBe(project);
     expect(e!.calls()[0]!.cwd).not.toBe(project);
     expect(outcome.run!.plan.parts[0]).toEqual({ inspector: 'itten', reads: 'the page at http://localhost:5173/' });
+  });
+
+  describe('on the whole running app', () => {
+    const CSS = '.a { color: red; }\n.field { font-size: 14px; }\n';
+    const found = (check: string, itten: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({ schema: 'finding/1', specialist: 'itten', check, severity: 'warning', fingerprint: `${check}|app`, message: `The fields are 14 px. Set in site.css:2.`, measured: [], floor: null, detection: ['rendered'], where: { locations: [{ file: 'site.css', line: 2 }], elements: [{ sel: '#q' }] }, itten: { head: 'The fields are 14 px.', pages: ['/', '/orders'], change: 'Set the text of fields to 16 px.', cause: { kind: 'rule', file: 'site.css', line: 2 }, ...itten }, ...extra });
+    const EDIT = { file: 'site.css', line: 2, column: 21, length: 4, replace: '16px' };
+    const app = (findings: unknown[], left = { acts: 2, more: 0, time: 0 }): FakeInspectorPlan => ({ report: { ...ittenReport([]), status: 'partial', reason: '/gone answered 404', findings, pages: { read: ['/', '/orders'], door: ['/inside'], failed: ['/gone answered 404'], held: ['/orders'], left } }, exit: 1 });
+    const files = { 'site.css': CSS, 'package.json': JSON.stringify({ dependencies: { next: '15' } }), 'app/prices/page.tsx': 'x\n', '.gitignore': 'keys.css\n', 'keys.css': '.k {}\n' };
+    const url = 'http://localhost:5173/';
+    const BOTH = [found('field-text-phone', { fix: { kind: 'auto', edits: [EDIT] }, offer: { edits: [{ ...EDIT, line: 1, column: 13, length: 3, replace: 'tan' }], note: 'it sets 2 places' }, rest: 'Search, as a library writes it' })];
+
+    it('asks one question that says how many pages at most, from where, and what is never done', async () => {
+      const { ctx, asked, head } = setup({ itten: { pages: app([]) }, files });
+      const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      expect(asked).toHaveLength(1);
+      expect(Object.fromEntries(asked[0]!.facts!).Reads).toBe(`the last commit, ${head.slice(0, 7)}, in a checkout of its own, and up to 10 pages of your running app, from http://localhost:5173/`);
+      expect(asked[0]!.reason).toMatch(/and changes nothing\. For the design check \(Itten\), Trimates opens up to 10 pages of your running app in a headless browser, starting at http:\/\/localhost:5173\/\. The others are links on that page and pages your code names\. It clicks nothing and types nothing: the one key it presses is Tab, to see where the focus goes\. It signs in nowhere, and holds back whatever a page tries to send\. It leaves out any address that looks like it may change something, but can't know of one that doesn't look like it\. The browser can reach port 5173 on this computer and nothing else\. To say where a fix goes, Trimates also reads that checkout\.$/);
+      expect(outcome.run!.plan.parts[0]!.reads).toBe('up to 10 pages of the running app, from http://localhost:5173/');
+    });
+
+    it('reads the code in the checkout, only the files of the commit, and gives the pages the code names', async () => {
+      const { ctx, i, project } = setup({ itten: { pages: app([]) }, files });
+      ctx.inspectors!.lsof = async (args) => `p7\nn${args.includes('cwd') ? project : '*:5173'}\n`;
+      await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      const [call] = i!.pagesCalls();
+      expect(call!.cwd).not.toBe(project);
+      expect(call!.files).toContain('site.css');
+      expect(call!.files).not.toContain('keys.css');
+      expect(call!.argv.slice(call!.argv.indexOf('--also'))).toEqual(['--also', '/prices']);
+      expect(i!.calls().map((c) => c.cwd)).toEqual([project]);
+    });
+
+    it('shows no key that an address of the app holds, in any list of pages', async () => {
+      const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
+      const plan = app([]);
+      const at = [`/in/${key}`];
+      const { ctx } = setup({ itten: { pages: { ...plan, report: { ...(plan.report as object), pages: { read: ['/', ...at], door: at, failed: at, held: at, left: { acts: 0, more: 0, time: 0 } } } } }, files });
+      const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      expect(outcome.run!.parts[0]!.pages!.held).toHaveLength(1);
+      expect(JSON.stringify(outcome.run) + forModel).not.toContain(key);
+    });
+
+    it('tells the edit and the offer of one finding, puts neither in, and gives no model an edit', async () => {
+      const { ctx, project, home, head } = setup({ itten: { pages: app(BOTH), report: ittenReport([{ check: 'overflow', severity: 'error', sel: 'table', message: 'It sticks out.' }, { check: 'widow', severity: 'info', sel: 'p', message: 'A widow.' }]), exit: 1 }, files });
+      const { outcome, forModel } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      const part = outcome.run!.parts[0]!;
+      expect(part.findings.map((f) => [f.rule, f.design?.edits?.length, f.design?.offered?.length, f.closer, f.fix, f.ready, f.offer])).toEqual([['field-text-phone', 1, 1, undefined, undefined, undefined, undefined], ['overflow', undefined, undefined, true, undefined, undefined, undefined]]);
+      expect(part.pages).toEqual({ read: ['/', '/orders'], door: ['/inside'], failed: ['/gone answered 404'], held: ['/orders'], left: { acts: 2, more: 0, time: 0 }, smaller: 1 });
+      expect(readFileSync(join(project, 'site.css'), 'utf8')).toBe(CSS);
+      expect(git(project, 'status', '--porcelain')).toBe('');
+      expect(git(project, 'rev-parse', 'HEAD')).toBe(head);
+      expect(forModel).toContain("Trimates doesn't put design fixes in yet, because it can't measure the page again with the fix in it.");
+      expect(forModel).not.toMatch(/16px|tan\b/);
+      const id = readdirSync(join(home, '.trimates', 'runs'))[0]!;
+      const record = JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8')) as RunRecord;
+      expect(record.findings.find((f) => f.rule === 'field-text-phone')!.design).toEqual({ change: 'Set the text of fields to 16 px.', edits: [{ file: 'site.css', line: 2, from: '.field { font-size: 14px; }', to: '.field { font-size: 16px; }' }], choice: 'it sets 2 places', offered: [{ file: 'site.css', line: 1, from: '.a { color: red; }', to: '.a { color: tan; }' }], rest: 'Search, as a library writes it' });
+      const why = await runTool({ id: 't2', name: 'explain_finding', input: { rule: 'field-text-phone' } }, ctx);
+      expect(why.forModel).toContain('- Its edit is for site.css:2 (the user sees the edit itself).');
+      expect(why.forModel).not.toMatch(/16px;/);
+      expect(why.outcome.detail!.join('\n')).toContain('  + .field { font-size: 16px; }');
+    });
+
+    it('drops an edit whose place is not the same in the folder, and counts it', async () => {
+      const { ctx, project } = setup({ itten: { pages: app(BOTH) }, files });
+      writeFileSync(join(project, 'site.css'), CSS.replace('14px', '15px'));
+      const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url });
+      const part = outcome.run!.parts[0]!;
+      expect([part.findings[0]!.design!.edits, part.findings[0]!.design!.offered?.length, part.pages!.dropped]).toEqual([undefined, 1, 1]);
+    });
+
+    it('reads the folder as it is when design is all it runs, and no code where nothing is committed', async () => {
+      const alone = setup({ itten: { pages: app(BOTH) }, files });
+      writeFileSync(join(alone.project, 'site.css'), `/* new */\n${CSS}`);
+      await start(alone.ctx, { inspectors: ['itten'], url });
+      expect(alone.i!.pagesCalls()[0]!.cwd).toBe(alone.project);
+      expect(Object.fromEntries(alone.asked[0]!.facts!).Reads).toBe('up to 10 pages of your running app, from http://localhost:5173/, and the committed files of this folder');
+      const none = setup({ itten: { pages: app([]) }, files, repo: 'none' });
+      const { outcome } = await start(none.ctx, { inspectors: ['itten'], url });
+      expect(none.i!.pagesCalls()[0]!.argv).not.toContain('--src');
+      expect(Object.fromEntries(none.asked[0]!.facts!).Reads).toBe('up to 10 pages of your running app, from http://localhost:5173/');
+      expect(outcome.run!.parts[0]!.pages!.noCode).toBe(true);
+    });
   });
 
   // Chromium as Trimates finds it for Itten: missing until installed, or there from the start. Every install
@@ -301,7 +383,7 @@ describe('start_run', () => {
     expect(facts.Runs).toMatch(/^the Chromium download first, then /);
     expect(facts.Changes).toBe('nothing in your folder');
     expect(facts.Costs).toBe('a 590 MB download');
-    expect(asked[0]!.reason).toContain("Itten measures pages in Chromium, which is not on this Mac yet. The Playwright bundled with Trimates downloads it from Playwright's servers (cdn.playwright.dev) into ~/Library/Caches/ms-playwright, where Playwright keeps its browsers: about 590 MB on disk. Nothing in your project changes, and later runs use it without asking.");
+    expect(asked[0]!.reason).toContain("For the design check (Itten), Trimates measures pages in Chromium, which is not on this Mac yet. The Playwright bundled with Trimates downloads it from Playwright's servers (cdn.playwright.dev) into ~/Library/Caches/ms-playwright, where Playwright keeps its browsers: about 590 MB on disk. Nothing in your project changes, and later runs use it without asking.");
     expect(i!.calls()).toHaveLength(1);
     expect(e!.calls()).toHaveLength(1);
     expect(outcome.run!.parts.find((p) => p.inspector === 'itten')!.couldntTest).toBeUndefined();
@@ -329,7 +411,7 @@ describe('start_run', () => {
     expect(e!.calls()).toEqual([]);
     expect(existsSync(runs(home))).toBe(false);
     expect(outcome).toMatchObject({ verb: 'Declined', failed: true });
-    expect(forModel).toBe(`The user said no to the run. Stop here and wait for them to say what to do instead. Nothing was downloaded or started. Itten needs Chromium, which is not installed: it installs with ${COMMAND}, or the run can start without itten.`);
+    expect(forModel).toBe(`The user said no to the run. Stop here and wait for them to say what to do instead. Nothing was downloaded or started. The design check (Itten) needs Chromium, which is not installed: it installs with ${COMMAND}, or the run can start without itten.`);
   });
 
   it('in read-only mode asks nothing, downloads and starts nothing, and gives the command that installs Chromium', async () => {
@@ -342,7 +424,7 @@ describe('start_run', () => {
     expect(e!.calls()).toEqual([]);
     expect(existsSync(runs(home))).toBe(false);
     expect(outcome.failed).toBe(true);
-    expect(forModel).toBe(`A run records a temporary checkout in the project's .git, which read-only mode does not allow. run_inspector reads the project in place; or the user can leave read-only mode with shift+tab. Itten needs Chromium, which is not installed, and read-only mode downloads nothing. To install it yourself: ${COMMAND}`);
+    expect(forModel).toBe(`A run records a temporary checkout in the project's .git, which read-only mode does not allow. run_inspector reads the project in place; or the user can leave read-only mode with shift+tab. The design check (Itten) needs Chromium, which is not installed, and read-only mode downloads nothing. To install it yourself: ${COMMAND}`);
   });
 
   it('leaves Itten couldn\'t test, with how to try again, when the agreed download fails, and runs the rest', async () => {
@@ -352,7 +434,7 @@ describe('start_run', () => {
     const { outcome } = await start(ctx, { inspectors: ['itten', 'erlang'], url: 'http://localhost:5173/' });
     expect(i!.calls()).toEqual([]);
     expect(e!.calls()).toHaveLength(1);
-    expect(outcome.run!.parts.find((p) => p.inspector === 'itten')!.couldntTest).toBe(`Chromium could not be installed: Download failed: server returned code 503. Itten was not run. To try again: ${COMMAND}`);
+    expect(outcome.run!.parts.find((p) => p.inspector === 'itten')!.couldntTest).toBe(`Chromium could not be installed: Download failed: server returned code 503. The design check (Itten) was not run. To try again: ${COMMAND}`);
     expect(outcome.run!.plan.parts.find((p) => p.inspector === 'itten')).toEqual({ inspector: 'itten' });
   });
 
@@ -363,7 +445,7 @@ describe('start_run', () => {
     expect(asked[0]!.facts).toEqual([
       ['Folder', '~/shop'],
       ['Reads', 'the page at http://localhost:5173/'],
-      ['Runs', 'Itten in a headless browser'],
+      ['Runs', 'the design check (Itten) in a headless browser'],
       ['Changes', 'nothing in your folder'],
       ['Costs', 'nothing but time'],
     ]);
@@ -374,9 +456,9 @@ describe('start_run', () => {
   it("says what went wrong when an inspector fails, as couldn't test, and still takes the checkout away", async () => {
     const { ctx, project, home } = setup({ kerckhoffs: { exit: 70, lines: ['kerckhoffs: internal failure during the scan (TypeError: x)'] } });
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'] });
-    const why = "Kerckhoffs failed (exit 70); what it printed is with the run's output on the user's screen, not here, since it can quote a file Kerckhoffs read.";
+    const why = "The security check failed (exit 70); what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read.";
     expect(outcome.run!.parts[0]).toEqual({ inspector: 'kerckhoffs', findings: [], couldntTest: why });
-    expect(forModel).toContain(`Kerckhoffs couldn't test: ${why}`);
+    expect(forModel).toContain(`Security (Kerckhoffs): couldn't test: ${why}`);
     expect(forModel).not.toContain('TypeError');
     expect(outcome.run!.parts[1]!.findings).toHaveLength(1);
     expect(records(project)).toEqual([]);
@@ -608,7 +690,7 @@ describe('start_run proving on a copy', () => {
       const { p } = inTurn({ appStarted: true, probeExit: 134 });
       const { ctx } = withProver({ files: FILES }, p);
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
-      expect(JSON.stringify(outcome.run!.parts[0]!.findings)).toContain('the app answered, but Kerckhoffs ran out of memory reading the project in the VM');
+      expect(JSON.stringify(outcome.run!.parts[0]!.findings)).toContain('the app answered, but the security check (Kerckhoffs) ran out of memory reading the project in the VM');
     });
 
     it('does not try again without production an app whose own entry file is not there', async () => {
@@ -833,14 +915,14 @@ describe('start_run proving on a copy', () => {
     expect(asked).toHaveLength(1);
     const { facts, command } = asked[0]!;
     const said = Object.fromEntries(facts!);
-    expect(said.Runs).toBe("Kerckhoffs, read-only, then npm start (node server.js) in a fresh VM that can't reach this Mac");
+    expect(said.Runs).toBe("the security check (Kerckhoffs), read-only, then npm start (node server.js) in a fresh VM that can't reach this Mac");
     expect(said.Changes).toBe('TRIMATES.md gets the start command; nothing else in your folder');
     expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 25 minutes), and 2 CPUs and 4 GiB while the VM runs');
     const { reason } = asked[0]!;
-    expect(reason).toContain("To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it.");
+    expect(reason).toContain("To prove what it finds in the security check (Kerckhoffs), Trimates copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it.");
     // GPT review of 097691c6, findings 2 and 7: the builds and what the VM itself downloads were left out.
     expect(reason).toContain("The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none.");
-    expect(reason).toContain("installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only the npm and yarn registries, then blocks everything outbound and starts the app with its start command while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. The VM is deleted when the run ends.");
+    expect(reason).toContain("installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only the npm and yarn registries, then blocks everything outbound, starts the app with its start command and probes it. Settings the app needs get made-up values, never yours. The VM is deleted when the run ends.");
     expect(reason).toContain('It saves that start command to TRIMATES.md, changing nothing else there.');
     // The start command is said once, in what it runs.
     expect(`${JSON.stringify(facts)} ${reason}`.match(/npm start/g)).toHaveLength(1);
@@ -870,9 +952,9 @@ describe('start_run proving on a copy', () => {
     expect(updates.indexOf('prove')).toBeGreaterThan(updates.lastIndexOf('read'));
     expect(outcome.run!.parts[0]!.findings.map((f) => [f.rule, f.proof])).toEqual([
       ['csp-missing', { state: 'proved' }],
-      ['rls-disabled', { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for rls-disabled' }],
+      ['rls-disabled', { state: 'couldnt-test', reason: 'Trimates has no live probe for rls-disabled' }],
     ]);
-    expect(forModel).toContain("Kerckhoffs' findings, each with its proof, for what the user asks next; none that is not proved is confirmed:\n- csp-missing at server.js:2, seen live on GET /: proved\n- rls-disabled at api/db.sql:2: couldn't test: Kerckhoffs has no live probe for rls-disabled");
+    expect(forModel).toContain("The findings of the security check (Kerckhoffs), each with its proof, for what the user asks next; none that is not proved is confirmed:\n- csp-missing at server.js:2, seen live on GET /: proved\n- rls-disabled at api/db.sql:2: couldn't test: Trimates has no live probe for rls-disabled");
     expect(forModel).toContain('The user already sees the report Trimates drew of this run, finding by finding: do not repeat it. Under it, say at most three sentences: what changed for the app, and the one thing to look at next. No counts, no list of findings, no branch name.');
     expect(forModel).not.toMatch(/report each|Report each/);
     expect(readdirSync(runs(home))).toEqual([]);
@@ -925,7 +1007,7 @@ describe('start_run proving on a copy', () => {
     const files = { 'package.json': JSON.stringify({ name: 'shop', dependencies: { express: '^4' } }), Dockerfile: 'FROM node\nCMD ["node", "server.js"]\n', 'server.js': '' };
     const { ctx, asked } = withProver({ files, answer: 'no' }, prover({ appStarted: true, probeExit: 1, report: LIVE }).p);
     await start(ctx, { inspectors: ['kerckhoffs'] });
-    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then node server.js, a guess from Dockerfile's CMD, in a fresh VM that can't reach this Mac");
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("the security check (Kerckhoffs), read-only, then node server.js, a guess from Dockerfile's CMD, in a fresh VM that can't reach this Mac");
   });
 
   it('says of an app where nothing answered, and nothing in its code was seen to listen, that it may be a library', async () => {
@@ -1058,7 +1140,7 @@ describe('start_run proving on a copy', () => {
     writeFileSync(join(project, 'package-lock.json'), lock(['npm.pkg.github.com']));
     await start(ctx, { inspectors: ['kerckhoffs'] });
     // A host beyond the registries widens what the VM may reach, so it is said without opening the details.
-    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then npm start (node server.js) in a fresh VM that can't reach this Mac, and whose install may also reach npm.pkg.github.com, other.example");
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("the security check (Kerckhoffs), read-only, then npm start (node server.js) in a fresh VM that can't reach this Mac, and whose install may also reach npm.pkg.github.com, other.example");
     expect(asked[0]!.reason).toContain('reaching only the npm and yarn registries and npm.pkg.github.com, other.example, then');
     expect(`${JSON.stringify(asked[0]!.facts)} ${asked[0]!.reason}`).not.toContain('evil.example');
     expect(seen.seen[0]!.request.recipe.egress).toEqual(['registry.npmjs.org', 'npm.pkg.github.com', 'other.example']);
@@ -1169,7 +1251,7 @@ describe('start_run on a repository with two apps', () => {
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
     expect(asked).toHaveLength(1);
     const said = Object.fromEntries(asked[0]!.facts!);
-    expect(said.Runs).toBe("Kerckhoffs, read-only, then 2 apps, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
+    expect(said.Runs).toBe("the security check (Kerckhoffs), read-only, then 2 apps, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
     expect(said.Starts).toBe("apps/api with npm start (node server.js), from package.json's start script; apps/web with npm start (node server.js), from package.json's start script. To start one another way, say no and give the command");
     expect(said.Costs).toMatch(/^time \(not measured on this Mac yet; each VM stops after 25 minutes\)/);
     expect(vms.map((v) => v.app)).toEqual(['apps/api', 'apps/web']);
@@ -1292,7 +1374,7 @@ describe('start_run on a repository with two apps', () => {
     statics.push({ check: 'nosniff', severity: 'warning', file: 'apps/c/server.js', line: 1, message: 'No X-Content-Type-Options.' });
     const { ctx, asked, vms } = twoApps({}, { files, kerckhoffs: { report: report1(statics), exit: 1 } });
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
-    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("Kerckhoffs, read-only, then the 4 of 5 apps with the most findings, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
+    expect(Object.fromEntries(asked[0]!.facts!).Runs).toBe("the security check (Kerckhoffs), read-only, then the 4 of 5 apps with the most findings, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
     expect(vms).toHaveLength(4);
     expect(vms.slice(0, 2).map((v) => v.app).sort()).toEqual(['apps/api', 'apps/c']);
     const left = outcome.run!.parts[0]!.findings.filter((f) => !vms.some((v) => v.app === f.app));
@@ -1743,7 +1825,7 @@ describe('start_run fixing what it proves', () => {
     // The home here is under the system's temporary folder, which the fence leaves writable, so the fence itself
     // is proved in write-fence.test.ts; this proves the agent was started to fix, with only its editing tools.
     expect(fakes.calls()[0]!.argv.join(' ')).toMatch(/--tools Read,Grep,Glob,Edit,Write --allowedTools Read,Grep,Glob,Edit,Write --permission-mode dontAsk/);
-    expect(forModel).toContain(`Fixes by Claude Code, on a new branch in the user's repository, ${branch}; nothing in their folder changed. A fresh VM reproved the branch as it stands.\n- csp-missing at server.js:2: fixed: Kerckhoffs ran the check on GET / again and no longer saw it, and GET / still answers 200 as before. Trimates found no test script or CI step of the project's own to run.\nAfter the fixes, 1 route was sent an ordinary request and answered as before.\nOnly those requests were checked. Trimates found no test script or CI step of the project's own to run. Say so.`);
+    expect(forModel).toContain(`Fixes by Claude Code, on a new branch in the user's repository, ${branch}; nothing in their folder changed. A fresh VM reproved the branch as it stands.\n- csp-missing at server.js:2: fixed: Trimates ran the check on GET / again and no longer saw it, and GET / still answers 200 as before. Trimates found no test script or CI step of the project's own to run.\nAfter the fixes, 1 route was sent an ordinary request and answered as before.\nOnly those requests were checked. Trimates found no test script or CI step of the project's own to run. Say so.`);
     expect(forModel).toContain("Merging the branch, or opening a pull request for it, is the user's choice: do neither unless they ask, and then with merge_run, which opens a pull request unless they ask for a merge.");
     // Trimates' own record of the branch is what lets merge_run take it, and only at the commit the run made.
     expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toEqual({ branch, commit: git(project, 'rev-parse', branch), repo: project, proof: 'proved', fixes: [{ rule: 'csp-missing', where: 'server.js:2', checked }], compared: { compared: 1, left: [], signIn: false, pages: true, files: { checked: 0, before: 0, unchecked: 0 } } });
@@ -1883,7 +1965,7 @@ describe('start_run fixing what it proves', () => {
   it('refuses before asking: without kerckhoffs, without a git name, with Codex, and with no agent chosen', async () => {
     const plan = { fixes: {} };
     const a = fixSetup(plan);
-    expect((await start(a.ctx, { inspectors: ['erlang'], fix: true })).forModel).toContain('Only what Kerckhoffs proves can be fixed');
+    expect((await start(a.ctx, { inspectors: ['erlang'], fix: true })).forModel).toContain('Trimates fixes only what it proves in the security check (Kerckhoffs)');
     const b = fixSetup(plan, { identity: false });
     expect((await start(b.ctx, { inspectors: ['kerckhoffs'], fix: true })).forModel).toContain("git has no user.name and user.email set for this repository");
     const c = fixSetup(plan, { agent: 'codex' });
@@ -1965,8 +2047,8 @@ describe('start_run fixing what it proves', () => {
   it('runs Erlang again on the fixed code and says Itten cannot see the fixes', async () => {
     const { ctx, e } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { itten: {}, erlang: { report: guided(ERLANG), exit: 1 } });
     const { forModel } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang', 'itten'], url: 'http://localhost:5173/', fix: true });
-    expect(forModel).toContain('Erlang, run again on the fixed code, found nothing it had not found before.');
-    expect(forModel).toContain("Itten couldn't test the fixes: the page it reads is served from the user's folder, not from the fix branch.");
+    expect(forModel).toContain('Load (Erlang): reading the fixed code, Trimates found nothing it had not found before.');
+    expect(forModel).toContain("Design (Itten): the fixes couldn't be tested: the page is served from the user's folder, not from the fix branch.");
     expect(e!.calls()).toHaveLength(2);
   });
 
@@ -1978,13 +2060,13 @@ describe('start_run fixing what it proves', () => {
     const { outcome, forModel } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     expect(outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['fixed']);
     expect(fakes.calls()).toEqual([]);
-    expect(forModel).toContain("Fixes by the inspectors' own edits, on a new branch");
+    expect(forModel).toContain("Fixes by Trimates' own edits, on a new branch");
     const branch = outcome.run!.plan.parts[0]!.branch!;
     expect(git(project, 'log', '--format=%s', `${head}..${branch}`)).toBe('Fix csp-missing in server.js:2');
     expect(git(project, 'show', `${branch}:server.js`)).toBe(`${HEADER_SET}const http = require("http")`);
-    expect(asked[0]!.reason).toContain('Where an inspector wrote the edits for a finding itself, Trimates puts those in first, without asking Claude Code.');
+    expect(asked[0]!.reason).toContain('Where Trimates has its own edits for a finding, it puts those in first, without asking Claude Code.');
     const rec = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
-    expect(rec.changes).toEqual([{ kind: 'fix', held: true, mends: [{ inspector: 'kerckhoffs', rule: 'csp-missing', file: 'server.js', line: 2 }], commit: git(project, 'rev-parse', branch), patch: `${rec.id}/fixes/1-csp-missing.patch`, before: { how: 'probe', found: true, answers: [{ route: 'GET /', status: 200 }] }, after: { how: 'probe', found: false, answers: [{ route: 'GET /', status: 200 }] }, lock: { read: 'Kerckhoffs still reports this check in that file after the fix' } }]);
+    expect(rec.changes).toEqual([{ kind: 'fix', held: true, mends: [{ inspector: 'kerckhoffs', rule: 'csp-missing', file: 'server.js', line: 2 }], commit: git(project, 'rev-parse', branch), patch: `${rec.id}/fixes/1-csp-missing.patch`, before: { how: 'probe', found: true, answers: [{ route: 'GET /', status: 200 }] }, after: { how: 'probe', found: false, answers: [{ route: 'GET /', status: 200 }] }, lock: { read: 'Trimates still reports this check in that file after the fix' } }]);
   });
 
   it('asks the model once the edits did not hold, with why', async () => {
@@ -2023,7 +2105,7 @@ describe('start_run fixing what it proves', () => {
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     expect(outcome.run!.parts[0]!.findings[0]!.fix?.state).toBe('fixed');
     expect(lockAt(project, outcome.run!.plan.parts[0]!.branch!)).toBeUndefined();
-    expect(recordIn(home, outcome.run!.plan.id).changes![0]!.lock).toEqual({ read: 'Kerckhoffs still reports this check in that file after the fix' });
+    expect(recordIn(home, outcome.run!.plan.id).changes![0]!.lock).toEqual({ read: 'Trimates still reports this check in that file after the fix' });
   });
 
   it('adds to the locks that are there, and leaves a lock file that is wrong as it is', async () => {
@@ -2211,13 +2293,13 @@ describe('start_run fixing what it proves', () => {
     expect(vms).toHaveLength(3);
     // The question named it before anything was started.
     expect(asked).toHaveLength(1);
-    expect(asked[0]!.title).toBe('Start a run that fixes what it proves, and what Erlang finds by reading');
-    expect(Object.fromEntries(asked[0]!.facts!)['Not proved']).toBe('the run may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for');
-    expect(asked[0]!.reason).toContain("It may also change code for problems nobody has proved: those Erlang finds by reading the code and brings edits for. Such a fix is kept only if Erlang no longer reports the problem, no inspector that reads the code reports anything new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, Claude Code is asked to fix that problem too.");
-    expect(forModel).toContain("Fixes by Claude Code and the inspectors' own edits, on a new branch");
-    expect(forModel).toContain('- pool-exhaustion at api/pay.js:1: fixed, found by reading and not proved: Erlang no longer reports it, and no inspector that reads the code reports anything new.');
+    expect(asked[0]!.title).toBe('Start a run that fixes what it proves, and load problems it only reads in the code');
+    expect(Object.fromEntries(asked[0]!.facts!)['Not proved']).toBe('Trimates may also fix load problems it finds only by reading your code, without seeing them happen. It marks each one');
+    expect(asked[0]!.reason).toContain("Trimates may also fix load problems it finds only by reading your code, without seeing them happen, where it has its own edits for them. Such a fix is kept only if Trimates, reading the code again, no longer finds the problem and finds nothing new, the app answers as before in a fresh VM, and the project's own checks are no worse. If the edits do not hold, Claude Code is asked to fix that problem too.");
+    expect(forModel).toContain("Fixes by Claude Code and Trimates' own edits, on a new branch");
+    expect(forModel).toContain('- pool-exhaustion at api/pay.js:1: fixed, found by reading and not proved: Trimates, reading the code again, no longer finds it and finds nothing new.');
     expect(forModel).toContain('The fixes for what was only read in the code are not proved; say so.');
-    expect(forModel).toContain("No finding of Erlang's was proved or ruled out");
+    expect(forModel).toContain("No finding of the load check (Erlang) was proved or ruled out");
     const rec = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
     expect(rec.changes!.map((c) => [c.mends[0]!.inspector, c.held, c.before.how, c.after?.found])).toEqual([['kerckhoffs', true, 'probe', false], ['erlang', true, 'reading', false]]);
     expect(rec.findings.find((f) => f.inspector === 'erlang')!.fix).toMatchObject({ state: 'fixed', commit: git(project, 'rev-parse', `${branch}~1`), checked: { read: 'erlang' } });
@@ -2270,10 +2352,40 @@ describe('start_run fixing what it proves', () => {
     }
   });
 
+  it('asks the code of before the fix too, on one database, only in a VM that tries a change which must leave its answer alone', async () => {
+    const at = async (check: string, carried?: object) => {
+      const report = structuredClone(erlangReport([{ check, severity: 'warning', file: 'api/pay.js', line: 1, message: 'One query for each item.' }])) as unknown as { findings: { where: Record<string, unknown> }[] };
+      report.findings[0]!.where.endpoints = [{ method: 'GET', route: '/' }];
+      const { ctx, head, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }], [check]: [null, null, null] } }, { erlang: { ...MENDS, report } });
+      const run = ctx.inspectors!.prover!.run;
+      const sent: unknown[] = [];
+      ctx.inspectors!.prover!.run = async (r) => {
+        sent.push(r.carry);
+        const out = await run(r);
+        if (!('control' in out) || !out.control) return out;
+        const c = JSON.parse(out.control) as { mode: string; answers: Record<string, object>; carried?: object };
+        c.answers['GET /'] = { ...c.answers['GET /'], ...(c.mode === 'baseline' ? { values: 'c'.repeat(16), rows: 2 } : { values: 'other' }) };
+        if (r.carry && carried) c.carried = carried;
+        return { ...out, control: JSON.stringify(c) };
+      };
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
+      return { head, sent: sent.filter(Boolean), costs: Object.fromEntries(asked[0]!.facts!).Costs, first: sent[0], fix: outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]!.fix };
+    };
+    const same = await at('n-plus-one', { ready: true, code: ['old', 'new'], answers: { 'GET /': { status: [200, 200], changed: [], values: 'same', rows: 2 } } });
+    // What two copies made up apart is no fault of the fix.
+    expect(same.fix).toMatchObject({ state: 'fixed', checked: { onOne: true } });
+    expect([same.first, same.sent]).toEqual([undefined, [{ sha: same.head, routes: ['GET /'] }]]);
+    expect(same.costs).toContain('usually about a minute more, and a few for a large app, in a VM where a fix must not change an answer, since the app is started there as it was before, too');
+    const not = await at('n-plus-one', { ready: false, needs: 'schema' });
+    expect(not.fix?.state).toBe('open');
+    expect((not.fix as { attempts: number }).attempts).toBeGreaterThan(0);
+    expect((await at('pool-exhaustion')).sent).toEqual([]);
+  });
+
   it('says nothing of Erlang in the question of a run without it', async () => {
     const { ctx, asked } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
     await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
-    expect(JSON.stringify(asked[0])).not.toMatch(/Erlang|nobody has proved/);
+    expect(JSON.stringify(asked[0])).not.toMatch(/Erlang|only by reading|not see happen/);
   });
 
   it('leaves what Erlang read as it is when the edits do not take it away, and asks the model for it', async () => {
@@ -2323,6 +2435,22 @@ describe('start_run fixing what it proves', () => {
     expect(git(made.project, 'branch', '--list', 'trimates/*')).toBe('');
   });
 
+  it('puts in, asks about, counts and sends to a model no design edit, its own or one a check handed over', async () => {
+    const edits = [{ file: 'api/pay.js', line: 1, column: 1, length: 5, replace: 'get' }];
+    const design = { schema: 'finding/1', specialist: 'itten', check: 'faint-text', severity: 'warning', fingerprint: 'f', message: 'Faint.', measured: [], floor: null, detection: ['rendered'], where: { locations: [{ file: 'api/pay.js', line: 1 }] }, itten: { head: 'Faint.', pages: ['/'], change: 'Darken it.', fix: { kind: 'auto', edits }, offer: { edits, note: 'it sets 2 places' } } };
+    const pages = { report: { ...ittenReport([]), findings: [design], pages: { read: ['/'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } }, exit: 1 };
+    const made = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { itten: { pages } });
+    writeHanded(join(made.home, '.trimates'), 'abcdefgh', { commit: made.head, repo: made.project, rel: '', findings: [{ inspector: 'itten', rule: 'faint-text', severity: 'medium', file: 'api/pay.js', line: 1, message: 'Faint.', ready: edits, offer: { changes: 'it sets 2 places', may: [], edits } }] }, (t) => t, {});
+    const { outcome, forModel } = await start(made.ctx, { inspectors: ['kerckhoffs', 'itten'], fix: true, handed: 'abcdefgh', url: 'http://localhost:5173/' });
+    expect(made.asked).toHaveLength(1);
+    expect(Object.fromEntries(made.asked[0]!.facts!)['Asks later']).toBeUndefined();
+    expect(outcome.run!.parts.map((p) => p.findings.map((f) => [f.rule, f.fix?.state, f.design?.edits?.length]))).toEqual([expect.arrayContaining([['csp-missing', 'fixed', undefined]]), [['faint-text', undefined, 1]]]);
+    expect(JSON.stringify(made.fakes.calls())).not.toMatch(/faint|Darken/i);
+    const branch = git(made.project, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/trimates');
+    expect(git(made.project, 'show', `${branch}:api/pay.js`)).toBe("fetch('https://pay.example')");
+    expect(forModel).not.toMatch(/faint-text[^\n]*fixed/);
+  });
+
   it('takes up what a check handed over: the edits first, and what it found that this run did not as not proved', async () => {
     const { ctx, home, project, head, fakes, asked } = fixSetup({ fixes: {} });
     const found = [
@@ -2338,7 +2466,7 @@ describe('start_run fixing what it proves', () => {
       ['object-ownership', { state: 'couldnt-test', reason: 'check abcdefgh found it, and this run did not find it again' }, undefined],
     ]);
     expect(asked[0]!.reason).toContain('What check abcdefgh found guides the fixes; the run proves it again itself.');
-    expect(forModel).toContain('Of what check abcdefgh handed over, 1 finding is of an inspector that is not in this run.');
+    expect(forModel).toContain('Of what check abcdefgh handed over, 1 finding is for a check that is not in this run.');
     const gone = await start(ctx, { inspectors: ['kerckhoffs'], fix: true, handed: 'bbbbbbbb' });
     expect(gone.forModel).toContain('Run bbbbbbbb handed no findings over, so this run uses only what it finds itself.');
   });
@@ -2366,7 +2494,7 @@ describe('start_run fixing what it proves', () => {
     expect(vms).toHaveLength(3);
     expect(fakes.calls()).toHaveLength(1);
     expect(offered).toHaveLength(1);
-    expect(offered[0]).toMatchObject({ at: 1, of: 1, unasked: 0, facts: [['Changes', 'a list ends at a number of rows'], ['Why', 'The client chooses how many rows.'], ['Files', 'api/pay.js'], ['Edits by', 'Erlang'], ['Tried', 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code']] });
+    expect(offered[0]).toMatchObject({ at: 1, of: 1, unasked: 0, facts: [['Changes', 'a list ends at a number of rows'], ['Why', 'The client chooses how many rows.'], ['Files', 'api/pay.js'], ['Edits by', 'Trimates, for load (Erlang)'], ['Tried', 'not yet. Once you take it, a fresh copy shows whether the app still answers as before. The copy cannot show that the problem is gone: that is only read in the code']] });
     expect(JSON.stringify(offered[0]!.diff)).toContain('AbortSignal');
     const branch = outcome.run!.plan.parts[0]!.branch!;
     expect(git(project, 'log', '--reverse', '--format=%s', `${head}..${branch}`).split('\n')).toEqual(['Fix csp-missing in server.js:2', 'Take the offer for unbounded-query in api/pay.js:1', 'Say how to check the locks']);
@@ -2526,7 +2654,7 @@ describe('start_run fixing what it proves', () => {
     const offered = answering(made.ctx, ['take']);
     const { outcome, forModel } = await start(made.ctx, { inspectors: ['kerckhoffs'], fix: true });
     expect(offered).toEqual([]);
-    const reason = `nothing was offered for it, since Kerckhoffs brings no edits for it. ${SEEN}`;
+    const reason = `nothing was offered for it, since Trimates has no edits for it. ${SEEN}`;
     expect(outcome.run!.parts[0]!.findings.find((f) => f.rule === 'secret-in-bundle')!.fix).toEqual({ state: 'open', attempts: 0, reason });
     expect(forModel).toContain(reason);
     expect(recordIn(made.home, outcome.run!.plan.id).findings.find((f) => f.rule === 'secret-in-bundle')!.fix!.reason).toBe(reason);
@@ -2682,10 +2810,10 @@ describe('start_run fixing what it proves', () => {
     const { outcome, forModel } = await start(s.ctx, { continue: 'last' });
     expect(s.asked).toHaveLength(2);
     expect(s.asked[1]!.title).toMatch(new RegExp(`^Continue run ${id}: start a run that fixes what it proves$`));
-    expect(s.asked[1]!.reason).toMatch(new RegExp(`^This continues run ${id}, which stopped in its prove phase: what its VM proved is reused if Kerckhoffs finds the same again, and only the fixes still open are tried\\. `));
+    expect(s.asked[1]!.reason).toMatch(new RegExp(`^This continues run ${id}, which stopped in its prove phase: what its VM proved is reused if Trimates finds the same again, and only the fixes still open are tried\\. `));
     expect(s.vms.map((v) => v.control?.split(' ')[0])).toEqual(['baseline', 'compare']);
     expect(outcome.run!.parts[0]!.findings.map((f) => [f.file, f.proof.state, f.fix?.state])).toEqual([['server.js', 'proved', 'fixed']]);
-    expect(forModel).toContain(`This run continued run ${id}: Kerckhoffs' findings were not proved again; their proof is the one run ${id}'s VM gave.`);
+    expect(forModel).toContain(`This run continued run ${id}: the security findings (Kerckhoffs) were not proved again; their proof is the one run ${id}'s VM gave.`);
     expect(recordOf(s.home, id)).toMatchObject({ state: 'continued', continuedBy: outcome.run!.plan.id });
     expect(recordOf(s.home, outcome.run!.plan.id)).toMatchObject({ state: 'finished', continues: id, branch: outcome.run!.plan.parts[0]!.branch });
   });

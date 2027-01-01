@@ -44,7 +44,29 @@ export type Finding = {
   // Edits that change what the app's users see or can do, which go in only when the person takes them. They are never in
   // ready, so that nothing which puts those in can reach them.
   offer?: Offer;
+  // A finding about the whole running app, in its check's own words for a person.
+  design?: DesignSaid;
+  // Found by the closer look at the first page alone, and only in dark mode.
+  closer?: true;
+  dark?: true;
+  // The selectors of the elements it is on, where two looks at one page are laid side by side.
+  on?: string[];
 };
+
+// pages: where it was seen. rest: what of it the edits beside it leave as it is; unready: why there are none. edits and
+// offered are those of ready and offer in the words a person reads, which is all of an edit a screen or a record gets;
+// choice: why the offered ones are the person's to choose.
+export type DesignSaid = { head: string; change: string; pages: string[]; edits?: ToldEdit[]; choice?: string; offered?: ToldEdit[]; rest?: string; unready?: string };
+// The whole lines as they stand, and as they would be.
+export type ToldEdit = { file: string; line: number; from: string; to: string };
+// Which pages of a running app were opened. door: those that ask for a sign-in, so nothing of them was seen. left: acts may
+// do more than show a page; more are past the most it opens or one more of a kind; time, there was none left for.
+// unread: files that could not be read for where a fix goes; noCode: there was no code to read for it. dropped: findings
+// with an edit that does not fit the code in the person's folder. smaller: notes of the closer look that are only counted.
+export type PagesRead = { read: string[]; door: string[]; failed: string[]; held?: string[]; left: { acts: number; more: number; time: number }; unread?: number; noCode?: true; dropped?: number; smaller?: number };
+
+// Every list in it, so that one added later is cleaned as well.
+export const cleanPages = (pages: PagesRead, clean: (text: string) => string): PagesRead => Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, Array.isArray(v) ? v.map(clean) : v])) as PagesRead;
 
 // changes: what is different for a user. may: the parts of the answers it is declared to alter.
 // why is left out where the message of the finding says it: that is cut to a line only once secrets are out of the whole of it.
@@ -120,6 +142,7 @@ export type InspectorResult = {
   routesSeen?: number;
   routesFollowed?: RoutesFollowed;
   routesApart?: number;
+  pages?: PagesRead;
 };
 
 // One check, or several that ran as one, by the rules it reports. quiet: the places it judged and found fine,
@@ -162,6 +185,9 @@ export type InspectorAdapter = {
   // when it does not read credentials otherwise: Erlang alone, for the database settings in them. Their values
   // are hidden in all it says (cli/CONTRACT.md).
   readsEnvExamples?: boolean;
+  // Set for one that may read source files and migrations that only the word "secret" in their path keeps closed: the names
+  // its checks go by, since of those files nothing else it says is taken.
+  readsSecretSources?: readonly string[];
   // Whether a run starts other programs. One that does not may start nothing but itself and its interpreter.
   startsProcesses: boolean;
   // The folders whose programs one that starts others may start, as a browser's; left out, it may start any.
@@ -174,7 +200,9 @@ export type InspectorAdapter = {
   scope?: string;
   // The arguments for one read-only run on target ('.', the folder it runs in, which is folder), writing its
   // report to out; url is the page, for an inspector of pages.
-  args(input: { target: string; out: string; folder: string; url?: string }): string[];
+  // also: paths of the app to open beside the page, for one that reads several. files: a list of the only files of the
+  // folder it may read for the code; none given, it reads no code.
+  args(input: { target: string; out: string; folder: string; url?: string; also?: readonly string[]; files?: string }): string[];
   // The result, from however the run went. Never throws: anything it cannot read is an error result.
   parse(run: RunOutput): Parsed;
   // What it printed, as it may be shown, given the findings parse made of it (none when the run never got

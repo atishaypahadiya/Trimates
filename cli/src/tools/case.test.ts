@@ -179,7 +179,7 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
       expect(outcome.output).toMatch(/^Proved\n- Kerckhoffs csp-missing: server\.js:1/);
       expect(s.asked).toHaveLength(1);
       expect(s.asked[0]!.facts!.find(([l]) => l === 'Runs')![1]).toContain("npm start (node server.js) in a fresh VM that can't reach this Mac");
-      expect(s.asked[0]!.reason).toContain("it copies the folder as it stands into a fresh Lima VM");
+      expect(s.asked[0]!.reason).toContain("copies the folder as it stands into a fresh Lima VM");
       if (kind !== 'none') expect([s.git('count-objects', '-v'), s.git('worktree', 'list').split('\n').length]).toEqual([before, 1]);
       expect(existsSync(join(s.project, 'TRIMATES.md'))).toBe(false);
       expect(readdirSync(join(s.home, 'Library/Caches/Trimates/runs'))).toEqual([]);
@@ -339,7 +339,7 @@ describe('check_app on a running copy', { timeout: 30_000 }, () => {
       // Which app has a route is asked of Kerckhoffs, one app at a time.
       const read = JSON.stringify(s.k.calls());
       expect([/\/apps\/web"/.test(read), /\/apps\/api"/.test(read)]).toEqual([asks, asks]);
-      expect(s.asked[0]!.facts!.find(([l]) => l === 'Runs')![1]).toContain('only once Kerckhoffs reports something, or later, when Model M has written requests that try what it noted, which go to at most 2 more VMs like it; with neither, none starts');
+      expect(s.asked[0]!.facts!.find(([l]) => l === 'Runs')![1]).toContain('only once the security check reports something, or later, when Model M has written requests that try what it noted, which go to at most 2 more VMs like it; with neither, none starts');
       expect(output.includes('Tried on a running copy of the app: ')).toBe(asks);
       expect(output.includes('1 fault it was asked about tried there')).toBe(asks);
     }

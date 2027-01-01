@@ -120,7 +120,7 @@ export const gaps = (r: CaseReport): string[] => [
 ];
 export const copyGaps = (r: CaseReport): string[] => [...untriedText(r), ...(r.copy?.partial ?? []).map((p) => `On the running copy: ${p}`)];
 export const startedText = (copies: CopyRun[]): string[] =>
-  copies.map((c) => `Started ${c.app ? `${c.app} ` : ''}with ${c.start} in a VM of its own: ${c.started ? `${c.plans === undefined ? `${count(c.reports.length, 'report')} of Kerckhoffs` : `${count(c.plans, 'fault')} it was asked about`} tried there` : 'it did not start, or did not answer'}, ${(c.ms / 60_000).toFixed(1)} minutes${c.signedIn ? `. On it, ${c.signedIn}` : ''}`);
+  copies.map((c) => `Started ${c.app ? `${c.app} ` : ''}with ${c.start} in a VM of its own: ${c.started ? `${c.plans === undefined ? count(c.reports.length, 'security report') : `${count(c.plans, 'fault')} it was asked about`} tried there` : 'it did not start, or did not answer'}, ${(c.ms / 60_000).toFixed(1)} minutes${c.signedIn ? `. On it, ${c.signedIn}` : ''}`);
 
 // Nothing in the app was of the kind any of its checks judge, or it could not run.
 const judgedNothing = (r: CaseReport) => r.checks.filter((c) => c.result.error || (c.result.known?.length && c.result.known.every((k) => k.judgedNothing) && !c.result.findings.length));

@@ -27,7 +27,7 @@ import { readSavedRecipes, type SavedRecipe, toSaved } from '../run/recipe-saved
 import { plansFor, type StartPlan, waitsForServer } from '../run/start-plans.js';
 import { type AppRecipe, guessRecipe, guessStart, readStartCommand, readStartCommands, REGISTRIES } from '../run/recipe.js';
 import type { PartResult, ProvedFinding, RunWorktree } from '../run/types.js';
-import type { VmFailure, VmMade, VmResult, VmStage } from '../run/vm.js';
+import type { VmFailure, VmMade, VmRequest, VmResult, VmStage } from '../run/vm.js';
 import { type CheckResult, CHECKS_BUDGET_S, type ProjectCheck, projectChecks } from '../run/project-checks.js';
 import { bundleRunWorktree, headOfRunWorktree } from '../run/worktree.js';
 import { failed } from './fs.js';
@@ -213,7 +213,7 @@ function inCopy(recipe: AppRecipe, counting: CountInput | undefined, people: Acc
   return { ...(own ? { mark: randomBytes(16).toString('hex') } : {}), ...(own && counting?.routes.length ? { count: counting } : {}), ...(people ? { accounts: people } : {}) };
 }
 // first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
-export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, counting?: CountInput, people?: AccountsInput, plans?: PlansInput): Promise<Copy> {
+export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, counting?: CountInput, people?: AccountsInput, plans?: PlansInput, carry?: VmRequest['carry']): Promise<Copy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
   try {
     mkdirSync(out, { mode: 0o700 });
@@ -258,7 +258,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   const inVm = async (recipe: AppRecipe, to: string) => {
     const began = Date.now();
     checksBegan = undefined;
-    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : plans ? { plans } : inCopy(recipe, counting, people)), ...(addresses ? { addresses } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
+    const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : plans ? { plans } : inCopy(recipe, counting, people)), ...(addresses ? { addresses } : {}), ...(carry?.routes.length ? { carry } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
     proving.step?.(undefined);
     if (r.vm) (proving.made ??= []).push(r.vm);
     // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,
@@ -301,8 +301,8 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   if (name === 'proof') proving.answered = answerOf(proving, commitFiles(wt.path, at.head), folder, rel, r);
   proving.invented = inventedIn(signs?.admin ? guessed : proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
   // Node gave up for want of memory.
-  if (!r.report && r.probeExit === 134) return { error: `the app answered, but Kerckhoffs ran out of memory reading the project in the VM` };
-  if (!r.report) return { error: `Kerckhoffs wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
+  if (!r.report && r.probeExit === 134) return { error: `the app answered, but the security check (Kerckhoffs) ran out of memory reading the project in the VM` };
+  if (!r.report) return { error: `the security check (Kerckhoffs) wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
   // What the VM could not set up though the app answered, as a database or a migration: hidden as above, with
   // the values the live report holds too, and quoted as data wherever it is said.
   const short = r.start?.alone ? r.start.needs?.at(-1) : r.start?.needs?.[0];
@@ -770,6 +770,6 @@ export function vmSaid(provings: Proving[], limit: number, what = 'that commit')
     otherWays: ways.length > 0,
     more,
     commands: [`limactl start trimates-… (a fresh VM${several ? ' for each app' : ''}, deleted after)`, ...provings.map((p) => `${p.kept && p.recipe ? wholeOf(p.recipe) : p.start}${p.app?.runs !== undefined ? `, which runs ${p.app.runs}` : ''} (in ${several ? `${appName(p.app!.dir)}'s` : 'the'} VM)`), ...further.map(({ p, x }) => `${wholeOf(x.recipe)} (in another VM, if ${several ? appName(p.app!.dir) : 'it'} did not start)`)],
-    why: `To prove Kerckhoffs' findings, it copies ${what} into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages${databases.length ? `, ${names(databases)} included,` : ''} from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none. In the VM it installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only ${hosts.length ? `the npm and yarn registries and ${hosts.join(', ')}` : 'the npm and yarn registries'}, then blocks everything outbound and starts ${several ? 'each app with its own start command, each in a VM of its own, one after another, the apps with the most findings first,' : 'the app with its start command'} while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. ${several ? 'Each VM is' : 'The VM is'} deleted when the run ends.`,
+    why: `To prove what it finds in the security check (Kerckhoffs), Trimates copies ${what} into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it. The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages${databases.length ? `, ${names(databases)} included,` : ''} from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none. In the VM it installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only ${hosts.length ? `the npm and yarn registries and ${hosts.join(', ')}` : 'the npm and yarn registries'}, then blocks everything outbound, starts ${several ? 'each app with its own start command, each in a VM of its own, one after another, the apps with the most findings first,' : 'the app with its start command'} and probes it. Settings the app needs get made-up values, never yours. ${several ? 'Each VM is' : 'The VM is'} deleted when the run ends.`,
   };
 }

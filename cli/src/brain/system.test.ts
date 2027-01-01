@@ -23,10 +23,10 @@ describe('the system prompt', () => {
   it('sends a request to check the whole repository to check_app and one to fix it to a run with kerckhoffs, never to a dev server on this computer', () => {
     const prompt = systemPrompt('/w', '/h');
     expect(prompt).toContain(
-      '- When the user asks for their repository or app as a whole to be checked ("check this repo"), call check_app with what they asked in request: all three inspectors run, and leave_out is only for those they said they do not want.',
+      '- When the user asks for their repository or app as a whole to be checked ("check this repo"), call check_app with what they asked in request: every check runs, and leave_out is only for those they said they do not want.',
     );
     expect(prompt).toContain(
-      'When they ask for findings to be proved or fixed ("check this repo and fix what you can prove"), call start_run with kerckhoffs, erlang and itten, and set fix to true when the request asks for fixes. Leave one out only when they ask for less, such as security alone. Only what Kerckhoffs finds is proved in a VM. Never start their app on this computer for it: start_run starts each app in a VM of its own.',
+      'When they ask for findings to be proved or fixed ("check this repo and fix what you can prove"), call start_run with kerckhoffs, erlang and itten, and set fix to true when the request asks for fixes. Leave one out only when they ask for less, such as security alone. Only the security findings are proved in a VM. Never start their app on this computer for it: start_run starts each app in a VM of its own.',
     );
   });
 

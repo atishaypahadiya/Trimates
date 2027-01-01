@@ -8,11 +8,12 @@ import { routesSaid } from '../run/control.js';
 import { failed } from './fs.js';
 import { holdsSecrets, oneLine, projectRoot, resolvePath, tidy } from './paths.js';
 import type { Tool, ToolContext, ToolOutcome } from './types.js';
+import { capital, checkNamed, theCheck } from '../ui/theme.js';
 
 // The most findings the model is sent one by one; the rest go as a count, and all of them stay a Ctrl+O away.
 export const MODEL_FINDINGS = 40;
 const MESSAGE_CHARS = 300;
-const DECLINED = 'The user said no to running the inspector. Stop here and wait for them to say what to do instead.';
+const DECLINED = 'The user said no to running the check. Stop here and wait for them to say what to do instead.';
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
@@ -30,8 +31,8 @@ async function roster(ctx: ToolContext): Promise<string> {
   const found = await Promise.all(INSPECTORS.map((i) => ctx.inspectors?.found(i.id)));
   return INSPECTORS.map((i, n) => {
     const f = found[n];
-    const state = f?.status === 'found' ? `ready${f.version ? `, ${f.version}` : ''}${f.source === 'override' ? ` (from ${overrideVar(i)})` : ''}` : notReady(i, f);
-    return `- ${i.id}: ${i.name}, ${i.kind}. ${i.description} ${state}.`;
+    const state = f?.status === 'found' ? `ready${f.version ? `, ${f.version}` : ''}${f.source === 'override' ? ` (from ${overrideVar(i)})` : ''}` : capital(notReady(i, f));
+    return `- ${i.id}: ${checkNamed(i)}. ${i.description} ${state}.`;
   }).join('\n');
 }
 
@@ -48,7 +49,7 @@ export const PAGE_REACH = (port: number | string) =>
 // gets the browser's requests. So every mode asks, auto too, as web_fetch does for an address on this
 // computer, unless the person said not to for that address this session.
 async function pagePermitted(adapter: InspectorAdapter, page: { url: string; port: number }, ours: boolean, project: string, ctx: ToolContext): Promise<true | ToolOutcome> {
-  if (!ctx.permit) return failed('Ran', adapter.name, `Running ${adapter.name} needs the user's yes, and there is no one to ask here.`);
+  if (!ctx.permit) return failed('Ran', adapter.name, `Running ${checkNamed(adapter)} needs the user's yes, and there is no one to ask here.`);
   // Scheme, name and the port in use, written out: URL's host leaves a default port out, which would let a yes
   // to http://localhost (80) answer for https://localhost (443).
   const u = new URL(page.url);
@@ -56,17 +57,17 @@ async function pagePermitted(adapter: InspectorAdapter, page: { url: string; por
   const key = `${adapter.id} ${address}`;
   if (ctx.permit.rules.hasInspector(key)) return true;
   const decision = await ctx.permit.ask({
-    title: `Run ${adapter.name} (read-only) on ${oneLine(page.url)}`,
+    title: `Run ${checkNamed(adapter)}, read-only, on ${oneLine(page.url)}`,
     command: `${adapter.binary} ${oneLine(page.url)}`,
     cwd: '',
     tier: 2,
     reason: [
       ours || holdsSecrets(real(project), ctx.home) ? '' : `Its settings come from a folder outside ${oneLine(tidy(project, ctx.home))}, the project Trimates was started in.`,
-      `${adapter.name} opens the page in a headless browser and measures it, and changes no file. The browser can reach port ${page.port} on this computer and nothing else.`,
+      `Trimates opens the page in a headless browser and measures it, and changes no file. The browser can reach port ${page.port} on this computer and nothing else.`,
     ]
       .filter(Boolean)
       .join(' '),
-    always: `Yes, and don't ask again for ${adapter.name} on ${oneLine(address)} in this session`,
+    always: `Yes, and don't ask again for ${checkNamed(adapter)} on ${oneLine(address)} in this session`,
   });
   if (decision === 'no') return declinedOutcome(ctx, adapter);
   if (decision === 'always') ctx.permit.rules.addInspector(key);
@@ -82,15 +83,15 @@ async function permitted(adapter: InspectorAdapter, target: string, root: string
   const ours = !holdsSecrets(real(project), ctx.home) && inside(real(target), real(project));
   if (page) return pagePermitted(adapter, page, ours, project, ctx);
   if (adapter.offline && ours) return true;
-  if (!ctx.permit) return failed('Ran', adapter.name, `Running ${adapter.name} there needs the user's yes, and there is no one to ask here.`);
+  if (!ctx.permit) return failed('Ran', adapter.name, `Running ${checkNamed(adapter)} there needs the user's yes, and there is no one to ask here.`);
   const decision = await ctx.permit.ask({
-    title: `Run ${adapter.name} (read-only) in ${oneLine(tidy(target, ctx.home))}`,
+    title: `Run ${checkNamed(adapter)}, read-only, in ${oneLine(tidy(target, ctx.home))}`,
     command: `${adapter.binary} ${oneLine(tidy(target, ctx.home))}`,
     cwd: '',
     tier: 2,
     reason: [
       ours ? '' : holdsSecrets(real(project), ctx.home) ? '' : `That folder is outside ${oneLine(tidy(project, ctx.home))}, the project Trimates was started in.`,
-      `${adapter.name} reads it${adapter.readsSecrets ? ', its .env files included,' : ''} and changes nothing.`,
+      `Trimates reads it${adapter.readsSecrets ? ', its .env files included,' : ''} and changes nothing.`,
       adapter.offline ? '' : 'It reaches the network.',
     ]
       .filter(Boolean)
@@ -106,7 +107,7 @@ const clip = (s: string) => (s.length > MESSAGE_CHARS ? `${s.slice(0, MESSAGE_CH
 // What the model hears: the totals, what was left out, then the most severe findings one per line, then how
 // many more.
 export function findingsForModel(name: string, where: string, r: InspectorResult, notes: string[] = []): string {
-  const head = `${name} scanned ${where}, read-only, in ${seconds(r.ms)}: ${countsText(r.counts)}.${r.routesSeen !== undefined ? ` ${routesSaid(r.routesSeen, r.routesFollowed, r.routesApart)}` : ''}${notes.map((n) => `\n${n}`).join('')}`;
+  const head = `${name}: Trimates checked ${where}, read-only, in ${seconds(r.ms)}: ${countsText(r.counts)}.${r.routesSeen !== undefined ? ` ${routesSaid(r.routesSeen, r.routesFollowed, r.routesApart)}` : ''}${notes.map((n) => `\n${n}`).join('')}`;
   const partial = r.partial ? `\nNot everything could be checked, so silence is not a clean bill: ${r.partial}` : '';
   if (!r.findings.length) return head + partial;
   const sorted = bySeverity(r.findings);
@@ -119,35 +120,35 @@ export const runInspector: Tool = {
   spec: {
     name: 'run_inspector',
     description:
-      "Run one of Trimates' inspectors and get its findings; none changes a file. kerckhoffs is the security inspector, run on a project folder: secrets committed to the repo, row-level security left off, cross-site request forgery, permissive storage rules and the like. It runs offline. itten is the design inspector, run on a page the user's dev server is serving on this computer (give url): content that sticks out of the page, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. erlang is the load inspector, run on a Node.js service's folder: calls with no timeout, unbounded queries, a query per item, pools and limits that break under load. It reads the source and runs nothing, offline; it sends no traffic. Call it with no inspector to list them and see which are installed.",
+      "Run one of Trimates' three checks and get its findings; none changes a file. To the user, Trimates is the one who checks; the names are only labels. kerckhoffs is the security check, run on a project folder: secrets committed to the repo, row-level security left off, cross-site request forgery, permissive storage rules and the like. It runs offline. itten is the design check, run on a page the user's dev server is serving on this computer (give url): content that sticks out of the page, spacing and type off the scale, lines too long, at phone, tablet and desktop widths. erlang is the load check, run on a Node.js service's folder: calls with no timeout, unbounded queries, a query per item, pools and limits that break under load. It reads the source and runs nothing, offline; it sends no traffic. Call it with no inspector named to list them and see which are installed.",
     parameters: {
       type: 'object',
       properties: {
-        inspector: { type: 'string', enum: INSPECTORS.map((i) => i.id), description: 'Which inspector to run.' },
+        inspector: { type: 'string', enum: INSPECTORS.map((i) => i.id), description: 'Which check to run.' },
         url: { type: 'string', description: 'For itten, required: the address of the page on this computer, such as http://localhost:5173/. The dev server must already be running.' },
         cwd: { type: 'string', description: 'Folder to work from. Default: the working directory.' },
         target: { type: 'string', description: "Relative to cwd, default cwd itself: for kerckhoffs and erlang the folder to scan; for itten the project folder, whose itten.system.json it uses if there is one." },
       },
     },
   },
-  label: (input) => ({ verb: input.inspector === undefined ? 'Listed' : 'Ran', target: inspectorOf(input.inspector)?.name ?? (input.inspector === undefined ? 'inspectors' : 'an inspector') }),
+  label: (input) => ({ verb: input.inspector === undefined ? 'Listed' : 'Ran', target: inspectorOf(input.inspector)?.name ?? (input.inspector === undefined ? 'the checks' : 'a check') }),
   async run(input, ctx): Promise<ToolOutcome> {
-    if (!ctx.inspectors) return failed('Ran', 'an inspector', 'Inspectors are not available here.');
+    if (!ctx.inspectors) return failed('Ran', 'a check', 'The checks are not available here.');
     if (input.inspector === undefined) {
       const list = await roster(ctx);
-      return { output: `The inspectors:\n${list}`, verb: 'Listed', target: 'inspectors', summary: `${INSPECTORS.length} ${INSPECTORS.length === 1 ? 'inspector' : 'inspectors'}`, detail: list.split('\n') };
+      return { output: `The checks Trimates has:\n${list}`, verb: 'Listed', target: 'the checks', summary: `${INSPECTORS.length} ${INSPECTORS.length === 1 ? 'check' : 'checks'}`, detail: list.split('\n') };
     }
     const adapter = inspectorOf(input.inspector);
-    if (!adapter) return { ...failed('Ran', 'an inspector', `There is no inspector called ${String(input.inspector)}. The inspectors:\n${await roster(ctx)}`), summary: `no inspector called ${String(input.inspector)}` };
+    if (!adapter) return { ...failed('Ran', 'a check', `There is no check called ${String(input.inspector)}. The checks Trimates has:\n${await roster(ctx)}`), summary: `no check called ${String(input.inspector)}` };
     const found = await ctx.inspectors.found(adapter.id);
     if (found?.status !== 'found') {
-      return { ...failed('Ran', adapter.name, `${notReady(adapter, found)}.`), summary: found?.status === 'hung' ? 'did not answer' : 'cannot be run' };
+      return { ...failed('Ran', adapter.name, `${capital(notReady(adapter, found))}.`), summary: found?.status === 'hung' ? 'did not answer' : 'cannot be run' };
     }
     const url = str(input.url);
     const isPage = adapter.input === 'page';
-    if (!isPage && url) return failed('Ran', adapter.name, `${adapter.name} scans a folder, not a page: give target, and leave url out.`);
+    if (!isPage && url) return failed('Ran', adapter.name, `${capital(theCheck(adapter))} reads a folder, not a page: give target, and leave url out.`);
     const page = isPage ? pageAddress(url) : undefined;
-    if (page && 'error' in page) return { ...failed('Ran', adapter.name, `${adapter.name} cannot run: ${page.error}.`), summary: url ? 'not a page on this computer' : 'no address given' };
+    if (page && 'error' in page) return { ...failed('Ran', adapter.name, `${capital(theCheck(adapter))} cannot run: ${page.error}.`), summary: url ? 'not a page on this computer' : 'no address given' };
     const cwd = resolvePath(str(input.cwd) ?? '.', ctx);
     const target = resolvePath(str(input.target) ?? '.', { ...ctx, cwd });
     let folder = false;
@@ -172,7 +173,7 @@ export const runInspector: Tool = {
     const base = { verb: 'Ran', target: adapter.name, inspector: adapter.id, detail: r.raw };
     if (r.status === 'error') {
       const summary = r.ended === 'stopped' ? `stopped after ${took}` : r.ended === 'timedOut' ? `timed out after ${took}` : `failed · ${took}`;
-      const by = r.ended === 'stopped' && !ctx.signal.aborted && run.status === 'stopped' ? `The user stopped ${adapter.name} after ${took}.` : (r.error ?? `${adapter.name} failed.`);
+      const by = r.ended === 'stopped' && !ctx.signal.aborted && run.status === 'stopped' ? `The user stopped ${adapter.name} after ${took}.` : (r.error ?? `${capital(theCheck(adapter))} failed.`);
       return { ...base, output: by, isError: true, failed: true, summary };
     }
     return {

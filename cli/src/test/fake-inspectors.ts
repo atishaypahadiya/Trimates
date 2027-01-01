@@ -11,6 +11,8 @@ export type FakeInspectorPlan = {
   report?: unknown;
   // Another report, once a file it reads holds this text: an inspector that no longer finds what a fix mended.
   then?: { file: string; has: string; report: unknown };
+  // Another report where it may read this file, its text put for @@ in it.
+  ifRead?: { file: string; report: unknown };
   rawReport?: string;
   lines?: string[];
   exit?: number;
@@ -32,7 +34,7 @@ export type FakeInspectorPlan = {
   outFolder?: boolean;
 };
 
-export type FakeInspectorCall = { argv: string[]; cwd: string; env: Record<string, string | undefined>; pid: number; childPid?: number; childError?: string; out?: string; linkError?: string; argv1: string };
+export type FakeInspectorCall = { argv: string[]; files?: string[]; cwd: string; env: Record<string, string | undefined>; pid: number; childPid?: number; childError?: string; out?: string; linkError?: string; argv1: string };
 
 function source(plan: FakeInspectorPlan, log: string, interpreter = process.execPath): string {
   return `#!${interpreter}
@@ -46,7 +48,7 @@ if (args[0] === '--version') {
 }
 if (plan.ignoreTerm) process.on('SIGTERM', () => {});
 const out = plan.outFolder ? args[args.indexOf('--out') + 1] + '/report.json' : args[args.indexOf('--out') + 1];
-const call = { argv: args, argv1: process.argv[1], cwd: process.cwd(), pid: process.pid, out,
+const call = { argv: args, ...(args.includes('--files') ? { files: JSON.parse(fs.readFileSync(args[args.indexOf('--files') + 1], 'utf8')) } : {}), argv1: process.argv[1], cwd: process.cwd(), pid: process.pid, out,
   env: { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, OPENAI_API_KEY: process.env.OPENAI_API_KEY, TRIMATES_HOME: process.env.TRIMATES_HOME, NO_COLOR: process.env.NO_COLOR, ITTEN_TIMINGS: process.env.ITTEN_TIMINGS, ITTEN_LOCK_DIR: process.env.ITTEN_LOCK_DIR } };
 if (plan.child) {
   try {
@@ -67,9 +69,12 @@ for (const target of plan.printFrom ?? []) {
 for (const target of plan.readFrom ?? []) {
   try { fs.readFileSync(target); said.push('read ' + target + ': done'); } catch (e) { said.push('read ' + target + ': ' + e.code); }
 }
+let read;
+try { read = plan.ifRead && fs.readFileSync(plan.ifRead.file, 'utf8'); } catch {}
 const finish = () => setTimeout(() => {
   if (plan.linkReportTo) {}
   else if (out && plan.then && fs.readFileSync(plan.then.file, 'utf8').includes(plan.then.has)) fs.writeFileSync(out, JSON.stringify(plan.then.report, null, 2));
+  else if (out && read !== undefined) fs.writeFileSync(out, JSON.stringify(plan.ifRead.report).replaceAll('@@', JSON.stringify(read).slice(1, -1)));
   else if (out && plan.rawReport !== undefined) fs.writeFileSync(out, plan.rawReport);
   else if (out && plan.report !== undefined) fs.writeFileSync(out, JSON.stringify(plan.report, null, 2));
   for (const l of said) process.stdout.write(l + '\\n');
@@ -119,18 +124,23 @@ export function fakeInspector(dir: string, plan: FakeInspectorPlan, binary = 'ke
 
 // A fake itten in dir: a script linked onto PATH and not executable, as Itten's inspect.js is, so it runs
 // only through the node on PATH, which comes next on it.
-export function fakeItten(dir: string, plan: FakeInspectorPlan): { calls: () => FakeInspectorCall[]; path: string; program: string; script: string; vars: Record<string, string> } {
+// pages: what the script beside it does, which reads the whole app; left out, it is a copy that has none.
+export function fakeItten(dir: string, plan: FakeInspectorPlan & { pages?: FakeInspectorPlan }): { calls: () => FakeInspectorCall[]; pagesCalls: () => FakeInspectorCall[]; path: string; program: string; script: string; vars: Record<string, string> } {
   mkdirSync(join(dir, 'checkout', 'inspector'), { recursive: true });
   mkdirSync(join(dir, 'bin'), { recursive: true });
   const log = logFile();
   const script = join(dir, 'checkout', 'inspector', 'inspect.js');
-  writeFileSync(script, source({ version: 'itten 0.5.3 d5679c7d5a55c8d2f7dc464239d55e2591732082', outFolder: true, ...plan }, log, '/usr/bin/env node'));
+  const { pages, ...one } = plan;
+  const pagesLog = logFile();
+  writeFileSync(script, source({ version: 'itten 0.5.3 d5679c7d5a55c8d2f7dc464239d55e2591732082', outFolder: true, ...one }, log, '/usr/bin/env node'));
+  if (pages) writeFileSync(join(dir, 'checkout', 'inspector', 'pages.js'), source({ outFolder: true, ...pages }, pagesLog, '/usr/bin/env node'));
   chmodSync(script, 0o644);
   writeFileSync(join(dir, 'checkout', 'package.json'), JSON.stringify({ name: 'itten', private: true }));
   const program = join(dir, 'bin', 'itten');
   if (!existsSync(program)) symlinkSync(script, program);
   return {
     calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FakeInspectorCall) : []),
+    pagesCalls: () => (existsSync(pagesLog) ? readFileSync(pagesLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as FakeInspectorCall) : []),
     path: `${join(dir, 'bin')}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
     program,
     script,

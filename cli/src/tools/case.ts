@@ -58,7 +58,7 @@ export const checkApp: Tool = {
   spec: {
     name: 'check_app',
     description:
-      "Check the user's whole app and report what is wrong, the worst first: Kerckhoffs (security), Erlang (load) and Itten (design) run all their checks on a copy of the folder as it stands, uncommitted work included, and the user's model reads the code three times beside them. Use it when the user wants their app or project checked. Works with or without git. Kerckhoffs' reports are then tried on a copy of the app, started in a fresh VM on this Mac when it can run one, and so is what the model noted, so what is seen there is proved. Nothing in the folder changes. The user is asked once, every time.",
+      "Check the user's whole app and report what is wrong, the worst first: Trimates runs all its checks for security (Kerckhoffs), load (Erlang) and design (Itten) on a copy of the folder as it stands, uncommitted work included, and the user's model reads the code three times beside them. Use it when the user wants their app or project checked. Works with or without git. The security reports are then tried on a copy of the app, started in a fresh VM on this Mac when it can run one, and so is what the model noted, so what is seen there is proved. Nothing in the folder changes. The user is asked once, every time.",
     parameters: {
       type: 'object',
       properties: {
@@ -95,7 +95,7 @@ export const checkApp: Tool = {
     if (given !== undefined && !COMMAND.test(given)) return fail('start is one command on one line, of printable characters, at most 300.');
     const givenStarts = startsOf(input.starts);
     if (typeof givenStarts === 'string') return fail(givenStarts);
-    const starts = taking.includes('kerckhoffs') ? await startsIn(target, scope, given, givenStarts, ctx) : { provings: [], noProof: 'Kerckhoffs was left out' };
+    const starts = taking.includes('kerckhoffs') ? await startsIn(target, scope, given, givenStarts, ctx) : { provings: [], noProof: 'the security check was left out' };
     if ('error' in starts) return fail(starts.error);
     const kept = given !== undefined || Object.keys(givenStarts).length ? waiting.get(inspectors.runs)?.get(target) : undefined;
     const before = kept && (!('looks' in kept) || (brain && kept.name === name)) && kept.state === (await stateOf(target, { home: ctx.home, signal: ctx.signal })) ? kept : undefined;
@@ -107,7 +107,7 @@ export const checkApp: Tool = {
     const noCopy = starts.noProof ?? 'Trimates found no app to start';
 
     const page = input.url === undefined ? undefined : pageAddress(str(input.url));
-    if (page && 'error' in page) return fail(`Itten cannot load that page: ${page.error}.`);
+    if (page && 'error' in page) return fail(`Trimates cannot load that page: ${page.error}.`);
     if (before && !provings.length) return fail(`The app was not started: ${noCopy}.`);
     // Erlang's reports about rows are counted where the copy has a Postgres of its own.
     const rows = taking.includes('erlang') && provings.some((p) => p.recipe?.services?.includes('postgres'));
@@ -136,9 +136,9 @@ export const checkApp: Tool = {
       tier: 2,
       facts: [
         ['Reads', 'a copy of the folder as it stands, uncommitted work included; files named as credentials are never shown to a model'],
-        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; Itten opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}${signs}${fills}; a VM starts only once Kerckhoffs${rows ? ', or Erlang about rows,' : ''} reports something${name ? `, or later, when ${name} has written requests that try what it noted, which go to at most ${COPIES} more VMs like it; with neither, none starts` : ''}` : "; none of your app's own code"}`],
+        ['Runs', `${taking.map((t) => INSPECTORS[t].name).join(', ')}, read-only${page ? `; it opens ${oneLine(page.url)}` : ''}${provings.length ? `; then ${vm.runs}${vm.besides}${signs}${fills}; a VM starts only once the security check${rows ? ', or the load check about rows,' : ''} reports something${name ? `, or later, when ${name} has written requests that try what it noted, which go to at most ${COPIES} more VMs like it; with neither, none starts` : ''}` : "; none of your app's own code"}`],
         ...(vm.starts.length ? [['Starts', vm.starts.join('; ')] as [string, string]] : []),
-        ...(provings.length || !taking.includes('kerckhoffs') ? [] : [["Can't", `try what Kerckhoffs finds on a running app: ${noCopy}`] as [string, string]]),
+        ...(provings.length || !taking.includes('kerckhoffs') ? [] : [["Can't", `try what the security check finds on a running app: ${noCopy}`] as [string, string]]),
         ['Sends', name ? `code from the folder to ${name}, the model you are talking with` : `nothing: ${noBrain}`],
         ['Changes', 'nothing in your files; git records the copy in .git until the check ends'],
         ['Costs', [name ? `at most ${LIMITS.tokens.toLocaleString('en-US')} tokens and ${minutes} minutes of reading${provings.length ? `, and ${PLAN_LIMITS.tokens.toLocaleString('en-US')} tokens to write requests` : ''}` : 'no tokens', ...(provings.length ? [`${vmCosts}${name ? more : ''}, beside the reading, with ${VM_SIZE} while it runs`, ...(vm.more ? [vm.more] : [])] : [])].join('; ')],

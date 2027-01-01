@@ -116,7 +116,7 @@ const PATH = text('A path relative to the app, with / between folders.');
 const TRY: ToolSpec = {
   name: 'try_on_copy',
   description: `Ask what the probe of Trimates saw on the running copy, for a security problem you posted. The probe sends its own requests and decides; you name only your entry and its route. It knows these rules: ${[...LIVE].sort().join(', ')}. Post the problem first, with the rule and with the route in what you say.`,
-  parameters: { type: 'object', additionalProperties: false, properties: { entry: { type: 'integer', description: 'The number of your problem.' }, route: text('Its route, METHOD /path, exactly as Kerckhoffs lists it.') }, required: ['entry', 'route'] },
+  parameters: { type: 'object', additionalProperties: false, properties: { entry: { type: 'integer', description: 'The number of your problem.' }, route: text('Its route, METHOD /path, exactly as the security check lists it.') }, required: ['entry', 'route'] },
 };
 
 function toolsFor(checks: Checked[], shares: boolean): ToolSpec[] {

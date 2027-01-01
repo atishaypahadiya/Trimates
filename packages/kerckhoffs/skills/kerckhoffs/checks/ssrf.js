@@ -37,6 +37,8 @@ import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { Quiet } from '../lib/quiet.js';
 import { callsIn, follower } from '../lib/follow.js';
+import { untracedAddress } from '../lib/fetched-address.js';
+import { ownRoutes } from '../lib/rows.js';
 import { stagesOf } from '../lib/nest-handlers.js';
 
 export const CHECK = 'ssrf';
@@ -436,14 +438,20 @@ const REASONS = quiet(CHECK, {
 }, (r, e) => e.type === 'kept' || oneServer(e), { asks: true });
 
 // this.http.get(dto.url): a request sent through something of the app's own or a client it is handed.
-const FETCHER = /fetch|http|axios|request|client/i;
+const FETCHER = /fetch|http|axios/i;
 const NO_FETCHER = /exception|error|status|adapter/i;
+// An id it is asked for is no address.
+const ADDRESS_NAME = /ur[il]|href|link|src|source|endpoint|address|webhook|callback|host|domain|image|feed|site/i;
 function fetchesThrough({ tokens }, from, to, req, names) {
   return callsIn(tokens, from, to).some((c) => {
     const owner = c.chain.slice(0, -1).filter(Boolean).at(-1) ?? '';
     if (!/^(?:fetch|get|post|put|patch|head|request)$/.test(c.name) || c.name !== 'fetch' && !FETCHER.test(owner) || NO_FETCHER.test(owner)) return false;
     const [arg] = parts(tokens, ...c.args);
-    return !!arg && !fixedHost(tokens, arg) && tainted(tokens, arg[0], arg[1], req, names);
+    if (!arg || fixedHost(tokens, arg)) return false;
+    // The address itself is theirs, and not a word of it: dto.url, { url: dto.url }.
+    const url = isPunct(tokens[arg[0]], '{') ? parts(tokens, arg[0], closing(tokens, arg[0])).find(([a, b]) => isName(tokens[a], ['url', 'uri', 'href']) && isPunct(tokens[a + 1], ':') && a + 2 <= b)?.map((k, n) => (n ? k : k + 2)) : arg;
+    const last = url && tokens.slice(url[0], url[1] + 1).filter((t) => ['name', 'str'].includes(t.type)).at(-1);
+    return !!url && ADDRESS_NAME.test(last?.value ?? '') && tokens[url[0]].type === 'name' && (isName(tokens[url[0]], req) || names.has?.(tokens[url[0]].value)) && tainted(tokens, url[0], url[1], req, names);
   });
 }
 
@@ -453,6 +461,7 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   const untold = [];
+  const stored = [];
   const report = (r, name, at, missing, locations) => {
   findings.push(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
@@ -509,6 +518,7 @@ export function run(root) {
       report({ method: r.method, path: r.path, file }, c.name, { file: at, line: tokens[c.at].line }, missing.length ? missing : ['a check of the host that was not followed to a refusal'], locations);
       quiet.tell(findings.at(-1));
     }
+    for (const r of ownRoutes(root, file, read.text, read.tokens).routes) if (r.handler && !stored.some((s) => s.r.method === r.method && s.r.path === r.path && s.file === file) && untracedAddress(follower(root).reach(home, [r.handler.from, r.handler.to]), outbound)) stored.push({ r, file });
   });
   const meta = { rule: 'INJ-06', strength: 'MUST', cwe: ['CWE-918'], asvs: ['v5.0.0-1.3.6', 'v5.0.0-15.3.2'], top10: ['A01:2025'] };
   findings.push(...judgeApps(root, CHECK, meta, 'whether they fetch a URL the request names', (r, unknown, on) => {
@@ -536,6 +546,8 @@ export function run(root) {
   }, null, REASONS));
   const found = new Set(findings.flatMap((f) => (f.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`)));
   findings.push(...untoldFindings(root, CHECK, meta, untold.filter(({ r }) => !found.has(`${r.method} ${r.path}`)), 'send a request to an address that comes from the caller, through something whose code was not followed: whether that holds the address to hosts of your own is not known', 'it sends a request to an address that comes from the caller, through something whose code was not followed'));
+  const told = new Set(untold.map(({ r }) => `${r.method} ${r.path}`));
+  findings.push(...untoldFindings(root, CHECK, meta, stored.filter(({ r }) => !found.has(`${r.method} ${r.path}`) && !told.has(`${r.method} ${r.path}`)), 'read stored records and send a request to an address that is not written in the code, and where that address comes from was not followed: if it is one that somebody saved, whoever saved it chose where the server goes', 'it reads stored records and sends a request to an address whose origin was not followed', 'stored-address'));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes fetch a URL the request names'));
   return { findings, run: { judged, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }

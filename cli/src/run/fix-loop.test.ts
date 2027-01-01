@@ -468,7 +468,7 @@ const own = (before = BEFORE) => provedIn(before).map(({ proof: _, inspector: __
 const edits = (rule: string, move: Move) => [{ create: rule, content: move }];
 const readyFor = (...moves: (Move | undefined)[]) => own().map((f, i) => (moves[i] ? { ...f, ready: edits(f.rule, moves[i]!) } : f));
 
-describe("the inspectors' own edits", () => {
+describe("Trimates' own edits", () => {
   it('go in first, with no model asked, and are kept when a fresh start shows they hold', async () => {
     const w = world({});
     const r = await fixLoop(readyFor('fix', 'fix'), BEFORE, TEXT, w.steps, undefined, plansFor(BEFORE), COMPARED);
@@ -557,8 +557,8 @@ describe('a finding made by reading, which nobody proved', () => {
     const r = await fixLoop([], BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [{ ...TIMEOUT, ready: edits('no-timeout', 'miss') }] });
     expect(r).toMatchObject({ outcomes: [{ state: 'fixed' }], vms: 1 });
     expect(w.log.filter((l) => l.startsWith('vm'))).toEqual(['vm no-timeout:fix:2']);
-    expect(w.prompts[0]).toContain('Fix one finding in this project, which Erlang found by reading its code. Nobody has seen it on a running copy.');
-    expect(w.prompts[0]).toContain('An earlier attempt did not hold: Erlang still reported it');
+    expect(w.prompts[0]).toContain('Fix one finding in this project, which Trimates found by reading its code. Nobody has seen it on a running copy.');
+    expect(w.prompts[0]).toContain('An earlier attempt did not hold: Trimates still found it');
     expect(w.prompts[0]).not.toMatch(/Kerckhoffs|proved/);
   });
 
@@ -567,7 +567,7 @@ describe('a finding made by reading, which nobody proved', () => {
     const w = world({ 'no-timeout': ['none', 'none', 'none'] }, { reads: (c) => (gone(c) ? [other] : [TIMEOUT]) });
     const r = await loop(w);
     expect(r.outcomes[2]).toEqual({ state: 'open', attempts: 3, reason: expect.any(String), patches: ['/runs/r1/patches/no-timeout-2.patch (fix)'] });
-    expect(w.prompts[0]).toContain('Erlang then reported retry-policy in api/pay.js, which it did not before');
+    expect(w.prompts[0]).toContain('Trimates then found retry-policy in api/pay.js, which it did not before');
     expect(r).toMatchObject({ proof: 'proved', vms: 1 });
   });
 
@@ -598,7 +598,7 @@ describe('a finding made by reading, which nobody proved', () => {
     const w = world({ 'no-timeout': ['none', 'none', 'none'] }, { reads: (c) => [...(gone(c) ? [] : [TIMEOUT]), ...(c.some((x) => x.rule === 'no-ship') ? [] : [other]), { ...TIMEOUT, file: 'api/last.js' }] });
     const { read, reprove } = w.steps;
     let ran = false;
-    w.steps.reprove = async () => ((ran = true), reprove());
+    w.steps.reprove = async () => ((ran = true), reprove([]));
     w.steps.read = async () => (ran ? { error: words } : read!());
     const reasons = reasonsOf(w);
     // An attempt taken out leaves the reading to be made again on what is left.

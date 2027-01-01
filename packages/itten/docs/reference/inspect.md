@@ -25,6 +25,7 @@ An unknown flag, or a flag without its value, exits 64 and runs nothing. `--help
 | `--no-breakpoint-widths` | switch |  | Measure the four default widths only, without the widths around each breakpoint. | protocol/04-inspect.md, Run it |
 | `--no-engines` | switch |  | Second-opinion engines for the layout checks. Chromium always runs. | docs/CONTRACT.md, Invocation |
 | `--no-motion` | switch | off | No motion or frame-time checks, and nothing on the page is clicked: those checks alone press its buttons, which on a running app may delete or send something. `notJudged` says it was left out. | docs/CONTRACT.md, Invocation |
+| `--get-only` | switch | off | For a running app: of what the page sends, only GET and HEAD requests go through. A page that loads its content another way may look half empty. | docs/CONTRACT.md, Invocation |
 | `--engines` | takes a value | `webkit,firefox` | Second-opinion engines for the layout checks. Chromium always runs. | docs/CONTRACT.md, Invocation |
 | `--workers` | takes a value | CPU cores less two, at most one per GB of memory beyond 2 GB, at least 1 | Jobs run at once. | docs/CONTRACT.md, Invocation |
 | `--shard` | takes a value |  | Split one page's jobs across machines, then combine them. | docs/CONTRACT.md, Invocation |

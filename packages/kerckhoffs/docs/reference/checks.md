@@ -558,10 +558,13 @@ code, a token, a signature), any call that verifies or asks somebody else,
 a guard before the route, or a mail that carries the token keeps it silent:
 whether those are used well is another check's question. A password or a code
 that a helper checks is left to a person. A request body that
-is handed on whole is left to a person.
+is handed on whole is left to a person. A session made straight from what was
+sent, with no account looked up, is the same fault, in Hono and Fastify too;
+where the request names a user name or the route makes an account, whether
+there is an account to take over is left to a person.
 
 Not seen: a sign-in made with an authentication library's own callbacks,
-one a class hands over, and Hono and Fastify.
+one a class hands over, and in Hono and Fastify an account looked up first.
 ```
 
 ## checks/client-only-auth.js

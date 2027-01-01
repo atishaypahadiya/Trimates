@@ -468,9 +468,17 @@ export function procsOf() {
   }
 }
 
+// How long the machine let this program stand still, at the longest: what was waited for may have stood still as well.
+function unrestOf() {
+  let [at, most] = [Date.now(), 0];
+  const timer = setInterval(() => { most = Math.max(most, Date.now() - at - 50); at = Date.now(); }, 50);
+  return () => { clearInterval(timer); return Math.max(most, Date.now() - at - 50); };
+}
+const STILL_MS = 1000;
+
 // One copy, its people and what is left of the time and the requests.
-export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', apart = (one, other) => one !== other, restart, settleMs = 35_000, laterMs = 4000, sockets = {}, mail, routes = [] }) {
-  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, apart, restart, settleMs, laterMs, sockets, mail, routes, began: now(), sent: 0, ins: new Map(), typed: false };
+export function copyOf({ url, people = {}, production = false, now = Date.now, watchMs = 3000, downMs = 20_000, socket = socketOf, procs = procsOf, has = (f) => f.startsWith('/srv/app/') && existsSync(f), second = '127.0.0.2', apart = (one, other) => one !== other, restart, settleMs = 35_000, laterMs = 4000, besideMs = 250, unrest = unrestOf, sockets = {}, mail, routes = [] }) {
+  return { url, people, production, now, watchMs, downMs, socket, procs, has, second, apart, restart, settleMs, laterMs, besideMs, unrest, sockets, mail, routes, began: now(), sent: 0, ins: new Map(), typed: false };
 }
 
 // One start more, by restart.mjs, and what is looked at after it.
@@ -494,6 +502,10 @@ async function runPart(part, copy, restart) {
   const since = mailed ? await copy.mail?.last() : 0;
   let took = false;
   let readBack = false;
+  // An app that takes long to answer, or a machine that does, is as slow to do what comes after the answer.
+  let slowest = 0;
+  const patient = (ms) => Math.max(ms, Math.min(5 * slowest, 10_000));
+  const unrest = copy.unrest();
   const go = async (step, as = step.by, from = undefined) => {
     if (copy.now() > until || copy.now() - copy.began > LIMITS.allMs || (left -= onForm(step) ? 2 : 1) < 0) none('stopped', 'its time or its requests were used up');
     if (as !== 'nobody' && !p[as]?.session) none('no-sign-in', p.why ?? 'nobody could sign in');
@@ -509,6 +521,7 @@ async function runPart(part, copy, restart) {
     const same_ = from !== undefined && from === copy.second && !(copy.local && copy.apart(from, copy.local));
     const r = same_ ? { status: 0, text: '', to: '', headers: {}, cookies: [], nowhere: true } : onSocket(step) ? await sockets.go(step, own, session) : await ask(copy.url, step, own, session, from);
     if (from === undefined && r.local) copy.local = r.local;
+    if (step.id !== part.ask.odd && r.status) slowest = Math.max(slowest, r.ms ?? 0);
     // Kept by the app from then on, it says nothing of what the app keeps of an account by itself.
     copy.typed ||= /\{[AB]\.password\}/.test(text(step)) && ok(r) && !sessionOf(r);
     if (as === 'nobody' && !onSocket(step) && signedIn(r)) entered.set(step.id, sessionOf(r));
@@ -587,7 +600,9 @@ async function runPart(part, copy, restart) {
     return got;
   };
   try {
-    const got = await JUDGE[part.kind]({ part, ask: asks, step, by, go, has, need, prepare, went, third, onward, words, sockets, copy, people: p, nobody, restart, none, listens, ok, json, at, newMark, turnedAway, renewals, fresh, longer });
+    const got = await JUDGE[part.kind]({ part, ask: asks, step, by, go, has, need, prepare, went, third, onward, words, sockets, copy, people: p, nobody, restart, none, listens, ok, json, at, newMark, turnedAway, renewals, fresh, longer, patient });
+    const still = unrest();
+    if (got.state === 'refuted') need(still < STILL_MS, `the machine stood still for ${Math.round(still / 100) / 10} seconds meanwhile, which can hide what the claim says`);
     if (got.state === 'refuted' || part.kind === 'keeps') need(!unsure(), 'whether the app took what its form was sent was not read back');
     if (got.state === 'refuted' && part.kind === 'shows' && onForm(step('step'))) need(asks.status !== undefined, 'whether the app took what its form was sent, its page does not say');
     return { ...(mailed ? withMail(got, took) : got), sent: wrote };
@@ -596,6 +611,7 @@ async function runPart(part, copy, restart) {
     if (error instanceof Refused) return { state: 'none', kind: 'control-failed', why: error.message, sent: wrote };
     throw error;
   } finally {
+    unrest();
     await sockets.close();
   }
 }
@@ -651,7 +667,7 @@ function saysWhy(r) {
 const RANK = /^(?:(?:super|site|sys|system|global|org|app)[ _-]?)?(?:admin|administrator)$|^super[ _-]?user$|^staff$/i;
 const JUDGE = {
   ...RESTARTS,
-  async reaches({ part, step, go, has, need, prepare, words, by, ask, copy, third, people: p }) {
+  async reaches({ part, step, go, has, need, prepare, words, by, ask, copy, third, people: p, patient }) {
     const [own, other] = [step('own'), step('other')];
     const made = await prepare();
     const mine = await go(own);
@@ -765,7 +781,7 @@ const JUDGE = {
       if (ok(theirs) && has(theirs, 'mark')) return reached(theirs);
       again_ = async () => {
         // What is looked at first, or put into a list from time to time, is there a little later.
-        await sleep(ok(theirs) ? 3 * copy.laterMs : copy.laterMs);
+        await sleep(patient(ok(theirs) ? 3 * copy.laterMs : copy.laterMs));
         const r = await go(other);
         refusal = ok(r) ? undefined : r;
         return ok(r) && has(r, 'mark') ? reached(r) : undefined;
@@ -1057,11 +1073,11 @@ const JUDGE = {
     return { state: 'seen', facts: { ...facts, ...(own ? { counted: true } : round.from ? { forged: true } : {}) } };
   },
 
-  async breaks({ part, step, go, need, prepare, words, copy, fresh, longer }) {
+  async breaks({ part, step, go, need, prepare, words, copy, fresh, longer, patient }) {
     const [plainOne, odd, still, other] = [step('plain'), step('odd'), step('still'), step('other')];
     await prepare();
     const started = copy.now();
-    const watch = async (was, procs, ms = copy.watchMs) => {
+    const watch = async (was, procs, ms = patient(copy.watchMs)) => {
       let down = false;
       for (const end = copy.now() + ms; copy.now() < end && !down; await sleep(40)) down = !(await listens(copy.url)) || (was !== undefined && copy.socket(copy.url) !== was);
       const now = copy.procs();
@@ -1092,15 +1108,21 @@ const JUDGE = {
       const began = copy.now();
       const asked = go(odd);
       // While it is at work on the odd one, others may have to wait.
-      const meanwhile = (await Promise.race([asked.then(() => false), sleep(250).then(() => true)])) ? await go(still, still.by, copy.second).then((x) => (x.nowhere ? go(still) : x)) : undefined;
+      const meanwhile = (await Promise.race([asked.then(() => false), sleep(copy.besideMs).then(() => true)])) ? await go(still, still.by, copy.second).then((x) => (x.nowhere ? go(still) : x)) : undefined;
+      const until = copy.now();
       const r = await asked;
       const back = copy.now();
+      // What it does only after its answer can hold up everybody else as well. Asked at once, it may answer before it begins.
+      const next = answered(r) ? sleep(100).then(() => go(still, still.by, copy.second)).then((x) => (x.nowhere ? go(still) : x)) : undefined;
+      // Its own failure is told below, once the watching has said whether the app ended.
+      next?.catch(() => {});
       const { down, worker, looked } = await watch(...was);
       // What ends it a while later may be the ordinary one's doing still, as a mail tried for the third time.
       const late = answered(r) ? copy.now() - back > 250 : back - began > 1000;
       let up = !down;
       for (const end = copy.now() + copy.downMs; !up && copy.now() < end; await sleep(250)) up = (await listens(copy.url)) && Boolean((await send(copy.url, build(still, new Map()))).status);
-      return { r, down, up, late, worker, looked, beside: Boolean(beside.status), waited: meanwhile && meanwhile.ms > 10 * before.ms ? meanwhile.ms - before.ms : 0 };
+      const then = down ? undefined : await next;
+      return { r, down, up, late, worker, looked, beside: Boolean(beside.status), waited: Math.max(0, (meanwhile?.ms ?? 0) - before.ms, then?.status ? then.ms - before.ms : 0), after: Boolean(then?.status && then.ms > (meanwhile?.ms ?? 0)), usually: before.ms, busy: back - began, untold: !meanwhile || until >= back - 50 };
     };
     const first = await once();
     const took = copy.now() - started;
@@ -1159,8 +1181,13 @@ const JUDGE = {
     }
     if (after.status >= 500) return { state: 'seen', facts: { ...facts, spoilt: after.status } };
     if (first.worker) return { state: 'seen', facts: { ...facts, worker: true } };
-    if (first.waited > 700) return { state: 'seen', facts: { ...facts, waited: first.waited } };
+    if (first.waited > 700) {
+      need(first.waited > 9 * first.usually, 'others waited while it was at work on the odd request, but the app is slow to answer at any time');
+      return { state: 'seen', facts: { ...facts, waited: first.waited, ...(first.after ? { after: true } : {}) } };
+    }
     if (r.status >= 500 || !r.status) return { state: 'seen', facts };
+    // Whoever asked only near the end of it had not long to wait, however long the others before them had.
+    need(!first.untold || first.busy - (usual.ms ?? 0) <= 700, 'the odd request took the app long, and whether it answered others meanwhile was seen too late');
     need(!stopped(r) && (!turnedAway(r) || (r.status === 404 && odd.send === `GET ${SLASHES}`)) && r.status !== 409, `the odd request was answered ${r.status}`);
     need(answered(r), 'nothing showed that the app had read the odd message');
     if (onSocket(odd)) {
@@ -1345,7 +1372,7 @@ const JUDGE = {
     return { state: 'refuted', facts };
   },
 
-  async keeps({ part, ask, step, by, go, has, need, prepare, words, copy, people: p, third }) {
+  async keeps({ part, ask, step, by, go, has, need, prepare, words, copy, people: p, third, patient }) {
     const read = step('read');
     const door = ask.opens === undefined ? undefined : by.get(ask.opens);
     if (door) need(turnedAway(await go(door)), 'what it is said to open was open before');
@@ -1397,7 +1424,7 @@ const JUDGE = {
           need(!other, 'for a third account, which had asked for nothing before, it was what the claim says');
         }
         // What is decided by a worker is decided a little later.
-        await sleep(copy.laterMs);
+        await sleep(patient(copy.laterMs));
         const later = await go(read);
         if (ok(later) && is(later)) return { state: 'seen', facts: { by: read.by, late: true } };
         need(ok(later) && same(at(json(later), ask.at), was), 'what was read back was another a little later');

@@ -1,8 +1,8 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { takeReady } from './ready.js';
-import { readReport } from './report.js';
-import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
+import { editsOf, takeReady } from './ready.js';
+import { readReport, type Shape } from './report.js';
+import { countOf, type InspectorAdapter, type InspectorResult, MEASURED, noCounts, type PagesRead, type RunOutput } from './types.js';
 
 // Itten 0.5.3, read at its v0.5.3 commit (a2b199f) in packages/itten (inspector/inspect.js, inspector/usage.js,
 // docs/CONTRACT.md, the schemas) and run inside Trimates' fence on a page served on 127.0.0.1, 2026-12-18.
@@ -59,6 +59,36 @@ export const ITTEN: InspectorAdapter = {
   parse: parseItten,
 };
 
+// The whole running app, for a run: inspector/pages.js beside inspect.js. It opens at most ten pages, those the first one
+// links to and those given with --also, clicks and types nothing, leaves out an address that may change something, and
+// reads each at 390 and 1280 px. --src is the folder it runs in, read for where a cause is written and never written to;
+// --files lists what it may read there, since the fence starts no git that could say what is ignored.
+// --seconds ends the list early, and the report says so; the limit above it is for a page that hangs.
+export const PAGES_MOST = 10;
+const PAGES_SECONDS = 150;
+export const ITTEN_PAGES: InspectorAdapter = {
+  ...ITTEN,
+  entry: 'inspector/pages.js',
+  timeoutMs: 300_000,
+  scope: `At most ${PAGES_MOST} pages of the running app at 390 and 1280 px in Chromium: fields, labels, buttons, tables and faint text, held to the sizes the app itself uses. The first page was also looked at closely, from 320 to 1920 px: what sticks out or is cut off, text at 200%, dark mode. Nothing was clicked, no key but Tab was pressed and nobody was signed in, so what shows only then was not checked.`,
+  args: ({ out, target, url, also, files }) => [url ?? '', '--out', dirname(out), ...(files ? ['--src', target, '--files', files] : []), '--seconds', String(PAGES_SECONDS), ...(also ?? []).flatMap((p) => ['--also', p])],
+  parse: parsePages,
+};
+
+// The closer look at the first page, in a run: what the page sends is held back there too. Only beside pages.js, since an
+// older copy of Itten refuses a flag it does not know.
+export const ITTEN_CLOSE: InspectorAdapter = { ...ITTEN, args: (o) => [...ITTEN.args(o), '--get-only'] };
+
+// An older copy of Itten, named by TRIMATES_ITTEN, has no such script, and a run then reads the one page.
+export function pagesScript(path: string): string | undefined {
+  try {
+    const script = join(dirname(realpathSync(path)), 'pages.js');
+    return existsSync(script) ? script : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const lastSaid = (lines: string[]) =>
   lines
     .filter((l) => l.trim() && !l.startsWith('Usage:'))
@@ -66,20 +96,74 @@ const lastSaid = (lines: string[]) =>
     .join(' ')
     .slice(0, 400);
 
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+const line = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+const lines = (v: unknown, most: number) => (Array.isArray(v) ? v.slice(0, most).flatMap((x) => line(x, 300) ?? []) : []);
+
+const takeDesign: Shape = (written, read) => {
+  const i = obj(written.itten);
+  const f = takeReady('itten')(written, read);
+  const [head, change, rest, unready, note] = [line(i.head, 200), line(i.change, 400), line(i.rest, 400), line(i.unready, 400), line(obj(i.offer).note, 160)];
+  const cause = obj(i.cause);
+  const s = obj(i.shown);
+  const size = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 100_000;
+  const what = MEASURED.find((m) => m === s.what);
+  const shown = s.kind === 'page' && what && size(s.value) && Array.isArray(s.scale) && s.scale.length > 0 && s.scale.length <= 60 && s.scale.every(size) ? { kind: 'page' as const, what, value: s.value, scale: s.scale } : undefined;
+  const edits = note ? editsOf(obj(i.offer).edits) : undefined;
+  const seen = obj(i.seen);
+  const { elements } = obj(written.where);
+  const on = Array.isArray(elements) ? elements.slice(0, 200).flatMap((e) => line(obj(e).sel, 500) ?? []) : [];
+  return {
+    ...f,
+    ...(shown ? { shown } : {}),
+    ...(line(cause.file, 500) && Number.isInteger(cause.line) && (cause.line as number) > 0 ? { cause: { file: line(cause.file, 500)!, line: cause.line as number } } : {}),
+    ...(edits && !edits.some((e) => 'was' in e) ? { offer: { changes: note!, may: [], edits } } : {}),
+    ...(head ? { design: { head, change: change ?? '', pages: lines(i.pages, PAGES_MOST), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}) } } : {}),
+    ...(on.length ? { on } : {}),
+    ...('dark' in seen && Object.keys(seen).length === 1 ? { dark: true as const } : {}),
+  };
+};
+
+const count = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? Math.min(v as number, 100_000) : 0);
+
+function pagesIn(json: string | undefined): PagesRead | undefined {
+  let p: Record<string, unknown>;
+  let unread: number;
+  try {
+    const report = obj(JSON.parse(json ?? ''));
+    p = obj(report.pages);
+    unread = count(report.unread);
+  } catch {
+    return undefined;
+  }
+  const left = obj(p.left);
+  return Array.isArray(p.read) ? { read: lines(p.read, PAGES_MOST), door: lines(p.door, PAGES_MOST), failed: lines(p.failed, 2 * PAGES_MOST), ...(lines(p.held, PAGES_MOST).length ? { held: lines(p.held, PAGES_MOST) } : {}), left: { acts: count(left.acts), more: count(left.more), time: count(left.time) }, ...(unread ? { unread } : {}) } : undefined;
+}
+
+export function parsePages(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
+  const { partial, ...r } = parseItten(run);
+  if (r.status === 'error') return r;
+  const pages = pagesIn(run.report);
+  if (!pages) return { status: 'error', counts: noCounts(), findings: [], error: 'The design check did not say which pages it read, so there is nothing to rely on' };
+  // Which pages could not be read is in pages, one by one.
+  const unread = partial && /(?:^|; )(\d+ findings? in the report could not be read)$/.exec(partial)?.[1];
+  return { ...r, pages, ...(unread ? { partial: unread } : {}) };
+}
+
 export function parseItten(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
-  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, takeReady('itten'));
+  const report = run.report === undefined ? { error: run.reportError ?? 'no report was written' } : readReport(run.report, takeDesign);
   const reason = 'error' in report ? undefined : report.reason;
-  if (code === 64) return error(`Itten was given a wrong argument or file (exit 64): ${lastSaid(run.lines) || 'no message'}`);
-  if (code === 70) return error(`Itten failed (exit 70): ${lastSaid(run.lines) || 'no message'}`);
+  if (code === 64) return error(`The design check was given a wrong argument or file (exit 64): ${lastSaid(run.lines) || 'no message'}`);
+  if (code === 70) return error(`The design check failed (exit 70): ${lastSaid(run.lines) || 'no message'}`);
   if (code === 75) return error(`The page gave no answer, or answered with a server error, so nothing was judged; trying again may work${reason ? `: ${reason}` : ''}`);
-  if (code === 124) return error("Itten's watchdog stopped a run that made no progress; nothing was judged");
-  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'Itten ended without an exit code' : `Itten ended with exit ${code}, which it never uses: ${lastSaid(run.lines) || 'no message'}`);
+  if (code === 124) return error("A watchdog stopped a run that made no progress; nothing was judged");
+  if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'The design check ended without an exit code' : `The design check ended with exit ${code}, which it never uses: ${lastSaid(run.lines) || 'no message'}`);
   // Itten writes "refused" first and the real report last, so one that cannot be read vouches for nothing,
   // whatever the exit code said.
-  if ('error' in report) return error(`Itten ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${lastSaid(run.lines) || 'no message'}`);
-  if (report.status === 'refused' || code === 2) return error(`Itten judged nothing: ${reason ?? (lastSaid(run.lines) || 'no reason given')}`);
+  if ('error' in report) return error(`The design check ended with exit ${code}${code === 1 ? ', saying something failed,' : ''} but ${report.error}, so there is nothing to rely on: ${lastSaid(run.lines) || 'no message'}`);
+  if (report.status === 'refused' || code === 2) return error(`The design check judged nothing: ${reason ?? (lastSaid(run.lines) || 'no reason given')}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
   const notes = [...(report.status === 'partial' ? [reason ?? 'not every check ran'] : []), ...(report.unread ? [`${report.unread} finding${report.unread === 1 ? '' : 's'} in the report could not be read`] : [])];
   return {

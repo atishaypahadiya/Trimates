@@ -313,7 +313,7 @@ describe('a case', () => {
     const { r } = await withCopy(async () => seen(), OWNED, { boardFile: file });
     const text = reportText(r);
     expect(text).toMatch(/^Proved: Anyone reads any order\n[\s\S]*?On a running copy of the app: seen on GET \/orders\/:id\./);
-    expect(text).toContain('Started with npm start in a VM of its own: 1 report of Kerckhoffs tried there, 1.5 minutes');
+    expect(text).toContain('Started with npm start in a VM of its own: 1 security report tried there, 1.5 minutes');
     expect(text).not.toContain('Nothing was run');
     expect(JSON.parse(readFileSync(join(dirname(file), 'tried.json'), 'utf8'))).toEqual({
       copies: [{ start: 'npm start', started: true, minutes: 1.5, reports: [1] }],
@@ -523,7 +523,7 @@ describe('a case', () => {
     expect([again.untried, again.copy!.ask, again.asked.map((a) => [a.state, a.copy])]).toEqual([[], [], [['not-seen', 1]]]);
     expect(again.stories.map((s) => s.level)).toEqual(['look']);
     expect(again.untold.map((e) => e.n)).toContain(1);
-    expect(reportText(again)).toContain('1 report of Kerckhoffs tried there, 1.5 minutes');
+    expect(reportText(again)).toContain('1 security report tried there, 1.5 minutes');
     expect(again.tokens).toBe(r.tokens);
     expect(again.again).toBeUndefined();
     const { r: started } = await asking([TRY], seen());

@@ -18,7 +18,7 @@ describe('what the probe did', () => {
     expect(probeRows(live(rows), same, 3).gap).toContain('partial');
     expect(probeRows(live(rows, { requests: 0 }), same, 0).gap).toContain('sent no request');
     expect(probeRows(live([...rows, { check: 7 }]), same, 0).gap).toContain('could not be read');
-    expect(probeRows(live(undefined), same, 0).gap).toContain('does not say which checks it ran');
+    expect(probeRows(live(undefined), same, 0).gap).toContain('does not say which checks ran');
     expect(probeRows('not json', same, 0)).toEqual({ rows: [], gap: 'the live report is not JSON' });
     expect(probeRows(live(rows), same, null).gap).toContain('did not run');
   });

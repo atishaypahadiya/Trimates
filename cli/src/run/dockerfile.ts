@@ -55,7 +55,7 @@ const PACKAGE = /^(?:@[\w.-]{1,60}\/)?[\w.-]{1,100}(?:@[\w.^~-]{1,40})?$/;
 const SETTING = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 // Where an image may keep an app; anywhere else in the VM is the system's own.
 const PLACE = /^\/(?:app|apps|code|data|config|keys|media|project|repo|server|service|src|web|workspace|work|build|dockerbuild|srv\/[\w.-]+|opt\/[\w.-]+|home\/[\w.-]+|usr\/(?:src|app)|var\/(?:www|app|lib\/app)|[A-Za-z][\w-]*)(?:\/[\w.@-]+)*$/;
-const SYSTEM = /^\/(?:bin|boot|dev|etc|lib|lib64|lost\+found|media\/|mnt|proc|root|run|sbin|snap|sys|tmp|usr(?!\/(?:src|app)(?:\/|$))|var(?!\/(?:www|app|lib\/app)(?:\/|$))|home\/app(?:\/|$)|opt\/vmrun|srv\/(?:app|browser|probe|mirror|github|given)(?:\/|$))/;
+const SYSTEM = /^\/(?:bin|boot|dev|etc|lib|lib64|lost\+found|media\/|mnt|proc|root|run|sbin|snap|sys|tmp|usr(?!\/(?:src|app)(?:\/|$))|var(?!\/(?:www|app|lib\/app)(?:\/|$))|home\/app(?:\/|$)|opt\/vmrun|srv\/(?:app|browser|probe|mirror|github|given|carry)(?:\/|$))/;
 // No name in it starts with a dot, as the VM's own check has it: those hold a user's settings.
 export const mayPlace = (path: string) => PLACE.test(path) && /^(?:\/[A-Za-z0-9_@][^/]*){1,8}$/.test(path) && !SYSTEM.test(`${path}/`) && !path.split('/').some((p) => p === '..' || p === '.') && path.length <= 120;
 

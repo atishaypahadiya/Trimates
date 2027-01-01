@@ -2,6 +2,9 @@
 // in it, and a name changed there would match nothing. why holds none of the report's words.
 export type Held = { state: 'holds' } | { state: 'broken'; line?: number } | { state: 'unsure'; why: string };
 
+// Asks a report of a lock, for whoever is not to have the report itself.
+export type Judge = (lock: { check: string; file: string }) => Held;
+
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -19,10 +22,11 @@ export function heldIn(json: string, lock: { check: string; file: string }): Hel
     return unsure('its report could not be read');
   }
   const by = String(r.specialist);
+  if (by !== 'kerckhoffs' && by !== 'erlang') return unsure('its report could not be read');
   const own = obj(r[by]);
   const findings = list(r.findings).map(obj);
   if (!Array.isArray(r.findings) || findings.some((f) => typeof f.check !== 'string')) return unsure('its report could not be read');
-  const notJudged = 'the tool says that it did not judge all there';
+  const notJudged = 'the check did not judge all there';
   let doubt: Held | undefined;
   for (const f of findings) {
     const ext = obj(f[by]);
@@ -43,7 +47,7 @@ export function heldIn(json: string, lock: { check: string; file: string }): Hel
     if (!same) continue;
     const here = at.find((l) => l.file === lock.file);
     if (here) return { state: 'broken', ...(Number.isInteger(here.line) && (here.line as number) > 0 ? { line: here.line as number } : {}) };
-    if (told.some((l) => !l.length) || (ext.same !== undefined && !Array.isArray(ext.same))) doubt ??= unsure('the tool reports this check without saying in which file');
+    if (told.some((l) => !l.length) || (ext.same !== undefined && !Array.isArray(ext.same))) doubt ??= unsure('this check was reported without saying in which file');
   }
   if (texts(obj(own.scope).exclude).some((p) => covers(p, lock.file))) return unsure(`${by}.config.json leaves it out`);
   if (doubt) return doubt;

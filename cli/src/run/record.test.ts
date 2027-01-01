@@ -35,7 +35,7 @@ const base = (over: Partial<RunRecord> = {}): RunRecord => ({
   findings: [
     { inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'server.js', line: 2, message: 'No Content-Security-Policy.', proof: { state: 'proved' }, seen: { where: ['GET /'], seen: ['GET /'] } },
     { inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'GET /', message: 'GET / has no CSP.', live: true, proof: { state: 'proved' }, seen: { where: ['GET /'], seen: ['GET /'] } },
-    { inspector: 'kerckhoffs', rule: 'rls-disabled', severity: 'high', file: 'api/db.sql', line: 2, message: 'RLS off.', proof: { state: 'couldnt-test', reason: 'Kerckhoffs has no live probe for rls-disabled' } },
+    { inspector: 'kerckhoffs', rule: 'rls-disabled', severity: 'high', file: 'api/db.sql', line: 2, message: 'RLS off.', proof: { state: 'couldnt-test', reason: 'Trimates has no live probe for rls-disabled' } },
   ],
   control: { salt: 'f'.repeat(32), left: [], baselines: { 'GET /': { status: 200, title: 'aaaaaaaaaaaaaaaa' } } },
   ...over,
@@ -54,6 +54,15 @@ describe('a finding of one of several apps', () => {
 });
 
 describe('a run record', () => {
+  it('keeps what a design finding asks for, and drops an edit too long to keep whole rather than cut it', () => {
+    const home = temp();
+    const at = (from: string) => ({ ...base().findings[2]!, inspector: 'itten' as const, design: { change: 'Darken it.', edits: [{ file: 'a.css', line: 3, from, to: 'x' }], choice: 'it sets 2 places', offered: [{ file: 'b.css', line: 1, from: 'a', to: 'b' }], rest: 'the footer' } });
+    expect(writeRecord(home, base({ findings: [at('color: red'), at('y'.repeat(2001))] }), {})).toBeUndefined();
+    const back = (readRecord(home, 'abcdefgh') as RunRecord).findings.map((f) => f.design);
+    expect(back[0]).toEqual(at('color: red').design);
+    expect([back[1]!.edits, back[1]!.change]).toEqual([undefined, 'Darken it.']);
+  });
+
   it('is written whole, through a temporary file, readable only by the user, and with no key in it', () => {
     const home = temp();
     const key = 'plain-looking-value-from-the-environment';
@@ -228,7 +237,7 @@ describe('reusing what a run proved', () => {
   it('says why not when nothing was proved, the findings differ, or a fix run has no baseline', () => {
     const now = read([['csp-missing', 'server.js', 2], ['rls-disabled', 'api/db.sql', 2]]);
     expect(reuseProof(now, base({ proved: false }), true)).toEqual({ why: 'run abcdefgh stopped before the VM had proved anything, so its findings are proved again' });
-    expect(reuseProof(read([['csp-missing', 'server.js', 3]]), base(), true)).toEqual({ why: "Kerckhoffs' findings at aaaaaaa are not the ones run abcdefgh recorded (1 new, 2 gone), so they are proved again" });
+    expect(reuseProof(read([['csp-missing', 'server.js', 3]]), base(), true)).toEqual({ why: "the security findings (Kerckhoffs) at aaaaaaa are not the ones run abcdefgh recorded (1 new, 2 gone), so they are proved again" });
     expect(reuseProof(now, base({ control: undefined, fix: false }), true)).toEqual({ why: 'run abcdefgh was report-only, so it kept no record of how the app answered before any fix, and the findings are proved again with one' });
     expect('part' in reuseProof(now, base({ control: undefined, fix: false }), false)).toBe(true);
     // GPT review of 097691c6, finding 5: how the project's own checks ran before any fix was lost with the run.
@@ -269,6 +278,9 @@ describe('the changes of a run', () => {
     const read = { inspector: 'erlang' as const, rule: 'no-timeout', severity: 'medium' as const, file: 'api/pay.js', line: 1, message: 'm', proof: { state: 'couldnt-test' as const, reason: 'r' }, fix: { state: 'fixed' as const, attempts: 0, checked: { routes: [], answers: [], read: 'erlang' as const } } };
     writeRecord(home, base({ findings: [read] }), {});
     expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]).toEqual(read);
+    const onOne = { ...read, fix: { ...read.fix, checked: { ...read.fix.checked, onOne: true as const } } };
+    writeRecord(home, base({ findings: [onOne] }), {});
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]).toEqual(onOne);
   });
 });
 

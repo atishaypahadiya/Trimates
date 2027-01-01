@@ -186,9 +186,9 @@ export function systemErrors(system) {
 // ------------------------------------------------------------- colour maths
 const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const lum = ([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-const hex = (c) => '#' + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase();
-const blend = (fg, a, bg) => fg.slice(0, 3).map((v, i) => v * a + bg[i] * (1 - a));
+export const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+export const hex = (c) => '#' + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase();
+export const blend = (fg, a, bg) => fg.slice(0, 3).map((v, i) => v * a + bg[i] * (1 - a));
 
 // ------------------------------------------------------------------ helpers
 const rangeText = (ws) => {
@@ -238,6 +238,15 @@ export function brokenWordMessage(entries, nCells = 2) {
 const families = (stack) => stack.match(/"[^"]*"|'[^']*'|[^,]+/g).map((f) => f.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
 const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const loose = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a === b || a.startsWith(b) || b.startsWith(a)); };
+// What Linux draws a family with that Windows and macOS bring: made to its widths, so a line breaks where it does for a
+// visitor. A family that visitors may lack too, such as Calibri, is not among them.
+const STAND_INS = [
+  [['Arial', 'Helvetica'], ['Liberation Sans', 'Arimo', 'Nimbus Sans', 'Nimbus Sans L']],
+  [['Courier New', 'Courier'], ['Liberation Mono', 'Cousine', 'Nimbus Mono PS', 'Nimbus Mono L']],
+  [['Times New Roman', 'Times'], ['Liberation Serif', 'Tinos', 'Nimbus Roman', 'Nimbus Roman No9 L']],
+  [['Georgia'], ['Gelasio']],
+].map((pair) => pair.map((names) => new Set(names.map(norm))));
+export const drawnBy = (family, font) => loose(family, font.name) || loose(family, font.ps) || STAND_INS.some(([own, by]) => own.has(norm(family)) && by.has(norm(font.name)));
 
 // ---------------------------------------------------------------- timeouts
 // A step that does not finish in time. Nothing in a browser is allowed to
@@ -302,13 +311,13 @@ export function refusedReport(url, reason, started = new Date()) {
 // nothing, without an error: the text that was to be hidden stays, and is
 // measured as its own background. A constructed sheet is not inline, so it
 // applies, and the page's own policy stays in force.
-const wear = (page, id, css) => page.evaluate(([i, c]) => {
+export const wear = (page, id, css) => page.evaluate(([i, c]) => {
   const s = new CSSStyleSheet();
   s.replaceSync(c);
   (window.__ittenSheets ??= new Map()).set(i, s);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];
 }, [id, css]);
-const shed = (page, id) => page.evaluate((i) => {
+export const shed = (page, id) => page.evaluate((i) => {
   const s = window.__ittenSheets?.get(i);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter((x) => x !== s);
 }, id);
@@ -333,26 +342,33 @@ async function settle(page) {
 // The light pass holds animations still (freeze), so a ring that arrives by a
 // transition would never arrive: for this check only, transitions take no
 // time. The first 40 stops, as the motion pass takes.
-const FOCUS_STOPS = 40, FOCUS_PAD = 8, FOCUS_CONTRAST = 3, FOCUS_SEEN = 0.5;
+const FOCUS_STOPS = 40, FOCUS_PAD = 8, FOCUS_CONTRAST = 3, FOCUS_FAINT = 1.5, FOCUS_SEEN = 0.5;
 // The area, in CSS px², of the pixels whose focused colour has at least 3:1
 // contrast with the same pixel unfocused (WCAG 2.2, SC 2.4.13). Pixels that
 // focus only nudges, as antialiasing, fall below it (its Note 3).
+// faint is the area that changed by less than that and still shows, ratio the
+// contrast most of it has, and under what it is drawn over there.
 function indicatorArea(a, b, cssWidth) {
   const x = decodePng(a), y = decodePng(b);
-  if (x.width !== y.width || x.height !== y.height || x.channels !== y.channels) return Infinity;
+  if (x.width !== y.width || x.height !== y.height || x.channels !== y.channels) return { area: Infinity, faint: 0 };
   let n = 0;
+  const pale = new Map();
   for (let i = 0; i < x.data.length; i += x.channels) {
     const p = lum([x.data[i], x.data[i + 1], x.data[i + 2]]), q = lum([y.data[i], y.data[i + 1], y.data[i + 2]]);
-    if ((Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05) >= FOCUS_CONTRAST) n++;
+    const ratio = (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05);
+    if (ratio >= FOCUS_CONTRAST) n++;
+    else if (ratio >= FOCUS_FAINT) { const r = Math.floor(ratio * 10) / 10; const one = pale.get(r) ?? { ratio: r, n: 0, under: q }; one.n++; pale.set(r, one); }
   }
   const scale = x.width / cssWidth;
-  return n / (scale * scale);
+  const most = [...pale.values()].sort((s, t) => t.n - s.n);
+  return { area: n / (scale * scale), faint: most.reduce((s, v) => s + v.n, 0) / (scale * scale), ratio: most[0]?.ratio, under: most[0]?.under };
 }
 async function focusIssues(page) {
   const issues = [], tally = { judged: 0, meets: 0, browser: 0 };
-  const start = await page.evaluate(() => {
+  // Tab moves every box that scrolls, not only the page, and the contrast pass that follows measures what is in sight.
+  const start = await page.evaluateHandle(() => {
     document.activeElement?.blur?.();
-    return [window.scrollX, window.scrollY];
+    return { x: window.scrollX, y: window.scrollY, boxes: [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth).map((e) => [e, e.scrollLeft, e.scrollTop]) };
   });
   await wear(page, '__itten-focus', '*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }');
   const still = () => page.evaluate(() => Promise.race([
@@ -362,7 +378,7 @@ async function focusIssues(page) {
   const cdp = await page.context().newCDPSession(page).catch(() => null);
   if (cdp) await cdp.send('Animation.enable').catch(() => {});
   const hold = (rate) => cdp?.send('Animation.setPlaybackRate', { playbackRate: rate }).catch(() => {});
-  const seen = new Set();
+  const seen = new Set(), faint = new Map();
   try {
     for (let i = 0; i < FOCUS_STOPS; i++) {
       await page.keyboard.press('Tab');
@@ -373,14 +389,16 @@ async function focusIssues(page) {
       const f = await page.evaluate(focused, FOCUS_PAD);
       if (!f || seen.has(f.element.sel)) break;
       seen.add(f.element.sel);
-      if (f.offscreen || f.typing || f.clip.width < 1 || f.clip.height < 1) continue;
+      if (f.offscreen || f.typing || f.view.width < 1 || f.view.height < 1) continue;
       // An animation that never ends (a pulse, a growing box above) moves
       // what is under the clip between the two shots, so animations are held
       // for them. The stop's own finite animations have finished by now.
       await hold(0);
-      const on = await page.screenshot({ clip: f.clip, fullPage: true });
+      // A picture of the whole page gives the page another height, and a box that scrolls inside it moves what it holds.
+      const shot = () => page.screenshot({ clip: f.view });
+      const on = await shot();
       await page.evaluate(() => document.activeElement?.blur?.());
-      const off = await page.screenshot({ clip: f.clip, fullPage: true });
+      const off = await shot();
       await hold(1);
       // Back to the element, so the next Tab goes on from it.
       await page.evaluate((sel) => { try { document.querySelector(sel)?.focus({ preventScroll: true }); } catch {} }, f.element.sel);
@@ -390,8 +408,18 @@ async function focusIssues(page) {
       // 2.4.13). 2.4.7 sets no size. A 1 px ring open or cut off on one side
       // still shows a reader where they are, so Itten fails an indicator under
       // half of a 1 px ring: a line along one edge, or none.
-      const area = Math.round(indicatorArea(on, off, f.clip.width)), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
+      const change = indicatorArea(on, off, f.view.width), area = Math.round(change.area), what = f.element.label.split('.')[0], { w: bw, h: bh, r } = f.box;
       const thin = Math.round(2 * bw + 2 * bh - (8 - 2 * Math.PI) * r), full = Math.round(4 * bw + 4 * bh - (16 - 4 * Math.PI) * r);
+      if (area < thin * FOCUS_SEEN && area + change.faint >= thin * FOCUS_SEEN) {
+        const one = faint.get(f.ring) ?? { elements: [], ratios: [], whole: [] };
+        one.elements.push(f.element);
+        one.ratios.push(change.ratio);
+        // The ring's own colour drawn without its transparency, over the same ground.
+        const thinned = /rgba\((\d+), (\d+), (\d+), 0?\.\d+\)/.exec(f.ring);
+        if (thinned) { const c = lum(thinned.slice(1, 4).map(Number)); one.whole.push((Math.max(c, change.under) + 0.05) / (Math.min(c, change.under) + 0.05)); }
+        faint.set(f.ring, one);
+        continue;
+      }
       if (area < thin * FOCUS_SEEN) {
         issues.push({ check: 'focus-visible', severity: 'error', key: f.element.sel, count: 1, marks: [], crop: 'union', elements: [f.element],
           message: `Focus not visible: focus on this ${what} changes ${area} px² by 3:1 or more, less than half of a 1 px line around it (${thin} px²), so a keyboard user cannot see where they are (WCAG 2.4.7; change of contrast and perimeter as SC 2.4.13 measures them; failure F78).` });
@@ -403,19 +431,56 @@ async function focusIssues(page) {
       issues.push({ check: 'focus-visible', severity: 'info', key: `2.4.13|${f.element.sel}`, count: 1, marks: [], crop: 'union', elements: [f.element],
         message: `Focus on this ${what} is visible, but it changes ${area} px² by 3:1 or more, under the 2 px perimeter WCAG 2.4.13 Focus Appearance (AAA) asks for (${full} px²).` });
     }
+    // One ring drawn alike on many elements is one style, and one change.
+    for (const [ring, { elements, ratios, whole }] of faint) {
+      const best = whole.length ? Math.floor(Math.min(...whole) * 10) / 10 : 0;
+      issues.push({ check: 'focus-visible', severity: 'warning', key: `faint|${ring}`, count: elements.length, marks: [], crop: 'each', elements,
+        message: `Focus is faint on ${plural(elements.length, 'element')}: the ring they share has ${Math.min(...ratios).toFixed(1)}:1 against what is behind it, and it takes 3:1 to be seen by people with weak sight (WCAG 1.4.11). It is one style: ${ring}.${best >= FOCUS_CONTRAST ? ` Without its transparency it has ${best.toFixed(1)}:1.` : ''}` });
+    }
   } finally {
     await hold(1);
     await cdp?.detach().catch(() => {});
-    await page.evaluate(([x, y]) => { document.activeElement?.blur?.(); window.scrollTo(x, y); }, start).catch(() => {});
+    await page.evaluate(({ x, y, boxes }) => {
+      document.activeElement?.blur?.();
+      for (const [e, left, top] of boxes) if (e.scrollLeft !== left || e.scrollTop !== top) e.scrollTo({ left, top, behavior: 'instant' });
+      window.scrollTo(x, y);
+    }, start).catch(() => {});
+    await start.dispose().catch(() => {});
     await shed(page, '__itten-focus').catch(() => {});
   }
   return { issues, tally };
 }
 
+// The contrast pass asks the browser for the page's own source again. A
+// service worker takes that for a request, answers it wrong, and the job was
+// dropped as one whose server had failed. A first visit has no worker either.
+export const NO_WORKER = { serviceWorkers: 'block' };
+const READS = /^(GET|HEAD)$/;
+// A page can send something as it opens, or as it is left. On a person's own running app only reading goes through.
+// held: told the address of a page whose sending was held back.
+export async function readOnly(ctx, held = () => {}) {
+  // A page that is closing outlives the route, so what it sends then is stopped inside the page, before its own scripts run.
+  await ctx.addInitScript(() => {
+    let left = false;
+    addEventListener('pagehide', () => { left = true; }, true);
+    const { fetch, XMLHttpRequest: X } = window, { sendBeacon } = Navigator.prototype, { send } = X.prototype;
+    window.fetch = function (...a) { return left ? Promise.reject(new TypeError('Failed to fetch')) : fetch.apply(this, a); };
+    Navigator.prototype.sendBeacon = function (...a) { return left ? true : sendBeacon.apply(this, a); };
+    X.prototype.send = function (...a) { if (!left) send.apply(this, a); };
+  });
+  const from = (page) => { try { held(page().url()); } catch { /* the page is gone */ } };
+  await ctx.route('**/*', (r) => { if (READS.test(r.request().method())) return r.fallback(); from(() => r.request().frame().page()); return r.abort('blockedbyclient'); });
+  // A socket opens with a GET, and any message on it may be a write. A dev server's own socket says nothing about the page.
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    ws.connectToServer();
+    ws.onMessage((m) => { if (!/\/_next\//.test(ws.url()) && !/"(type|event)"\s*:\s*"ping"/.test(String(m))) from(() => ctx.pages()[0]); });
+  });
+}
+
 // Returns whether the network went quiet within 10 s of the load event,
 // with o.waitFor whether that selector appeared within 30 s, and whether the
 // page went still (see waitStill) at least `until` ms after the load event.
-async function load(page, url, o = {}, T = null, until = 0) {
+export async function load(page, url, o = {}, T = null, until = 0) {
   await page.goto(url, { waitUntil: 'load', timeout: 60000 });
   const networkIdle = await page.waitForLoadState('networkidle', { timeout: 10000 }).then(() => true, () => false);
   const waited = o.waitFor ? await page.waitForSelector(o.waitFor, { state: 'attached', timeout: 30000 }).then(() => true, () => false) : null;
@@ -819,6 +884,8 @@ async function pool(jobs, order, n, work) {
 // error that may pass (5xx, 408, 425, 429): nothing can be judged now, and
 // trying again may work. The run is refused and blocked; the command exits 75.
 export class Blocked extends Error {}
+// The address answered with something that is no web page, such as JSON: what is drawn then is the browser's.
+class NoPage extends Error {}
 const TEMPORARY = (status) => status >= 500 || [408, 425, 429].includes(status);
 // page.goto for the run's first load, with those failures as Blocked.
 async function firstLoad(page, url, opts) {
@@ -829,13 +896,15 @@ async function firstLoad(page, url, opts) {
     throw e;
   }
   if (res && TEMPORARY(res.status())) throw new Blocked(`the page answered HTTP ${res.status()}`);
+  const type = await page.evaluate(() => document.contentType).catch(() => null);
+  if (type && !/^(text\/html|application\/xhtml\+xml|image\/svg\+xml)$/.test(type)) throw new NoPage(`the address answered ${type}, not a web page`);
   return res;
 }
 
 export async function inspect(url, o = {}) {
   try { return await inspectRun(url, o); } catch (e) {
-    if (!(e instanceof Blocked)) throw e;
-    const report = { ...refusedReport(url, `temporarily blocked: ${e.message}; nothing was judged`), blocked: true };
+    if (!(e instanceof Blocked) && !(e instanceof NoPage)) throw e;
+    const report = e instanceof NoPage ? refusedReport(url, `${e.message}; nothing was judged`) : { ...refusedReport(url, `temporarily blocked: ${e.message}; nothing was judged`), blocked: true };
     if (o.out && !o.shard) { mkdirSync(resolve(o.out), { recursive: true }); writeFileSync(join(resolve(o.out), 'report.json'), JSON.stringify(report, null, 2)); }
     return report;
   }
@@ -961,7 +1030,9 @@ async function inspectRun(url, o = {}) {
   const isPhone = (pass) => !pass.resize && pass.w < PHONE_WIDTH;
   const newContext = async (b, { dpr = 1, width, failed = null, init = [], stop = 0, health = null, okUrls = null, fixed = false, phone = false } = {}) => {
     const touch = phone ? { hasTouch: true, ...(b.browserType().name() === 'firefox' ? {} : { isMobile: true }) } : {};
-    const c = await b.newContext({ viewport: { width, height: VIEW_H }, deviceScaleFactor: dpr, colorScheme: 'light', ...touch });
+    const c = await b.newContext({ ...NO_WORKER, viewport: { width, height: VIEW_H }, deviceScaleFactor: dpr, colorScheme: 'light', ...touch });
+    if (o.getOnly) await readOnly(c);
+    const refused = (r) => o.getOnly && !READS.test(r.method());
     for (const s of init) await c.addInitScript(s);
     // A frame-clock context (fixedFramesInit) is stepped by hand and watches nothing.
     if (fixed) { await c.addInitScript(fixedFramesInit, 1); return c; }
@@ -971,12 +1042,14 @@ async function inspectRun(url, o = {}) {
       // answered: the server sent the page itself (the top frame's document).
       c.on('response', (r) => { if (health && r.status() < 400 && r.request().isNavigationRequest()) { try { if (!r.frame().parentFrame()) health.answered = true; } catch { /* no frame: a worker's request */ } } });
       c.on('response', (r) => { if (r.status() >= 400) { if (health && !health.has(r.url())) health.set(r.url(), { url: r.url(), method: r.request().method(), type: r.request().resourceType(), why: `HTTP ${r.status()}`, status: r.status() }); } else okUrls?.add(r.url()); });
-      c.on('requestfailed', (r) => { const why = r.failure()?.errorText || 'failed'; if (health && !/ERR_ABORTED/.test(why) && !health.has(r.url())) health.set(r.url(), { url: r.url(), method: r.method(), type: r.resourceType(), why, status: null }); });
+      c.on('requestfailed', (r) => { const why = r.failure()?.errorText || 'failed'; if (health && !refused(r) && !/ERR_ABORTED/.test(why) && !health.has(r.url())) health.set(r.url(), { url: r.url(), method: r.method(), type: r.resourceType(), why, status: null }); });
     }
     if (failed) {
       const fail = (u, method, type, why) => { if (!failed.has(u)) failed.set(u, { url: u, method, type, why }); };
-      c.on('response', (r) => { if (r.status() >= 400) fail(r.url(), r.request().method(), r.request().resourceType(), `HTTP ${r.status()}`); });
-      c.on('requestfailed', (r) => { const why = r.failure()?.errorText || 'failed'; if (!/ERR_ABORTED/.test(why)) fail(r.url(), r.method(), r.resourceType(), why); });
+      // A dev server that is still building turns a script away and serves it a moment later under a new ?v=: what came after all did not fail.
+      const came = (u, type) => { if (type === 'script' || type === 'stylesheet') for (const [k, f] of failed) if (f.type === type && f.url.split('?')[0] === u.split('?')[0]) failed.delete(k); };
+      c.on('response', (r) => { const q = r.request(); if (r.status() >= 400) fail(r.url(), q.method(), q.resourceType(), `HTTP ${r.status()}`); else came(r.url(), q.resourceType()); });
+      c.on('requestfailed', (r) => { const why = r.failure()?.errorText || 'failed'; if (!refused(r) && !/ERR_ABORTED/.test(why)) fail(r.url(), r.method(), r.resourceType(), why); });
     }
     return c;
   };
@@ -1065,7 +1138,7 @@ async function inspectRun(url, o = {}) {
       const w = pass.w, last = w === keyWidths.at(-1);
       const res = await within(TO.check, 'the layout checks', () => runPass(page, pass, { recordSizes: last }, r));
       const d = res.data;
-      r.data = { textSizes: last ? d.textSizes : null, counts: res.counts, fontSizes: d.fontSizes, spacing: d.spacing, radii: d.radii, graphicFontSizes: d.graphicFontSizes, spacingObs: d.spacingObs, typeObs: d.typeObs, labels: d.labels, texts: d.texts };
+      r.data = { textSizes: last ? d.textSizes : null, counts: res.counts, fontSizes: d.fontSizes, spacing: d.spacing, radii: d.radii, graphicFontSizes: d.graphicFontSizes, spacingObs: d.spacingObs, spacingText: d.spacingText, typeObs: d.typeObs, labels: d.labels, texts: d.texts };
       await within(TO.check, 'keeping the findings', () => keep(page, r, res.issues, pass));
       const ty = await within(TO.check, 'the line checks', () => measured(page, () => page.evaluate(typography, { checks: TYPO, system, identifier: IDENTIFIER }), r));
       await within(TO.check, 'keeping the line findings', () => keep(page, r, ty.issues, pass));
@@ -1122,7 +1195,7 @@ async function inspectRun(url, o = {}) {
     async text200(page, pass, r) {
       const last = pass.w === keyWidths.at(-1);
       const res = await within(TO.check, 'the layout checks', () => runPass(page, pass, { recordSizes: last, spacingObs: true }, r));
-      r.data = { textSizes: last ? res.data.textSizes : null, spacingObs: res.data.spacingObs };
+      r.data = { textSizes: last ? res.data.textSizes : null, spacingObs: res.data.spacingObs, spacingText: res.data.spacingText };
       await within(TO.check, 'keeping the findings', () => keep(page, r, res.issues, pass));
       r.log = `  ${pass.label}: ${plural(res.issues.length, 'finding')}`;
     },
@@ -1341,7 +1414,7 @@ async function inspectRun(url, o = {}) {
     const renderedFonts = new Map();
     const drawing = [];
     const sizes = {};
-    const obs = { spacing: new Map(), spacing2: new Map(), type: new Map(), labels: new Map(), texts: new Map() };
+    const obs = { spacing: new Map(), spacing2: new Map(), grown: new Map(), sizes: new Map(), type: new Map(), labels: new Map(), texts: new Map() };
     const failed = new Map();
     const consoleErrors = [];
     const cropQueue = [];
@@ -1451,6 +1524,7 @@ async function inspectRun(url, o = {}) {
         for (const [k, v] of Object.entries(d.spacing)) distinct.spacing[k] = Math.max(distinct.spacing[k] ?? 0, v);
         for (const [k, v] of Object.entries(d.radii)) distinct.radii[k] = Math.max(distinct.radii[k] ?? 0, v);
         for (const [k, v] of Object.entries(d.graphicFontSizes)) distinct.insideGraphics[k] = Math.max(distinct.insideGraphics[k] ?? 0, v);
+        for (const [sel, texts] of Object.entries(d.spacingText)) obs.sizes.set(`${sel}|${w}`, texts);
         distinct.perWidth.push({ w, fontSizes: Object.keys(d.fontSizes).length, spacing: Object.keys(d.spacing).length });
         for (const [sel, prop, v] of d.spacingObs) { const k = sel + '|' + prop; if (!obs.spacing.has(k)) obs.spacing.set(k, new Map()); obs.spacing.get(k).set(w, v); }
         for (const [sel, ...v] of d.typeObs) { if (!obs.type.has(sel)) obs.type.set(sel, new Map()); obs.type.get(sel).set(w, v); }
@@ -1480,6 +1554,10 @@ async function inspectRun(url, o = {}) {
       const d = results[job.i]?.data;
       if (d) {
         if (d.textSizes) sizes.doubled = d.textSizes;
+        for (const [sel, texts] of Object.entries(d.spacingText)) {
+          const was = new Map(obs.sizes.get(`${sel}|${job.pass.w}`));
+          obs.grown.set(`${sel}|${job.pass.w}`, texts.some(([t, size]) => size > was.get(t) * 1.3));
+        }
         for (const [sel, prop, v] of d.spacingObs) { const k = sel + '|' + prop; if (!obs.spacing2.has(k)) obs.spacing2.set(k, new Map()); obs.spacing2.get(k).set(job.pass.w, v); }
       }
       take(job);
@@ -1646,7 +1724,7 @@ async function inspectRun(url, o = {}) {
       flashClock = await within(TO.check, 'the script flash count', () => scriptFlashes(browser, url, w, async (page, raw) => {
         countedFlash.add(raw.check + '|' + raw.key);
         await motionMerge(page, raw, { w, mode: 'motion', label: `${w} px, motion`, dpr: 1 });
-      }, TO.frame));
+      }, TO.frame, o.getOnly));
       log(`  ${w} px, script flashes: ${flashClock.seconds} s of page time on the controlled clock, ${plural(flashClock.findings, 'finding')}`);
     } catch (e) {
       flashClock = { counted: false, why: String(e.message || e).split('\n')[0] };
@@ -2017,6 +2095,8 @@ function spacingUnitFindings(obs) {
     if (!at2 || new Set(byW.values()).size >= 3) continue;
     const i = k.lastIndexOf('|'), sel = k.slice(0, i), prop = k.slice(i + 1);
     for (const [w, v] of byW) {
+      // Where the text by it keeps its size as well, nothing grows apart: text-resize tells that.
+      if (!obs.grown.get(`${sel}|${w}`)) continue;
       if (v < 2 || !at2.has(w) || Math.abs(at2.get(w) - v) >= 0.5) continue;
       let g = groups.get(v);
       if (!g) groups.set(v, (g = { sels: [], props: new Set(), ws: new Set(), n: 0 }));
@@ -2250,6 +2330,14 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
   // For typefaces: each face that draws the most of some group's glyphs, with
   // those groups' glyphs and elements.
   const drawn = new Map();
+  // A stack counts as one typeface, the one that draws most of its glyphs: what the machine
+  // puts in for a script the family has no glyphs for was not chosen.
+  const byStack = new Map();
+  for (const g of groups.values()) for (const f of g.fonts.values()) {
+    const of = byStack.get(g.rep.family) ?? new Map();
+    byStack.set(g.rep.family, of.set(f.name, (of.get(f.name) ?? 0) + f.glyphs));
+  }
+  const faceOf = new Map([...byStack].map(([k, of]) => [k, [...of].sort((a, b) => b[1] - a[1])[0][0]]));
   for (const g of groups.values()) {
     const stack = families(g.rep.family);
     const named = [];
@@ -2258,9 +2346,10 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
     const total = fonts.reduce((n, f) => n + f.glyphs, 0);
     if (!total) continue;
     const main = fonts[0];
-    if (!/emoji/i.test(main.name)) {
-      const d = drawn.get(main.name) ?? { glyphs: 0, els: [] };
-      drawn.set(main.name, d);
+    const face = faceOf.get(g.rep.family);
+    if (!/emoji/i.test(face)) {
+      const d = drawn.get(face) ?? { glyphs: 0, els: [] };
+      drawn.set(face, d);
       d.glyphs += total;
       d.els.push(...reps.filter((r) => r.group === g.rep.group).map((r) => r.el));
     }
@@ -2289,8 +2378,10 @@ async function fontIssues(cdp, page, res, system, renderedFonts) {
         push('warning', 'glyphs|' + requested + '|' + names.join(','), `${glyphs} glyph${glyphs === 1 ? '' : 's'} in ${g.stray.length} element${g.stray.length === 1 ? '' : 's'} render in ${names.join(', ')} because "${requested}" ${g.rep.weight !== '400' ? `at weight ${g.rep.weight} ` : ''}lacks them. Use a character the font has, or add a font that covers it on purpose.`, els(g.stray.map((x) => x.rep.el)), g.stray.length);
       }
     } else {
-      const hit = named.find((f) => loose(f, main.name) || loose(f, main.ps));
-      if (!hit || (hit !== requested && !PLATFORM_UI.test(requested))) {
+      const hit = named.find((f) => drawnBy(f, main));
+      // Drawn elsewhere on the page, it is installed: these texts are in a script it has no glyphs for.
+      const here = [...groups.values()].some((o) => families(o.rep.family)[0] === requested && [...o.fonts.values()].some((f) => drawnBy(requested, f)));
+      if (!here && (!hit || (hit !== requested && !PLATFORM_UI.test(requested)))) {
         push('error', 'local|' + key, `"${requested}" is neither loaded as a web font nor installed here; ${where} ${verb} in ${main.name}${hit ? `, the stack's later choice "${hit}"` : ', which the stack does not name'}.`, groupEls, n);
       }
     }
@@ -2404,9 +2495,10 @@ function flashClockInit() {
   window.cancelAnimationFrame = (id) => { held = held.filter(([i]) => i !== id); };
   Object.defineProperty(window, '__ittenFlashClock', { value: { raf, step: () => { const h = held; held = []; const t = performance.now(); for (const [, cb] of h) { try { cb(t); } catch (e) { setTimeout(() => { throw e; }); } } } } });
 }
-async function scriptFlashes(browser, url, w, each, limit = TIMEOUTS.frame * 1000) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: 'no-preference' });
+async function scriptFlashes(browser, url, w, each, limit = TIMEOUTS.frame * 1000, getOnly = false) {
+  const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: 'no-preference' });
   try {
+    if (getOnly) await readOnly(ctx);
     await ctx.addInitScript(flashClockInit);
     await ctx.addInitScript(motionInit);
     const page = await ctx.newPage();
@@ -2445,7 +2537,8 @@ async function motionPasses(browser, url, o, system, w, merge, log, T, until) {
   const out = { width: w, animations: 0, durations: [], easings: [], frames: {}, interactions: {}, cpu: null };
   const runs = {};
   for (const mode of ['motion', 'reduced']) {
-    const ctx = await browser.newContext({ viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: mode === 'reduced' ? 'reduce' : 'no-preference' });
+    const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: mode === 'reduced' ? 'reduce' : 'no-preference' });
+    if (o.getOnly) await readOnly(ctx);
     await ctx.addInitScript(motionInit);
     await ctx.addInitScript(lateInit, T.window);
     // Clicks must not leave the page: what was recorded lives in it. Popups
@@ -2457,7 +2550,7 @@ async function motionPasses(browser, url, o, system, w, merge, log, T, until) {
     const cdp = await ctx.newCDPSession(page);
     try {
       await load(page, url, o, T, until);
-      await page.route('**/*', (r) => (r.request().isNavigationRequest() && r.request().frame() === page.mainFrame() ? r.abort() : r.continue()));
+      await page.route('**/*', (r) => (r.request().isNavigationRequest() && r.request().frame() === page.mainFrame() ? r.abort() : r.fallback()));
       const phase = (p) => page.evaluate((x) => window.__ittenMotion?.setPhase(x), p);
       // Until no animation that ends is still running: 50 ms to 1.2 s.
       const settleMotion = async () => {
@@ -2837,7 +2930,7 @@ function cropRegion(boxes, dims, given = null) {
 }
 
 // ---------------------------------------------------------------- contrast
-const HIDE_TEXT_CSS = '*, *::before, *::after, *::marker, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; caret-color: transparent !important; }';
+export const HIDE_TEXT_CSS = '*, *::before, *::after, *::marker, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; text-decoration-color: transparent !important; caret-color: transparent !important; }';
 const TEXT_ONLY_CSS = 'html, body, *, *::before, *::after { background: transparent !important; border-color: transparent !important; box-shadow: none !important; outline-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } img, svg, canvas, video, picture, iframe, object, embed { visibility: hidden !important; }';
 
 // The contrast of a text against the pixels behind it, sampled over its
@@ -3111,7 +3204,7 @@ const CLI = {
   positional: [0, 1],
   flags: {
     version: 'flag', validate: 'value', system: 'value', out: 'value', fast: 'flag', full: 'flag', widths: 'value', 'key-widths': 'value',
-    'no-breakpoint-widths': 'flag', 'no-engines': 'flag', 'no-motion': 'flag', engines: 'value', workers: 'value', shard: 'value', merge: 'value',
+    'no-breakpoint-widths': 'flag', 'no-engines': 'flag', 'no-motion': 'flag', 'get-only': 'flag', engines: 'value', workers: 'value', shard: 'value', merge: 'value',
     'wait-for': 'value', settle: 'value', 'reference-index': 'value', 'slow-to': 'value', watchdog: 'value',
     baseline: 'value', page: 'value', 'write-baseline': 'optional', 'fail-on': 'value',
   },
@@ -3183,6 +3276,7 @@ if (startedAsCommand()) {
     widths: args.widths ? parseWidths(args.widths) : undefined,
     keyWidths: args['key-widths'] ? parseWidths(args['key-widths']) : undefined,
     motion: args['no-motion'] ? false : undefined,
+    getOnly: !!args['get-only'],
     engines: args['no-engines'] ? [] : typeof args.engines === 'string' ? args.engines.split(',').filter(Boolean) : undefined,
     waitFor: typeof args['wait-for'] === 'string' ? args['wait-for'] : undefined,
     settle: args.settle ? Number(args.settle) : undefined,

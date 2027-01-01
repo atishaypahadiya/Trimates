@@ -113,12 +113,12 @@ export function kerckhoffsTool(binary: string): { dir: string; script: string } 
   try {
     script = realpathSync.native(binary);
   } catch {
-    return { error: 'Kerckhoffs could not be found where PATH says it is' };
+    return { error: 'the security check (Kerckhoffs) could not be found where PATH says it is' };
   }
   const dir = dirname(dirname(script));
-  if (basename(dirname(script)) !== 'bin' || !existsSync(join(dir, 'package.json'))) return { error: 'Kerckhoffs is not installed as a package with bin/ and package.json, so it cannot be copied into the VM' };
+  if (basename(dirname(script)) !== 'bin' || !existsSync(join(dir, 'package.json'))) return { error: 'the security check (Kerckhoffs) is not installed as a package with bin/ and package.json, so it cannot be copied into the VM' };
   const rel = relative(dir, script);
-  if (rel.startsWith('..') || isAbsolute(rel)) return { error: 'Kerckhoffs is not inside its own package' };
+  if (rel.startsWith('..') || isAbsolute(rel)) return { error: 'the security check (Kerckhoffs) is not inside its own package' };
   return { dir, script: rel };
 }
 
@@ -340,6 +340,8 @@ export type VmRequest = {
   accounts?: AccountsInput;
   // What the copy's own Postgres is known by, made for this run alone: rows go to no other.
   mark?: string;
+  // The commit the fixes stand on, and the routes to ask of its code too, on the same database (vmrun/guest/carry.mjs).
+  carry?: { sha: string; routes: string[] };
   // Claims to try on the copy, once the probe is done (vmrun/guest/plan.mjs).
   plans?: PlansInput;
   // Read what the app ships from other origins: after this build, when one does not run already, from the
@@ -409,6 +411,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.count ? { count: r.count } : {}),
       ...(r.accounts ? { accounts: r.accounts } : {}),
       ...(r.mark ? { mark: r.mark } : {}),
+      ...(r.carry?.routes.length ? { carry: r.carry } : {}),
       ...(r.plans?.plans.length ? { plans: r.plans } : {}),
       ...(r.addresses ? { addresses: r.addresses } : {}),
       ...(r.secrets ? { secrets: { at: r.secrets.at, located: r.secrets.located.slice(0, 200) } } : {}),

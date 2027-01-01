@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SEVERITIES, type Severity } from '../inspectors/types.js';
+import { type DesignSaid, SEVERITIES, type Severity, type ToldEdit } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
@@ -18,7 +18,9 @@ export type RunState = 'running' | 'finished' | 'stopped' | 'continued';
 // patch and patches name files under ~/.trimates/runs, as <run id>/fixes/… or <run id>/patches/….
 export type RecordFix = { state: 'fixed' | 'open'; attempts: number; reason?: string; reasons?: string[]; commit?: string; patch?: string; patches?: string[]; checked?: Checked };
 // live: seen only by the probe in the VM, so a read on this Mac does not find it again.
-export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; fix?: RecordFix };
+export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; fix?: RecordFix; design?: RecordDesign };
+// What a design finding asks for, as the person was told it: none of it went in.
+export type RecordDesign = Omit<DesignSaid, 'head' | 'pages'>;
 // The same measurement before a change and after it. how: Kerckhoffs' probe on a running copy, or the code read again.
 // found: whether the problem was there; answers: how the app answered ordinary requests then.
 export type Measure = { how: 'probe' | 'reading'; found: boolean; answers?: { route: string; status: number }[] };
@@ -77,6 +79,8 @@ export const MAX_ROUTES = 20;
 const MAX_REASONS = 10;
 export const MAX_MESSAGE = 600;
 const MAX_REASON = 500;
+const MAX_TOLD = 40;
+const MAX_LINES = 2000;
 
 export const recordFile = (home: string, id: string) => join(home, 'runs', id, 'record.json');
 // app: with several apps, two can each have the same live finding on GET /, with no line to tell them apart.
@@ -124,6 +128,20 @@ function cappedFinding(f: RecordFinding): RecordFinding {
   };
   const proof: ProofState = f.proof.state === 'couldnt-test' || (f.proof.state === 'not-reproducible' && f.proof.reason) ? { ...f.proof, reason: cap(f.proof.reason!, MAX_REASON) } : f.proof;
   return { ...f, rule: cap(f.rule, 200), file: cap(f.file, 500), message: cap(f.message, MAX_MESSAGE), proof, ...(f.routes ? { routes: routes(f.routes)! } : {}), ...(seen ? { seen } : {}), ...(fix ? { fix } : {}) };
+}
+
+// An edit that would be cut reads as another edit, so the list goes whole or not at all.
+const told = (v: unknown): ToldEdit[] | undefined => {
+  if (!Array.isArray(v) || !v.length || v.length > MAX_TOLD) return undefined;
+  const edits = v.map(obj).map((e) => ({ file: said(e.file, 500), line: e.line, from: e.from, to: e.to }));
+  return edits.every((e): e is ToldEdit => Boolean(e.file) && count(e.line) && e.line > 0 && typeof e.from === 'string' && typeof e.to === 'string' && e.from.length + e.to.length <= MAX_LINES) ? edits : undefined;
+};
+
+function designOf(v: unknown): RecordDesign | undefined {
+  const d = obj(v);
+  const change = said(d.change, MAX_REASON);
+  const [edits, offered, choice, rest, unready] = [told(d.edits), told(d.offered), said(d.choice, MAX_SAID), said(d.rest, MAX_REASON), said(d.unready, MAX_REASON)];
+  return change === undefined ? undefined : { change, ...(edits ? { edits } : {}), ...(choice && offered ? { choice, offered } : {}), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}) };
 }
 
 // Read back as data from disk: each field checked, text made printable on one line and cut to size.
@@ -177,7 +195,7 @@ function checkedOf(v: unknown): Checked | undefined {
   // Without who read it, the fix would be told as one Kerckhoffs checked.
   if (c.read !== undefined && !(typeof c.read === 'string' && Object.hasOwn(INSPECTORS, c.read))) return undefined;
   const besides = Array.isArray(c.besides) ? c.besides.filter(isBeside).map(({ route, part }) => ({ route, part })) : [];
-  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}) };
+  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}) };
 }
 function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {
   const c = obj(v);
@@ -265,6 +283,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
   const where = Array.isArray(seen.where) && seen.where.every((r) => typeof r === 'string') && seen.where.length !== 20 ? everyRoute(seen.where as string[]) : undefined;
   const seenList = where && Array.isArray(seen.seen) ? seen.seen.filter((r): r is string => typeof r === 'string' && KEY.test(r)).slice(0, MAX_ENDPOINTS) : undefined;
   const fix = fixOf(f.fix);
+  const design = designOf(f.design);
   const list = routeList(f.routes);
   return {
     inspector: f.inspector as Inspector,
@@ -279,6 +298,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
     proof,
     ...(seenList ? { seen: { where: where!, seen: seenList } } : {}),
     ...(fix ? { fix } : {}),
+    ...(design ? { design } : {}),
   };
 }
 
@@ -407,7 +427,7 @@ export function reuseProof(read: PartResult, rec: RunRecord, fixing: boolean, ch
     else fresh++;
   }
   const gone = [...pool.values()].reduce((n, l) => n + l.length, 0);
-  if (fresh || gone) return { why: `Kerckhoffs' findings at ${rec.head.slice(0, 7)} are not the ones run ${rec.id} recorded (${fresh} new, ${gone} gone), so they are proved again` };
+  if (fresh || gone) return { why: `the security findings (Kerckhoffs) at ${rec.head.slice(0, 7)} are not the ones run ${rec.id} recorded (${fresh} new, ${gone} gone), so they are proved again` };
   const live = mine.filter((f) => f.live);
   const all = [...matched, ...live];
   const missing = fixing && all.find((f) => f.proof.state === 'proved' && f.fix?.state !== 'fixed' && !f.seen);
@@ -442,7 +462,8 @@ export function recordedFindings(parts: PartResult[], trail: (f: ProvedFinding) 
             ...(t.patch ? { patch: t.patch } : {}),
             ...(t.patches?.length ? { patches: t.patches } : {}),
           };
-          return { inspector: f.inspector, rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(fix ? { fix } : {}) };
+          const { head: _h, pages: _p, ...design } = f.design ?? { head: '', pages: [], change: '' };
+          return { inspector: f.inspector, rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(fix ? { fix } : {}), ...(f.design ? { design } : {}) };
         }),
   );
 }
