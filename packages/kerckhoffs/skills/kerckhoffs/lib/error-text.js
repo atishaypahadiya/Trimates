@@ -635,6 +635,15 @@ export class ErrorText {
     const loose = this.loose(file, program);
     if (loose) return loose;
     if (path.some((n) => (n.type === 'ObjectMethod' || n.type === 'ObjectProperty') && /^configure(?:Preview)?Server$/.test(n.key?.name ?? ''))) return 'by its name it is part of the development server of Vite, and that only that runs it was not followed';
+    // function serve(req, res) {}, which only a configureServer() in the same file calls.
+    const fn = path.find((n, i) => n.type === 'FunctionDeclaration' && n.id && path[i - 1]?.type === 'Program');
+    if (fn) {
+      const calls = [];
+      let more = false;
+      const visit = (n, at) => { const way = [...at, n]; if (n.type === 'Identifier' && n.name === fn.id.name && n !== fn.id && reads(n, at.at(-1))) { if (isCall(at.at(-1)) && at.at(-1).callee === n) calls.push(way); else more = true; } for (const k of kids(n)) visit(k, way); };
+      visit(program, []);
+      if (calls.length && !more && calls.every((way) => way.some((n) => (n.type === 'ObjectMethod' || n.type === 'ObjectProperty') && /^configure(?:Preview)?Server$/.test(n.key?.name ?? '')))) return `only configureServer() calls ${fn.id.name}(), which by its name is for the development server of Vite, and that only that runs it was not followed`;
+    }
     const ADMIN = /^(?:require|assert|ensure|verify|check|must|only|is)\w*Admin/i;
     for (let i = path.length - 1; i >= 0; i--) {
       if (!isFn(path[i])) continue;

@@ -78,6 +78,7 @@ import { byDefault } from '../lib/app/notes.js';
 import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
 import { isAside, isMinified as isPacked, isTool, outsideRoutes } from '../lib/aside.js';
 import { ErrorText } from '../lib/error-text.js';
+import { errorFrom, errorTaken } from '../lib/error-from.js';
 import { onlyHere } from '../lib/headers.js';
 import { COMPOSE } from '../lib/compose.js';
 import { get, parse as parseYaml } from '../lib/yaml.js';
@@ -188,7 +189,7 @@ export function run(root) {
     }
   });
   debugConfig(root, push, gaps);
-  for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt, l.said);
+  for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt, l.said, l.from);
   // An app kept both as source and as what it compiles to: a line is said once.
   const twice = copied(root, found, findings.filter((f) => f.check === 'error-detail'));
   if (twice.size) findings.splice(0, findings.length, ...findings.filter((f) => !twice.has(f)));
@@ -499,6 +500,8 @@ function thrownIn(v) {
 }
 // An Error's message and stack are not enumerable: JSON has only what a
 // library sets on it besides. These set nothing.
+const ROWS_ONLY = /^(?:@prisma\/|drizzle-orm|kysely|knex|mongoose|typeorm|pg$|postgres$|mysql2|mongodb$)/;
+const COLUMN = 'the column error of a stored row';
 const BARE = /^(?:fetch|a binding|drizzle-orm(?:\/d1)?|hono(?!\/client)(?:\/.*)?)$/;
 // Drizzle's own error, which has the query on it, came with 0.44.
 const isBare = (spec, file) => BARE.test(spec) && (!/^drizzle/.test(spec) || ((v) => !!v && Number(v[1]) === 0 && Number(v[2]) < 44)(String(reading.modules.version(file, 'drizzle-orm').version ?? '').match(/(\d+)\.(\d+)/)));
@@ -608,7 +611,12 @@ function leakOf(body, facts, json = false, quiet = []) {
       if (v.k === 'tpl') { for (const p of v.parts) if (typeof p !== 'string') { const l = walk(p, known, depth + 1); if (l) return l; } continue; }
       if (v.k !== 'x') continue;
       // const { error } = await supabase.from(...): the database's answer.
-      if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) return { text: 'error', doubt: null };
+      if (v.name === 'error' && !v.call && v.recv?.call && !!dataOp(v.recv)) {
+        // These throw their errors, so what stands under that name is a column of a row.
+        if (!ROWS_ONLY.test(specOf(v.recv) ?? '')) return { text: 'error', doubt: null };
+        maybe ??= { text: COLUMN, doubt: 'who writes that, and whether it is ever the text of a database or a library, was not followed' };
+        continue;
+      }
       if (SENT.has(v.name) && v.recv?.name === 'error' && !v.recv.err && find(v.recv, (w) => !!dataOp(w))) return { text: `${v.recv.name}.${v.name}`, doubt: null };
       // const { error } = await mailer.send(...): the package's own.
       const from = v.recv?.name === 'error' && !v.recv.err && !PLAINLY.test(v.name ?? '') ? v.recv : v.name === 'error' && !v.err ? v : null;
@@ -737,9 +745,19 @@ function leaksOf(root) {
     const key = `${at.file}:${at.line}`;
     if (!answered.has(of)) answered.set(of, []);
     answered.get(of).push({ e: at, leak, lost: leak ? null : lostIn(beside, e) ?? lostIn(body ?? (e.type === 'respond' && e.v.k === 'x' ? e.v : null), e), quiet: why, failed: left || !!e.node && !!found.ev.files.get(e.file)?.program && failing(found.ev.files.get(e.file).program, e.node.start) });
-    if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt, ...whence(leak, at, e, found, t) });
+    if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt, from: whenceErr(leak, e, found), ...whence(leak, at, e, found, t) });
   } }
   return { followed, leaks: [...leaks.values()], answered };
+}
+
+// Where the error in a followed answer may come from: what stands around the answer, or around the place that takes it.
+function whenceErr({ of: err }, e, found) {
+  const mod = found.ev.files.get(e.file);
+  const taken = err?.file && err.line ? err : null;
+  const near = mod?.program && e.node && (!taken || taken.file === e.file) ? errorFrom(mod.program, mod.text ?? '', e.node.start, null, taken?.line) : null;
+  if (near || !taken) return near;
+  const far = found.ev.files.get(taken.file);
+  return errorTaken(far?.program, offset(far?.text ?? '', taken), `${taken.file}:${taken.line}`);
 }
 
 // How an answer is said to hold an error where its own line does not show it:
@@ -756,14 +774,15 @@ function whence(leak, at, e, found, t) {
   if (!line && !adds || shown || !field && new RegExp(`\\b${leak.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`).test(line)) return shown && !/^Error/.test(shown) ? ((name) => ({ leak: name, doubt: typeof leak.doubt === 'string' ? leak.doubt.replaceAll(leak.text, name) : leak.doubt }))(shown.replace(/[)?!]/g, '')) : {};
   const err = leak.of;
   const caught = err?.file && err.line && failing(found.ev.files.get(err.file)?.program ?? { type: 'Program' }, offset(found.ev.files.get(err.file)?.text ?? '', err)) ? ` (caught at ${err.file === at.file ? `line ${err.line}` : `${err.file}:${err.line}`})` : '';
-  const what = field ? `the ${field} of an error` : caught ? 'an error' : leak.text;
-  return { said: adds ? `adds a route that, where it fails, answers with ${what} in it${caught}` : `sends the client an answer with ${what} in it${caught}` };
+  const what = field ? `the ${field} of an error` : caught ? 'an error' : leak.text === 'error' ? 'the error that a call gave back' : leak.text;
+  if (leak.text === COLUMN) return { said: adds ? `adds a route that answers with ${COLUMN}` : `sends the client ${COLUMN}` };
+  return { said: adds ? `adds a route that, where it fails, may answer with ${what} in it${caught}` : `sends the client an answer with ${what} in it${caught}` };
 }
 const offset = (text, { line, column = 1 }) => { let at = 0; for (let n = 1; n < line; n++) at = text.indexOf('\n', at) + 1; return at + column; };
 
 // What is open of every such answer in a Hono or Fastify app, where nothing more is known of this one.
 export const UNFOLLOWED = [
-  'which errors get here was not followed, and the app may have written this text for its callers',
+  'no place that takes this error was seen, and what writes its text was not followed',
   'nothing was seen that keeps it to development, and a setting outside the code that was read may',
 ];
 const NAMED_SECRET = 'that it is a secret is read from its name, and what the value is was not followed';
@@ -779,17 +798,31 @@ const HARMS = [
   [/(?:)/, `If an error of a database or a library gets here it is a problem: its text can name tables, files or queries.${ANSWER}`],
 ];
 const SHOWS_PLACE = /stack|cause/;
-function sayLeak(push, at, verb, leak, doubt = null, said = `${verb} ${leak} to the client`) {
+// toBody() of err.toBody: where the project writes it, for a person to read.
+function writtenAt(name) {
+  const at = [];
+  for (const [file, mod] of reading?.ev.files ?? []) if (mod.program && (mod.text ?? '').includes(name)) {
+    const look = (n) => { if (/^(?:ClassMethod|ClassProperty)$/.test(n.type) && !n.computed && n.key?.name === name) at.push(`${file}:${n.loc.start.line}`); for (const v of Object.values(n)) for (const k of Array.isArray(v) ? v : [v]) if (typeof k?.type === 'string' && k.loc) look(k); };
+    look(mod.program);
+  }
+  return at;
+}
+// What ofSchema() in lib/app/caught.js says where one schema of several reads what the server keeps.
+const KEPT = 'it is what a schema says of something the server keeps, which names its fields and may have a part of it';
+function sayLeak(push, at, verb, leak, doubt = null, said = `${verb} ${leak} to the client`, from = null) {
+  if (doubt === KEPT) doubt = 'it is what a schema says, and one of the schemas that can fail before this reads something the server keeps, so it may name the fields of that';
   const stack = SHOWS_PLACE.test(leak);
   // A class is named as one of those the project has: this answer may be for others. Its text is not in a field such as kind.
   const some = typeof doubt === 'string' && /^some (\S+) in this project (repeats a library's text, .*)$/.exec(doubt);
   const field = /\.(\w+)$/.exec(leak)?.[1];
+  const own = field && doubt === `what ${leak} says was not seen` ? writtenAt(field) : [];
+  if (own.length) doubt = `${field} is written in the project (${own.slice(0, 2).join(', ')}), and whether all that it gives is a text of its own was not judged`;
   if (some) doubt = field && !SENT.has(field) ? `what ${leak} says was not seen` : `an error of the project (${some[1]}, for one) ${some[2]}`;
   push('error-detail', at.file, place(at), {
     // What was caught in another file is known to get here by some way, not by this one.
     seen: `${at.file}:${at.line} ${said.replace(/ an answer with (.+ in it \(caught at )(?!line )/, ' an answer that may have $1')}.`,
     fault: `${at.file}:${at.line} ${said}. Error text can name the query, the table, the file and the framework, and a stack trace shows the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
-    open: stack ? UNFOLLOWED[1] : UNFOLLOWED[0],
+    open: stack ? UNFOLLOWED[1] : from ?? UNFOLLOWED[0],
     harm: stack ? STACK_SHOWN : HARMS.find(([re]) => re.test(doubt ?? ''))[1],
   }, "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.", 'static', doubt);
 }
@@ -1012,7 +1045,9 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     if (verb === 'sends' && !quiet && inWindow(tokens, tokens.indexOf(t))) doubt ??= 'it goes from a window of a desktop app to the app it belongs to, and no caller reads it';
     if (carried) doubt ??= carried === 'answer' ? 'it is read from what another server answered, and what that one writes there was not followed' : 'it is taken out of what the error carries, and whether that is made to be read by anyone was not followed';
     if (inPage) doubt ??= 'the file holds a part of a page, and whether what it gives this to hands it on to a caller was not followed';
-    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown ?? (by ? `sends the client what ${by}() makes of ${leak}` : inPage ? `gives ${leak} to ${tokens[on].value}.${t.value}()` : undefined));
+    const program = quiet ?? texts.program(file);
+    const from = program ? errorFrom(program, texts.text(file), at ?? t.start, /^(?:String\()?([\w$]+)/.exec(leak)?.[1] ?? null) ?? errorFrom(program, texts.text(file), t.start) : null;
+    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown ?? (by ? `sends the client what ${by}() makes of ${leak}` : inPage ? `gives ${leak} to ${tokens[on].value}.${t.value}()` : undefined), from);
   }
   return left;
 }

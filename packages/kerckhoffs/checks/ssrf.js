@@ -425,6 +425,16 @@ function checkedHost({ v, slug, path, whole, url }, facts, trace, edge, at) {
 
 const looksUp = (v, trace, at) => trace.events.find((e) => e.index < at.index && e.type === 'call' && /^(?:lookup|resolve[46]?)$/.test(e.v.name ?? '') && asksAddress(e.v) && (e.v.args ?? []).some((a) => find(a, aboutOf(v))));
 
+// What is asked of the address on the way, by its place: more than that there is one, and not known to hold the host.
+function askedAt({ v }, facts) {
+  const about = aboutOf(v);
+  const all = facts.filter((f) => f.asked?.loc?.filename && (f.eq ?? [f.v]).some((q) => q && !about(q) && find(q, about)) && !f.eq?.some((q) => q.k === 'c' && (q.v === null || q.v === undefined)));
+  const host = all.filter((f) => (f.eq ?? [f.v]).some((q) => q && find(q, (w) => /^host(?:name)?$/.test(w.name ?? ''))));
+  const asked = (host.at(-1) ?? all.at(-1))?.asked;
+  const at = asked && restsOn(asked);
+  return at ? `its address asked about at ${at.file}:${at.line}` : null;
+}
+
 // { lookup: publicOnly }: Node connects to what this gives, whatever the host is called. dns.lookup is what
 // Node asks anyway, and refuses nothing, by whatever name it goes: only a function that was found is one.
 const looksItself = ({ options }) => options.some((o) => { const v = o.props?.get('lookup'); return !!v && settled(v).k === 'fn'; });
@@ -563,7 +573,7 @@ export function run(root) {
       judged++;
       const seen = checkedHost(chosen, [...e.facts, ...chosen.facts], r.trace, routedByHost(root, r.file), e);
       const looked = !seen && looksUp(chosen.v, r.trace, e);
-      const missing = [seen ? null : looksItself(o) ? OWN_LOOKUP : looked ? `its address looked up at ${looked.file}:${looked.line}, where it was not followed whether an inner one is refused` : 'no check of the host or the address it resolves to', redirectsOff(o) ? null : FOLLOWED].filter(Boolean);
+      const missing = [seen ? null : looksItself(o) ? OWN_LOOKUP : looked ? `its address looked up at ${looked.file}:${looked.line}, where it was not followed whether an inner one is refused` : askedAt(chosen, [...e.facts, ...chosen.facts]) ?? 'no check of the host or the address it resolves to', redirectsOff(o) ? null : FOLLOWED].filter(Boolean);
       if (missing.length) { report(r, o.name, e, missing, [place(e)]); return !!on.hit(e); }
       on.safe('host-held', seen === true ? r : [seen.asked, seen].find((v) => restsOn(v)) ?? r);
       }
