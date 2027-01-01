@@ -28,13 +28,13 @@ function callsOf(block) {
     for (const k of children(n)) look(k, n.type === 'AwaitExpression' && k === n.argument || n.type === 'ForOfStatement' && n.await && k === n.right);
   };
   look(block, false);
-  return [...waited, ...other];
+  return { first: waited.length ? waited : other, all: waited.length + other.length };
 }
 
 const reasonFor = (calls, from, to, there) => {
   const where = from === to ? `line ${from}` : `lines ${from} to ${to}`;
-  const two = calls.slice(0, 2).map((c) => `${c.said} (line ${c.line})`);
-  const all = two.length ? `${two.join(two.length === 2 && calls.length === 2 ? ' or ' : ', ')}${calls.length > 2 ? ' or another call' : ''}` : 'anything';
+  const two = calls.first.slice(0, 2).map((c) => `${c.said} (line ${c.line})`);
+  const all = two.length ? `${two.join(calls.all === 2 ? ' or ' : ', ')}${calls.all > two.length ? ' or another call' : ''}` : 'anything';
   return `the error may come from ${all} in ${where}${there}, and what it says then was not followed`;
 };
 

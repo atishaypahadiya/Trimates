@@ -364,12 +364,13 @@ export function run(root) {
   };
   for (const file of own) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
-    if (!LOOK.test(text)) return;
+    if (!LOOK.test(text)) { const f = /<script/i.test(text) && !PACKED(text) && flow.open(file); if (f) inScript(f, flow, kinds, push); return; }
     if (PACKED(text)) { carried.push(file); return; }
     const f = flow.open(file);
     if (!f && text.length > LARGEST) { gaps.push(`${file}: too large to follow, so SQL, shell, HTML, link, eval and redirect sinks in it were not judged`); return; }
     if (!f) { unread.push(file); notes.push(`${file}: not read as JavaScript (${flow.unread.get(file) ?? 'it could not be read'}); SQL, shell, HTML, link, eval and redirect sinks not judged`); return; }
     judge(f, flow, kinds, push);
+    inScript(f, flow, kinds, push);
   });
   if (carried.length) notes.push(`${carried.length} ${carried.length === 1 ? 'file' : 'files'} of packed or carried code not judged for injection: ${carried.slice(0, 5).join(', ')}${carried.length > 5 ? ' and others' : ''}`);
   // Not followed, so each kind of place in them is one report for them all.
@@ -441,8 +442,6 @@ function judge(f, flow, kinds, push) {
     const made = key === 'innerHTML' ? madeBy(on) : null;
     return isCall(made) && called(made) === 'createElement' && flow.builtin(bare(bare(made.callee).object ?? made.callee), f, /^document$/) && bare(made.arguments[0])?.value === 'style' ? made : null;
   };
-  const SHOW = { script: ["write < as \\u003c, as in JSON.stringify(data).replace(/</g, '\\\\u003c'), so that no value can end the script", "Write JSON.stringify(data).replace(/</g, '\\\\u003c') in the script tag: data in a script is no place for a sanitiser of HTML."],
-    style: ['keep < out of every value in it, so that none can end the style tag', 'Hold each value to what it must be (a colour, a length) before it goes into the style tag.'] };
   const html = (node, line, what, on, tag = null) => {
     const value = bare(node);
     if (value.type === 'StringLiteral' || value.type === 'TemplateLiteral' && !value.expressions.length) { proved({ check: 'html-sink', file, line }, 'the markup is written in the code', { file, line }); return; }
@@ -706,6 +705,43 @@ function judge(f, flow, kinds, push) {
     },
       "Parse the value with new URL() and use it only when its protocol is 'https:' or 'http:' (otherwise render no link), in one helper used at every link.", { level: 'hand', why: sorted[0].why }, null, lines.map((line) => ({ file, line })));
   }
+}
+
+// What to do with a value in a tag that holds no markup.
+const SHOW = { script: ["write < as \\u003c, as in JSON.stringify(data).replace(/</g, '\\\\u003c'), so that no value can end the script", "Write JSON.stringify(data).replace(/</g, '\\\\u003c') in the script tag: data in a script is no place for a sanitiser of HTML."],
+  style: ['keep < out of every value in it, so that none can end the style tag', 'Hold each value to what it must be (a colour, a length) before it goes into the style tag.'] };
+
+// A page that the server writes as a text: a value that a request names and that
+// lands between <script> and </script> in it. JSON.stringify() leaves a
+// </script> as it is, so it keeps nobody in. Only where a request was seen to
+// name the value, as most such texts are filled by the app itself.
+function inScript(f, flow, kinds, push) {
+  const { file, text } = f;
+  if (!/<script/i.test(text)) return;
+  // html`...` of a library writes its values out itself.
+  const plainText = (n) => { const up = f.parent.get(n); return up?.type !== 'TaggedTemplateExpression' || isMember(up.tag) && keyOf(up.tag) === 'raw' && flow.builtin(bare(up.tag.object), f, /^String$/); };
+  const visit = (n) => {
+    if (n.type === 'TemplateLiteral' && n.expressions.length && plainText(n)) {
+      let before = '';
+      n.expressions.forEach((value, i) => {
+        before += `${n.quasis[i].value.cooked ?? n.quasis[i].value.raw} `;
+        if (!/<script\b[^>]*>(?:(?!<\/script)[\s\S])*$/i.test(before)) return;
+        const starts = flow.starts(value, f, kinds.html);
+        const theirs = starts.find((s) => s.k === 'request');
+        if (!theirs) return;
+        const parts = openParts(flow, value, f, kinds.html).filter((p) => p.starts.some((s) => s.k === 'request'));
+        const said = parts.length ? quoted(parts[0].node, parts[0].f) : `\`${text.slice(value.start, value.end)}\``;
+        const line = value.loc.start.line;
+        push('html-sink', file, line, {
+          fault: `${file}:${line}: a page that is written as a text puts ${said} into a <script> tag as it comes.`,
+          seen: `${file}:${line} puts a text into a <script> tag of a page that the server writes, with ${said} in it.`,
+          harm: `It is one if nothing escapes that on the way and the page is sent as HTML: a </script> in it ends the script, and what follows runs in the page of whoever opens such a link. Then ${SHOW.script[0]}.`,
+        }, SHOW.script[1], { level: 'problem', from: `${theirs.what || 'the request'} (${theirs.line ? `${theirs.file}:${theirs.line}` : theirs.file})`, met: stands(starts.met) });
+      });
+    }
+    for (const c of children(n)) visit(c);
+  };
+  visit(f.program);
 }
 
 // A page or a script that the file holds as text and hands to a browser: what
