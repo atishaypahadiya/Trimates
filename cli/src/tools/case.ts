@@ -209,7 +209,7 @@ export const checkApp: Tool = {
         const none = (reason: string) => ({ tried: result.findings.map((finding, at) => ({ at, finding, state: 'not-tried' as const, reason, on: [] })), copies: [], ask: [], said: [], partial: [], probes: [], ...(counting ? { counted: counting.findings.map((_, at) => ({ at, state: 'not-tried' as const, reason, on: [] })) } : {}) });
         const at = await committed();
         if ('error' in at) return none(at.error);
-        for (const p of provings) p.places = result.places ?? [];
+        for (const p of provings) p.places = result.places;
         return until(proveAll(result.findings, result.located ?? [], provings, at.wt, join(at.wt.path, at.rel), at.rel, ctx, about, counting, result.routes ?? []));
       };
       const send: Copies['send'] = async (plans, routes, proving, name, checks) => {

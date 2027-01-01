@@ -20,7 +20,7 @@ export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthentic
 
 // cut: the report names an endpoint that could not be read or kept, so routes is not every one.
 // place: rule, file and line as the Mac's run writes them, to find the same finding by; finding is what is shown.
-type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[]; cut?: true };
+type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[]; cut?: true; elsewhere?: true };
 
 // The report came out of a VM that ran someone else's code: its free text is cut short before any pattern runs on
 // it, and loses what is not printable before it is hidden, so a secret split by an invisible character is whole
@@ -42,7 +42,7 @@ function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   if (!finding || !detection?.length) return undefined;
   const eps = record(record(v).where).endpoints;
   const routes = Array.isArray(eps) ? eps.slice(0, MAX_ENDPOINTS).flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' && (record(e).route as string).length <= MAX_ROUTE ? [`${clean(record(e).method as string, text, 20)} ${clean(record(e).route as string, text)}`] : [])) : [];
-  return { finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}) };
+  return { finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}), ...(record(v).elsewhere === true ? { elsewhere: true as const } : {}) };
 }
 
 const onlyLive = (e: Entry) => e.detection.every((d) => d === 'live');
@@ -54,7 +54,7 @@ const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file
 // and the .env files; each is looked up in that report by check and place.
 // probed: each check and route the probe ran (Kerckhoffs 0.7.1), absent from an older Kerckhoffs.
 type Probed = { check: string; route: string; at?: string; answered?: number; noToken?: true; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
-type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; probed?: Probed[]; lost: number; left?: Set<string> };
+type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; unjoined?: string; probed?: Probed[]; lost: number; left?: Set<string> };
 const OUTCOMES = new Set(['seen', 'not-seen', 'skipped', 'unclear']);
 
 // One live report as Kerckhoffs in the VM wrote it, read as far as it can be relied on.
@@ -93,6 +93,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     ...(probed ? { probed } : {}),
     lost: probed ? (live.probed as unknown[]).length - probed.length : 0,
     requests: typeof live.requests === 'number' ? live.requests : 0,
+    ...(typeof live.unjoined === 'string' ? { unjoined: live.unjoined === 'commit' ? 'Git could not list the files of the commit' : 'the security check of this Mac did not say where its findings are' } : {}),
     notes: (strings(live.notes) ?? []).slice(0, MAX_LIST).map((n) => clean(n, text, 500)),
     ...(r.status === 'partial' || probeExit === 3 ? { partial: reason || 'not everything could be probed', ...leftOf(r, text) } : {}),
   };
@@ -271,12 +272,13 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     const elsewhere = otherApp(h, scope);
     if (elsewhere) return { state: 'couldnt-test', reason: elsewhere };
     const own = entries.find((e) => !onlyLive(e) && samePlace(e.place, h));
+    if (!own && read.unjoined) return { state: 'couldnt-test', reason: `${read.unjoined}, so what the copy showed could not be matched to it` };
     if (!own) return { state: 'couldnt-test', reason: 'the copy in the VM has no git history or .env files, and Trimates did not find it there' };
     if (own.detection.includes('live')) {
       levelOf.set(h, own.finding.severity);
       return { state: 'proved' };
     }
-    const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
+    const live = entries.filter((e) => onlyLive(e) && !e.elsewhere && e.finding.rule === h.rule);
     if (!own.routes.length && live.length) {
       // Seen live or not, it is one finding: what keeps this one from being proved holds for them too.
       const same = () => live.forEach((e) => confirming.add(e));

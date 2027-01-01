@@ -33,7 +33,7 @@ export const KERCKHOFFS: InspectorAdapter = {
   readsSecrets: true,
   startsProcesses: false,
   timeoutMs: 300_000,
-  args: ({ target, out }) => [target, '--out', out],
+  args: ({ target, out }) => [target, '--places', '--out', out],
   parse: parseKerckhoffs,
   retell: retellKerckhoffs,
 };
@@ -228,7 +228,7 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
     findings: report.findings,
     ...(notes.length ? { partial: notes.join('; ') } : {}),
     ...(located.length ? { located } : {}),
-    ...(places.length ? { places } : {}),
+    ...(places ? { places } : {}),
     ...(routes.length ? { routes } : {}),
     ...(known.length ? { known } : {}),
     ...(routesSeen !== undefined ? { routesSeen } : {}),

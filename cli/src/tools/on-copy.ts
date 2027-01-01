@@ -13,7 +13,7 @@ import { developed, productionOf } from '../run/production-headers.js';
 import type { ControlInput } from '../run/control.js';
 import { findApps, type FoundApp, MADE_HERE, madeUpValue, type Reach } from '../run/apps.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
-import { inCommit, joinSeen, type Place } from '../run/seen-places.js';
+import { inCommit, joinSeen, type Places } from '../run/seen-places.js';
 import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
 import { probeRows, proveLive, seenLive, type Strangers, strangersAt } from '../run/live-proof.js';
@@ -79,7 +79,7 @@ export type ProvingApp = { dir: string; key: string; from: string; guess: boolea
 // turns: the settings whose other value the copy may be started with once more, by name, as the question says.
 // changed: what a model changed to get the copy running, so that what it does not show is not ruled out.
 // answered: what answered on the copy, once something did. notUp: why nothing did, as the person was told it.
-export type Proving = { places?: Place[]; changed?: string; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
+export type Proving = { places?: Places; changed?: string; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
 type TryModel = { name: string; brain: Brain };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
@@ -598,7 +598,7 @@ async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exc
 export async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput, counting?: Counting): Promise<Proof> {
   const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
   const made = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control, undefined, undefined, undefined, counting);
-  const joined = <C extends { report: string; head: string }>(c: C): C => ({ ...c, report: joinSeen(c.report, proving.places ?? [], inCommit(commitFiles(wt.path, c.head), rel)) });
+  const joined = <C extends { report: string; head: string }>(c: C): C => ({ ...c, report: joinSeen(c.report, proving.places, inCommit(commitFiles(wt.path, c.head), rel)) });
   const tried = !('error' in made) ? joined(made) : made.rest ? { ...made, rest: joined(made.rest) } : made;
   const copy = 'error' in tried && tried.rest ? tried.rest : tried;
   if ('error' in copy) proving.notUp = copy.error;

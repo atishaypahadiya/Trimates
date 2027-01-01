@@ -6,7 +6,7 @@ import { AGENT_IDS, type AgentId, AGENTS, isAgentId } from '../agents/agents.js'
 import { fileShown, ownFix } from '../agents/own-fixer.js';
 import type { Brain } from '../brain/brain.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
-import type { Place } from '../run/seen-places.js';
+import type { Places } from '../run/seen-places.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
 import { ITTEN_CLOSE, ITTEN_PAGES, PAGES_MOST, pagesScript } from '../inspectors/itten.js';
 import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
@@ -904,7 +904,7 @@ export const startRun: Tool = {
     let compared: ComparedSummary | undefined;
     let patched = false;
     let located: Located[] = [];
-    let places: Place[] = [];
+    let places: Places | undefined;
     let routes: string[] = [];
     let chain: string[] = [];
     let fixHead: string | undefined;
@@ -1258,7 +1258,7 @@ export const startRun: Tool = {
           results.set(p.inspector, partResult(p.inspector, r));
           if (p.inspector === 'kerckhoffs') {
             located = r.located ?? [];
-            places = r.places ?? [];
+            places = r.places;
             routes = r.routes ?? [];
           }
           live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
