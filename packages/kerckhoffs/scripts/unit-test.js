@@ -3547,7 +3547,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const C = 'secret-fallback';
   const of = (line, more = {}) => ({ 'src/config.js': `${line}\n`, ...more });
   const jwt = "export const secret = process.env.JWT_SECRET || 'made-in-dev';";
-  for (const [name, value] of [['JWT_EXPIRES_IN', '7d'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45']]) says(C, `${name} is about a secret, which only its name says`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
+  says(C, 'JWT_EXPIRES_IN with a length of time is no secret', of("export const x = process.env.JWT_EXPIRES_IN || '7d';"), 'nothing');
+  for (const [name, value] of [['JWT_EXPIRES_IN', 'made-in-dev'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45']]) says(C, `${name} is about a secret, which only its name says`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
   for (const [name, value] of [['JWT_SECRET_ID', 'k3Jx9QpL2vTz'], ['JWT_SECRET_ID', '7'], ['API_KEY_PREFIX', 'k3Jx9QpL2vTz'], ['JWT_ISSUER', 'k3Jx9QpL2vTz'], ['SECRET_IN', 'made-in-dev'], ['JWT_ALG', 'k3Jx9QpL2vTz']]) says(C, `${name} with a value that its name does not fit`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
   for (const [name, value] of [['JWT_ISSUER', 'https://shop.example'], ['JWT_ALG', 'HS256'], ['JWT_EXPIRES_IN', '3600']]) says(C, `${name} with one that it fits`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
   says(C, 'a length of time under the name of a secret', of("export const x = process.env.JWT_REFRESH || '30 days';"), 'by hand');
@@ -4077,6 +4078,42 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     tells(F, 'a write under such a comment', poems('      // Anyone can read and write poems.\n', 'read, write'), /^error /);
   }
 
+  {
+    const N = 'nosniff';
+    const own = (how, name = 'test/a.test.js') => ({ [name]: `import { createServer } from 'node:http';\nconst s = createServer((req, res) => res.end('{}'));\n${how}\n` });
+    const nothing = (check, name, files) => { const all = told(check, files); ok(`${check} tells: nothing of ${name}`, !all.length, all.map((f) => f.message).join(' | ')); };
+    nothing(N, 'a server inside a test, on a port the system picks', own('s.listen(0, () => {});'));
+    nothing(N, 'the same, with the port in an object', own('s.listen({ port: 0 });'));
+    nothing(N, 'a server inside a test, for this machine alone', own("s.listen(4100, '127.0.0.1');"));
+    nothing(N, 'a server inside a test that never listens', own(''));
+    tells(N, 'a server of a test that it hands on', own('export default s;'), /test\/a\.test\.js:2/);
+    tells(N, 'two servers of a test, one on a port of its own', own('s.listen(0); t.listen(3000);'), /test\/a\.test\.js:2/);
+    tells(N, 'the same server in the app', own('s.listen(0);', 'src/a.js'), /src\/a\.js:2/);
+    const both = (by) => ({ 'src/a.js': `import { request } from 'node:http';\nimport { createServer } from '${by}';\ncreateServer((c) => c.end()).listen(3000);\n` });
+    nothing(N, 'a server of plain sockets', both('node:net'));
+    tells(N, 'a server of HTTP, written the same way', both('node:https'), /src\/a\.js:3/);
+
+    const site = { 'public/index.html': '<html><form method="post" action="/login"></form></html>', 'src/a.js': node('') };
+    tells(H, 'a policy in the settings of SvelteKit', { ...site, 'svelte.config.js': "export default { kit: {\n  csp: { directives: { 'script-src': ['self'] } },\n} };\n" }, /^info .*svelte\.config\.js:2 sets one/);
+    tells(H, 'settings of SvelteKit without one', { ...site, 'svelte.config.js': 'export default { kit: {} };\n' }, /no other file that was read sets one/);
+    tells(H, 'a policy put in a table of headers by its name', { ...site, 'src/b.js': "export const add = (headers) => { headers['Content-Security-Policy'] = made(); };\n" }, /^info .*src\/b\.js:1 sets one/);
+
+    const list = (value, before = '') => ({ ...page, 'next.config.js': `${before}module.exports = {\n  async headers() { return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: ${value} }] }]; },\n};\n` });
+    tells(H, 'a policy of a joined list', list(`["default-src 'self'", "script-src 'self' 'unsafe-inline'"].join('; ')`), /^warning .*without object-src 'none' or base-uri 'none'/, /not written out/);
+    tells(H, 'the same under a name', list('POLICY', `const POLICY = ["default-src 'self'", "img-src *"].join('; ');\n`), /without object-src/, /not written out/);
+    tells(H, 'a list with a part that is not written out', list("[\"default-src 'self'\", more].join('; ')"), /^info .*to a value that is not written out there/);
+    tells(H, 'a name that is given two values', list('POLICY', "let POLICY = \"default-src 'self'\";\nPOLICY = more;\n"), /^info .*not written out there/);
+    nothing(H, 'a joined list that closes the page', list(`["default-src 'self'", "object-src 'none'", "base-uri 'none'"].join('; ')`));
+
+    const two = (more) => ({ ...site, 'src/a.js': `import express from 'express';\nconst app = express();\napp.use((req, res, next) => { res.setHeader('Content-Security-Policy', "script-src 'unsafe-inline'"); next(); });\n${more}` });
+    tells('csp-unsafe', 'a policy beside another', two("app.use((req, res, next) => { res.setHeader('Content-Security-Policy', \"default-src 'self'\"); next(); });\n"), /^info .*src\/a\.js:4 sets another policy/);
+    tells('csp-unsafe', 'a policy alone', two(''), /^warning /);
+
+    const kit = (call) => ({ 'src/a.js': `import { createServer } from 'node:http';\nexport class App {\n  start() { createServer((req, res) => this.page(req, res)).listen(3000); }\n  page(req, res) { res.type('text/html'); return ${call}; }\n}\n` });
+    tells(H, 'a library that sends the page its caller names', kit('this.render(path, res)'), /^info .*src\/a\.js:4 sends a page that its caller names/);
+    tells(H, 'an app that sends a page of its own', kit("res.render('home')"), /^warning /);
+  }
+
   const U = 'secret-in-url';
   const at = (text, more = {}) => ({ 'src/a.js': `${text}\n`, ...more });
   tells(U, 'a request that the server makes', at('export const ask = async (q) => { const r = await fetch(`https://a.example/v1?q=${q}&apikey=${process.env.MAPS_KEY}`); return r.json(); };'), /^info .*into the URL of a request.*takes a key in the address alone|^info .*take a key in the address alone/, /history|Referer/);
@@ -4186,6 +4223,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(J, 'a file that a test names in a comment alone', { 'src/who.js': get, 'src/b.test.js': "import { it } from 'node:test';\n// import { GET } from './who.js'\n" }, /^error src\/who\.js:3/);
   tells(J, 'the same file, which the app imports too', { 'src/testing/who.js': fake, 'src/a.test.js': run, 'src/main.js': "import { who } from './testing/who.js';\nwho(x);\n" }, /\bsrc\/testing\/who\.js:1 reads a token's claims/);
   tells(J, 'a module of a server that takes no request', { 'src/idp.js': fake }, /^info Check by hand: .*never checks the signature\. Where nothing else has checked it.*no request was seen to bring this token/, /code of the page/);
+  tells(J, 'the line where a token of the same name is verified', { 'src/a.js': `app.get('/me', async (req, res) => {\n  const token = req.headers.authorization;\n  await jwtVerify(token, key);\n  res.json(${claims});\n});\n` }, /^info .*a token of the same name is verified at src\/a\.js:3/);
   tells(J, 'a handler that takes the token of a request', { 'src/a.js': `app.get('/me', (req, res) => {\n  const token = req.headers.authorization;\n  res.json(${claims});\n});\n` }, /^error .*anyone can sign in as anyone/);
 
   const F = 'function-definer-exposed';
@@ -4213,6 +4251,9 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     ['groups of one or more', 'select json_agg(owner) from (select owner from public.meals group by owner having count(*) > 0) x'],
   ]) tells(F, how, db('', 'json', q), /^error /);
   tells(F, 'the names of groups of three', db('', 'json', "select json_build_object('n', (select count(*) from public.meals), 'o', (select coalesce(json_agg(owner order by owner), '[]'::json) from (select owner from public.meals group by owner having count(*) >= 3) x))"), /^info .*answers with counts and sums/);
+  const helped = (guard) => ({ 'supabase/migrations/20260101000000_a.sql': `create table public.meals (id uuid primary key, owner uuid);\ncreate function public.is_boss() returns boolean language plpgsql security definer set search_path = '' as $$ begin return exists (select 1 from public.meals where owner = auth.uid()); end $$;\ncreate function public.f() returns setof public.meals language plpgsql security definer set search_path = '' as $$ begin ${guard} return query select * from public.meals; end $$;\n` });
+  const ofF = (files) => told(F, files).filter((f) => f.kerckhoffs.function === 'public.f').map((f) => f.message).join(' | ');
+  for (const [guard, re] of [['if not public.is_boss() then return; end if;', /returns with nothing, and whom that turns away was not judged/], ["if not public.is_boss() then raise exception 'no'; end if;", /raises an error, and whom that turns away was not judged/], ["if public.is_boss() then raise notice 'yes'; end if;", /whether that stops anyone was not followed/]]) ok(`${F} tells: whether a body turns anyone away: ${guard}`, re.test(ofF(helped(guard))), ofF(helped(guard)));
   tells(F, 'a row found by its number', db('p_id uuid', 'void', 'delete from public.meals m where m.id = p_id'), /^error .*can make it write to the tables/);
 
   const D = 'debug-mode';
@@ -4226,6 +4267,14 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(D, 'a site in development', starts('next dev', '{"next":"16.0.0"}'), /^warning .*shows stack traces and source to the browser/);
 
   tells('secret-fallback', "words where another company's key goes", { 'src/a.js': "export const key = process.env.DEEPGRAM_API_KEY ?? 'your-deepgram-key-here';\n" }, /^info .*a call to that company's API fails at its first use/, /is the secret/);
+  const falls = (name, value) => ({ 'src/a.js': `export const v = process.env.${name} || '${value}';\n` });
+  ok('secret-fallback tells: nothing of how long a token lasts', !told('secret-fallback', falls('JWT_EXPIRES_IN', '7d')).length);
+  tells('secret-fallback', 'a length of time where the secret goes', falls('JWT_SECRET', '7d'), /^info .*the value is a length of time/);
+  tells('secret-fallback', 'words under a name that says how long', falls('JWT_EXPIRES_IN', 'made-in-dev'), /^info .*about a secret/);
+  tells('secret-fallback', 'an API key, with its article', falls('API_KEY', 'made-in-dev'), /names an api key/i, /a api key/i);
+  const wants2 = (dir) => ({ 'apps/api/src/a.js': falls('JWT_SECRET', 'made-in-dev')['src/a.js'], [`apps/${dir}/src/env.js`]: "import { z } from 'zod';\nexport const env = z.object({\n  JWT_SECRET: z.string().min(32),\n}).parse(process.env);\n" });
+  tells('secret-fallback', 'the line of a schema that requires it', wants2('api'), /a schema at apps\/api\/src\/env\.js:3 requires JWT_SECRET/);
+  tells('secret-fallback', "the schema of another app", wants2('web'), /falls back to a literal/, /a schema at/);
   tells('secret-fallback', 'a secret that signs', { 'src/a.js': "export const key = process.env.JWT_SECRET ?? 'made-in-dev';\n" }, /the app runs with that literal, and anyone who reads the source has it/);
   const L = 'lockfile-missing';
   const needs = (kind, spec, dir = '') => ({ [`${dir}package.json`]: `{"name":"told","private":true,"scripts":{"start":"node a.js"},"${kind}":{"left":"${spec}"}}` });
