@@ -701,7 +701,7 @@ function template(f, flow, html, link, push) {
     move(node, null);
     return node;
   };
-  if (/\.html?$/.test(f.file)) filledIn(f, push, lineAt);
+  const handled = /\.html?$/.test(f.file) ? filledIn(f, push, lineAt) : new Set();
   f.each ??= new Map();
   for (const m of text.matchAll(/\{#each\s+([^}]+?)\s+as\s+([A-Za-z_$][\w$]*)|v-for\s*=\s*"\s*\(?\s*([A-Za-z_$][\w$]*)[^"]*?\s(?:in|of)\s+([^"]+)"/g)) {
     const node = expression(m[1] ?? m[4], m.index);
@@ -718,7 +718,7 @@ function template(f, flow, html, link, push) {
   ];
   for (const [check, re, use, here] of uses) for (const m of text.matchAll(re)) {
     if (/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index)) || !here(m.index + 1)) continue;
-    if (/\.html?$/.test(f.file) && text.startsWith('{{', m.index + m[0].length - 1)) continue;
+    if (handled.has(m.index)) continue;
     const open = m[1] === undefined ? text.indexOf('{', m.index) : -1;
     const code = m[1] ?? braced(open)?.replace(/^@html\s/, '      ');
     const line = lineAt(m.index);
@@ -733,17 +733,23 @@ function template(f, flow, html, link, push) {
 function filledIn(f, push, lineAt) {
   const { text, file } = f;
   const open = [];
-  for (const m of text.matchAll(/(?<=\s)(?:href|action)\s*=\s*["']?\{\{[{-]?([^{}\n]{0,300})\}?\}\}/g)) {
+  const handled = new Set();
+  for (const m of text.matchAll(/(?<=\s)(?:href|action)\s*=\s*["']?\{\{[{-]?/g)) {
     if (/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index)) || !followed(elementAt(text, m.index + 1))) continue;
+    handled.add(m.index);
     const line = lineAt(m.index);
-    const inside = m[1].replace(/-$/, '').trim();
-    if (/^(['"])(?:https?:\/\/|\/|#)[^'"]*\1\s*(?:\|\s*\w+\s*)*$/i.test(inside) && proved({ check: 'unsafe-url-scheme', file, line }, 'the address is written in the template', { file, line })) continue;
-    open.push({ line, shown: `\`{{ ${inside.slice(0, 50)} }}\`` });
+    const from = m.index + m[0].length;
+    const near = text.slice(from, from + 300);
+    const end = near.indexOf('}}');
+    const inside = near.slice(0, end < 0 ? 60 : end).replace(/-$/, '').trim();
+    if (/^(['"])(?:https?:\/\/|\/|#)[^'"]*\1\s*(?:\|\s*\w+\s*)*$/i.test(inside) && end >= 0 && proved({ check: 'unsafe-url-scheme', file, line }, 'the address is written in the template', { file, line })) continue;
+    open.push({ line, shown: `\`{{ ${inside.slice(0, 50).replace(/\s+/g, ' ')}${end < 0 || inside.length > 50 ? '...' : ''} }}\`` });
   }
-  if (!open.length) return;
+  if (!open.length) return handled;
   const lines = [...new Set(open.map((x) => x.line))];
   push('unsafe-url-scheme', file, lines[0], {
     seen: `${file} is a template, and the address of ${open.length === 1 ? 'a link' : `${open.length} links`} in it is filled in when it is rendered: ${open.slice(0, 6).map((x) => `${x.shown} (line ${x.line})`).join(', ')}${open.length > 6 ? ' and others' : ''}.`,
     harm: 'It is one if somebody else can write that address: in a page that a browser shows, a javascript: address runs script in the session of whoever follows it.',
   }, "Let only an address that starts with https: or http: into the template.", { level: 'hand', why: 'what renders the template, and what it gives it, were not followed' }, null, lines.map((line) => ({ file, line })));
+  return handled;
 }

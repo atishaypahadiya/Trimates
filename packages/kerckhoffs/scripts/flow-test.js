@@ -435,6 +435,10 @@ for (const [name, files, want] of [
   ['a written text that goes on in the next part of a script', { 'src/a.js': "export const start = \"var box = document.querySelector('#go'); box.innerHTML = '<b>'\" + \" + name; box.hidden = false;\";" }, /holds a page or a script as text/],
   ['a page in a text that also speaks of a query', { 'src/a.js': "export const start = `SELECT a.id FROM a WHERE a.href = b.href; box.innerHTML = name;`;" }, /writes HTML into a page/],
   ['a template whose link is filled in, in single quotes', { 'views/a.html': "<p><a href='{{ page.link }}'>x</a></p>" }, /is a template/],
+  ['a template whose expression goes over two lines', { 'views/a.html': '<p><a href="{{ page.link\n | trim }}">x</a></p>' }, /is a template, .*`\{\{ page\.link \| trim \}\}`/],
+  ['a template whose expression has a brace in it', { 'views/a.html': '<p><a href="{{ link({ to: page.link }) }}">x</a></p>' }, /is a template/],
+  ['a template with a long expression', { 'views/a.html': `<p><a href="{{ page.link${' | trim'.repeat(60)} }}">x</a></p>` }, /is a template/],
+  ['a template whose expression is never closed', { 'views/a.html': '<p><a href="{{ page.link">x</a></p>' }, /is a template/],
   ['a template that adds the address to a text', { 'views/a.html': "<p><a href=\"{{ '' | append: page.link }}\">x</a></p>" }, /is a template/],
   ['a link of its own that hands the address on', { 'src/A.jsx': "import { Out } from 'some-links';\nconst Go = ({ to }) => <p><a href={'/x'}>y</a><Out to={to} /></p>;\nexport function A({ reed }) { return <Go href={reed.url} />; }" }, /gives <Go>, as an address to follow/],
 ]) { const got = texts(files); say(want ? got.length === 1 && want.test(got[0]) : !got.length, `texts: ${name}`, got.join(' | ') || 'nothing'); }
