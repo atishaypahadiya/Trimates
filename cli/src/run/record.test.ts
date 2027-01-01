@@ -175,6 +175,9 @@ describe('a run record', () => {
     writeRecord(home, base({ findings: [{ ...f!, counted, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: again, unprobed: true } } }] }), {});
     const back = (readRecord(home, 'abcdefgh') as RunRecord).findings[0]!;
     expect([back.counted, back.fix!.checked!.counted, back.fix!.checked!.unprobed]).toEqual([counted, again, true]);
+    const part = temp();
+    writeRecord(part, base({ findings: [{ ...f!, counted, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: again, unprobed: 'read-in-part' } } }] }), {});
+    expect((readRecord(part, 'abcdefgh') as RunRecord).findings[0]!.fix!.checked!.unprobed).toBe('read-in-part');
     writeRecord(half, base({ findings: [{ ...f!, counted: { ...counted, who: undefined } as never, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: { ...again, after: undefined } as never } } }] }), {});
     const no = (readRecord(half, 'abcdefgh') as RunRecord).findings[0]!;
     expect([no.counted, no.fix?.checked]).toEqual([undefined, undefined]);

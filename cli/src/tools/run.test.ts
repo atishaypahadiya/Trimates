@@ -16,6 +16,7 @@ import { STATIC_REASON } from '../run/proof.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, report1, NO_BUNDLE } from '../test/fake-inspectors.js';
 import { runCommand } from '../agent/run-command.js';
 import { runTool } from './index.js';
+import { PROBE_MINUTES } from './on-copy.js';
 import { branchProofOf } from './run.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
 import type { OfferAnswer, OfferRequest, Prover, ToolContext } from './types.js';
@@ -2803,6 +2804,18 @@ describe('start_run fixing what it proves', () => {
         expect(JSON.parse(readFileSync(join(m.home, '.trimates', 'runs', id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'to-check', fixes: [{ checked: { unprobed: true } }] });
       });
 
+      it('says beside the fix, in the record and for the pull request that only part of the code was read again', async () => {
+        const some = { status: 'partial', reason: 'two files could not be read' };
+        const then = { file: 'api/pay.js', has: 'limit 200', report: { ...erlangReport([]), ...some } };
+        const m = unread(NONE, NONE, counting(ENDED, ['take'], { erlang: { report: { ...listed(1), ...some }, exit: 1, then } }));
+        const { outcome, forModel } = await start(m.ctx, BOTH);
+        expect(load(outcome).fix).toMatchObject({ state: 'fixed', checked: { unprobed: 'read-in-part' } });
+        expect(forModel).toContain('Not checked on the copy: security, and only part of the code was read again.');
+        const id = outcome.run!.plan.id;
+        expect(recordIn(m.home, id).findings.find((x) => x.rule === 'unbounded-query')!.fix!.checked!.unprobed).toBe('read-in-part');
+        expect(JSON.parse(readFileSync(join(m.home, '.trimates', 'runs', id, 'branch.json'), 'utf8'))).toMatchObject({ fixes: [{ checked: { unprobed: 'read-in-part' } }] });
+      });
+
       it('still says security was not checked when only the VM after the fix finished it', async () => {
         const { outcome } = await start(unread(NONE, undefined).ctx, BOTH);
         expect(load(outcome).fix).toMatchObject({ state: 'fixed', checked: { unprobed: true } });
@@ -2874,6 +2887,13 @@ describe('start_run fixing what it proves', () => {
         const { outcome } = await start(unread(ended, ended, counting(ENDED, ['leave'])).ctx, { inspectors: ['kerckhoffs', 'erlang'] });
         expect(outcome.run!.parts.find((p) => p.inspector === 'kerckhoffs')!.unfinished).toMatch(said);
         expect(load(outcome).proof).toEqual({ state: 'proved' });
+      });
+
+      it('names the limit that the guest gives the check', () => {
+        const guest = readFileSync(new URL('../../vmrun/guest/guest.sh', import.meta.url), 'utf8');
+        const probe = guest.split('\n').filter((l) => l.includes('/opt/vmrun/tool/"${args[@]}"'));
+        expect(probe).toHaveLength(1);
+        expect(/ timeout --kill-after=\d+ (\d+) /.exec(probe[0]!)?.[1]).toBe(String(PROBE_MINUTES * 60));
       });
 
       it('proves everything again in a run that continues it', async () => {

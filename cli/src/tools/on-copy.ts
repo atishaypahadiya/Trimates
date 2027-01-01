@@ -308,7 +308,7 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
 }
 
 // The guest's own limit for the security check (guest.sh).
-const PROBE_MINUTES = 10;
+export const PROBE_MINUTES = 10;
 // How the security check ended without a report. Its time and its memory are what Trimates gave it, so to run out of them is no fault of the app.
 function noReportSaid({ probeExit, probeMs = 0 }: VmResult): string {
   const check = 'the app answered, but the security check (Kerckhoffs)';

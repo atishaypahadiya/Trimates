@@ -348,6 +348,7 @@ describe("a run's report", () => {
     const fixed = (over: object) => flat(reportLines({ parts: [{ inspector: 'erlang', findings: [{ ...k({ rule: 'unbounded-query', file: 'a.js', line: 2, proof: { state: 'proved' } }), inspector: 'erlang', fix: { state: 'fixed', checked: { routes: ['GET /lists'], answers: [], counted: again, ...over } } }] }], plan: { ...PLAN, parts: [{ inspector: 'erlang' }] } }, 400));
     expect(fixed({ unprobed: true })).toContain('To check');
     expect(fixed({ unprobed: true })).toContain('Not checked on the copy: security.');
+    expect(fixed({ unprobed: 'read-in-part' })).toContain('Not checked on the copy: security, and only part of the code was read again.');
     expect(fixed({})).not.toContain('Not checked on the copy');
   });
 

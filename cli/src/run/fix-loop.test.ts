@@ -662,8 +662,8 @@ describe('a finding made by reading, which nobody proved', () => {
     });
     describe('with no security report from before the fixes', () => {
       // failed: the edits do not take it out of the code, so a model would be asked next.
-      const alone = async (unprobed: boolean, failed = false) => {
-        const w = world({ 'no-timeout': ['fix', 'fix', 'fix'] }, { reads: (c) => (failed && !w.prompts.length ? [TIMEOUT] : reads(c)) });
+      const alone = async (unprobed: boolean, failed = false, partly?: () => string) => {
+        const w = world({ 'no-timeout': ['fix', 'fix', 'fix'] }, { reads: (c) => (failed && !w.prompts.length ? [TIMEOUT] : reads(c)), ...(partly ? { partly } : {}) });
         const { reprove } = w.steps;
         w.steps.byCount = () => true;
         w.steps.reprove = async (on) => ((r) => ('error' in r ? r : { ...r, ...(unprobed ? { report: '' } : {}), counted: () => held }))(await reprove(on));
@@ -678,6 +678,11 @@ describe('a finding made by reading, which nobody proved', () => {
         expect(seen.r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { counted: AGAIN } });
         expect(JSON.stringify(seen.r)).not.toContain('unprobed');
         expect(seen.r.proof).toBe('proved');
+      });
+      it('says so where only part of the code was read again', async () => {
+        const some = () => 'two files could not be read';
+        expect((await alone(true, false, some)).r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { unprobed: 'read-in-part' } });
+        expect(JSON.stringify((await alone(false, false, some)).r)).not.toContain('read-in-part');
       });
       it('asks no model when the edits do not hold', async () => {
         const { w, r } = await alone(true, true);

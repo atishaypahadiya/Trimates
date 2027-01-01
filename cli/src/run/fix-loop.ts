@@ -428,7 +428,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       return { ...p, checked: { ...checked, routes: said.on, counted: said.counted } };
     };
     const altered = offer ? besidesOf(offer, changes) : [];
-    const marked = (p: Reproof): Reproof => (unprobed && p.state === 'fixed' ? { ...p, checked: { ...p.checked, unprobed: true } } : p);
+    const marked = (p: Reproof): Reproof => (unprobed && p.state === 'fixed' ? { ...p, checked: { ...p.checked, unprobed: readAt?.reading.partial === undefined || 'read-in-part' } } : p);
     const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map(countedToo).map(marked).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
     const judged = 'error' in tried || lost < 0 ? tried : tried.map((): Reproof => ({ state: 'broken', reason: `with it, the fix for ${offer!.standing[lost]!.finding.rule} no longer held: ${(stood[lost] as { reason: string }).reason}` }));
     const proofs = 'error' in judged || !own && again.lost === undefined ? judged : judged.map((p): Reproof => (p.state !== 'fixed' ? p : again.lost !== undefined ? { state: 'broken', reason: again.lost } : !own ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
