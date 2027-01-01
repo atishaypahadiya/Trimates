@@ -1,3 +1,4 @@
+import { setApart } from '../run/offers.js';
 import { takeReady } from './ready.js';
 import { knownChecks, readReport, type Shape } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
@@ -63,7 +64,7 @@ const withAbout: Shape = (written, finding) => {
 const shaped: Shape = (written, read) => {
   const ext = (written.erlang ?? {}) as Record<string, unknown>;
   const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.goodPractice ? ('good-practice' as const) : undefined;
-  return takeReady('erlang')(written, withAbout(written, look ? { ...read, look } : read));
+  return setApart('erlang', takeReady('erlang')(written, withAbout(written, look ? { ...read, look } : read)));
 };
 
 export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {

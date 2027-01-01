@@ -1,7 +1,8 @@
 import type { Finding, ReadyEdit } from '../inspectors/types.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
-import { changesOf, commitMessage, readyOf, shownSaid, where } from './change.js';
-import { type Beside, type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readChanges, readFileCounts, routeChanges } from './control.js';
+import { changesOf, commitMessage, offerMessage, readyOf, shownSaid, where } from './change.js';
+import { type Beside, besidesOf, type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readChanges, readFileCounts, routeChanges } from './control.js';
+import { answerOther } from './unasked.js';
 import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
 import type { Load, Use, UseKind } from './page-loads.js';
 
@@ -55,7 +56,14 @@ export type FixResult = {
   notes: string[];
   // How many of the pages' own files the last comparison of exactly the head's files checked.
   files?: FileCounts;
+  // Of an offer: why no VM could try it.
+  untried?: string;
 };
+
+// An offer the person took, tried on top of the fixes that stand. may: what it is declared to alter; also: what the
+// changes before it were. standing: what was proved and mended before it, which must still hold with it; before: where the
+// VM saw those, when no report says it.
+export type Taken = { may: Beside[]; also: Beside[]; standing: { finding: Finding; plan: Plan }[]; before?: (SeenLive | undefined)[] };
 
 export { commitMessage };
 
@@ -231,7 +239,8 @@ const addedSaid = (key: string) => {
 // A route that changed breaks the finding that owns it, and every other attempt of its round: the change is
 // not told apart from theirs, so with several they are taken out and tried again one at a time. No tree a
 // comparison saw change, or could not check, counts as proved.
-export async function fixLoop(findings: Finding[], before: string | (SeenLive | undefined)[], text: (s: string) => string, steps: FixSteps, signal?: AbortSignal, plans: Plan[] = [], compared?: Compared, brief?: PolicyBrief, { reading = [], routes = [] }: { reading?: ReadFinding[]; routes?: string[] } = {}): Promise<FixResult> {
+export async function fixLoop(findings: Finding[], before: string | (SeenLive | undefined)[], text: (s: string) => string, steps: FixSteps, signal?: AbortSignal, plans: Plan[] = [], compared?: Compared, brief?: PolicyBrief, { reading = [], routes = [], offer }: { reading?: ReadFinding[]; routes?: string[]; offer?: Taken } = {}): Promise<FixResult> {
+  const most = offer ? 1 : MAX_VMS;
   const everything = [...findings, ...reading];
   // What was proved and what was only read never share a change, so each is judged by its own.
   const targets = [...changesOf(findings), ...changesOf(reading).map((at) => at.map((i) => i + findings.length))].map((at): Target => {
@@ -251,12 +260,13 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   const checkedOn = new Map<string, Map<Target, Checked[]>>();
   const filesOn = new Map<string, FileCounts>();
   let vms = 0;
+  let noVm: string | undefined;
   // Set when the checkout could not be put back or rebuilt: what it holds then is not what the loop knows.
   let broken = false;
   const fixed = (t: Target) => !broken && (t.state === 'held' || t.state === 'covered');
   const inState = (...states: State[]) => targets.filter((t) => states.includes(t.state));
   const result = (extra: string[] = []): FixResult => {
-    const untried = (t: Target) => (t.by && vms >= MAX_VMS ? `it was not tried: the run had used its ${MAX_VMS} VMs on what was proved` : 'it was not tried');
+    const untried = (t: Target) => (t.by && vms >= most ? `it was not tried: the run had used its ${most} VMs on what was proved` : 'it was not tried');
     const outcomes = everything.map((_, i): FixOutcome => {
       const t = targets.find((x) => x.at.includes(i))!;
       return fixed(t) && t.checked ? { state: 'fixed', checked: t.checked[t.at.indexOf(i)]! } : { state: 'open', attempts: t.strikes, reason: t.last ?? untried(t), patches: t.patches };
@@ -264,14 +274,14 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const held = !broken && chain.length > 0 && chain.every((t) => t.state === 'held') && head !== undefined;
     const whole = held && tree !== undefined && proved.has(tree);
     const files = held && tree !== undefined ? filesOn.get(tree) : undefined;
-    const unsure = held && !whole ? [`Each fix kept was seen to hold, but not reproved together once the attempts that failed were taken out${vms >= MAX_VMS ? `: the run had used its ${MAX_VMS} VMs` : ''}.`] : [];
+    const unsure = held && !whole ? [`Each fix kept was seen to hold, but not reproved together once the attempts that failed were taken out${vms >= most ? `: the run had used its ${most} VMs` : ''}.`] : [];
     const proof: BranchProof = !whole ? 'not-reproved' : targets.some((t) => fixed(t) && t.checked!.some(leftToCheck)) ? 'to-check' : targets.some((t) => fixed(t) && t.by) ? 'part-read' : 'proved';
     steps.kept?.(held ? chain.map((t) => ({ commit: t.commit!, findings: t.findings })) : []);
-    return { outcomes, ...(held ? { head } : {}), proof, vms, notes: [...notes, ...extra, ...unsure], ...(files ? { files } : {}) };
+    return { outcomes, ...(held ? { head } : {}), proof, vms, notes: [...notes, ...extra, ...unsure], ...(files ? { files } : {}), ...(noVm !== undefined ? { untried: noVm } : {}) };
   };
 
   // A model that will not make a fix says so in words, which the person would otherwise never see.
-  const nothingBy = (t: Target) => t.declined ? `the model would not write this fix${t.said ? ` and said: "${t.said}"` : ''}` : `the agent changed nothing${t.said ? ` and said: "${t.said}"` : ''}`;
+  const nothingBy = (t: Target) => offer ? 'its edits changed nothing' : t.declined ? `the model would not write this fix${t.said ? ` and said: "${t.said}"` : ''}` : `the agent changed nothing${t.said ? ` and said: "${t.said}"` : ''}`;
   const giveUp = async (t: Target, reason: string, retry: string, label: string) => {
     t.strikes++;
     t.last = reason;
@@ -378,12 +388,22 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     if (files) filesOn.set(again.tree, files);
     else filesOn.delete(again.tree);
     // Whatever change made it, one declared by a change on these files is one that was meant.
-    const may = chain.flatMap(mayOf);
-    const live = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans, changes, may, ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) });
+    const may = [...chain.flatMap(mayOf), ...(offer ? [...offer.may, ...offer.also] : [])];
+    const against = { changes, may, ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) };
+    const live = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans: offer ? plans.map((p) => ({ ...p, may: [...(p.may ?? []), ...offer.may] })) : plans, ...against });
+    const stood = offer?.standing.length ? reproveLive(offer.before ?? before, again.report, again.exit, offer.standing.map((x) => x.finding), again.text ?? text, { plans: offer.standing.map((x) => x.plan), ...against }) : [];
+    if ('error' in stood) return stood;
+    const lost = stood.findIndex((p) => p.state !== 'fixed');
     // A project check that passed before and fails now breaks every fix of the tree; one that told nothing is
     // said beside each that held, so none reads as proved beside checks that did not run.
     const own = again.own;
-    const judged = 'error' in live ? live : [...live, ...(await readProofs())];
+    const answered = (p: Reproof, i: number): Reproof => {
+      const other = p.state === 'fixed' ? answerOther(reading[i]!, changes) : undefined;
+      return other ? { state: 'broken', reason: other } : p;
+    };
+    const altered = offer ? besidesOf(offer, changes) : [];
+    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
+    const judged = 'error' in tried || lost < 0 ? tried : tried.map((): Reproof => ({ state: 'broken', reason: `with it, the fix for ${offer!.standing[lost]!.finding.rule} no longer held: ${(stood[lost] as { reason: string }).reason}` }));
     const proofs = 'error' in judged || !own ? judged : judged.map((p): Reproof => (p.state !== 'fixed' ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
     const routes = compared ? routeChanges(compared, changes, may) : { broken: [], unsure: [{ route: 'GET /', reason: 'nothing recorded how the routes answered before the fix, so Trimates could not tell whether the app still works' }] };
     const policy = policyCheck(changes, { ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) });
@@ -510,10 +530,11 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     return 'applied' in (await steps.ready!(t.ready!)) ? { done: true } : undefined;
   };
 
-  // Said once, on the attempt it stopped; the findings it left untried stay open as not tried.
-  let halted = false;
+  // Said once, on the attempt it stopped; the findings it left untried stay open as not tried. An offer is the edits the
+  // person saw, so no model is ever asked for others.
+  let halted = offer !== undefined;
   const canReady = (t: Target) => !!t.ready && !t.readied && !!steps.ready;
-  for (let round = 1; vms < MAX_VMS && !signal?.aborted; round++) {
+  for (let round = 1; vms < most && !signal?.aborted; round++) {
     const every = inState('open').filter((t) => t.strikes < STRIKES && (canReady(t) || (!t.declined && !halted)));
     // What was only read waits until what was proved is settled: tried together, it could cost a proved fix its VM.
     const proving = every.filter((t) => !t.by);
@@ -555,7 +576,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       }
       const refused = 'refused' in ran && ran.refused;
       t.said = 'said' in ran ? ran.said : refused && 'error' in ran ? ran.error : undefined;
-      const made = refused ? { unchanged: true as const } : 'error' in ran ? ran : await steps.commit(commitMessage(...t.findings));
+      const made = refused ? { unchanged: true as const } : 'error' in ran ? ran : await steps.commit((offer ? offerMessage : commitMessage)(...t.findings));
       if ('commit' in made) {
         t.state = 'pending';
         t.commit = made.commit;
@@ -588,7 +609,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     }
     const r = await reprove();
     if ('error' in r) {
-      notes.push(`Round ${round} could not be reproved: ${r.error}`);
+      if (offer) noVm = r.error;
+      else notes.push(`Round ${round} could not be reproved: ${r.error}`);
       for (const t of inState('pending', 'waiting')) await giveUp(t, `it could not be reproved: ${r.error}`, RETRY.unproved, `${round}`);
     } else await judge(r, `${round}`);
     const failed = await settle(`${round}`);
@@ -604,7 +626,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   }
   // Taking out an attempt that did not hold leaves files no VM ran on: more VMs, while the budget allows.
   // Each one either proves the files or takes out a fix that did not hold, so this ends.
-  while (chain.length && tree !== undefined && (!proved.has(tree) || inState('waiting').length) && vms < MAX_VMS && !signal?.aborted) {
+  while (chain.length && tree !== undefined && (!proved.has(tree) || inState('waiting').length) && vms < most && !signal?.aborted) {
     const r = await reprove();
     if ('error' in r) {
       notes.push(`The fixes kept could not be reproved together: ${r.error}`);
@@ -616,6 +638,6 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     steps.settled?.(result());
     if (!proved.has(r.tree) && tree === r.tree && !inState('waiting').length) break;
   }
-  for (const t of inState('waiting')) await giveUp(t, t.on || !t.blocked ? `the change that fixed it was taken out${vms >= MAX_VMS ? ', and no VM was left to check it again' : ''}` : `it could not be judged while the app was broken: ${t.blocked}`, RETRY.unproved, 'last');
+  for (const t of inState('waiting')) await giveUp(t, t.on || !t.blocked ? `the change that fixed it was taken out${vms >= most ? ', and no VM was left to check it again' : ''}` : `it could not be judged while the app was broken: ${t.blocked}`, RETRY.unproved, 'last');
   return result();
 }

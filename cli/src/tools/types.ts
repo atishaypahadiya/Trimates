@@ -17,7 +17,13 @@ import type { Decision, PermissionRequest, SessionRules } from './permissions.js
 // How a tool gets the person's yes: ask shows the question and waits; declined ends the turn after a No, so
 // they can say what to do instead.
 // call: the id of the tool call that asks, so the screen can tell that call has not started.
-export type Permit = { rules: SessionRules; ask: (request: PermissionRequest, call?: string) => Promise<Decision>; declined: () => void };
+// offer: asks about one change to what the app's users get. It is apart from ask, so that no yes, rule or stand-in for ask
+// can ever take one, and it is missing wherever nobody can be asked.
+export type Permit = { rules: SessionRules; ask: (request: PermissionRequest, call?: string) => Promise<Decision>; offer?: (request: OfferRequest, call?: string) => Promise<OfferAnswer>; declined: () => void };
+// at, of: which of the offers asked about this is; unasked: how many more the run has and will not ask about.
+export type OfferRequest = { at: number; of: number; unasked: number; facts: [string, string][]; diff: { path: string; hunks: Hunk[] }[] };
+// none: nobody answered, as when the turn was stopped.
+export type OfferAnswer = 'take' | 'leave' | 'leave-rest' | 'none';
 
 // What a tool has to work with. cwd is Trimates' working directory, which set_workdir can move. Without a
 // permit nothing that needs a yes runs; without jobs there are no background shells.

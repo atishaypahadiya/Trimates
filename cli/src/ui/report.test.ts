@@ -469,6 +469,12 @@ describe('a stopped run', () => {
     expect(text(reportLines({ parts: [stoppedPart], plan: { ...PLAN, fix: false }, stopped: { phase: 'prove', vms: [{ name: 'trimates-x', gone: false }] } }, 260)).at(-1)).toBe('  Stopped before proving. The VM trimates-x may still be there: limactl delete -f trimates-x. Nothing changed. To go on from there, ask to continue the last run.');
   });
 
+  it('marks no offer that was left out as something that went wrong', () => {
+    const said = ['1 offer was left out and is on no branch: unbounded-query at a.js:1.', 'To be asked again, ask for the fixes again.', 'The last commit is no longer the one check abcdefgh read, so being asked again takes a new check.'];
+    const shown = text(reportLines({ parts: [], plan: PLAN, notes: [...said, 'Another thing went wrong'] }, 260));
+    expect(shown.filter((l) => /^[●✗] /.test(l))).toEqual([...said.map((n) => `● ${n}`), '✗ Another thing went wrong']);
+  });
+
   it('says the stop once, not as an error for each fix it cut short', () => {
     const cut = 'could not be kept as a patch: the run was stopped before its checkout was ready';
     const open = k({ rule: 'nosniff', file: 'GET /', proof: { state: 'proved' }, fix: { state: 'open', attempts: 1, reason: 'it could not be reproved: the copy in the VM could not be tried: the run was stopped while the app was being proved' } });

@@ -1,4 +1,5 @@
 import { apartOf, followedOf, routeCount, routesOf } from '../run/control.js';
+import { setApart } from '../run/offers.js';
 import { takeReady } from './ready.js';
 import { FINDING_LINE, findingsFromOutput, knownChecks, readReport } from './report.js';
 import { countOf, type Finding, type InspectorAdapter, type Located, noCounts, type NotRun, type Parsed, type RunOutput } from './types.js';
@@ -116,7 +117,7 @@ export function shapeSecret(written: Record<string, unknown>, read: Finding): Fi
 // no edit is taken from there. Nor is one for a secret: rotating it is the person's, and an edit could quote it.
 const shapeOwn = (written: Record<string, unknown>, read: Finding): Finding => {
   const f = shapeSecret(written, read);
-  return isSecret(read.rule, record(written.kerckhoffs)) ? f : takeReady('kerckhoffs')(written, f);
+  return isSecret(read.rule, record(written.kerckhoffs)) ? f : setApart('kerckhoffs', takeReady('kerckhoffs')(written, f));
 };
 
 // Where each secret is, for Trimates to read and hide: the place a finding about one gives.
