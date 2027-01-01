@@ -402,10 +402,8 @@ function settled(q, v, tokens, text, file) {
   const i = indexOf(tokens, q.at);
   const starts = beginning(tokens, i) || (q.text ?? '');
   const dev = onlyInDevelopment(tokens, i);
-  // A service that draws the code for the page is sent the secret in the address of the picture.
-  const drawn = schemeOf(starts) === 'otpauth' && tokens.find((x) => (x.type === 'str' || x.type === 'tpl') && /^https?:\/\/.*=/i.test(x.value));
-  if (drawn) return { why: `an otpauth: address is for an authenticator app, and whether it is part of the address at line ${drawn.line} too was not followed` };
-  if (schemeOf(starts) === 'otpauth') return { safe: 'an otpauth: address is shown to an authenticator app and sent to no server', line: q.at.line };
+  // A service that draws the code is sent the secret, and the ways to hand it one are many.
+  if (schemeOf(starts) === 'otpauth') return { app: true, why: 'the address is for an authenticator app, and whether a service that draws its code is sent it too was not followed' };
   if (dev?.proof) return { safe: 'it runs in development alone', line: dev.line };
   if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
   const web = v.name && v.plain ? webKey(tokens, i, v.name) : null;
@@ -420,7 +418,7 @@ function settled(q, v, tokens, text, file) {
   const found = { to };
   if (v.once) return { sign: 'its name says that it is made to be used once, and whether it is used up was not seen' };
   if (v.name && v.plain && tokens.some((t, k) => isName(t, v.name) && seenFrom(tokens, k, i) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { sign: MADE_UP };
-  if (q.reach === 'app' || schemeOf(starts)) return { app: true, why: 'such an address opens an app on the device and is sent to no server, and whether another app can take the same address was not seen' };
+  if (q.reach === 'app' || schemeOf(starts)) return { app: true, why: 'where that address goes before the app opens it, and whether another app can take it, was not seen' };
   if (q.reach === 'unknown' && q.grant) return { why: 'it is a form that asks an OAuth server for a token, which is sent as a body, and where this one goes was not followed' };
   if (/(?:^|\/)(?:dev|dev-server|mock-server)\//.test(file)) return { why: 'the file is in a folder for development, and whether it is ever run on a server was not seen' };
   if (q.sent === false) return { why: NOT_SEEN_SENT };

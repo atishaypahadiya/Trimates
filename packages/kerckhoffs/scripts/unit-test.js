@@ -3549,7 +3549,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the same form behind a ?', at(`await fetch(\`https://idp.example/token?\${${form}}\`);`), 'problem');
   says(C, 'the form of an OAuth token request, handed on', at("await postToken(new URLSearchParams({ client_secret: clientSecret, grant_type: 'authorization_code' }));"), 'by hand');
   says(C, 'a form handed on that names no grant', at(`await postToken(${form});`), 'problem');
-  says(C, 'the address an authenticator app reads', at('const u = `otpauth://totp/Shop?secret=${secret}`;'), 'nothing');
+  says(C, 'the address an authenticator app reads', at('const u = `otpauth://totp/Shop?secret=${secret}`;'), 'by hand');
   says(C, 'a link that opens an app', at('location.href = `shop://callback?token=${accessToken}`;'), 'by hand');
   says(C, 'the same link to a site', at('location.href = `https://shop.example/callback?token=${accessToken}`;'), 'problem');
   says(C, 'a link of a flow that emails a token', at('const u = `${site}/reset-password?token=${token}`;'), 'by hand');
@@ -3890,7 +3890,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(U, 'a token made anew for one link', at("export function open(user) {\n  const token = randomBytes(24).toString('hex');\n  waiting.set(token, user.id);\n  return { url: `${site}/app/from-phone?token=${token}` };\n}"), /^info .*line 2 makes the token anew/);
   tells(U, 'a token that the file did not make', at("export function open(user) {\n  const token = user.token;\n  return { url: `${site}/app/from-phone?token=${token}` };\n}"), /^error /);
   const none = (name, files) => { const all = told(U, files); ok(`${U} tells: nothing of ${name}`, !all.length, all.map((f) => f.message).join(' | ')); };
-  none('an otpauth address in two pieces', at("const uri = `otpauth://totp/${encodeURIComponent(label)}` + `?secret=${secret}` + `&digits=6`;"));
+  tells(U, 'an otpauth address in two pieces', at("const uri = `otpauth://totp/${encodeURIComponent(label)}` + `?secret=${secret}` + `&digits=6`;"), /^info .*into an address that opens an app/, /proxies write|history/);
   none('a form that is the body of a request', at("fetch(url, { method: 'POST', body: `username=a&password=${PASSWORD}` });"));
   tells(U, 'a form whose use is not seen', at('const form = { body: `username=a&password=${PASSWORD}` };'), /^info .*whether that is sent as a body or joined to an address was not followed/);
   none("the key of Google's map in a page", at('script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&loading=async`;'));
@@ -3899,7 +3899,12 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(U, 'params, where code of the project makes a query of such an object', at('ask({ params: { token } });', { 'src/ask.js': 'export const ask = ({ params }) => fetch(`/a?${new URLSearchParams(params)}`);\n' }), /src\/a\.js:1 puts .*in an object called params/);
   tells(U, 'a path parameter', at('callRoute(getRoute, { params: { token } });'), /^info .*no HTTP call was seen to take that object/);
   tells(U, 'the secret of an authenticator app in a form of its own', at('const params = new URLSearchParams({ secret, issuer });\nexport const uri = `otpauth://totp/a?${params.toString()}`;'), /^info .*into an address that opens an app/, /proxies write|history/);
-  tells(U, 'an otpauth address that a service draws', at("const uri = `otpauth://totp/a?secret=${secret}`;\nconst img = `https://draw.example/?data=${encodeURIComponent(uri)}`;"), /^info .*part of the address at line 2 too/);
+  for (const [how, use] of [
+    ['in its query', 'const img = `https://draw.example/?data=${encodeURIComponent(uri)}`;'],
+    ['by searchParams', "const img = new URL('https://draw.example/');\nimg.searchParams.set('data', uri);"],
+    ['in its path', 'const img = `https://draw.example/${encodeURIComponent(uri)}`;'],
+    ['by params', "client.get('https://draw.example/', { params: { data: uri } });"],
+  ]) tells(U, `an otpauth address that a service is sent ${how}`, at(`const uri = \`otpauth://totp/a?secret=\${secret}\`;\n${use}`), /src\/a\.js:1 puts .*whether a service that draws its code is sent it too was not followed/);
   tells(U, 'a kit that only tests load', { 'kit/routes.js': "import { it } from 'vitest';\nit('a', () => fetch(`/api/me?token=${token}`));\n" }, /^info .*kit\/routes\.js:1 imports a test runner/);
   tells(U, 'a fake that only a test imports', { 'src/testing/fake.js': 'export const ask = () => fetch(`/api/me?token=${token}`);\n', 'src/a.test.js': "import { it } from 'node:test';\nimport { ask } from './testing/fake.js';\nit('a', ask);\n" }, /^info .*src\/a\.test\.js:1 imports a test runner/);
   tells(U, 'the same file, which the app imports too', { 'src/testing/fake.js': 'export const ask = () => fetch(`/api/me?token=${token}`);\n', 'src/a.test.js': "import { it } from 'node:test';\nimport { ask } from './testing/fake.js';\nit('a', ask);\n", 'src/main.js': "import { ask } from './testing/fake.js';\nask();\n" }, /^error /);
@@ -3963,6 +3968,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const starts = (start, deps = '{}') => ({ 'package.json': `{"name":"told","private":true,"scripts":{"start":"${start}"},"dependencies":${deps}}` });
   tells(D, 'the command of a Procfile, without what else stands in its line', { 'Procfile': 'web: API_KEY=drawn-4173 npm run dev --token drawn-4173\n' }, /^warning .*runs the development command \(npm run dev\)/, /drawn-4173/);
   tells(D, 'a watcher', starts('nodemon src/a.js'), /^info .*the start script starts the app under a watcher.*A watcher is made for the developer/, /stack traces|source to the browser|in development mode \(/);
+  for (const line of ['CMD ["npm", "--token", "drawn-4173", "run", "dev"]', 'CMD npm --token drawn-4173 run dev', 'CMD API_KEY=drawn-4173 npm run dev']) tells(D, `an image with a token in ${line.replace('drawn-4173', 'x')}`, { ...starts('node a.js'), Dockerfile: `FROM node:24\n${line}\n` }, /^(?:warning .*(?:npm run dev|a development command)\)|$)/, /drawn-4173/);
+  tells(D, 'an image that runs pnpm after a token', { ...starts('node a.js'), Dockerfile: 'FROM node:24\nCMD npm config set token drawn-4173 && npm run dev\n' }, /^warning .*\(npm run dev\)/, /drawn-4173/);
   tells(D, 'an image that runs the development command', { ...starts('node a.js'), Dockerfile: 'FROM node:24\nCMD ["npm", "run", "dev"]\n' }, /\(npm run dev\)/);
   tells(D, 'an API in development', starts('NODE_ENV=development node src/a.js'), /^warning .*Libraries that look at NODE_ENV/, /source to the browser/);
   tells(D, 'a site in development', starts('next dev', '{"next":"16.0.0"}'), /^warning .*shows stack traces and source to the browser/);
