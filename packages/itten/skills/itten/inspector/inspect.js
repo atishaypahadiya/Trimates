@@ -1037,7 +1037,9 @@ async function inspectRun(url, o = {}) {
     }
     if (failed) {
       const fail = (u, method, type, why) => { if (!failed.has(u)) failed.set(u, { url: u, method, type, why }); };
-      c.on('response', (r) => { if (r.status() >= 400) fail(r.url(), r.request().method(), r.request().resourceType(), `HTTP ${r.status()}`); });
+      // A dev server that is still building turns a script away and serves it a moment later under a new ?v=: what came after all did not fail.
+      const came = (u, type) => { if (type === 'script' || type === 'stylesheet') for (const [k, f] of failed) if (f.type === type && f.url.split('?')[0] === u.split('?')[0]) failed.delete(k); };
+      c.on('response', (r) => { const q = r.request(); if (r.status() >= 400) fail(r.url(), q.method(), q.resourceType(), `HTTP ${r.status()}`); else came(r.url(), q.resourceType()); });
       c.on('requestfailed', (r) => { const why = r.failure()?.errorText || 'failed'; if (!refused(r) && !/ERR_ABORTED/.test(why)) fail(r.url(), r.method(), r.resourceType(), why); });
     }
     return c;

@@ -37,7 +37,9 @@ function shop(extra = {}) {
     const to = { '/inside': '/login', '/home': '/' }[req.url];
     if (to) return res.writeHead(302, { location: to }).end();
     if (req.url === '/site.css') return res.writeHead(200, { 'content-type': 'text/css' }).end(CSS);
-    res.writeHead(on[req.url] ? 200 : 404, { 'content-type': 'text/html' }).end(on[req.url] ?? html('<p>No such page</p>'));
+    const answer = typeof on[req.url] === 'function' ? on[req.url]() : on[req.url];
+    if (Array.isArray(answer)) return res.writeHead(answer[0], { 'content-type': 'text/javascript' }).end(answer[1] ?? '');
+    res.writeHead(answer ? 200 : 404, { 'content-type': 'text/html' }).end(answer ?? html('<p>No such page</p>'));
   });
   // A socket that greets, and writes down each message a page sends over it (a close is none).
   server.on('upgrade', (req, socket) => {
@@ -118,6 +120,14 @@ export async function run({ quiet = true } = {}) {
     const close = await inspect(`${busy.url}board`, { out: join(dir, 'close'), engines: [], motion: false, getOnly: true, quiet }).finally(busy.close);
     is('nor in the closer look', busy.wrote, []);
     is('what was refused is no fault of the page', close.findings.filter((f) => f.check === 'page-load').map((f) => f.message), []);
+
+    // A dev server that has just started rebuilds its packages: it turns one script away, and the page loads itself again.
+    let built = false;
+    const rebuilt = (then) => () => html(`<p>Map</p><script src="/dep.js?v=${built ? 2 : 1}"${then}></script>`);
+    const dev = await shop({ '/map': rebuilt(' onerror="location.reload()"'), '/stuck': html('<p>Map</p><script src="/gone.js?v=1"></script>'), '/dep.js?v=1': () => { built = true; return [504]; }, '/dep.js?v=2': [200], '/gone.js?v=1': [504] });
+    const looked = async (path) => (await inspect(dev.url + path, { out: join(dir, path), engines: [], motion: false, getOnly: true, quiet })).findings.filter((f) => f.check === 'page-load').length;
+    is('a script that was being rebuilt is no fault, one that never comes is', [await looked('map'), await looked('stuck')], [0, 1]);
+    dev.close();
 
     const big = await shop(Object.fromEntries([['/', html(Array.from({ length: 14 }, (_, i) => `<a href="/${'abcdefghijklmn'[i]}-page">${i}</a>`).join(' '))], ...Array.from({ length: 14 }, (_, i) => [`/${'abcdefghijklmn'[i]}-page`, html(`<p>${i}</p>`)])]));
     const few = await pages(big.url, { quiet, seconds: 12 });
