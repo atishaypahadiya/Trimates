@@ -12,13 +12,26 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { start } from './serve.js';
-import { inspect, loadSystem, settleTiming } from '../inspector/inspect.js';
+import { calibrate, inspect, loadSystem, settleTiming } from '../inspector/inspect.js';
 import { view, findingsOf } from '../inspector/finding.js';
 import { readArgs } from '../inspector/usage.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'dist', 'fixtures');
 const SLOW_TO = 800;
+
+// A machine of 3095 that a stray task holds up in one reading, whichever it is: the slowdown must not be set by that one.
+// A machine that really slows more than it was asked to (power) still has its rate corrected.
+export async function strayTest() {
+  const fails = [];
+  for (const [stray, power] of [[0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [-1, 1.2]]) {
+    let rate = 1, n = 0;
+    const cpu = await calibrate({ evaluate: async () => Math.round(3095 / rate ** power * (n++ === stray ? 0.69 : 1)) }, { send: async (_, o) => { rate = o.rate; } }, SLOW_TO);
+    const real = 3095 / rate ** power;
+    if (!(real > SLOW_TO * 0.75 && real < SLOW_TO * 1.25)) fails.push(`calibrate, stray task in reading ${stray + 1}, power ${power}: the machine runs at ${Math.round(real)}, not near ${SLOW_TO} (${cpu.rate}x)`);
+  }
+  return fails;
+}
 
 export async function run({ quiet = true } = {}) {
   const fails = [];
@@ -29,6 +42,7 @@ export async function run({ quiet = true } = {}) {
       fails.push(`settleTiming(${index}) gives scale ${t.scale}, window ${t.window} ms, watch ${t.horizon} ms; expected ${scale}, ${window} ms, ${horizon} ms`);
     }
   }
+  fails.push(...await strayTest());
   const spec = JSON.parse(readFileSync(join(ROOT, 'fixtures', 'defects.json'), 'utf8'));
   const { system, errors } = loadSystem(join(ROOT, spec.system));
   if (errors.length) return [...fails, 'fixtures/itten.system.json is not valid: ' + errors.join('; ')];
