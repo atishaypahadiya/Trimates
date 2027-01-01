@@ -1,0 +1,83 @@
+// What a page measures before and after an edit (inspector/look.js): one small
+// app in two states, each read twice.
+// Usage: node scripts/look-test.js
+// Exports run() for scripts/check.js; it returns the failures.
+
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { looks } from '../inspector/look.js';
+import { readArgs } from '../inspector/usage.js';
+
+const CSS = (field) => `body { font: 16px/1.5 sans-serif; margin: 16px; background: #fff; }
+.field { font-size: ${field}px; height: 36px; box-sizing: border-box; border: 1px solid #555; }
+.bar { display: flex; gap: 8px; } .bar button { height: 36px; box-sizing: border-box; border: 1px solid #555; background: #eee; } .bar .tall { height: 37px; }
+.faint { color: #999; } .fine { width: 30px; height: 30px; } .tiny { width: 18px; height: 18px; padding: 0; }
+.cut { width: 60px; overflow: hidden; white-space: nowrap; } .text { width: 320px; }
+.wide { width: 1400px; } .off { display: none; }`;
+const PROSE = 'Each event is sent to the endpoints you choose, in the order it came, and is tried again for a day when one of them does not answer.';
+const html = (body) => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>Events</title><link rel="stylesheet" href="/site.css"></head><body><main>${body}</main></body></html>`;
+const pagesAt = (worse) => ({
+  '/': html(`<label for="q">Find</label> <input id="q" class="field"><div class="bar"><button>Save</button><button class="${worse ? 'tall' : ''}">Language</button><button ${worse ? 'tabindex="-1"' : ''}>Cancel</button></div>
+    <p class="${worse ? 'faint' : ''}">A word about it</p><p class="text">${PROSE}</p>`),
+  '/more': html(worse ? '<p class="cut">Invoices of the year</p><button class="tiny">x</button><div class="wide">A long way</div>' : '<p>Invoices of the year</p><button class="fine">x</button>'),
+});
+
+function app(worse) {
+  const wrote = [], on = pagesAt(worse);
+  const server = createServer((req, res) => {
+    if (req.method !== 'GET') wrote.push(req.method);
+    if (req.url === '/site.css') return res.writeHead(200, { 'content-type': 'text/css' }).end(CSS(worse ? 16 : 14));
+    res.writeHead(on[req.url] ? 200 : 404, { 'content-type': 'text/html' }).end(on[req.url] ?? html('<p>None</p>'));
+  });
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ wrote, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
+}
+
+export async function run() {
+  const bad = [];
+  const is = (name, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`look: ${name}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
+  const dir = mkdtempSync(join(tmpdir(), 'itten-look-'));
+  const servers = [];
+  try {
+    const read = async (worse) => { const s = await app(worse); servers.push(s); writeFileSync(join(dir, 'site.css'), CSS(worse ? 16 : 14)); const r = await looks(s.url, { paths: ['/', '/more'], src: dir, only: ['site.css'], quiet: true }); is('it only reads', s.wrote, []); return r; };
+    const before = await read(false), after = await read(true);
+    is('two looks', [before.looks.length, after.looks.length], [2, 2]);
+    is('two looks at a page that stands still are alike', before.looks[0], before.looks[1]);
+    const at = (r, page, width = 1280) => r.looks[0].seen.find((p) => p.page === page && p.width === width);
+    is('each page at each width', before.looks[0].seen.map((p) => [p.page, p.width, p.landed, p.status]), [['/', 390, '/', 200], ['/', 1280, '/', 200], ['/more', 390, '/more', 200], ['/more', 1280, '/more', 200]]);
+    const checks = (p) => [...new Set(p.faults.map((f) => `${f.check} ${f.who.words}`))].sort();
+    is('nothing wrong before', checks(at(before, '/more')), []);
+    is('what is wrong after', checks(at(after, '/more')), ['cut Invoices of the year', 'scroll ', 'small x', 'sticks-out A long way']);
+    is('the faint text', at(after, '/').faults.filter((f) => f.check === 'faint').map((f) => [f.who, f.by > 1 && f.by < 2]), [[{ tag: 'p', classes: 'faint', words: 'A word about it' }, true]]);
+    const row = (r) => at(r, '/').rows.find((x) => x.a.words === 'Save');
+    is('the row, level and then not', [row(before).by, row(after).by, row(after).b], [0, 1, { tag: 'button', classes: 'tall', words: 'Language' }]);
+    const focus = (r) => at(r, '/').controls.find((c) => c.who.words === 'Cancel')?.focus;
+    is('the focus', [focus(before), focus(after)], [true, false]);
+    const line = at(before, '/').lines.find((l) => l.who.words.startsWith('Each event'));
+    is('the characters of a line', [line.chars > 35 && line.chars < 55, line.who.tag], [true, 'p']);
+    const found = (r) => r.looks.map((l) => l.found.find((f) => f.check === 'field-text-phone')).map((f) => f && [f.cause, f.file, f.pages]);
+    is('the point, and its going', [found(before), found(after)], [[['rule|.field', 'site.css', ['/']], ['rule|.field', 'site.css', ['/']]], [null, null]]);
+
+    const out = join(dir, 'out');
+    // The server answers from this process, so it must not wait here.
+    await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../inspector/look.js', import.meta.url)), servers[0].url, '--out', out, '--also', '/more']);
+    const report = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
+    is('the report', [report.status, report.findings, report.looks.length, [...new Set(report.looks[0].seen.map((p) => p.page))]], ['complete', [], 2, ['/more']]);
+  } finally {
+    for (const s of servers) s.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return bad;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  readArgs(process.argv.slice(2), { name: 'look-test.js', usage: 'node scripts/look-test.js' });
+  const bad = await run();
+  for (const b of bad) console.error(b);
+  console.log(bad.length ? `${bad.length} failures` : 'look: ok');
+  process.exit(bad.length ? 1 : 0);
+}

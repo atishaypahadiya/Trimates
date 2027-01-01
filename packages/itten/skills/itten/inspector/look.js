@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// What an app's pages measure, each read twice, for a caller that lays the
+// pages without an edit beside the pages with it. It judges neither: what is
+// worse is the caller's to say, and what the two looks do not share is the
+// page's own unrest. Nothing on a page is clicked or typed, and only reading
+// goes through.
+//
+// Usage: node inspector/look.js <url> --out <dir> [--src <project folder> [--files <list>]] [--also <path>]...
+// Reads the paths given with --also, or the page at <url> when there are none.
+// Writes report.json (report/1, without findings), with `looks`.
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { app, filesIn } from './app.js';
+import { collect } from './collect.js';
+import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, bad, EXIT } from './usage.js';
+
+const SMALL = 24, EDGE = 3;
+const r1 = (v) => Math.round(v * 10) / 10;
+const r2 = (v) => Math.round(v * 100) / 100;
+
+// Runs inside the page: how each element is known, and what measures.js and collect.js do not say of it.
+function inPage(sels) {
+  const say = (t) => { const s = (t || '').replace(/\s+/g, ' ').trim(); return s.length > 60 ? `${s.slice(0, 59)}…` : s; };
+  const who = (el) => ({ tag: el.localName, classes: (el.getAttribute('class') || '').replace(/\s+/g, ' ').trim(), words: say(el.getAttribute('aria-label') || el.innerText || el.labels?.[0]?.innerText || el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('alt')) });
+  const known = {};
+  for (const s of sels) { const el = document.querySelector(s); if (el) known[s] = { who: who(el), focus: el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') }; }
+
+  const blocks = new Map(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), range = document.createRange();
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (!n.data.trim() || n.parentElement.closest('script, style, noscript, svg, select, textarea, [aria-hidden=true]') || !n.parentElement.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    let b = n.parentElement;
+    while (b !== document.body && /^(inline|contents)$/.test(getComputedStyle(b).display)) b = b.parentElement;
+    if (!blocks.has(b)) blocks.set(b, []);
+    blocks.get(b).push(n);
+  }
+  const lines = [];
+  for (const [b, nodes] of blocks) {
+    // Shorter than this it can neither be over the most nor fall under the least.
+    if (nodes.reduce((t, n) => t + n.data.trim().length, 0) < 30 || lines.length >= 1500) continue;
+    const rows = [];
+    for (const n of nodes) for (const m of n.data.matchAll(/\S+/g)) {
+      range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length);
+      const q = range.getClientRects()[0];
+      if (!q || q.width < 1) continue;
+      const at = q.top + q.height / 2, last = rows.at(-1);
+      if (last && Math.abs(last.at - at) < q.height / 2) last.chars += 1 + m[0].length;
+      else rows.push({ at, chars: m[0].length });
+    }
+    if (!rows.length) continue;
+    // The last line ends where the words do, not where the column does.
+    const full = rows.length > 1 ? rows.slice(0, -1) : rows;
+    lines.push({ who: who(b), chars: Math.round(full.reduce((t, l) => t + l.chars, 0) / full.length) });
+  }
+  return { known, lines, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+}
+
+async function more(page, facts) {
+  const { issues } = await page.evaluate(collect, { checks: ['overflow', 'clipping', 'overlap'], dpr: 1 });
+  const marked = issues.filter((i) => i.key !== 'page' && i.elements[0]).map((i) => ({ check: { overflow: 'sticks-out', clipping: 'cut', overlap: 'overlap' }[i.check], sel: i.elements[0].sel, by: Number(/ (\d+(?:\.\d+)?) px /.exec(i.message)?.[1] ?? 0) }));
+  const faint = facts.texts.filter((t) => t.contrast && t.contrast < (t.large ? 3 : 4.5)).map((t) => ({ check: 'faint', sel: t.sel, by: r2((t.large ? 3 : 4.5) - t.contrast) }));
+  const edges = facts.controls.filter((c) => c.edge && c.edge < EDGE).map((c) => ({ check: 'edge', sel: c.sel, by: r2(EDGE - c.edge) }));
+  const small = facts.controls.filter((c) => Math.min(c.w, c.h) < SMALL).map((c) => ({ check: 'small', sel: c.sel, by: r1(SMALL - Math.min(c.w, c.h)) }));
+  const all = [...marked, ...faint, ...edges, ...small];
+  const { known, lines, sideways } = await page.evaluate(inPage, [...new Set([...all, ...facts.controls].map((x) => x.sel))]);
+  const named = (list) => list.filter((x) => known[x.sel]);
+  return {
+    faults: [...(sideways > 0.5 ? [{ check: 'scroll', who: { tag: 'html', classes: '', words: '' }, by: r1(sideways) }] : []), ...named(all).map(({ check, sel, by }) => ({ check, who: known[sel].who, by }))],
+    controls: named(facts.controls).map((c) => ({ who: known[c.sel].who, w: c.w, h: c.h, focus: known[c.sel].focus })),
+    rows: facts.rows.map((r) => [facts.controls[r.a], facts.controls[r.b]]).filter((ab) => named(ab).length === 2).map(([a, b]) => ({ a: known[a.sel].who, b: known[b.sel].who, by: r1(Math.abs(a.h - b.h)) })),
+    lines,
+  };
+}
+
+export async function looks(url, { paths = [], src = null, only = null, quiet = false } = {}) {
+  const urls = paths.length ? paths.map((p) => new URL(p, url).href) : [url];
+  const got = [];
+  let report;
+  for (let n = 0; n < 2; n++) {
+    let seen = [];
+    report = await app(urls, { src, only, quiet, held: () => {}, more, keep: (pages) => { seen = pages.filter((p) => p.facts).map((p) => ({ page: p.asked, width: p.width, landed: p.path, status: p.status, ...p.more })); } });
+    if (report.status === 'refused') return { ...report, looks: [] };
+    got.push({ seen, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, pages: f.itten.pages })) });
+  }
+  return { ...report, findings: [], looks: got };
+}
+
+const CLI = {
+  name: 'look.js',
+  usage: 'node itten/inspector/look.js <url> --out <dir> [--src <project folder> [--files <list>]] [--also <path>]...',
+  positional: [1, 1],
+  flags: { out: 'value', src: 'value', files: 'value', also: 'list' },
+};
+if (startedAsCommand(import.meta.url)) {
+  const args = readArgs(process.argv.slice(2), CLI), [url] = args._;
+  if (!/^https?:\/\//.test(url) || !URL.canParse(url)) bad(CLI, `"${url}" is not an http or https address`);
+  const wrong = (args.also ?? []).find((p) => !/^\/(?!\/)[\x21-\x7e]*$/.test(p));
+  if (wrong !== undefined) bad(CLI, `--also ${wrong} is not a path of the app`);
+  const out = resolve(args.out ?? 'itten-look');
+  outputPath(CLI, '--out', out);
+  if (args.src) inputFolder(CLI, '--src', args.src);
+  mkdirSync(out, { recursive: true });
+  const report = await looks(url, { paths: args.also, src: args.src, only: filesIn(CLI, args.files) }).catch((e) => { console.error(failureText(CLI, e)); process.exit(EXIT.internal); });
+  writeFileSync(join(out, 'report.json'), JSON.stringify(report) + '\n');
+  if (report.status === 'refused') { console.error(`Nothing was measured: ${report.reason}.`); process.exit(EXIT.blocked); }
+  console.log(`${new Set(report.looks[0].seen.map((p) => p.page)).size} pages measured twice. Report: ${join(out, 'report.json')}`);
+  process.exit(exitCode(report.status, 0));
+}

@@ -145,7 +145,7 @@ async function shade(page, facts) {
   }
 }
 
-async function readPage(browser, url, width, held) {
+async function readPage(browser, url, width, held, more) {
   const phone = width < PHONE_WIDTH;
   const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width, height: phone ? 844 : 900 }, colorScheme: 'light', ...(phone ? { isMobile: true, hasTouch: true } : {}) });
   try {
@@ -192,7 +192,7 @@ async function readPage(browser, url, width, held) {
       // One after the other: each look-up asks for the document anew, which ends the node ids of the one before.
       for (const [i, g] of (t.grounds ?? []).entries()) t.grounds[i] = { ...g, why: await why(g.sel, 'background-color') };
     }
-    return { ...got, facts };
+    return { ...got, facts, ...(more ? { more: await within(TIMEOUTS.check * 1000, `measuring ${url} further`, () => more(page, facts)) } : {}) };
   } finally { await ctx.close().catch(() => {}); }
 }
 
@@ -505,6 +505,7 @@ export function filesIn(spec, path) {
   return list;
 }
 
+// more: what else to measure on each page while it is open; keep: given the pages as they were measured.
 export async function app(urls, o = {}) {
   const started = new Date().toISOString(), out = o.out ? resolve(o.out) : null;
   const say = o.quiet ? () => {} : (m) => process.stderr.write(`${m}\n`);
@@ -517,7 +518,8 @@ export async function app(urls, o = {}) {
       for (const width of [PHONE, DESK]) {
         const shown = pathOf(url);
         try {
-          const p = await readPage(browser, url, width, o.held);
+          const p = await readPage(browser, url, width, o.held, o.more);
+          p.asked = shown;
           if (!p.raw && p.status >= 400) { missed.push(`${shown} answered ${p.status}`); break; }
           if (pages.some((q) => q.path === p.path && q.width === width)) { missed.push(`${shown} opened ${p.path}, which was read already`); break; }
           pages.push(p);
@@ -526,6 +528,7 @@ export async function app(urls, o = {}) {
       }
     }
   } finally { await browser.close().catch(() => {}); }
+  o.keep?.(pages);
   const subject = new URL(urls[0]).origin;
   let report;
   if (!pages.length) report = { ...refusedReport(subject, `no page could be read: ${missed.join('; ')}`, started), blocked: true };
