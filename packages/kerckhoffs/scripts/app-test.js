@@ -501,6 +501,7 @@ for (const [name, line] of [
   const loops = [...many.scope.notes, ...Object.values(many.checks).flatMap((c) => c.notes ?? [])].filter((q) => /one round only/.test(q));
   ok('limits: what several places have in common is one note', loops.length === 1 && /and \d+ more/.test(loops[0]), JSON.stringify(loops));
   ok('limits: how many places were read in part is counted', many.scope.partly === 7, String(many.scope.partly));
+  ok('limits: every place read in part is listed under its reason, however many the note leaves out', many.scope.inPart.flatMap((w) => w.at).length === 7 && many.scope.inPart.some((w) => w.at.length > 5) && many.scope.short.some((s) => /, and \d+ more$/.test(s)), JSON.stringify(many.scope.inPart));
   const pushed = notesOf('said-pushed', "const rows = []\napp.post('/', (c) => { rows.push(1, 2, 3, 4, 5, 6, 7, 8, 9); return c.text('ok') })\napp.get('/', (c) => c.json(rows))");
   ok('limits: more things put in a list at once than are followed is said', pushed.every((n) => n === 1), JSON.stringify(pushed));
   const loop = notesOf('said-loop', `app.post('/', async (c) => { ${long(3)}\n let last = null\n for (const row of await c.req.json()) { last = row.id }\n return c.json({ last }) })`);
