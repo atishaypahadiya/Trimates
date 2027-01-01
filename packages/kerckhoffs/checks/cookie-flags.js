@@ -44,7 +44,6 @@ import { boundAt } from '../lib/bindings.js';
 import { parseText } from '../lib/parse.js';
 import { ASIDE, isAside, outsideRoutes } from '../lib/aside.js';
 import { callsIn, follower } from '../lib/follow.js';
-import { textsOf } from '../lib/guards.js';
 
 export const CHECK = 'cookie-flags';
 const CODE = /\.(?:[cm]?js|ts|jsx|tsx)$/;
@@ -119,48 +118,18 @@ function givenBack(tokens, a, b) {
   }
   return all.length === 1 && isPunct(tokens[all[0]], '{') ? all[0] : -1;
 }
-// Whether the name at i stands in an import: then what it is was for follow() to say.
-function importedHere(tokens, i) {
-  let k = i;
-  while (k > 0 && i - k < 60 && !isPunct(tokens[k], ';') && !isPunct(tokens[k], ')') && !isName(tokens[k], ['import', 'const', 'from'])) k--;
-  return isName(tokens[k], 'import');
-}
-// The body of the one function or method of a name in a project, for a call
-// of something handed over, whose own code is not told by an import.
-function onlyOne(follow, project, name) {
-  const found = [];
-  for (const { file, text } of textsOf(follow, project)) {
-    if (TESTY.test(file) || !text.includes(name)) continue;
-    const ctx = follow.at(file);
-    if (!ctx) return null;
-    const { tokens } = ctx;
-    for (let i = 0; i < tokens.length; i++) {
-      if (!isName(tokens[i], name)) continue;
-      const open = isPunct(tokens[i + 1], '(') ? i + 1 : isPunct(tokens[i + 1], '=') || isPunct(tokens[i + 1], ':') ? i + 2 + (isName(tokens[i + 2], 'async') ? 1 : 0) : -1;
-      const close = open > 0 && isPunct(tokens[open], '(') ? closing(tokens, open) : -1;
-      if (close < 0) continue;
-      let at = close + 1;
-      if (isPunct(tokens[at], ':')) while (at < close + 12 && !isPunct(tokens[at], '{') && !isPunct(tokens[at], ';') && !isPunct(tokens[at], '=>')) at++;
-      const arrow = isPunct(tokens[at], '=>');
-      if (arrow) at++;
-      if (arrow && isPunct(tokens[at], '(')) found.push({ ctx, range: [at - 1, closing(tokens, at)] });
-      else if (isPunct(tokens[at], '{') && (arrow || isPunct(tokens[i + 1], '(')) && !isPunct(tokens[i - 1], '.')) found.push({ ctx, range: [at, closing(tokens, at)] });
-    }
-  }
-  return found.length === 1 ? found[0] : null;
-}
 // Options built somewhere else: the same Map, or null where that was not followed.
-function builtElsewhere(follow, project, ctx, arg, depth = 0) {
+function builtElsewhere(follow, ctx, arg, depth = 0) {
   if (!ctx || !arg || depth > 3) return null;
   const { tokens } = ctx;
   const [a, b] = arg;
   const call = callsIn(tokens, a, b).find((c) => c.start === a);
-  const def = a === b && tokens[a].type === 'name' ? follow.define(ctx, tokens[a].value) : call ? [follow.target(ctx, call)].find((d) => d?.range) ?? (call.chain.length === 1 && !tokens.some((t, i) => t.type === 'name' && t.value === call.name && importedHere(tokens, i)) ? onlyOne(follow, project, call.name) : null) : null;
+  const def = a === b && tokens[a].type === 'name' ? follow.define(ctx, tokens[a].value) : call ? follow.target(ctx, call) : null;
   if (!def?.range) return null;
   const [x, y] = def.range;
   const at = def.ctx.tokens;
   const open = isPunct(at[x], '{') && a === b ? x : call ? givenBack(at, x, y) : -1;
-  if (open < 0) return a === b && (x !== a || def.ctx !== ctx) ? builtElsewhere(follow, project, def.ctx, [x, y], depth + 1) : null;
+  if (open < 0) return a === b && (x !== a || def.ctx !== ctx) ? builtElsewhere(follow, def.ctx, [x, y], depth + 1) : null;
   return objectAt(at, open, constsOf(at).objects);
 }
 
@@ -359,7 +328,7 @@ export function run(root) {
     let tokens;
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     const counts = {};
-    for (const c of cookiesIn(tokens, text, starts.size ? starts.get(projectOf(root, file)) : null, file, (arg) => builtElsewhere(follow, projectOf(root, file) ?? '.', follow.at(file), arg))) {
+    for (const c of cookiesIn(tokens, text, starts.size ? starts.get(projectOf(root, file)) : null, file, (arg) => builtElsewhere(follow, follow.at(file), arg))) {
       cookies++;
       const t = tokens[c.at];
       const missing = [];
