@@ -26,7 +26,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { follower, callsIn, expressionEnd } from '../lib/follow.js';
-import { authAt, dataOp, answers, find, judgeApps, signUp, writes, NO_SESSION } from '../lib/app/judge.js';
+import { authAt, dataOp, answers, filters, find, judgeApps, refusals, signUp, writes, NO_SESSION } from '../lib/app/judge.js';
 import { asksWho, before, behind, byCookie, isRouter, provedByProgram } from '../lib/guards.js';
 import { flat, isName, isPunct } from '../lib/js.js';
 import { TESTY } from './secret-in-url.js';
@@ -105,7 +105,7 @@ const extensionOf = (locations, file) => checked({
   strength: 'MUST', cwe: ['CWE-287', 'CWE-306'], asvs: ['v5.0.0-6.8.2'], top10: ['A07:2025'],
   fix: { kind: 'guided', locations, note: FIX },
 }, file);
-const believed = (r, file, who, at) => `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it makes a session of the ${who} it is sent (${at.file === file ? 'line ' : `${at.file}:`}${at.line}), and asks for no password, code or token that proves who is calling. Anyone who knows the ${who} of somebody can sign in as them. Take the token the provider gave, verify it on the server, and read the ${who} from it.`;
+const believed = (r, file, who, at, doubt) => `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it makes a session of the ${who} it is sent (${at.file === file ? 'line ' : `${at.file}:`}${at.line}), ${doubt ? `and nothing was seen that proves who is calling. If nothing does, anyone` : `and asks for no password, code or token that proves who is calling. Anyone`} who knows the ${who} of somebody can sign in as them. Take the token the provider gave, verify it on the server, and read the ${who} from it.`;
 const LOOSELY = (who) => `the request names a ${who}, and whether there is an account behind it to get into could not be told`;
 const NEW_ACCOUNT = 'the route also makes something new, and it may be the account of whoever signs up';
 
@@ -116,11 +116,13 @@ const SIGNS = (v) => v.call && (/^(?:SignJWT|jwtSign|signJWT|signAsync)$/.test(v
 const isSession = (e) => e.type === 'cookie' && !e.gone && SESSION_COOKIE.test(e.name?.v ?? '') && !NO_SESSION.test(e.name?.v ?? '');
 const givenBack = (trace, v) => trace.events.some((e) => isSession(e) && e.v && !!find(e.v, (w) => w === v)) || answers(trace).some((e) => !!find(e.v.k === 'resp' ? e.v.body ?? e.v : e.v, (w) => w === v));
 const ofSession = (trace, e) => (isSession(e) ? [e.v] : e.type === 'call' && SIGNS(e.v) && givenBack(trace, e.v) ? e.v.args ?? [] : null);
+// A record found by the name that was sent.
+const lookedUp = (v, field) => { const sent = (q) => !!q && !!find(q, (w) => w.src?.in === 'body' && w.src.path.at(-1) === field); const row = find(v, (w) => !!w.call && (dataOp(w) ? !dataOp(w).write : /^(?:find|lookup|exists|get)/i.test(w.name ?? ''))); return !!row && (dataOp(row) ? filters(dataOp(row)) : row.args ?? []).some(sent); };
 const FOR_DEVELOPERS = /(?:^|[/_-])(?:dev|test|demo|debug|local|mock)(?:[/_-]|$)/i;
 const sentWho = (v) => find(v, (w) => w.src?.in === 'body' && WHO.test(w.src.path.at(-1) ?? ''), (w) => !!w.call && !!dataOp(w));
 function inApps(root) {
   const out = [];
-  out.push(...judgeApps(root, CHECK, META, 'whether they sign in whoever the request names', (r) => {
+  out.push(...judgeApps(root, CHECK, META, 'whether they sign in whoever the request names', (r, unknown) => {
     if (r.method !== 'POST' || signUp(r, apps(root).routes.filter((q) => q.core === r.core)) === 'ordinary') return false;
     for (const [i, e] of r.trace.events.entries()) {
       const who = (e.own || e.mine) && ofSession(r.trace, e)?.map((v) => v && sentWho(v)).find(Boolean);
@@ -128,6 +130,9 @@ function inApps(root) {
       const auth = authAt(r.trace, e.facts, i);
       if (auth.ok) continue;
       const field = who.src.path.at(-1);
+      // Only for an address that was looked up and has no account: a sign-up, which takes nobody's.
+      if ([...e.facts].some((f) => f.v && f.t === false && lookedUp(f.v, field))) return false;
+      if (FOR_DEVELOPERS.test(r.path) && refusals(r.trace).some((q) => [403, 404].includes(q.status) || q.status >= 500 && !q.e.own && !q.e.mine)) { unknown('its name says that it is for whoever works on the app, and where the app refuses it was not followed'); return false; }
       const made = writes(r.trace).some(({ op }) => MAKES.test(op.verb ?? '') && OF_PEOPLE.test(op.table ?? ''));
       // An account made with a password of its own is a sign-up, and nobody else's.
       if (made && r.trace.events.some((q) => q.type === 'call' && (q.v.args ?? []).some((v) => v && find(v, (w) => w.src?.in === 'body' && /pass|pwd/i.test(w.src.path.at(-1) ?? ''))))) return false;
@@ -141,7 +146,7 @@ function inApps(root) {
               : made ? NEW_ACCOUNT : LOOSE.test(field) ? LOOSELY(field) : FOR_DEVELOPERS.test(r.path) ? 'its name says that it is for whoever works on the app, and whether it is there for others could not be told' : null;
       const f = finding({
         specialist: 'kerckhoffs', check: CHECK, severity: 'error', fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-        message: believed(r, r.file, field, at), floor: 'security', detection: ['static'], rules: ['AUZ-02'],
+        message: believed(r, r.file, field, at, doubt), floor: 'security', detection: ['static'], rules: ['AUZ-02'],
         where: { endpoints: [{ method: r.method, route: r.path }], locations }, extension: extensionOf(locations, r.file),
       });
       out.push(doubt ? byHand(f, doubt) : f);
@@ -205,7 +210,7 @@ export function run(root) {
       const locations = at.line === route.line ? [route] : [route, at];
       const f = finding({
         specialist: 'kerckhoffs', check: CHECK, severity: 'error', fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: made !== null ? believed(r, file, who, at) : `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it finds the account by the ${who} it is sent (line ${at.line}) and hands back a session for it, and asks for no password, code or token that proves who is calling. Anyone who knows the ${who} of an account gets into it. Take the token the provider gave, verify it on the server, and read the ${who} from it.`,
+        message: made !== null ? believed(r, file, who, at, doubt ?? quiet.seen) : `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it finds the account by the ${who} it is sent (line ${at.line}) and hands back a session for it, and asks for no password, code or token that proves who is calling. Anyone who knows the ${who} of an account gets into it. Take the token the provider gave, verify it on the server, and read the ${who} from it.`,
         floor: 'security', detection: ['static'], rules: ['AUZ-02'],
         where: { endpoints: [{ method: r.method, route: r.path }], locations },
         extension: extensionOf(locations, file),

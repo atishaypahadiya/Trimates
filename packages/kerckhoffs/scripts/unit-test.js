@@ -3770,6 +3770,15 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'Hono: a digest of the address, and no session', hono("const { email } = await c.req.json(); const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(c.env.PEPPER), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']); const index = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(email)); return c.json({ index });"), 'nothing');
   const made = hono("const { email, password } = await c.req.json(); await c.env.DB.prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)').bind(email, await bcrypt.hash(password, 10)).run(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });");
   says(C, 'Hono: an account made with a password', { ...made, 'src/app.ts': made['src/app.ts'].replace('/enter', '/register') }, 'nothing');
+  says(C, 'Hono: an account made where the address has none', hono("const { email } = await c.req.json(); const had = await c.env.DB.prepare('SELECT id FROM users WHERE email = ?').bind(email).first(); if (had) return c.json({}, 409); await c.env.DB.prepare('INSERT INTO users (email) VALUES (?)').bind(email).run(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });"), 'nothing');
+  const dev = hono("const { email } = await c.req.json(); return c.json({ token: await sign({ email }, c.env.JWT_SECRET) });")['src/app.ts'].replace('/enter', '/dev/login');
+  {
+    const dir = join(UNIT, 'login-for-developers');
+    for (const [name, text] of Object.entries({ ...hono(''), 'src/app.ts': dev.replace("app.post(", "app.use('/dev/*', async (c, next) => { if (c.env.MODE !== 'dev') return c.json({}, 404); return next(); });\napp.post(") })) { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text); }
+    const all = scan(dir, { only: [C], measured: true }).findings.filter((x) => x.check === C);
+    ok('sign-in-unproven: Hono: a login for developers that the app refuses elsewhere is one that was not judged', all.length === 1 && !all[0].kerckhoffs.byHand && all[0].kerckhoffs.notJudged?.routes.some((x) => x.path === '/dev/login' && /works on the app/.test(x.why)), all.map((x) => x.message).join('; '));
+  }
+  says(C, 'Hono: the same that nothing refuses', { ...hono(''), 'src/app.ts': dev }, 'by hand');
   says(C, 'Hono: a cookie with the address in it', hono("const { email } = await c.req.json(); setCookie(c, 'session', email); return c.json({ ok: true });"), 'problem');
   says(C, 'the body is checked elsewhere', app(`const body = req.body; await screen(body); const user = await db.user.findUnique({ where: { email: body.email } }); res.json({ token: issue(user) });`), 'by hand');
 }
