@@ -67,6 +67,11 @@ describe('what a copy showed, joined to what was read on this Mac', () => {
     const got = proveLive(joinSeen(report([seen('ssrf', ['/b'])], { apart: true }), host.places, () => true), 1, host.findings, (s) => s, scope);
     expect('error' in got ? got : got.findings.map((f) => [f.routes, f.proof.state])).toEqual([[['GET /a'], 'couldnt-test'], [['GET /b'], 'proved']]);
   });
+  it("is joined to nothing when it worked only from the app's own machine", () => {
+    const own = placesIn([read('limiter-spoofable-key', [3], ['/login'])]);
+    const near = { ...seen('limiter-spoofable-key', ['/login']), kerckhoffs: { live: { beside: 'unknown' } } };
+    expect(JSON.parse(joinSeen(report([near], { apart: true }), own, () => true)).findings.map((f: F) => f.detection.join('+'))).toEqual(['static', 'live']);
+  });
   it('takes nothing from the copy that says it was read and not seen', () => {
     const joined = joinSeen(report([read('ssrf', [3], ['/a']), { ...seen('ssrf', ['/a']), detection: ['static', 'live'] }], { apart: true }), placesIn([]), () => true);
     const got = proveLive(joined, 1, [{ rule: 'ssrf', severity: 'medium', file: 'server.js', line: 3, message: 'm' }], (s) => s, scope);

@@ -295,6 +295,8 @@ const name = (f, lf) => { const had = f.where.endpoints ?? []; f.where = { ...f.
 const linesOfSeen = (live) => Object.fromEntries([...new Set(live.findings.flatMap((f) => (f.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`)))].filter((at) => live.answersAt.has(at)).map((at) => [at, [...(live.answersAt.get(at) ?? [])]]));
 export function mergeLive(findings, live, answersAt = new Map()) {
   for (const lf of live) {
+    // Not seen from where a caller would be, it confirms nothing that was read.
+    if (lf.kerckhoffs.live.beside) { findings.push(lf); continue; }
     const eps = (lf.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`);
     const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`)))
       ?? (lf.check === 'error-detail' ? findings.find((x) => x.check === lf.check && x.detection.includes('static') && x.where.locations?.some((l) => eps.some((e) => answersAt.get(e)?.has(`${l.file}:${l.line}`)))) : null) : null;

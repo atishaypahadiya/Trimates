@@ -9,6 +9,10 @@
 // - The host is resolved again before every request, and the request goes
 //   to that loopback address itself, so nothing between the check and the
 //   connection can point it elsewhere.
+// - In a throwaway copy alone, a request may also go to this machine's own
+//   address on its network, to ask as somebody who is not on the app's own
+//   machine. Such a request does not leave the machine: the address is looked
+//   up among its own again before each one.
 // - No redirect is followed, on loopback or off it: a 3xx is a response
 //   like any other, and its Location is only ever read.
 // - Bodies are capped (1 MB; the rest is not read, and the answer says it
@@ -24,6 +28,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns/promises';
+import { networkInterfaces } from 'node:os';
 import { isIP } from 'node:net';
 
 export const LOOPBACK = new Set(['127.0.0.1', '::1']);
@@ -60,6 +65,12 @@ export async function resolveLoopback(host, resolver = lookup) {
   return addrs.includes('127.0.0.1') ? '127.0.0.1' : addrs[0];
 }
 
+// This machine's own address that is not loopback, or null.
+export function besideLoopback(interfaces = networkInterfaces) {
+  const own = Object.values(interfaces()).flat().filter((a) => a && !a.internal && !/^fe80:/i.test(a.address));
+  return (own.find((a) => a.family === 'IPv4') ?? own[0])?.address ?? null;
+}
+
 // Set-Cookie headers to [{ name, value, attrs: { lowercased: value|true } }].
 export function parseSetCookie(lines) {
   return [lines ?? []].flat().map((line) => {
@@ -80,13 +91,16 @@ export function parseSetCookie(lines) {
 // (a cookie jar or a bearer token, from signIn); log records each request
 // (method, path, as, status), never bodies, cookies or tokens. elsewhere: as a
 // page on another site sends it, with the cookies a browser adds to that.
-export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) {
+// beside: from this machine's own address that is not loopback, and only
+// where interfaces is given.
+export function client(target, { resolver = lookup, timeoutMs = TIMEOUT, interfaces = null } = {}) {
   const sessions = new Map();
   const log = [];
   // Every request sent, answered or not: what a request budget counts.
   let sent = 0;
-  async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false, elsewhere = false }) {
-    const address = await resolveLoopback(target.host, resolver);
+  async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false, elsewhere = false, beside = false }) {
+    const address = beside ? interfaces && besideLoopback(interfaces) : await resolveLoopback(target.host, resolver);
+    if (!address) throw new Error('there is no address to ask from but loopback');
     const h = { host: target.hostHeader, 'user-agent': 'kerckhoffs-live', accept: 'application/json, text/html;q=0.9, */*;q=0.1', ...headers };
     const session = as ? sessions.get(as) : null;
     const kept = [...session?.saved ?? []].filter(([k]) => !elsewhere || !session.held.has(k));
@@ -103,7 +117,7 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     const started = process.hrtime.bigint();
     const res = await new Promise((resolve, reject) => {
       const req = lib.request({
-        host: address, port: target.port, method, path: `${target.base}${path}`, headers: h, agent: false,
+        host: address, port: target.port, method, path: `${target.base}${path}`, headers: h, agent: false, ...(beside ? { localAddress: address } : {}),
         timeout: timeoutMs, family: address.includes(':') ? 6 : 4, maxHeaderSize: MAX_HEADERS,
         // Certificates are verified as usual; a self-signed one on loopback
         // is trusted through NODE_EXTRA_CA_CERTS, or the app served over http.

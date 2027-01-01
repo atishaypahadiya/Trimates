@@ -1180,6 +1180,56 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a limit shown only in headers, keyed on the socket: no limiter-spoofable-key', !on('/api/token/draft7', 'limiter-spoofable-key').length && !on('/api/otp/draft8', 'limiter-spoofable-key').length);
   }
   {
+    // The same trick asked from another address, in a copy only. ::1 stands for it here, so that nothing listens on the network.
+    const POSTS = ['/api/login/near', '/api/login/far', '/api/login/near-refused', '/api/login/far-refused'];
+    const dir = join(UNIT, 'live-limits-beside');
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
+    writeFileSync(join(dir, 'server.js'), `${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
+    const ask = async ({ both, copy = true, first = 0, interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
+      const counts = new Map();
+      const from = [];
+      const answer = (req, res) => {
+        const at = req.socket.remoteAddress.replace('::ffff:', '');
+        const said = req.headers['x-forwarded-for'];
+        const who = said && (req.url.includes('far') || at === '127.0.0.1') ? said : at;
+        const n = (counts.get(`${req.url} ${who}`) ?? (at === '::1' ? first : 0)) + 1;
+        counts.set(`${req.url} ${who}`, n);
+        from.push({ at, url: req.url, said });
+        const most = req.url.endsWith('refused') ? 5 : 100;
+        req.resume();
+        res.writeHead(req.url.includes('no-such') ? 404 : n > most ? 429 : 401, { 'content-type': 'application/json', ...(most === 100 ? { 'ratelimit-limit': '100', 'ratelimit-remaining': String(Math.max(0, 100 - n)) } : {}) });
+        res.end('{"error":"wrong"}');
+      };
+      const one = createServer(answer);
+      await new Promise((r) => one.listen(0, '127.0.0.1', r));
+      const { port } = one.address();
+      const two = createServer(answer);
+      if (both) await new Promise((r, no) => two.once('error', no).listen(port, '::1', r));
+      const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], copy, interfaces, env: {} });
+      one.close();
+      if (both) two.close();
+      const f = (path) => p.findings.find((x) => x.check === 'limiter-spoofable-key' && x.where.endpoints[0].route === path);
+      return { from, said: POSTS.map((path) => `${f(path)?.severity} ${f(path)?.kerckhoffs.live.beside ?? 'seen'} ${p.probed.find((x) => x.check === 'limiter-spoofable-key' && x.route === path)?.outcome}`), f };
+    };
+    const open = await ask({ both: true });
+    ok('live, in a copy: a header believed only from the app\'s own machine weighs little and is not seen; one believed from elsewhere is', open.said.join() === 'info own not-seen,error seen seen,info own not-seen,error seen seen', open.said.join());
+    ok('live, in a copy: each says in its words which it was', /only for a request from the app's own machine/.test(open.f('/api/login/near')?.message) && /any caller writes\. Asked from another address, it did the same\./.test(open.f('/api/login/far')?.message), open.f('/api/login/far')?.message);
+    const beside = open.from.filter((x) => x.at === '::1');
+    const asked = POSTS.map((u) => beside.filter((x) => x.url === u).length).join();
+    ok('live, in a copy: no more than four requests where the count is told, and two past the refusal where it is not', asked === '3,4,7,8', asked);
+    ok('live, in a copy: every address made up for it is one kept for documents', open.from.every((x) => !x.said || x.said.startsWith('203.0.113.')));
+    const shut = await ask({ both: false });
+    ok('live, in a copy: an app that listens only on its own machine is not judged, and says why', shut.said.every((x) => x === 'error unknown unclear') && /is not known: the app listens only on its own machine\./.test(shut.f('/api/login/far').message), `${shut.said.join()} ${shut.f('/api/login/far')?.message}`);
+    const used = await ask({ both: true, first: 5 });
+    ok('live, in a copy: a limit used up before the first attempt from there tells nothing, and is not asked on', used.said.slice(2).every((x) => x === 'error unknown unclear') && used.from.filter((x) => x.at === '::1' && x.url.endsWith('refused')).length === 2, used.said.join());
+    const none = await ask({ both: true, interfaces: () => ({ lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true }] }) });
+    ok('live, in a copy: with no other address nothing is asked from one', none.said.every((x) => x === 'error unknown unclear') && none.from.every((x) => x.at === '127.0.0.1'), none.said.join());
+    const mine = await ask({ both: true, copy: false });
+    ok('live: outside a copy nothing is asked from another address', mine.from.every((x) => x.at === '127.0.0.1') && mine.said.every((x) => x === 'error seen seen'), mine.said.join());
+  }
+  {
     // A control that answers 503 with Retry-After is an error, not a refusal: it is still used.
     const { p, one, on, msg } = await probeLimits('live-limits-control-5xx', ['/api/login/none'], ['/api/health'], (url) => (url === '/api/health' ? { status: 503, headers: { 'retry-after': '30' } } : {}));
     ok('live: a control route answering 503 with Retry-After is not read as refused', one('/api/login/none', 'error', /nothing limits guessing/) && on('/api/login/none')[0].kerckhoffs.live.timing.control === '/api/health' && !p.notes.some((n) => /was refused/.test(n)), msg('/api/login/none'));

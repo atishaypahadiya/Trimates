@@ -30,7 +30,8 @@ import { answers, authAt } from '../lib/app/judge.js';
 import { MISSING_ID, absent, limitsIn, unsafe } from '../lib/app/send.js';
 import { covers } from '../lib/app/paths.js';
 import { meetAll } from '../lib/app/values.js';
-import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
+import { networkInterfaces } from 'node:os';
+import { besideLoopback, client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
 import { perFile } from '../lib/isolate.js';
 import { noTime, PROBING, timeFor } from '../lib/room.js';
@@ -240,11 +241,11 @@ const req = (r, extra = {}) => ({ method: r.method, path: r.path, as: r.as, stat
 // The rate-limit probe's request budget: five routes at their most.
 export const RATE_BUDGET = 5 * ROUTE_MOST;
 
-export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false } = {}) {
+export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false, interfaces = networkInterfaces } = {}) {
   const gaps = [];
   const notes = [];
   const out = [];
-  const http = client(target, resolver ? { resolver } : {});
+  const http = client(target, { ...(resolver ? { resolver } : {}), ...(copy ? { interfaces } : {}) });
   let routes = routeTable(root, gaps);
   // One target serves one app. With routes in more than one project, which
   // one it serves is not known, and probing another's routes would read
@@ -275,7 +276,8 @@ export async function probe(root, { target, live = null, env = process.env, only
     const at = `${opts.method ?? 'GET'} ${(opts.path ?? '/').split('?')[0]}`;
     if (paced) await limit.room(at);
     const r = await http.request(opts);
-    limit.heard(at, r.status, r.headers);
+    // Somebody else's count says nothing of what is left for the probe's own address.
+    if (!opts.beside) limit.heard(at, r.status, r.headers);
     if (!['GET', 'HEAD', 'OPTIONS'].includes(opts.method ?? 'GET') && !opts.elsewhere && lacksFormToken(r)) http.log.at(-1).noToken = true;
     return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
   };
@@ -324,7 +326,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     return true;
   };
   const tenth = (v) => Math.round(v * 10) / 10;
-  const add = (check, { severity, endpoints = [], locations = [], key, message, note, requests, timing, rules }) => {
+  const add = (check, { severity, endpoints = [], locations = [], key, message, note, requests, timing, rules, beside }) => {
     const m = META[check];
     out.push(finding({
       specialist: 'kerckhoffs', check, severity: severity ?? m.severity,
@@ -334,7 +336,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       where: { ...(endpoints.length ? { endpoints } : {}), ...(locations.length ? { locations } : {}) },
       extension: checked({
         strength: m.strength, cwe: m.cwe, ...(m.asvs ? { asvs: m.asvs } : {}), top10: m.top10,
-        live: { requests: requests.map(({ method, path, as, status, header }) => ({ method, path, as, status, ...(header ? { header } : {}) })), ...(timing ? { timing: { control: timing.control, ...(timing.baseline !== undefined ? { controlFirst: tenth(timing.controlFirst), baseline: tenth(timing.baseline) } : {}), rounds: timing.rounds.map(({ first, median, control, net, slowed }) => ({ first: tenth(first), median: tenth(median), ...(control !== undefined ? { control: tenth(control), net: tenth(net) } : {}), slowed })) } } : {}) },
+        live: { ...(beside ? { beside } : {}), requests: requests.map(({ method, path, as, status, header }) => ({ method, path, as, status, ...(header ? { header } : {}) })), ...(timing ? { timing: { control: timing.control, ...(timing.baseline !== undefined ? { controlFirst: tenth(timing.controlFirst), baseline: tenth(timing.baseline) } : {}), rounds: timing.rounds.map(({ first, median, control, net, slowed }) => ({ first: tenth(first), median: tenth(median), ...(control !== undefined ? { control: tenth(control), net: tenth(net) } : {}), slowed })) } } : {}) },
         ...((locations.length || anchor) ? { fix: { kind: 'guided', locations: locations.length ? locations : [anchor], note } } : {}),
       }),
     }));
@@ -650,6 +652,70 @@ export async function probe(root, { target, live = null, env = process.env, only
     });
   });
 
+  // The probe asks from the app's own machine, and an app may believe X-Forwarded-For from there alone, where its own
+  // proxy stands. In a copy the same is asked again from the machine's other address: plainly until the count falls or
+  // the limit is met, once under a made-up address, and once plainly. seen: the header is believed from there too;
+  // own: it is not; unknown: with why.
+  const besides = async (r, n, policy) => {
+    const asked = [];
+    const body = { email: `kerckhoffs-probe-beside-${n}@example.invalid`, username: `kerckhoffs-probe-beside-${n}`, password: 'kerckhoffs-probe-wrong-password' };
+    const post = async (header) => {
+      const res = await send({ method: 'POST', path: r.path, body, beside: true, ...(header ? { headers: { 'x-forwarded-for': header } } : {}) });
+      const h = limitHeaders(res.headers);
+      asked.push({ ...res, ...(header ? { header: `X-Forwarded-For: ${header}` } : {}) });
+      return { status: res.status, h, no: refusal(res.status, h), left: (p) => h.counters[p]?.remaining ?? null };
+    };
+    const made = `203.0.113.${100 + n}`;
+    const end = (from, why) => ({ from, ...(why ? { why } : {}), asked });
+    try {
+      let had = null;
+      for (let k = 0; k < ROUNDS * (BURST + 1); k++) {
+        const now = await post();
+        if (now.no) {
+          if (!k) return end('unknown', 'the first attempt from there was refused already, by a limit that was used up before it');
+          const spoofed = await post(made);
+          if (spoofed.no) return end('own');
+          if (noAnswer(spoofed.status)) return end('unknown', `it answered ${spoofed.status} there`);
+          return (await post()).no ? end('seen') : end('unknown', 'its limit there did not hold from one attempt to the next');
+        }
+        if (noAnswer(now.status) || now.status >= 500) return end('unknown', `it answered ${now.status} there`);
+        const was = had && policy !== null ? had.left(policy) : null;
+        const is = policy !== null ? now.left(policy) : null;
+        had = now;
+        if (was === null || is === null || is >= was) continue;
+        const spoofed = await post(made);
+        const s = spoofed.left(policy);
+        if (s !== null && (s < is || (s === is && spoofed.no))) return end('own');
+        if (s === null || s <= is || spoofed.no) return end('unknown', 'its count there did not say whether the header was believed');
+        const last = (await post()).left(policy);
+        return last !== null && last < is ? end('seen') : end('unknown', 'its count there did not go on falling');
+      }
+      return end('unknown', 'no limit was met from there');
+    } catch (e) {
+      return end('unknown', e.code === 'ECONNREFUSED' ? 'the app listens only on its own machine' : `it could not be asked from there (${e.message})`);
+    }
+  };
+  // what: what the header did, seen from the app's own machine.
+  const spoofable = async (r, n, { policy, what, requests }) => {
+    const said = { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r) };
+    const note = 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.';
+    const before = http.sent();
+    const b = copy ? await besides(r, n, policy) : null;
+    const aside = http.sent() - before;
+    const all = [...requests, ...(b?.asked ?? [])];
+    const row = probed.find((p) => p.check === 'limiter-spoofable-key' && p.method === r.method && p.route === r.path);
+    if (!b || b.from === 'seen') add('limiter-spoofable-key', { ...said, requests: all, note, message: `${what}: the limiter keys on a header any caller writes.${b ? ` Asked from another address${PRIVATE.test(besideLoopback(interfaces) ?? '') ? ', one of a private network' : ''}, it did the same.` : ''}` });
+    else if (b.from === 'own') {
+      if (row) Object.assign(row, { outcome: 'not-seen', reason: 'the app believes X-Forwarded-For only from its own machine' });
+      add('limiter-spoofable-key', { ...said, severity: 'info', requests: all, beside: 'own', message: `POST ${r.path} counts attempts by X-Forwarded-For only for a request from the app's own machine. Asked from another address, the header changed nothing. That is as it should be where your own proxy runs on that machine and writes the header itself.`, note: 'Nothing to change where the only way to the app is a proxy on the same machine that writes X-Forwarded-For anew. Look at how yours sets it.' });
+    } else {
+      const why = `the trick works from the app's own machine, and whether it works from anywhere else is not known: ${b.why}`;
+      if (row) Object.assign(row, { outcome: 'unclear', reason: why });
+      add('limiter-spoofable-key', { ...said, requests: all, beside: 'unknown', message: `${what}. That was asked from the app's own machine. Whether it works from anywhere else is not known: ${b.why}.`, note });
+    }
+    return aside;
+  };
+
   // ---- auth-rate-limit and limiter-spoofable-key (k28, k30) ----
   // Each sign-in route gets ROUNDS rounds: a first attempt, then a burst of
   // BURST, one request at a time (never in parallel), each round under a
@@ -786,9 +852,8 @@ export async function probe(root, { target, live = null, env = process.env, only
         const was = counters?.[fell.policy]?.remaining;
         const s1 = limitHeaders(spoofed.headers).counters[fell.policy]?.remaining ?? null;
         const s2 = limitHeaders(again.headers).counters[fell.policy]?.remaining ?? null;
-        if (was != null && s1 !== null && s2 !== null && s1 > was && s2 < was) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [fell.res, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
-          message: `POST ${r.path} counts attempts (${said}), but the next attempt with X-Forwarded-For set to another address gets a fresh count (${s1} remaining), and one without it goes on falling (${s2}): the limiter keys on a header any caller writes.`,
-          note: 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.' });
+        if (was != null && s1 !== null && s2 !== null && s1 > was && s2 < was) aside += await spoofable(r, tested.length, { policy: fell.policy, requests: [fell.res, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
+          what: `POST ${r.path} counts attempts (${said}), but the next attempt with X-Forwarded-For set to another address gets a fresh count (${s1} remaining), and one without it goes on falling (${s2})` });
         return;
       }
       if (limited) {
@@ -796,9 +861,8 @@ export async function probe(root, { target, live = null, env = process.env, only
         if (!wants('limiter-spoofable-key')) return;
         const spoofed = await send({ method: 'POST', path: r.path, body, headers: { 'x-forwarded-for': '203.0.113.77' } });
         const again = await send({ method: 'POST', path: r.path, body });
-        if (spoofed.status !== 429 && again.status === 429) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [limited, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
-          message: `POST ${r.path} limits after repeated attempts (${limited.status}), but the next attempt with X-Forwarded-For set to another address answers ${spoofed.status}, and one without it is limited again: the limiter keys on a header any caller writes.`,
-          note: 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.' });
+        if (spoofed.status !== 429 && again.status === 429) aside += await spoofable(r, tested.length, { policy: null, requests: [limited, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
+          what: `POST ${r.path} limits after repeated attempts (${limited.status}), but the next attempt with X-Forwarded-For set to another address answers ${spoofed.status}, and one without it is limited again` });
         return;
       }
       if (!wants('auth-rate-limit')) return;
@@ -865,6 +929,8 @@ export async function probe(root, { target, live = null, env = process.env, only
   return { findings: out, notes, gaps, left, requests: http.log.length, probed, answersAt: new Map(routes.filter((r) => r.app).map((r) => [`${r.method} ${r.path}`, r.answersAt])) };
 }
 
+// An app may believe every private address, and a caller from the internet has none.
+const PRIVATE = /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|f[cd])/i;
 // A limiter's refusal: a 429, or Retry-After on another 4xx. A 5xx is an
 // error, not a limit, whatever it sends with it.
 const refusal = (status, h) => status === 429 || (status >= 400 && status < 500 && h.retryAfter !== null);
