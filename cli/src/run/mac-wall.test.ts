@@ -45,7 +45,7 @@ describe.skipIf(process.platform !== 'darwin')("the fence round Lima's own proce
     await serve({ path: join(at, 'lima', 'b.sock') });
     writeFileSync(join(at, 'fence.sb'), (await wall(`mac_fence ${ssh} ${join(at, 'lima')}`)).out);
     const own = Object.entries(networkInterfaces()).flatMap(([n, l]) => (l ?? []).filter((a) => !a.scopeid || n === 'en0').map((a) => (a.scopeid ? `${a.address}%${n}` : a.address)));
-    const hosts = [...new Set(['127.0.0.1', '0.0.0.0', '::1', '::', '::ffff:127.0.0.1', ...own])];
+    const hosts = [...new Set(['127.0.0.1', '0.0.0.0', '::1', '::', '::ffff:127.0.0.1', ...own, ...own.filter((a) => /^[\d.]+$/.test(a)).map((a) => `::ffff:${a}`)])];
     const script = `const net = require('net'), dgram = require('dgram');
       const to = (o) => new Promise((ok) => { const s = net.connect({ ...o, timeout: 3000 }); s.on('connect', () => ok('open')).on('timeout', () => ok('timeout')).on('error', (e) => ok(e.code)); });
       const udp = (port) => new Promise((ok) => { const s = dgram.createSocket('udp4').on('error', (e) => ok(e.code)).on('message', () => ok('answered')); s.bind(port, '127.0.0.1', () => s.send('x', ${ssh}, '127.0.0.1', (e) => e && ok(e.code))); });
@@ -61,7 +61,7 @@ describe.skipIf(process.platform !== 'darwin')("the fence round Lima's own proce
     };
     const every = (x: string) => hosts.map(() => x);
     expect(await asked([process.execPath, '-e', script])).toEqual({ mac: every('open'), ssh: every('open'), path: ['open', 'open'], udp: 'answered' });
-    expect(await asked(['/usr/bin/sandbox-exec', '-f', 'fence.sb', process.execPath, '-e', script])).toEqual({ mac: every('EPERM'), ssh: every('open'), path: ['EPERM', 'open'], udp: 'EPERM' });
+    expect(await asked(['/usr/bin/sandbox-exec', '-f', 'fence.sb', process.execPath, '-e', script])).toEqual({ mac: every('EPERM'), ssh: hosts.map((h) => (h.includes(':') ? 'EPERM' : 'open')), path: ['EPERM', 'open'], udp: 'EPERM' });
   });
 
   it('keeps what a program inside it starts, also once that program is gone', async () => {
