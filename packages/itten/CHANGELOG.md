@@ -19,6 +19,9 @@ Added:
 - `heading-divider` (CRF-02): a heading that starts right under the line above it.
 - `node inspector/app.js <url> <url> ... --out <dir> [--src <folder>]` reads several pages of one app at 390 and 1280 px, clicks nothing, and says at most ten things once for the whole app, each in one short sentence first: the sizes it uses, the strays, and the token, rule or class that sets them.
 - With `--src`, a finding of `app.js` brings the edits that settle it (`itten.fix`), where one shared place does. An edit that may also change what was fine is an offer (`itten.offer`), and a finding with neither says why (`itten.unready`).
+- `app.js` judges each cause of a finding by itself, so one colour that a library writes no longer holds back the edit of your own. What an edit leaves out stands in `itten.rest`, by name.
+- A size or a style that only one element has is edited where that element is written, when the place is certain: the app's other copies of the same classes stay. Labels get the id of their field, and a file is named only when it is surely the page's.
+- The edit of a colour reckons with a ground that is made of the same colour, and does not come when another pair of the app would become hard to read.
 
 Fixed:
 

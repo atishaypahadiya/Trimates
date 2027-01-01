@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { load, wear, shed, ratio, blend, hex, within, refusedReport, NO_WORKER, HIDE_TEXT_CSS, TIMEOUTS, VERSION, PHONE_WIDTH } from './inspect.js';
 import { measures } from './measures.js';
 import { openSource } from './source.js';
-import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours } from './ready.js';
+import { fieldText, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours, joins } from './ready.js';
 import { attach } from './locate.js';
 import { decodePng } from './png.js';
 import { toFinding, REPORT } from './finding.js';
@@ -39,7 +39,7 @@ const shortly = (paths) => and([...new Set(paths.map(short))]);
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 
 // ------------------------------------------------------- what sets a value
-const LONG = { 'font-size': ['font'], 'padding-top': ['padding', 'padding-block', 'padding-block-start'], height: ['block-size'], 'min-height': ['min-block-size'], 'align-items': ['place-items'] };
+const LONG = { 'font-size': ['font'], 'padding-top': ['padding', 'padding-block', 'padding-block-start'], height: ['block-size'], 'min-height': ['min-block-size'], 'align-items': ['place-items'], 'background-color': ['background'] };
 const INHERITED = new Set(['font-size', 'color']);
 export const setters = (prop) => [prop, ...(LONG[prop] ?? [])];
 
@@ -57,7 +57,7 @@ function winner(rules, inline, props) {
 }
 
 // The declaration that gives an element a value: { selector, value, inherited }, or null for the browser's own.
-async function whyOf(src, sel, prop, cache, classesUp) {
+async function whyOf(src, sel, prop, cache, whoUp) {
   const { root } = await src.cdp.send('DOM.getDocument', { depth: 0 });
   const { nodeId } = await src.cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: sel }).catch(() => ({ nodeId: 0 }));
   if (!nodeId) return null;
@@ -66,12 +66,12 @@ async function whyOf(src, sel, prop, cache, classesUp) {
   if (!m) return null;
   const own = winner(m.matchedCSSRules ?? [], m.inlineStyle, setters(prop));
   const passes = (w) => /^(inherit|unset|revert|revert-layer|currentcolor|1em|100%)$/i.test(w.value.trim());
-  if (own && !(INHERITED.has(prop) && passes(own))) return { ...own, prop };
+  if (own && !(INHERITED.has(prop) && passes(own))) return { ...own, prop, el: await whoUp(0) };
   // The browser's own rule, as it has for a field's font or a link's colour, comes before what the parents have.
   if (!INHERITED.has(prop) || (!own && (m.matchedCSSRules ?? []).some((r) => r.rule.origin === 'user-agent' && r.rule.style.cssProperties.some((p) => setters(prop).includes(p.name))))) return null;
   for (const [i, up] of (m.inherited ?? []).entries()) {
     const w = winner(up.matchedCSSRules ?? [], up.inlineStyle, setters(prop));
-    if (w && !passes(w)) return { ...w, prop, inherited: true, by: own?.selector ?? null, classes: await classesUp(i + 1) };
+    if (w && !passes(w)) { const el = await whoUp(i + 1); return { ...w, prop, inherited: true, by: own?.selector ?? null, classes: el?.classes ?? '', el }; }
   }
   return null;
 }
@@ -82,12 +82,20 @@ const classIn = (selector) => {
   return m ? m[1].replace(/\\([0-9a-f]{1,6}) ?/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/\\(.)/g, '$1') : null;
 };
 
+// Where a class list is written, when that is certain: the one text in the project that can hold it, or the one
+// element on that page that it can be. Without that no place is named.
+function certain(code, held, el, page) {
+  if (!held || held.sure) return held;
+  const { tag } = code.markup.place(el, page), a = tag?.attrs.find((x) => x.name === 'class');
+  return a ? { ...code.at(tag, a.at), places: 1 } : null;
+}
+
 // The cause of a value: the token, the rule or the class list to change, and where it is written.
-export function causeOf(code, why, prop, classes = '', page = undefined) {
+export function causeOf(code, why, prop, classes = '', page = undefined, el = null) {
   prop = why?.prop ?? prop;
-  if (!why) { const at = classes ? code?.classes(classes, null, page) : null; return { kind: 'none', name: `the browser's own ${prop}`, ...at }; }
+  if (!why) { const at = classes && code ? certain(code, code.classes(classes, null, page), el, page) : null; return { kind: 'none', name: `the browser's own ${prop}`, ...at }; }
   if (why.selector === null) return { kind: 'style', name: 'a style attribute' };
-  const token = prop === 'color' ? /var\(\s*(--[\w-]+)/.exec(why.value)?.[1] : null;
+  const token = /^(background-)?color$/.test(prop) ? /var\(\s*(--[\w-]+)/.exec(why.value)?.[1] : null;
   if (token && !/^--tw-/.test(token)) {
     const at = code?.token(token);
     if (at || !code) return { kind: 'token', name: at?.name ?? token, ...at };
@@ -95,7 +103,7 @@ export function causeOf(code, why, prop, classes = '', page = undefined) {
   const at = code?.rule(why.selector, setters(prop));
   if (at) return { kind: 'rule', name: why.selector, ...at };
   const cls = classIn(why.selector);
-  const held = cls && code ? code.classes(why.inherited ? why.classes ?? '' : classes, cls, page) : null;
+  const held = cls && code ? certain(code, code.classes(why.inherited ? why.classes ?? '' : classes, cls, page), why.el ?? el, page) : null;
   return cls ? { kind: 'class', name: cls, ...held } : { kind: 'rule', name: why.selector };
 }
 const placeText = (c) => (c?.file ? `${c.file}:${c.line}` : '');
@@ -150,7 +158,14 @@ async function readPage(browser, url, width) {
     if (/[/+]json\b/.test(got.type)) return { ...got, raw: true };
     const facts = await within(TIMEOUTS.check * 1000, `measuring ${url}`, () => page.evaluate(measures));
     const src = await attach(page), cache = new Map();
-    const above = (sel) => (n) => page.evaluate(([s, k]) => { let e = document.querySelector(s); while (e && k-- > 0) e = e.parentElement; return (e?.getAttribute('class') || '').replace(/\s+/g, ' ').trim(); }, [sel, n]);
+    const above = (sel) => (n) => page.evaluate(([s, k]) => {
+      let e = document.querySelector(s);
+      while (e && k-- > 0) e = e.parentElement;
+      if (!e) return null;
+      const own = (x) => ({ tag: x.localName, classes: (x.getAttribute('class') || '').replace(/\s+/g, ' ').trim() }), up = [];
+      for (let a = e.parentElement; a && a !== document.body && up.length < 5; a = a.parentElement) up.push(own(a));
+      return { ...own(e), attrs: Object.fromEntries(['id', 'name', 'type'].map((x) => [x, e.getAttribute(x) ?? ''])), up };
+    }, [sel, n]);
     const why = (sel, prop) => whyOf(src, sel, prop, cache, above(sel));
     await within(TIMEOUTS.check * 1000, `reading the rules of ${url}`, async () => {
       for (const c of facts.controls) {
@@ -168,7 +183,11 @@ async function readPage(browser, url, width) {
       for (const l of facts.labels) l.why = await why(l.words, 'font-size');
     });
     await within(TIMEOUTS.check * 1000, `reading the colours of ${url}`, () => shade(page, facts));
-    for (const t of facts.texts) if (t.contrast && t.contrast < (t.large ? 3 : 4.5)) t.why = await why(t.sel, 'color');
+    for (const t of facts.texts) if (t.contrast && t.contrast < (t.large ? 3 : 4.5)) {
+      t.why = await why(t.sel, 'color');
+      // One after the other: each look-up asks for the document anew, which ends the node ids of the one before.
+      for (const [i, g] of (t.grounds ?? []).entries()) t.grounds[i] = { ...g, why: await why(g.sel, 'background-color') };
+    }
     return { ...got, facts };
   } finally { await ctx.close().catch(() => {}); }
 }
@@ -197,6 +216,7 @@ export function judge(pages, code = null) {
   const where = (xs) => { const n = pagesOf(xs).length; return n === 1 ? `on ${short(pagesOf(xs)[0])}` : `on ${n} pages`; };
   if (code) for (const p of pages) if (p.facts) code.see(p.path, p.facts.lists, p.facts.ids);
   const tools = { code, classIn, setters, causeOf };
+  const ids = new Set(pages.flatMap((p) => p.facts?.ids ?? []));
   // The same button in every row of a list, or in the header of every page, is one button.
   const one = (c) => [c.kind, c.region, c.classes, c.text.replace(/\d+/g, '#') || c.name].join('|');
   // What is in the header, the footer or the menu is there once for the app; in the page itself, once a page.
@@ -205,8 +225,8 @@ export function judge(pages, code = null) {
   const once = (xs, key) => [...by(xs, (x) => `${place(x)}|${key(x)}`).values()].map((same) => ({ ...same[0], on: pagesOf(same) }));
   // The cause that covers most of them. One class is one cause, however many places write it out.
   const mainCause = (xs, prop, why) => {
-    const groups = [...by(xs.map((x) => causeOf(code, why(x), prop, x.classes, x.page)), (c) => `${c.kind}|${c.name}`).values()].sort((a, b) => b.length - a.length);
-    const main = groups[0] ?? [], sites = [...by(main.flatMap((c) => c.sites ?? []), placeText)].sort((a, b) => b[1].length - a[1].length);
+    const groups = [...by(xs.map((x) => causeOf(code, why(x), prop, x.classes, x.page, x)), (c) => `${c.kind}|${c.name}`).values()].sort((a, b) => b.length - a.length);
+    const main = groups[0] ?? [], sites = [...by(main.filter((c) => c.kind === 'class' && c.file).map(({ file, line }) => ({ file, line })), placeText)].sort((a, b) => b[1].length - a[1].length);
     return { cause: main[0] && { ...main[0], ...(groups.length > 1 ? { share: main.length, total: xs.length, others: groups.length - 1 } : {}), ...(sites.length ? { ...sites[0][1][0], places: sites.length } : {}) } };
   };
   // A few of the words on it, so a head stays one short sentence. Without words, what it is.
@@ -238,7 +258,7 @@ export function judge(pages, code = null) {
   if (loose.length) {
     say('label-loose', 80, { head: loose.length === 1 ? `Tapping the label ${called(loose[0].text, '', 3)} does nothing.` : `Tapping labels like ${called(loose[0].text, '', 3)} does nothing.`, count: loose.length, pages: pagesOf(loose), elements: elements(loose),
       message: `${plural(loose.length, 'label')} ${loose.length === 1 ? 'is' : 'are'} joined to no field, ${where(loose)}: ${quoted(loose.map((l) => l.text))}. A screen reader has no name for ${loose.length === 1 ? 'the field' : 'those fields'} either.`,
-      change: 'Give each field an id and its label a for with the same id.', fix: code && { none: 'each label needs the id of its own field, one by one' } });
+      change: 'Give each field an id and its label a for with the same id.', fix: code && joins(tools, loose, ids) });
   }
 
   // --- a control inside a control
@@ -255,6 +275,7 @@ export function judge(pages, code = null) {
   const passing = [...by(texts.filter((t) => t.contrast >= 4.5), (t) => t.colour.join()).values()].filter((xs) => xs.length > 1);
   const named = (c) => `${hex(c)}${c[3] < 1 ? ` at ${Math.round(c[3] * 100)}%` : ''}`;
   const faint = texts.filter((t) => t.why !== undefined && t.contrast < (t.large ? 3 : 4.45));
+  const everyText = all('texts').filter((t) => t.contrast), settled = new Map();
   const tinted = (t) => chroma(t.colour) > CHROMA || chroma(t.under) > CHROMA;
   for (const [check, lot] of [['faint-text', faint.filter((t) => !tinted(t))], ['faint-colour', faint.filter(tinted)]]) {
     if (!lot.length) continue;
@@ -264,9 +285,10 @@ export function judge(pages, code = null) {
     const next = passing.map((ys) => ({ c: ys[0].colour, n: ys.length, r: ratio(blend(ys[0].colour, ys[0].colour[3], ground), ground) })).filter((y) => y.r >= 4.5 && chroma(y.c) <= CHROMA + 20).sort((a, b) => a.r - b.r)[0];
     const pair = (t) => (check === 'faint-colour' ? `${named(t.xs[0].colour)} on ${hex(t.ground)}` : named(t.xs[0].colour));
     const others = rest.slice(0, 4).map((t) => `${pair(t)} (${t.xs.length}, ${where(t.xs)}, ${t.worst}:1)`);
-    say(check, first.widget ? 40 : check === 'faint-text' ? 85 : 84, { head: check === 'faint-text' ? `The gray of ${called(xs[0].text, '', 3)} is too faint to read.` : `The words ${called(xs[0].text, '', 3)} are too faint on their colour.`, count: lot.length, pages: pagesOf(lot), elements: elements(told.flatMap((t) => t.xs.slice(0, 3))), cause: main.cause, shown: { kind: 'page', what: 'contrast', value: worst, scale: [4.5] },
+    const fix = code && colours(tools, lot, { faint, fine: texts.filter((t) => !faint.includes(t)), every: everyText }, settled), turned = fix?.turned?.find((x) => x.texts.includes(xs[0]));
+    say(check, first.widget ? 40 : check === 'faint-text' ? 85 : 84, { head: check === 'faint-text' ? `The gray of ${called(xs[0].text, '', 3)} is too faint to read.` : `The words ${called(xs[0].text, '', 3)} are too faint on their colour.`, count: lot.length, pages: pagesOf(lot), elements: elements(told.flatMap((t) => t.xs.slice(0, 3))), cause: turned?.cause ?? main.cause, shown: { kind: 'page', what: 'contrast', value: worst, scale: [4.5] },
       message: `${check === 'faint-text' ? `The gray ${named(colour)}` : `${pair(first)}`} is in ${plural(xs.length, 'text')} ${where(xs)}, ${sizesOf[0]}${sizesOf.length > 1 ? ` to ${sizesOf.at(-1)}` : ''} px: ${worst}:1${check === 'faint-text' ? ` on ${hex(ground)}` : ''}, where text needs 4.5:1.${others.length ? ` Also too faint: ${and(others)}${rest.length > 4 ? `, and ${rest.length - 4} more` : ''}.` : ''}`,
-      change: next ? `Your ${named(next.c)}, used in ${plural(next.n, 'text')}, has ${Math.round(next.r * 10) / 10}:1 on the same ground.` : 'Darken the text or its ground until it has 4.5:1.', fix: code && colours(tools, lot, texts.filter((t) => !faint.includes(t))) });
+      change: turned ? 'Change the ground until the words on it have 4.5:1.' : next ? `Your ${named(next.c)}, used in ${plural(next.n, 'text')}, has ${Math.round(next.r * 10) / 10}:1 on the same ground.` : 'Darken the text or its ground until it has 4.5:1.', fix });
   }
 
   // --- button heights
@@ -285,19 +307,23 @@ export function judge(pages, code = null) {
       message: `Buttons with an outline are higher than the same buttons without one: ${and(ordered.map((p) => p.hs.map(([h]) => h).sort((x, y) => x - y).join(' and ')))} px. Their padding is the same and the outline comes on top, so ${plural(ordered.length, 'size')} ${ordered.length === 1 ? 'shows' : 'show'} as ${ordered.reduce((n, p) => n + p.hs.length, 0)}. For example ${quoted(low.map((c) => c.text), 1)} beside ${quoted(high.map((c) => c.text), 1)}.`,
       change: 'Give the buttons without an outline a transparent one of the same width.', fix: code && (gaps.length === 1 ? outlines(tools, low, high, gaps[0] / 2) : { none: 'their outlines are not of one width' }) });
   }
+  const rowsOf = (width) => pages.filter((p) => p.facts && (!width || p.width === width)).flatMap((p) => p.facts.rows.map((r) => ({ page: p.path, a: p.facts.controls[r.a], b: p.facts.controls[r.b] })));
   const measured = sizes(buttons.map((c) => ({ size: same(c.h), c })));
   // A size that is an option of the component the main size comes from was chosen: a system, and no stray.
   const chosen = (c, mains, why) => !!code && mains.some((m) => code.option(...[c, m].map((x) => ({ classes: x.classes, token: classIn(why(x)?.selector), page: x.page }))));
   const height = (c) => c.why?.height;
-  const reasoned = (c, prop, why) => !!causeOf(code, why, prop, c.classes).reason;
-  const strayed = measured.filter((g) => g.stray).map((g) => ({ ...g, items: g.items.map((i) => i.c).filter((c) => !reasoned(c, 'height', height(c)) && !chosen(c, measured.find((m) => m.value === g.stray).items.map((i) => i.c), height)) })).filter((g) => g.items.length);
+  const reasoned = (c, prop, why) => !!causeOf(code, why, prop, c.classes, c.page, c).reason;
+  // As high as most of the bar or menu it stands in: it was made to fit there.
+  const atHome = (c) => c.group?.same >= 2 && c.group.same * 2 >= c.group.of;
+  const strayed = measured.filter((g) => g.stray).map((g) => ({ ...g, items: g.items.map((i) => i.c).filter((c) => !atHome(c) && !reasoned(c, 'height', height(c)) && !chosen(c, measured.find((m) => m.value === g.stray).items.map((i) => i.c), height)) })).filter((g) => g.items.length);
   const options = new Set(measured.filter((g) => g.stray && g.items.every(({ c }) => chosen(c, measured.find((m) => m.value === g.stray).items.map((i) => i.c), height))).flatMap((g) => g.items.map((i) => i.c.h)));
   const strayHeights = new Set([...strayed.map((g) => g.value), ...[...options].map(same)]);
   if (strayed.length) {
+    const own = (g) => [...by(g.items, (c) => c.h)].sort((a, b) => a[0] - b[0]), lone = strayed.reduce((n, g) => n + own(g).length, 0);
     const xs = strayed.flatMap((g) => g.items), m = mainCause(xs, 'height', (c) => c.why?.height), raw = sizes(buttons.map((c) => ({ size: c.h }))), top = measured[0];
     say('button-height', 61, { head: `Your buttons come in ${plural(raw.length, 'height')}, mostly ${top.value} px.`, count: xs.length, pages: pagesOf(plain.filter((c) => xs.some((x) => one(x) === one(c)))), elements: elements(xs), cause: m.cause, shown: { kind: 'page', what: 'height', value: strayed[0].value, scale: measured.filter((g) => !g.stray).map((g) => g.value).sort((a, b) => a - b) },
-      message: `Your buttons are ${listed(raw)} px high; ${top.value} is the one you use most. ${upper(plural(strayed.length, 'stray'))}: ${and(strayed.map((g) => `${g.value} ${quoted(g.items.map((c) => c.text || c.name), 2)}, next to your ${g.stray}`))}.`,
-      change: `Bring ${strayed.length === 1 ? 'it' : 'them'} to ${and([...new Set(strayed.map((g) => g.stray))].map(String))} px.`, fix: code && heights(tools, strayed.flatMap((g) => g.items.map((el) => ({ el, to: Math.round((el.h + g.stray - g.value) * 10) / 10 }))), all('controls', DESK)) });
+      message: `Your buttons are ${listed(raw)} px high; ${top.value} is the one you use most. ${upper(plural(lone, 'stray'))}: ${and(strayed.map((g) => `${and(own(g).map(([h, cs]) => `${h} ${quoted(cs.map((c) => c.text || c.name), 2)}`))}, next to your ${g.stray}`))}.`,
+      change: `Bring ${lone === 1 ? 'it' : 'them'} to ${and([...new Set(strayed.map((g) => g.stray))].map(String))} px.`, fix: code && heights(tools, strayed.flatMap((g) => g.items.map((el) => ({ el, to: Math.round((el.h + g.stray - g.value) * 10) / 10 }))), all('controls', DESK), { rows: rowsOf(DESK) }) });
   }
 
   // --- the same words, another size on another page
@@ -321,14 +347,14 @@ export function judge(pages, code = null) {
   const used = by(uniq(all('controls').filter((c) => c.boxed && c.kind !== 'checkbox'), one), (c) => `${c.kind}|${c.h}`);
   const uses = (c) => used.get(`${c.kind}|${c.h}`)?.length ?? 0;
   const pairOf = (r) => [r.a.kind, r.a.classes, r.a.text || r.a.name, r.b.kind, r.b.classes, r.b.text || r.b.name].join('|');
-  const misses = once(beside.map((r) => ({ ...r, region: r.a.region })), pairOf).map((r) => { const [off, kept] = uses(r.a) < uses(r.b) ? [r.a, r.b] : [r.b, r.a]; return { ...r, off, kept, cause: causeOf(code, off.why?.height, 'height', off.classes, r.page) }; })
+  const misses = once(beside.map((r) => ({ ...r, region: r.a.region })), pairOf).map((r) => { const [off, kept] = uses(r.a) < uses(r.b) ? [r.a, r.b] : [r.b, r.a]; return { ...r, off, kept, cause: causeOf(code, off.why?.height, 'height', off.classes, r.page, off) }; })
     .filter((r) => !r.cause.reason);
   if (misses.length) {
     const kinds = [...by(misses, (r) => `${r.off.kind}|${r.off.h}|${r.kept.kind}|${r.kept.h}`).values()].map((xs) => ({ xs })).sort((a, b) => pagesOf(b.xs).length - pagesOf(a.xs).length || b.xs.length - a.xs.length);
     const [{ xs }] = kinds, main = mainCause(xs.map((r) => ({ ...r.off, page: r.page })), 'height', (c) => c.why?.height);
     say('row-height', 68, { head: `${called(xs[0].off.text || xs[0].off.name, `One ${xs[0].off.kind}`)} is ${Math.round(Math.abs(xs[0].off.h - xs[0].kept.h) * 10) / 10} px ${xs[0].off.h < xs[0].kept.h ? 'shorter' : 'taller'} than ${called(xs[0].kept.text || xs[0].kept.name, `the ${xs[0].kept.kind}`)} beside it.`, count: misses.length, pages: pagesOf(misses), elements: elements(misses.flatMap((r) => [{ ...r.off, text: r.off.text || r.off.name }, { ...r.kept, text: r.kept.text || r.kept.name }])), cause: main.cause, shown: { kind: 'page', what: 'height', value: xs[0].off.h, scale: [xs[0].kept.h] },
       message: `${upper(and(kinds.slice(0, 4).map((k) => `a ${k.xs[0].off.kind} of ${k.xs[0].off.h} px beside a ${k.xs[0].kept.kind} of ${k.xs[0].kept.h}, ${where(k.xs)}${k.xs.length > 1 ? ` in ${k.xs.length} rows` : ''}`)))}${kinds.length > 4 ? `, and ${kinds.length - 4} more pairs` : ''}. Side by side, their edges miss each other.`,
-      change: 'Give both of a pair one height.', fix: code && heights(tools, misses.map((r) => ({ el: { ...r.off, page: r.page }, to: r.kept.h })), all('controls')) });
+      change: 'Give both of a pair one height.', fix: code && heights(tools, misses.map((r) => ({ el: { ...r.off, page: r.page }, to: r.kept.h })), all('controls'), { rows: rowsOf(), apart: true }) });
   }
 
   // --- two fields in one row, one lower than the other
@@ -358,17 +384,18 @@ export function judge(pages, code = null) {
   const BROWSER_BLUE = 212;
   if (blue.length && accent && Math.abs(hue(accent) - BROWSER_BLUE) > 15) {
     const dead = blue.map((c) => c.why?.color).find((w) => w?.selector && !w.inherited && classIn(w.selector));
-    const cause = causeOf(code, dead, dead ? 'accent-color' : 'accent colour', blue[0].classes);
+    const cause = causeOf(code, dead, dead ? 'accent-color' : 'accent colour', blue[0].classes, blue[0].page, blue[0]), fix = code && accentColour(tools, accent, hex(accent), checks.some((c) => c.held));
     say('checkbox-blue', 58, { head: 'Your checkboxes turn browser blue, not your own colour.', count: blue.length, pages: pagesOf(blue), elements: elements(blue), cause: cause.file ? cause : undefined,
       message: `${blue.length === checks.length ? (checks.length === 1 ? 'The one checkbox' : `All ${checks.length} checkboxes`) : `${blue.length} of ${checks.length} checkboxes`} turn${blue.length === 1 ? 's' : ''} the browser's blue when checked, ${where(blue)}, while the app's colour is ${hex(accent)}.`,
-      change: `Set accent-color to ${hex(accent)} once, on the page's root.`, fix: code && accentColour(tools, accent, hex(accent)) });
+      change: `Set accent-color to ${hex(accent)} once, ${fix?.narrow ? 'for checkboxes and radio buttons' : 'on the page\'s root'}.`, fix });
   }
 
   // --- the head of a card: its button beside the title, or fallen under it
   for (const [cls, xs] of by(uniq(all('heads', DESK), (h) => h.page + h.title), (h) => h.classes)) {
     const under = xs.filter((h) => h.under), level = xs.filter((h) => !h.under);
     if (!under.length || !level.length) continue;
-    const at = code?.classes(cls);
+    const wraps = code && cls.split(' ').map((c) => code.rule(`.${c}`, ['flex-wrap', 'flex-flow'])).find((r) => r && /\bwrap\b/.test(r.decl.value));
+    const held = code?.classes(cls), at = wraps ?? (held && certain(code, held, { ...under[0], text: '' }, under[0].page));
     say('head-wrap', 64, { head: `${called(under[0].text, 'One button')} drops under its title; elsewhere it stands beside.`, count: under.length, pages: pagesOf(under), elements: elements(under), cause: at ? { kind: 'class', name: cls, ...at } : undefined, key: cls,
       message: `The same card head puts its button at the right ${plural(level.length, 'time')} and lets it fall under the text ${plural(under.length, 'time')}: ${quoted(under.map((h) => h.text), 2)} under ${quoted(under.map((h) => h.title), 2)}, ${where(under)}. A longer text pushes the button down.`,
       change: 'Let the text wrap in the room that is left, and keep the button from wrapping.', fix: code && headRow(tools, cls, xs) });
@@ -378,7 +405,7 @@ export function judge(pages, code = null) {
   const caps = uniq(all('controls', DESK).filter((c) => c.cap), (c) => c.page);
   const widths = [...by(caps, (c) => c.cap.w)].sort((a, b) => b[1].length - a[1].length);
   if (caps.length >= 3 && widths.length > 1 && widths[0][1].length > widths[1][1].length) {
-    const off = widths.slice(1).flatMap(([, xs]) => xs), cause = causeOf(code, off[0].cap.why, 'max-width', off[0].cap.classes);
+    const off = widths.slice(1).flatMap(([, xs]) => xs), cause = causeOf(code, off[0].cap.why, 'max-width', off[0].cap.classes, off[0].page, off[0].cap);
     say('filter-width', 48, { head: `Your search field is ${off[0].cap.w > widths[0][0] ? 'wider' : 'narrower'} on ${short(off[0].page)} than elsewhere.`, count: off.length, pages: pagesOf(off), elements: elements(off), cause, shown: { kind: 'page', what: 'width', value: off[0].cap.w, scale: [widths[0][0]] },
       message: `The search field over a list is ${widths[0][0]} px wide on ${plural(widths[0][1].length, 'page')} and ${and(widths.slice(1).map(([w, xs]) => `${w} px on ${shortly(pagesOf(xs))}`))}.`,
       change: `Make it ${widths[0][0]} px there too.`, fix: code && widthEdits(tools, off, widths[0][1]) });
@@ -388,9 +415,9 @@ export function judge(pages, code = null) {
   const labels = uniq(all('labels', DESK).filter((l) => /field|select|text area/.test(l.kind ?? '')), (l) => l.page + l.text);
   const styles = [...by(labels, (l) => `${l.size}|${l.family}|${l.caps}`).values()].sort((a, b) => b.length - a.length);
   if (styles.length > 1 && styles[0].length >= 4) {
-    const own = styles[0][0], off = styles.slice(1).flat().filter((l) => !causeOf(code, l.why, 'font-size', l.classes).reason && !chosen(l, styles[0], (x) => x.why));
+    const own = styles[0][0], off = styles.slice(1).flat().filter((l) => !causeOf(code, l.why, 'font-size', l.classes, l.page, l.worded).reason && !chosen(l, styles[0], (x) => x.why));
     if (off.length && off.length * 4 <= styles[0].length) {
-      const m = mainCause(off, 'font-size', (l) => l.why), told = (l) => `${l.size} px ${l.family}${l.caps ? ' in capitals' : ''}`;
+      const m = mainCause(off.map((l) => ({ ...l, ...l.worded })), 'font-size', (l) => l.why), told = (l) => `${l.size} px ${l.family}${l.caps ? ' in capitals' : ''}`;
       say('label-style', 46, { head: `The label ${called(off[0].text)} does not look like your others.`, count: off.length, pages: pagesOf(off), elements: elements(off), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: off[0].size, scale: [own.size] },
         message: `${plural(off.length, 'field label')} ${off.length === 1 ? 'is' : 'are'} out of your style, ${where(off)}: ${quoted(off.map((l) => l.text))} in ${told(off[0])}, while ${styles[0].length} others are ${told(own)}.`,
         change: 'Use the label the other fields use.', fix: code && labelEdits(tools, off, styles[0]) });
@@ -439,15 +466,15 @@ function written(f, n) {
     seen: { light: `${PHONE}, ${DESK}` }, first: 'app', title: TITLES[check], rule: 'The app\'s own measures', crops: [], head, pages, change,
     ...(cause ? { cause: Object.fromEntries(['kind', 'name', 'file', 'line', 'places', 'share', 'others'].filter((k) => cause[k] !== undefined).map((k) => [k, cause[k]])) } : {}),
     ...(shown ? { shown } : {}), ...(n >= MOST ? { below: true } : {}),
-    ...(fix?.edits ? { fix: { kind: 'auto', edits: fix.edits } } : fix?.offer ? { offer: { edits: fix.offer, note: fix.note } } : fix?.none ? { unready: fix.none } : {}),
+    ...(fix?.edits ? { fix: { kind: 'auto', edits: fix.edits } } : {}), ...(fix?.offer ? { offer: { edits: fix.offer, note: fix.note } } : {}), ...(fix?.rest ? { rest: fix.rest } : {}), ...(fix?.none ? { unready: fix.none } : {}),
   }, at ?? pages[0]);
   if (cause?.file) out.where = { locations: [{ file: cause.file, line: cause.line }], ...out.where };
   return out;
 }
 
-const readySaid = ({ fix, offer, unready }) => {
+const readySaid = ({ fix, offer, rest, unready }) => {
   const at = (edits) => and([...new Set(edits.map((e) => `${e.file}:${e.line}`))]);
-  return fix ? ` An edit is ready in ${at(fix.edits)}.` : offer ? ` On offer in ${at(offer.edits)}: ${offer.note}.` : unready ? ` No edit is ready: ${unready}.` : '';
+  return [fix && ` An edit is ready in ${at(fix.edits)}.`, offer && ` On offer in ${at(offer.edits)}: ${offer.note}.`, rest && ` Left without an edit: ${rest}.`, unready && ` No edit is ready: ${unready}.`].filter(Boolean).join('');
 };
 const told = (report) => report.findings.filter((f) => !f.itten.below);
 function page(report) {

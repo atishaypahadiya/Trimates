@@ -158,5 +158,6 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `offer.edits[].length` | integer | yes | minimum 0 |  |
 | `offer.edits[].replace` | string | yes |  |  |
 | `offer.note` | string | yes |  |  |
+| `rest` | string |  |  | On a finding about a whole app, beside fix or offer: what of it they do not settle, by name, and why. |
 | `unready` | string |  |  | On a finding about a whole app: why it brings no edit, in one clause. |
 | `broken` | array |  |  |  |

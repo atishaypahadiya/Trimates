@@ -1,10 +1,13 @@
 // The edits that settle a finding about a whole app, where one shared place
 // settles it: in the project's own source, with a value the app has already or
 // a number a rule asks for. Each maker returns { edits }, { offer, note } when
-// the change would reach what was fine, or { none: why }.
+// the change would reach what was fine, or { none: why }. One that judges its
+// causes apart can return edits and an offer together, and { rest } for what
+// neither settles.
 
 import { extname } from 'node:path';
 import { positionOf } from './edits.js';
+import { attr, classesOf } from './markup.js';
 
 const SHEET = new Set(['.css', '.scss', '.less', '.pcss', '.postcss']);
 const FIELD_TAGS = ['input', 'select', 'textarea'];
@@ -78,6 +81,11 @@ function tokenEdit(spot, token, value) {
   const at = ` ${spot.text.slice(spot.at + 1, spot.end - 1).replace(/\s/g, ' ')} `.indexOf(` ${token} `);
   return at < 0 ? null : replaceAt(spot, spot.at + 1 + at, token.length, value);
 }
+// The same in the class attribute of one element, where the class must stand once.
+function classEdit(t, token, value) {
+  const hits = t.attrs.filter((a) => a.name === 'class').flatMap((a) => [...a.value.matchAll(/[^\s"'`]+/g)].filter(([c]) => c === token).map((m) => a.at + m.index));
+  return hits.length === 1 ? replaceAt(t, hits[0], token.length, value) : null;
+}
 const written = (code, at) => Math.max(at.places, code.copies(at.spot));
 const manyTimes = (n) => `it is written out ${n} times and shared nowhere`;
 
@@ -106,11 +114,14 @@ function setOne({ code, classIn, setters }, { el, why, to }, kept, rest) {
   if (!token || !family(token)) return none('no line of yours sets the size');
   const at = code.classes(el.classes, token, el.page);
   if (!at) return none('where it is written was not found');
-  if (written(code, at) > 1) return none(manyTimes(written(code, at)));
-  if (rest.some((r) => classIn(r.why?.selector) === token && code.classes(r.el.classes, token, r.el.page)?.spot === at.spot)) return none('the same line sets a size that is fine');
+  // Written again and again, but this one element strays: its own place, if it can be told.
+  const many = written(code, at) > 1 || !at.sure, one = many ? code.markup.place(why.el ?? el, el.page) : null;
+  if (many && !one.tag) return none(written(code, at) > 1 ? `${manyTimes(written(code, at))}, and ${one.none}` : one.none);
+  const sameLine = (r) => (many ? code.markup.fits(one.tag, r.el) && [undefined, one.tag].includes(code.markup.place(r.el, r.el.page).tag) : code.classes(r.el.classes, token, r.el.page)?.spot === at.spot);
+  if (rest.some((r) => classIn(r.why?.selector) === token && sameLine(r))) return none('the same line sets a size that is fine');
   if (family(token) === 'p') return none('the same value sets its width');
   const kin = kept.map((k) => classIn(k.why?.selector)).find((t) => t && family(t) === family(token) && !code.rule(`.${t}`, props));
-  return kin ? { edit: tokenEdit(at.spot, token, kin) } : none('no other of yours has the size it needs');
+  return kin ? { edit: many ? classEdit(one.tag, token, kin) : tokenEdit(at.spot, token, kin) } : none('no other of yours has the size it needs');
 }
 
 function together(results) {
@@ -124,38 +135,122 @@ function together(results) {
   return edits.size ? { edits: [...edits.values()] } : none('no line of yours sets the size');
 }
 
-// cases: the controls that stray, each with the height it should have.
-export function heights(tools, cases, all) {
+const named = (t) => `"${(t ?? '').replace(/["…]/g, '').trim().slice(0, 28)}"`;
+const listOf = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs.join(''));
+const sayRest = (left) => [...new Set(left.map((x) => x.why))].map((why) => { const words = [...new Set(left.filter((x) => x.why === why).map((x) => named(x.text)))]; return `${listOf(words.slice(0, 2))}${words.length > 2 ? ` and ${words.length - 2} more` : ''}: ${why}`; }).join('; ');
+// The edits of those that have one, and of the rest, by name, why not. items: { text, result }.
+function apart(items) {
+  const left = items.filter((x) => !x.result.edit).map((x) => ({ text: x.text, why: x.result.none ?? 'the line could not be read' }));
+  const made = left.length < items.length ? together(items.filter((x) => x.result.edit).map((x) => x.result)) : null;
+  if (made?.edits) return { ...made, ...(left.length ? { rest: sayRest(left) } : {}) };
+  return made ?? none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
+}
+
+// cases: the controls that stray, each with the height it should have. rows: the pairs that stand side by side.
+export function heights(tools, cases, all, { rows = [], apart: each = false } = {}) {
   const wrap = (el) => ({ el, why: el.why?.height });
   // The same control on another page, or alone in its row there, is the stray again and not one that is fine.
   const same = (x) => `${x.kind}|${x.classes}|${x.h}`, strays = new Set(cases.map((c) => same(c.el)));
   const rest = all.filter((x) => x.boxed && !strays.has(same(x))).map(wrap);
-  return together(cases.map(({ el, to }) => {
+  // As the page has them, with their own borders: two that stand side by side must be level when it is done.
+  const after = (x) => cases.find((c) => same(c.el) === same(x))?.to ?? x.h;
+  const uneven = (el) => rows.flatMap(({ a, b }) => (same(a) === same(el) ? [[a, b]] : same(b) === same(el) ? [[b, a]] : [])).find(([a, b]) => Math.abs(after(a) - after(b)) >= 0.75);
+  const results = cases.map(({ el, to }) => {
+    const off = uneven(el), call = (x) => named(x.text || x.name);
+    if (off) return none(`${call(off[0])} would be ${after(off[0])} px high and ${call(off[1])} beside it ${after(off[1])}`);
     const why = el.why?.height, pads = why?.prop === 'padding-top';
     if (pads && !near(el.padding[0], el.padding[2])) return none('it is not the same above and below');
     const kept = rest.filter((r) => r.why?.prop === why?.prop && (pads ? near(r.el.padding[0], el.padding[0] + (to - el.h) / 2) : near(r.el.h, to)));
     return setOne(tools, { el, why, to }, kept, rest);
-  }));
+  });
+  return each ? apart(cases.map((c, i) => ({ text: c.el.text || c.el.name, result: results[i] }))) : together(results);
 }
 
-export const widths = (tools, off, kept) => together(off.map((c) => setOne(tools, { el: { classes: c.cap.classes, page: c.page }, why: c.cap.why }, kept.map((k) => ({ why: k.cap.why })), kept.map((k) => ({ el: { classes: k.cap.classes, page: k.page }, why: k.cap.why })))));
+export const widths = (tools, off, kept) => together(off.map((c) => setOne(tools, { el: { ...c.cap, page: c.page }, why: c.cap.why }, kept.map((k) => ({ why: k.cap.why })), kept.map((k) => ({ el: { ...k.cap, page: k.page }, why: k.cap.why })))));
 
 // ------------------------------------------------- a label in the others' style
 const OF_TEXT = /^((text|font|tracking|leading)-.+|uppercase|lowercase|capitalize|italic)$/;
-export function labels({ code, classIn }, off, kept) {
+// The kind of a text class, so that one of a kind is changed for another: a size for a size, a colour for a colour.
+const textKind = (c) => (/^text-(xs|sm|base|lg|\d?xl|\[[\d.]+\w+\])$/.test(c) ? 'size' : /^text-(left|center|right|justify|start|end|wrap|nowrap|balance|pretty|ellipsis|clip)$/.test(c) ? null : /^text-/.test(c) ? 'colour'
+  : /^font-(sans|serif|mono)$/.test(c) ? 'family' : /^font-/.test(c) ? 'weight' : /^(uppercase|lowercase|capitalize|normal-case)$/.test(c) ? 'case' : /^(not-)?italic$/.test(c) ? 'slant' : OF_TEXT.test(c) ? c.split('-')[0] : null);
+// What the words of a label are set in: by their own classes first, then by the label's.
+function dress(l) {
+  const got = new Map();
+  for (const at of l.words === l.sel ? ['label'] : ['worded', 'label']) for (const c of l[at]?.classes.split(' ') ?? []) { const k = textKind(c); if (k && !got.has(k)) got.set(k, { c, at }); }
+  return got;
+}
+function dressed({ code }, off, kept) {
+  const looks = new Set(kept.map((l) => [...dress(l)].map(([k, { c }]) => `${k} ${c}`).sort().join('|')));
+  if (looks.size !== 1 || !dress(kept[0]).has('size')) return none('your labels have no one style to give it');
+  const want = dress(kept[0]);
+  const results = off.flatMap((l) => {
+    const field = l.facts?.controls[l.field];
+    const has = dress(l), { tag, none: lost } = code.markup.place(l.label, l.page, (t) => (l.words === l.sel || !!code.markup.inside(t, l.worded)) && (!field?.attrs || !code.markup.wraps(t) || !!code.markup.inside(t, field)));
+    if (!tag) return [none(lost)];
+    const at = { label: tag, worded: l.words === l.sel ? tag : code.markup.inside(tag, l.worded) };
+    if ([...has.keys(), ...want.keys()].some((k) => !has.has(k) || !want.has(k))) return [none('the others have text classes of another kind')];
+    const turns = [...want].filter(([k, { c }]) => has.get(k).c !== c);
+    if (!l.sole && turns.some(([k]) => has.get(k).at === 'label')) return [none('other words in the label would change with it')];
+    return turns.length ? turns.map(([k, { c }]) => ({ edit: classEdit(at[has.get(k).at], has.get(k).c, c) })) : [none('its classes are those of the others')];
+  });
+  return together(results);
+}
+export function labels(tools, off, kept) {
+  const { code, classIn } = tools;
   const own = kept.find((k) => k.why?.selector && !k.why.inherited && /^\.[\w-]+$/.test(k.why.selector) && code.rule(k.why.selector, ['font-size', 'font']));
-  if (!own) return none('your labels have no one style to give it');
+  if (!own) return dressed(tools, off, kept);
   const style = classIn(own.why.selector);
   return together(off.map((l) => {
     const token = l.why?.selector && !l.why.inherited ? classIn(l.why.selector) : null;
     if (!token || !OF_TEXT.test(token) || code.rule(l.why.selector, ['font-size', 'font'])) return none('its style is not a class of its own');
     const at = code.classes(l.classes, token, l.page);
     if (!at) return none('where it is written was not found');
-    if (written(code, at) > 1) return none(manyTimes(written(code, at)));
+    if (written(code, at) > 1 || !at.sure) {
+      const { tag, none: lost } = code.markup.place(l.worded, l.page), a = tag?.attrs.find((x) => x.name === 'class');
+      if (!tag) return none(written(code, at) > 1 ? `${manyTimes(written(code, at))}, and ${lost}` : lost);
+      if (a.code || a.mixed) return none('its classes are put together from several');
+      return { edit: replaceAt(tag, a.at, a.value.length, [style, ...[...classesOf(tag).fixed].filter((t) => !OF_TEXT.test(t) && t !== style)].join(' ')) };
+    }
     const { spot } = at, said = spot.text.slice(spot.at + 1, spot.end - 1), left = spot.tokens.filter((t) => !OF_TEXT.test(t) && t !== style);
     if (said.trim().split(/\s+/).join(' ') !== spot.tokens.join(' ')) return none('its classes are put together from several');
     return { edit: replaceAt(spot, spot.at + 1, said.length, [style, ...left].join(' ')) };
   }));
+}
+
+// ------------------------------------------------- a label joined to its field
+// loose: labels of the pages, each with its one field. ids: those the pages have.
+export function joins({ code }, loose, ids) {
+  const edits = new Map(), left = [], given = new Set(), { markup } = code;
+  const put = (e) => edits.set(`${e.file}:${e.line}:${e.column}`, e);
+  for (const l of loose) {
+    const no = (why) => left.push({ text: l.text, why }), field = l.facts.controls[l.field];
+    const at = field && l.label ? markup.pair(l.label, field, l.page) : none('where it is written was not found');
+    if (at.none) { no(at.none); continue; }
+    const { label, field: f } = at, own = attr(f, 'id'), points = attr(label, 'for');
+    const aim = (text) => (points ? replaceAt(label, points.from, points.end - points.from, text) : replaceAt(label, label.at + 1 + label.tag.length, 0, ` ${text}`));
+    const word = label.kind === 'jsx' ? 'htmlFor' : 'for';
+    if (own) {
+      if (!field.attrs.id) { no('its field is given no id there'); continue; }
+      if (!own.code && !own.mixed && markup.repeats(f)) { no('the id of its field can be on a page more than once'); continue; }
+      const q = own.quote ?? '"', value = f.text.slice(own.at, own.to);
+      put(aim(own.braced ? `${word}={${value}}` : `${own.said.startsWith('v-bind:') ? 'v-bind:' : own.said[0] === ':' ? ':' : ''}${own.code ? 'for' : word}=${q}${value}${q}`));
+      continue;
+    }
+    if (field.attrs.id || /\bid\s*=/.test(f.loose) || f.loose.includes('...')) { no('its field gets its id as the page runs'); continue; }
+    if (points && (points.code || points.mixed)) { no('the label points to an id that is worked out'); continue; }
+    if (markup.repeats(f)) { no('it can be on a page more than once, and an id cannot'); continue; }
+    const name = attr(f, 'name'), from = points?.value || (name && !name.code && !name.mixed ? name.value.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[^A-Za-z]+|-+$/g, '') : '');
+    if (!from) { no('its field has no name to make an id of'); continue; }
+    const parts = f.file.replace(/\.\w+$/, '').split('/'), stem = (/^(index|page|\+page)$/.test(parts.at(-1)) ? parts.at(-2) ?? 'page' : parts.at(-1)).replace(/[^A-Za-z0-9-]+/g, '-').replace(/^[^A-Za-z]+|-+$/g, '').toLowerCase();
+    // The label's own word for it counts as a use of the id, and is the one that is wanted.
+    const id = points?.value ? (ids.has(from) || given.has(from) ? null : from) : [from, `${stem}-${from}`].find((x) => /^[A-Za-z]/.test(x) && !ids.has(x) && !given.has(x) && !markup.knows(x));
+    if (!id) { no('the id it would get is taken'); continue; }
+    given.add(id);
+    if (!points) put(aim(`${word}="${id}"`));
+    put(replaceAt(f, (name ?? { end: f.at + 1 + f.tag.length }).end, 0, ` id="${id}"`));
+  }
+  const all = [...edits.values()];
+  return all.length ? { edits: all, ...(left.length ? { rest: sayRest(left) } : {}) } : none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
 }
 
 // ----------------------------------------- outlined buttons as high as the rest
@@ -228,17 +323,24 @@ const rgb = (value) => {
   const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value)?.[1], n = /^(?:rgb\(\s*)?(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*\)?$/.exec(value);
   return h ? (h.length === 3 ? [...h].map((c) => parseInt(c + c, 16)) : [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16))) : n ? n.slice(1).map(Number) : null;
 };
-export function accentColour({ code }, accent, hexed) {
-  if (code.all.some((f) => /\btype=["']range["']|<progress\b/.test(f.text))) return none('your sliders and progress bars would change colour with them');
+export function accentColour({ code }, accent, hexed, held) {
   const tokens = code.roots().filter((d) => rgb(d.value)?.join() === accent.slice(0, 3).join());
   const decl = tokens.find((d) => /brand|accent|primary/.test(d.prop)) ?? tokens[0];
-  if (decl) {
+  const value = !decl ? hexed : /^\d/.test(decl.value) ? `rgb(var(${decl.prop}))` : `var(${decl.prop})`;
+  const home = decl && code.file(decl.file), sheet = home && takesRules(code, home) ? home : code.entry();
+  const add = (block, more) => (sheet && takesRules(code, sheet) ? { edits: [added(sheet, block)], ...more } : none('the app names its colour nowhere'));
+  if (code.all.some((f) => /\btype=["']range["']|<progress\b/.test(f.text))) {
+    if (held) return none('some of your checkboxes take the colour of what is round them, and would lose it');
+    // Of no weight, so that an element's own accent wins; Tailwind 4 keeps its classes in a layer, so there it goes under them.
+    const rule = `:where(input[type="checkbox"], input[type="radio"]) {\n  accent-color: ${value};\n}`;
+    const layered = sheet && /@import\s+(url\()?['"]tailwindcss/.test(sheet.text);
+    return add(layered ? `@layer base {\n${rule.replace(/^/gm, '  ')}\n}` : rule, { narrow: true });
+  }
+  if (decl && /^(:root|html)$/.test(decl.selector)) {
     const before = decl.text.slice(decl.text.lastIndexOf('\n', decl.at) + 1, decl.at), nl = decl.text.includes('\r\n') ? '\r\n' : '\n';
-    const value = /^\d/.test(decl.value) ? `rgb(var(${decl.prop}))` : `var(${decl.prop})`;
     return { edits: [replaceAt(decl, decl.to, 0, `;${/^[ \t]*$/.test(before) ? nl + before : ' '}accent-color: ${value}`)] };
   }
-  const sheet = code.entry();
-  return sheet && takesRules(code, sheet) ? { edits: [added(sheet, `:root {\n  accent-color: ${hexed};\n}`)] } : none('the app names its colour nowhere');
+  return add(`:root {\n  accent-color: ${value};\n}`);
 }
 
 // ------------------------------------------------- a gray that is too faint
@@ -253,45 +355,134 @@ function colourIn(value) {
   const hexed = (x) => `#${x.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
   return { c, a: 1, as: (x) => (value[0] === '#' ? (/[A-F]/.test(value) ? hexed(x).toUpperCase() : hexed(x)) : value.replace(/\d+[\s,]+\d+[\s,]+\d+/, (t) => { const gaps = t.match(/[\s,]+/g); return `${x[0]}${gaps[0]}${x[1]}${gaps[1]}${x[2]}`; })) };
 }
-// The colour nearest to it that has the contrast asked for on every ground it is read on.
-function readable({ c, a }, texts) {
-  const good = (x, alpha) => texts.every((t) => against(over(x, alpha, t.under), t.under) >= (t.large ? 3 : 4.5) + 0.04);
-  if (a < 1) { for (let n = Math.round(a * 100) + 1; n <= 100; n++) if (good(c, n / 100)) return [c, n / 100]; return null; }
-  const end = lum(texts[0].under) > 0.18 ? 0 : 255;
-  for (let n = 1; n <= 100; n++) { const x = c.map((v) => Math.round(v + ((end - v) * n) / 100)); if (good(x, 1)) return [x, 1]; }
-  return null;
+const need = (t) => (t.large ? 3 : 4.5);
+const close = (a, b, by = 1) => a.slice(0, 3).every((v, i) => Math.abs(v - b[i]) <= by);
+const spread = (c) => Math.max(...c.slice(0, 3)) - Math.min(...c.slice(0, 3));
+const tintOf = (a, b) => spread(a) > 40 && spread(b) > 15 && a.indexOf(Math.max(...a.slice(0, 3))) === b.indexOf(Math.max(...b.slice(0, 3)));
+// A tint is read from the page with fewer steps the clearer it is, so the same colour can come back a little off.
+const isOf = (g, c) => close(g.colour, c, 1 + 0.5 / g.colour[3]);
+const MOVES = 'its ground is a tint of the same colour and would move with it';
+
+// One colour of the source, and the texts it has to serve: as their own colour, as their ground, or as both.
+function settle(code, { decl, cause, key, texts }, { every, declOf }) {
+  const now = colourIn(decl.value);
+  if (!now) return none('the colour is put together from several');
+  const isText = (t) => close(t.colour, now.c, 0) && Math.abs(t.colour[3] - now.a) <= 0.011;
+  if (texts.some(({ t, role, ground }) => (role === 'text' ? !isText(t) : !isOf(ground, now.c) || now.a < 1))) return none('the colour is put together from several');
+  // The ground of a text, with this colour changed wherever it is part of it. Null when that cannot be told.
+  const groundOf = (t, faint) => {
+    if (!t.grounds) return !faint || !tintOf(now.c, t.under) ? () => t.under : null;
+    const mine = t.grounds.map((g) => {
+      const at = faint ? declOf(g.why, 'background-color', g, t.page) : null;
+      if (at?.key === key) return isOf(g, now.c) ? true : null;
+      return at?.key || !isOf(g, now.c) ? false : faint ? null : true;
+    });
+    if (mine.includes(null)) return null;
+    if (!mine.includes(true)) return () => t.under;
+    const base = t.grounds.at(-1).colour[3] > 0.99 ? null : [255, 255, 255];
+    const paint = (x) => t.grounds.reduceRight((under, g, i) => { const c = mine[i] ? x : g.colour; return under ? over(c.slice(0, 3), g.colour[3], under) : c.slice(0, 3); }, base);
+    return close(paint(now.c), t.under, 3) ? paint : null;
+  };
+  const faint = [];
+  for (const { t, role } of texts) {
+    const ground = groundOf(t, true);
+    if (!ground) return none(MOVES);
+    const lighter = lum(over(t.colour.slice(0, 3), t.colour[3], t.under)) > lum(t.under);
+    faint.push({ t, role, ground, end: (role === 'text') === lighter ? 255 : 0 });
+  }
+  const [{ end }] = faint;
+  if (faint.some((f) => f.end !== end)) return none('it is read on light and on dark, and one shade cannot serve both');
+  const at = (f, x, a) => { const g = f.ground(x), c = f.role === 'text' ? over(x, a, g) : over(f.t.colour.slice(0, 3), f.t.colour[3], g); return against(c, g); };
+  const good = (x, a) => faint.every((f) => at(f, x, a) >= need(f.t) + 0.04);
+  let to = null;
+  if (now.a < 1) { for (let n = Math.round(now.a * 100) + 1; n <= 100 && !to; n++) if (good(now.c, n / 100)) to = [now.c, n / 100]; }
+  else for (let n = 1; n <= 100 && !to; n++) { const x = now.c.map((v) => Math.round(v + ((end - v) * n) / 100)); if (good(x, 1)) to = [x, 1]; }
+  const edit = to && valueEdit(decl, now.as(...to));
+  if (!edit) return none('no shade of it can be read on every ground it has');
+  // Every other pair the pages show with this colour in it keeps what it needs.
+  if (cause.kind !== 'style') {
+    const ours = new Set(texts.map(({ t }) => t));
+    for (const t of every) {
+      if (ours.has(t) || (t.why !== undefined && t.contrast < need(t) && declOf(t.why, 'color', t, t.page).key !== key)) continue;
+      const role = isText(t) ? 'text' : 'ground';
+      if (role === 'ground' && (now.a < 1 || !t.grounds?.some((g) => isOf(g, now.c)))) continue;
+      const ground = groundOf(t, false);
+      if (!ground) return none(`${named(t.text)} stands on a ground made of the same colour, and what becomes of it cannot be reckoned`);
+      const then = at({ t, role, ground }, ...to);
+      if (then < Math.min(need(t), t.contrast) - 0.005) return none(`${named(t.text)}${t.page ? ` on ${t.page}` : ''} would fall from ${t.contrast}:1 to ${Math.round(then * 100) / 100}:1`);
+    }
+  }
+  const [was, is] = [lum(now.c), lum(to[0])];
+  const steps = cause.kind === 'token' && now.a === 1 ? code.steps(decl.prop).map((s) => ({ name: s.name, c: colourIn(s.value) })).filter((s) => s.c?.a === 1).map((s) => ({ name: s.name, l: lum(s.c.c) })).filter((s) => (is < was ? s.l < was : s.l > was)).sort((a, b) => Math.abs(a.l - was) - Math.abs(b.l - was)) : [];
+  const passed = steps.find((s) => (is < was ? s.l >= is : s.l <= is));
+  if (passed) return none(`it would pass your ${passed.name}, the next step of that scale`);
+  const beyond = steps[0] && (Math.max(is, steps[0].l) + 0.05) / (Math.min(is, steps[0].l) + 0.05) < 1.15 ? steps[0].name : null;
+  return { to, beyond, edits: [edit, ...beside(decl, now, to)] };
+}
+// The same colour as a number in a comment on that line would be wrong after the edit.
+function beside(decl, now, to) {
+  if (now.a < 1) return [];
+  const hex = (c) => `#${c.map((v) => v.toString(16).padStart(2, '0')).join('')}`, end = decl.text.indexOf('\n', decl.to), line = decl.text.slice(decl.to, end < 0 ? undefined : end);
+  const m = new RegExp(`(/\\*.*?)(${hex(now.c)})\\b`, 'i').exec(line);
+  return m ? [replaceAt(decl, decl.to + m.index + m[1].length, 7, hex(to[0]))] : [];
 }
 
-export function colours({ code, causeOf }, faint, fine) {
-  const lots = new Map();
-  for (const t of faint) {
-    if (!t.why) return none('no line of yours sets the colour');
-    if (t.why.selector === null) return none('the colour stands in a style attribute');
-    if (t.why.important) return none('the colour is forced with !important');
-    const cause = causeOf(code, t.why, 'color', t.classes, t.page), decl = cause.decl;
-    if (!decl || decl.prop === '@apply') return none('the colour is not set in a line of your own');
-    const key = `${decl.file}:${decl.at}`;
-    if (!lots.has(key)) lots.set(key, { decl, cause, texts: [] });
-    lots.get(key).texts.push(t);
-  }
-  const edits = [], told = [];
-  for (const { decl, cause, texts } of lots.values()) {
-    const now = colourIn(decl.value);
-    if (!now || texts.some((t) => t.colour.slice(0, 3).join() !== now.c.join() || Math.abs(t.colour[3] - now.a) > 0.011)) return none('the colour is put together from several');
-    const spread = (c) => Math.max(...c) - Math.min(...c);
-    if (spread(now.c) > 40 && texts.some((t) => spread(t.under) > 15 && now.c.indexOf(Math.max(...now.c)) === t.under.indexOf(Math.max(...t.under)))) return none('its ground is a tint of the same colour and would move with it');
-    const to = readable(now, texts), edit = to && valueEdit(decl, now.as(...to));
-    if (!edit) return none('no shade of it can be read on every ground it has');
-    edits.push({ edit });
-    if (cause.kind === 'token') {
-      const at = code.reach(decl.prop), key = (p) => `${p.file}:${p.at}`;
-      const seen = new Set(texts.map((t) => { const rule = t.why.selector && code.rule(t.why.selector, ['color'])?.decl; return rule ? key(rule) : key(code.classes(t.why.inherited ? t.why.classes : t.classes, null, t.page)?.spot ?? {}); }));
-      const others = at.filter((p) => !seen.has(key(p))).length;
-      if (others) told.push(`it sets ${at.length} places, and ${others} of them ${others === 1 ? 'is' : 'are'} not among these texts`);
+// lot: the texts of this finding. faint: all that are too faint, every: all there are, fine: those that can be read, each
+// once. settled: what the findings before it have edited, since one colour is changed once.
+export function colours({ code, causeOf }, lot, { faint, fine, every }, settled) {
+  const key = (d) => `${d.file}:${d.at}`;
+  const declOf = (why, prop, t, page) => {
+    if (!why) return none('no line of yours sets the colour');
+    if (why.important) return none('the colour is forced with !important');
+    if (why.selector === null) {
+      const got = prop === 'color' ? code.markup.styled(why.el, page, why.value) : none('the colour stands in a style attribute');
+      return got.decl ? { decl: got.decl, key: key(got.decl), cause: { kind: 'style' } } : got;
     }
-    const same = fine.filter((t) => t.colour.join() === texts[0].colour.join()).length;
-    if (same && !told.length) told.push(`${same} text${same === 1 ? '' : 's'} that can be read would change with it`);
+    const cause = causeOf(code, why, prop, t.classes, page), decl = cause.decl;
+    return !decl || decl.prop === '@apply' ? none('the colour is not set in a line of your own') : { decl, cause, key: key(decl) };
+  };
+  // Words that are white or black already get no better: then it is their ground that has to change.
+  const sourceOf = (t) => {
+    const own = declOf(t.why, 'color', t, t.page);
+    if (own.none || t.colour[3] < 1) return { ...own, role: 'text' };
+    const end = lum(t.colour) > lum(t.under) ? [255, 255, 255] : [0, 0, 0], ground = t.grounds?.[0];
+    if (against(end, t.under) >= need(t) + 0.04 || tintOf(t.colour, t.under)) return { ...own, role: 'text' };
+    if (!ground || ground.colour[3] < 0.99) return none('its ground has to change, and it is put together from several');
+    const got = declOf(ground.why, 'background-color', ground, t.page);
+    return got.none ? none(got.none.replace('the colour', 'its ground')) : { ...got, role: 'ground', ground };
+  };
+  const lots = new Map(), left = [], mine = new Set(lot);
+  for (const t of new Set([...lot, ...faint])) {
+    const from = sourceOf(t);
+    if (from.none) { if (mine.has(t)) left.push({ text: t.text, why: from.none }); continue; }
+    if (!lots.has(from.key)) lots.set(from.key, { ...from, texts: [] });
+    lots.get(from.key).texts.push({ t, role: from.role, ground: from.ground });
   }
-  const made = together(edits);
-  return made.edits && told.length ? { offer: made.edits, note: told.join('; ') } : made;
+  const edits = [], offers = [], notes = [], turned = [];
+  for (const [k, one] of lots) {
+    const here = one.texts.filter(({ t }) => mine.has(t));
+    if (!here.length) continue;
+    const before = settled.has(k), got = settled.get(k) ?? settle(code, one, { every, declOf });
+    settled.set(k, got);
+    if (got.none || before) { left.push(...here.map(({ t }) => ({ text: t.text, why: got.none ?? 'the edit of the gray settles it' }))); continue; }
+    const { decl, cause, texts } = one, told = [];
+    if (cause.kind === 'token') {
+      const at = code.reach(decl.prop), seen = new Set(texts.map(({ t, role, ground }) => {
+        const from = role === 'ground' ? { why: ground.why, classes: ground.classes } : { why: t.why, classes: t.why.inherited ? t.why.classes : t.classes };
+        const rule = from.why.selector && code.rule(from.why.selector, role === 'ground' ? ['background-color', 'background'] : ['color'])?.decl;
+        return key(rule ?? code.classes(from.classes, null, t.page)?.spot ?? {});
+      }));
+      const others = at.filter((p) => !seen.has(key(p))).length;
+      if (others) told.push(`sets ${at.length} places, and ${others} of them ${others === 1 ? 'is' : 'are'} not among these texts`);
+    }
+    const same = cause.kind === 'style' ? 0 : fine.filter((t) => t.colour.join() === texts[0].t.colour.join() && texts[0].role === 'text').length;
+    if (told.length && got.beyond) told.push(`comes close to your ${got.beyond}`);
+    if (same && !told.length) told.push(`also sets ${same} text${same === 1 ? '' : 's'} that can be read`);
+    if (one.role === 'ground') turned.push({ cause, texts: here.map(({ t }) => t) });
+    if (!told.length) { edits.push(...got.edits); continue; }
+    offers.push(...got.edits);
+    notes.push({ name: cause.name ?? 'it', told: told.join(', and it ') });
+  }
+  if (!edits.length && !offers.length) return none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
+  return { turned, ...(edits.length ? { edits } : {}), ...(offers.length ? { offer: offers, note: notes.map((x) => `${notes.length > 1 ? x.name : 'it'} ${x.told}`).join('; ') } : {}), ...(left.length ? { rest: sayRest(left) } : {}) };
 }
