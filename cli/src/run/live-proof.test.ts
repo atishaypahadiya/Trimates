@@ -111,17 +111,17 @@ describe('proving Kerckhoffs findings from its live report', () => {
     const byHand = (check: string, at: Partial<Finding> = {}): Finding => ({ rule: check, severity: 'info', file: 'server.js', line: 2, message: `Check by hand: ${check} found. This is not counted as a problem: 9 of 10 were wrong.`, look: 'by-hand', ...at });
     const json = report([
       { check: 'csrf', severity: 'error', detection: ['static', 'live'], message: 'csrf found. Confirmed live: seen.' },
-      { check: 'csp-missing', severity: 'info', detection: ['static'] },
-      { check: 'csp-missing', severity: 'warning', detection: ['live'], endpoints: GET },
+      { check: 'cors-origin', severity: 'info', detection: ['static'] },
+      { check: 'cors-origin', severity: 'warning', detection: ['live'], endpoints: GET },
       { check: 'html-sink', severity: 'info', detection: ['static'] },
     ]);
-    const out = proveLive(json, 1, ['csrf', 'csp-missing', 'html-sink'].map((c) => byHand(c)));
+    const out = proveLive(json, 1, ['csrf', 'cors-origin', 'html-sink'].map((c) => byHand(c)));
     if ('error' in out) throw new Error(out.error);
     const high = readFinding(raw({ check: 'csrf', severity: 'error', detection: [] }))!.severity;
     const medium = readFinding(raw({ check: 'csrf', severity: 'warning', detection: [] }))!.severity;
     expect(out.findings.map((f) => [f.rule, f.proof.state, f.severity, f.look, f.message])).toEqual([
       ['csrf', 'proved', high, undefined, 'csrf found.'],
-      ['csp-missing', 'proved', medium, undefined, 'csp-missing found.'],
+      ['cors-origin', 'proved', medium, undefined, 'cors-origin found.'],
       ['html-sink', 'couldnt-test', 'info', 'by-hand', byHand('html-sink').message],
     ]);
   });
@@ -139,7 +139,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('proves a report only by its own place, and tells what was seen elsewhere as a finding of its own', () => {
-    for (const check of ['error-detail', 'cors-origin']) {
+    for (const check of ['error-detail', 'cookie-flags']) {
       const out = proveLive(report([{ check, detection: ['static'] }, { check, detection: ['live'], endpoints: GET }]), 1);
       expect(states(out)).toEqual([`${check} couldnt-test: Trimates saw this on GET /orders/:id, and the report doesn't say that it comes from this place`, `${check} proved`]);
     }
