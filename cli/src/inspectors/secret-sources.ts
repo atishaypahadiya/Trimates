@@ -157,7 +157,8 @@ const isPlace = (folder: string, { file, line }: Finding) => {
 // shut: the run with those files closed, whose words may be passed on. open: the run with them open, which saw more, so
 // what is a problem is its to say and how it is put is not.
 export function withSecretSources({ folder, name, checks, shut, open }: { folder: string; name: string; checks: readonly string[]; shut: InspectorResult; open: InspectorResult }): InspectorResult {
-  const unread = (why: string) => ({ ...shut, partial: [shut.partial, `the source files with "secret" in their path were not judged: ${why}`].filter(Boolean).join('; ') });
+  const { notRead, ...known } = shut;
+  const unread = (why: string) => ({ ...known, partial: [shut.partial, `the source files with "secret" in their path were not judged: ${why}`].filter(Boolean).join('; ') });
   if (open.status === 'error') return unread(open.ended === 'timedOut' ? `${name} did not finish with them` : `${name} failed on them`);
   const said = new Map<string, Finding[]>();
   for (const f of shut.findings) said.set(sameOne(f), [...(said.get(sameOne(f)) ?? []), f]);
@@ -186,13 +187,15 @@ export function withSecretSources({ folder, name, checks, shut, open }: { folder
     ...(open.partial ? [shut.partial ?? `${name} could not judge everything once it read the files with "secret" in their path`] : []),
     ...(left ? [`${left} more finding${left === 1 ? '' : 's'} at no place in a file, left out since a name in ${left === 1 ? 'it' : 'them'} could be out of a file with "secret" in its path`] : []),
   ].join('; ');
-  const { partial: _, ...rest } = shut;
+  const { partial: _, ...rest } = known;
+  const same = !left && open.partial && open.notRead && JSON.stringify(open.notRead) === JSON.stringify(notRead);
   return {
     ...rest,
     status: open.partial && shut.status === 'findings' ? 'findings' : open.status,
     counts: countOf(findings),
     findings,
     ...(partial ? { partial } : {}),
+    ...(same ? { notRead } : {}),
     ms: shut.ms + open.ms,
     raw: [...shut.raw, ...added.map((f) => `${f.severity} ${f.rule} ${f.file}${f.line ? `:${f.line}` : ''}`)],
   };

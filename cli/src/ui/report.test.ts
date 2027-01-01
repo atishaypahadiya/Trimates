@@ -346,6 +346,7 @@ describe("a run's report", () => {
     expect(two.join('\n').split('ran out of memory')).toHaveLength(3);
     const again = { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } };
     const fixed = (over: object) => flat(reportLines({ parts: [{ inspector: 'erlang', findings: [{ ...k({ rule: 'unbounded-query', file: 'a.js', line: 2, proof: { state: 'proved' } }), inspector: 'erlang', fix: { state: 'fixed', checked: { routes: ['GET /lists'], answers: [], counted: again, ...over } } }] }], plan: { ...PLAN, parts: [{ inspector: 'erlang' }] } }, 400));
+    expect(fixed({ counted: undefined, read: 'erlang', notRead: ["Kerckhoffs: the old commits weren't there"] })).toContain("It was checked by reading the code only, and these parts were not read, before the fix or after it: Kerckhoffs: the old commits weren't there.");
     expect(fixed({ unprobed: true })).toContain('To check');
     expect(fixed({ unprobed: true })).toContain('Not checked on the copy: security.');
     expect(fixed({ unprobed: 'read-in-part' })).toContain('Not checked on the copy: security, and only part of the code was read again.');

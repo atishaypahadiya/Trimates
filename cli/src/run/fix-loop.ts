@@ -1,4 +1,5 @@
 import type { Finding, ReadyEdit } from '../inspectors/types.js';
+import { SECRET_CHECKS } from '../inspectors/kerckhoffs.js';
 import { type Inspector } from '../ui/theme.js';
 import { changesOf, commitMessage, offerMessage, readyOf, shownSaid, where } from './change.js';
 import { type Beside, besidesOf, type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readCarried, readChanges, readFileCounts, routeChanges } from './control.js';
@@ -6,6 +7,7 @@ import { answerOther, askedOnOne, seenOnOne } from './unasked.js';
 import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
 import type { AgainSaid } from './count-again.js';
 import type { Load, Use, UseKind } from './page-loads.js';
+import { unreadBars, unreadLines, type Unreads } from './unread.js';
 
 // The fresh VMs one fix run may start, the person's consent promises at most this many. A finding still seen
 // after an attempt gets a strike, and after STRIKES it stays open.
@@ -26,7 +28,8 @@ export type FixSteps = {
   // The inspectors' own edits put into the checkout, all of them or none and why.
   ready?(edits: ReadyEdit[]): Promise<{ applied: true } | { refused: string }>;
   // What every inspector that reads code says of the checkout as it stands. partial: why one did not read all of it.
-  read?(): Promise<{ found: ReadFinding[]; partial?: string } | { error: string }>;
+  // unread: what was left out, held against what was left out before the fixes.
+  read?(): Promise<{ found: ReadFinding[]; partial?: string; unread?: Unreads } | { error: string }>;
   commit(message: string): Promise<{ commit: string } | { unchanged: true } | { error: string }>;
   // Whatever the last attempt left in the checkout, gone.
   discard(): Promise<{ discarded: true } | { error: string }>;
@@ -211,7 +214,7 @@ type Target = { findings: Finding[]; at: number[]; ready?: ReadyEdit[]; readied?
 type Tally = Map<string, number>;
 // silent: what each check did not run on. Where that grows, finding nothing says nothing.
 // partial: why not all of the code was read.
-export type Reading = { found: Tally; silent: Tally; partial?: string };
+export type Reading = { found: Tally; silent: Tally; partial?: string; unread?: Unreads };
 // reason is for the person's record and can hold an inspector's own words; retry goes to the model, so it is a RETRY one.
 type Not = { reason: string; retry: string };
 const same = (retry: string): Not => ({ reason: retry, retry });
@@ -337,16 +340,21 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   const usual: Reading = { found: new Map(), silent: new Map() };
   const byCount = (f: Finding) => steps.byCount?.(f) === true;
   const counts = (t: Target) => t.findings.every(byCount);
-  // What was read in part is no proof of anything that was only read.
-  const whole = (r: Reading, byRows: boolean): Reading | { error: string } => (r.partial !== undefined && !byRows ? { error: `only part of the code was read: ${r.partial}` } : r);
-  const readNow = async (byRows: boolean): Promise<Reading | { error: string }> => {
-    if (readAt && readAt.head === head) return whole(readAt.reading, byRows);
+  // What was read in part is no proof of what was only read, but where the same was left out before the fixes, nothing they
+  // changed is in it, and who found the problem read every file. judged: none where rows decide.
+  const whole = (r: Reading, judged: Finding[]): Reading | { error: string } => {
+    if (r.partial === undefined) return r;
+    const why = (judged as ReadFinding[]).map((f) => unreadBars(r.unread, f.inspector, SECRET_CHECKS.has(f.rule))).find((x) => x !== undefined);
+    return why === undefined ? r : { error: `only part of the code was read: ${r.partial}; ${why}` };
+  };
+  const readNow = async (judged: Finding[]): Promise<Reading | { error: string }> => {
+    if (readAt && readAt.head === head) return whole(readAt.reading, judged);
     const r = steps.read ? await steps.read() : { error: 'nothing here reads the code' };
     if ('error' in r) return r;
-    const reading = { ...readingOf(r.found), ...(r.partial !== undefined ? { partial: r.partial } : {}) };
+    const reading = { ...readingOf(r.found), ...(r.partial !== undefined ? { partial: r.partial, ...(r.unread ? { unread: r.unread } : {}) } : {}) };
     first ??= reading;
     readAt = { head, reading };
-    return whole(reading, byRows);
+    return whole(reading, judged);
   };
   const usually = (reading: Reading) => {
     for (const part of ['found', 'silent'] as const) for (const [k, n] of reading[part]) usual[part].set(k, Math.max(n, usual[part].get(k) ?? 0));
@@ -357,24 +365,26 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const more = addedTo(was.found, now.found);
     return more === undefined ? undefined : same(addedSaid(more));
   };
+  const notRead = (r: Reading | undefined) => (r?.unread?.now?.length ? { notRead: unreadLines(r.unread.now) } : {});
+  const judgedBy = (t: Target) => (counts(t) ? [] : t.findings);
   const mineOf = (t: Target) => tallyOf(t.findings as ReadFinding[]);
   // Each finding made by reading, held against the files a VM ran: together the changes must have taken away as many as
   // they mend, and brought nothing.
   const readProofs = async (): Promise<(Reproof & { retry?: string })[]> => {
     const live = targets.filter((t) => t.by && t.state !== 'open');
     if (!live.length) return reading.map(() => ({ state: 'unsure', reason: 'it was not read again' }));
-    const now = await readNow(true);
+    const now = await readNow([]);
     const mended = new Map<string, number>();
     for (const t of live) for (const [k, n] of mineOf(t)) mended.set(k, (mended.get(k) ?? 0) + n);
     const not = 'error' in now ? { reason: now.error, retry: RETRY.unread } : worse(usual, now);
     return reading.map((f): Reproof & { retry?: string } => {
       if ('error' in now) return { state: 'unsure', ...not! };
-      const part = whole(now, byCount(f));
+      const part = whole(now, byCount(f) ? [] : [f]);
       if ('error' in part) return { state: 'unsure', reason: part.error, retry: RETRY.unread };
       const k = tallyKey(f);
       if ((now.found.get(k) ?? 0) > Math.max(0, (first!.found.get(k) ?? 0) - (mended.get(k) ?? 0))) return { state: 'still', reason: RETRY.read };
       if (not) return { state: 'unsure', ...not };
-      return { state: 'fixed', checked: { routes: [], answers: [], read: f.inspector } };
+      return { state: 'fixed', checked: { routes: [], answers: [], read: f.inspector, ...notRead(now) } };
     });
   };
   // One attempt taken back out before any VM, with the changes made before it left in.
@@ -529,13 +539,13 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   if (!compared?.targets.length) for (const t of targets.filter((x) => x.by)) bar(t, 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one');
   // The checkout read before an attempt at what was only read, once the app has answers to compare after it.
   const comparable = async (t: Target): Promise<Reading | { error: string }> => {
-    const now = await readNow(counts(t));
+    const now = await readNow(judgedBy(t));
     if (!('error' in now)) usually(now);
     return now;
   };
   // Why the inspectors, reading the changed code, do not bear an attempt out.
   const heldByReading = async (t: Target, was: Reading): Promise<Not | undefined> => {
-    const now = await readNow(counts(t));
+    const now = await readNow(judgedBy(t));
     if ('error' in now) return { reason: now.error, retry: RETRY.unread };
     for (const [k, n] of mineOf(t)) if ((now.found.get(k) ?? 0) > Math.max(0, (was.found.get(k) ?? 0) - n)) return same(RETRY.read);
     return worse(was, now);
@@ -547,7 +557,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     else if (tree !== undefined && proved.has(tree)) {
       t.state = 'covered';
       t.on = tree;
-      t.checked = t.findings.map(() => ({ routes: [], answers: [], read: t.by!, ...(own ? { own } : {}) }));
+      t.checked = t.findings.map(() => ({ routes: [], answers: [], read: t.by!, ...notRead(readAt?.reading), ...(own ? { own } : {}) }));
     } else {
       bar(t, 'another change of this run took it away, and no VM has checked the app since');
     }

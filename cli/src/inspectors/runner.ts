@@ -329,7 +329,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
     } catch (error) {
       parsed = { status: 'error', counts: noCounts(), findings: [], error: `${capital(theCheck(adapter))} gave an output that could not be read (${(error as Error).message})` };
     }
-    const { located, ...judged } = parsed;
+    const { located, notRead, ...judged } = parsed;
     const hideAll = hold && located?.length ? withShapes(hiding([...known, ...locatedValues(target, located)].sort((a, b) => b.length - a.length))) : hideValues;
     const clean = cleanWith(hideAll);
     // An edit with a value in it cannot be hidden in part and still be the same edit.
@@ -339,6 +339,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
       ...judged,
       findings,
       ...(judged.partial ? { partial: clean(judged.partial) } : {}),
+      ...(notRead?.every((u) => [u.why, ...u.files].every((x) => clean(x) === x)) ? { notRead } : {}),
       ...(judged.pages ? { pages: cleanPages(judged.pages, clean) } : {}),
       ...(located?.length ? { located } : {}),
       ...(judged.error ? { error: clean(judged.error) } : {}),
