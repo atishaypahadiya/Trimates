@@ -16,6 +16,7 @@ const leaves = (n) => /^(?:Return|Throw)Statement$/.test((n?.type === 'BlockStat
 const SQL = /^\s*(?:select|insert|update|delete|merge|with)\b/i;
 const FILES = { unlink: 'deletes the file', unlinkSync: 'deletes the file', rm: 'deletes what stands', rmSync: 'deletes what stands', rmdir: 'deletes the folder', rmdirSync: 'deletes the folder', writeFile: 'writes the file', writeFileSync: 'writes the file', appendFile: 'adds to the file', appendFileSync: 'adds to the file' };
 const UNKNOWN = /what ([\w$]+)\(\) of ([^\s()]+) does with what it is sent \(([^()\s]+):(\d+)\) is not known here/g;
+const HANDED = /what ([\w$]+)\(\) (?:does with what it is sent \([^()\s]+:\d+\) was not followed: \S+ hands out the object it is called on|gives back was not followed \(\S+ hands out the object it is called on\))/g;
 const SHOWN = 160;
 
 // The text of a query that is written out whole, on one line; one that holds a value of its own could hold a key.
@@ -54,6 +55,16 @@ function beforeIt(files, root, name) {
   return `. ${name}() is called at ${file}:${n.loc.start.line} alone`;
 }
 
+// The one function of the project that has the name, where a container hands out the object it is called on.
+function onlyOne(root, files, name) {
+  const at = [];
+  for (const file of files) {
+    const it = read(root, file);
+    if (it?.text.includes(name)) every(it.program, (n) => { const key = n.type === 'ClassMethod' || n.type === 'ObjectMethod' || n.type === 'ClassProperty' && isFn(n.value) ? n.key : n.type === 'ObjectProperty' && isFn(n.value) ? n.key : null; if (key && !n.computed && (key.name ?? key.value) === name) at.push(`${file}:${n.loc.start.line}`); });
+  }
+  return at.length === 1 ? at[0] : null;
+}
+
 function there(root, files, name, spec, file, line) {
   const it = read(root, file);
   const found = [];
@@ -77,6 +88,7 @@ function there(root, files, name, spec, file, line) {
 export function tellThere(root, files, findings) {
   for (const f of findings) if (f.check === 'routes-not-judged') {
     const said = new Set();
+    f.message = f.message.replace(HANDED, (all, name) => { const at = onlyOne(root, files, name); return at ? `${all.replace(/\)$/, '')}${all.endsWith(')') ? '; ' : ', and '}one function of this project has that name, at ${at}${all.endsWith(')') ? ')' : ''}` : all; });
     f.message = f.message.replace(UNKNOWN, (all, name, spec, file, line) => {
       const told = there(root, files, name, spec, file, Number(line));
       if (!told || !said.has(told)) { said.add(told); return told ?? all; }

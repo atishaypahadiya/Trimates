@@ -86,6 +86,7 @@ import * as securityHeaders from '../checks/security-headers.js';
 import * as cookieFlags from '../checks/cookie-flags.js';
 import * as rateLimits from '../checks/rate-limits.js';
 import { nameGuards } from '../lib/before.js';
+import { sayDone } from '../lib/settled.js';
 import { tellThere } from '../lib/stands-there.js';
 import { jsFiles } from '../lib/routes.js';
 import * as injection from '../checks/injection.js';
@@ -179,14 +180,16 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     incomplete.push(...left.said);
     const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
     let partly = short.length;
+    const inPart = short.map((why) => ({ why, at: [] }));
     // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
     if (apps(root).judged) {
-      const { places, notes } = apps(root).short();
+      const { places, notes, inPart: all } = apps(root).short();
+      inPart.push(...all);
       run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes)];
       partly += places;
       short.push(...notes);
     }
-    if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
+    if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; run.scope.inPart = inPart; }
     if (live) run.memory = memory();
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
     if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
@@ -237,6 +240,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   // Express and Next.js are read, so does every other run.
   const noted = only || !followed ? findings : gather(findings);
   if (measured && noted !== findings) { enter(root, scope.exclude, scope.word, asked); try { tellThere(root, jsFiles(root), noted); } finally { leave(); } }
+  if (measured) { enter(root, scope.exclude, scope.word, asked); try { sayDone(root, noted); } finally { leave(); } }
   // What a probe saw is proved place by place.
   const said = measured && !live && !liveDb ? gathered(noted) : noted;
   // A route at no known address cannot be told from the others by whoever reads this, so then the list is not whole.

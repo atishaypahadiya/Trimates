@@ -62,6 +62,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { bodyOfSignIn, carryNames, databaseIsAFile, heldAt, inHook, isCredential, linkHanded, saysCredential, takenOut, takesPassword } from '../lib/logged.js';
 import { keepReason } from '../lib/reasons.js';
 import { byHand } from '../lib/by-hand.js';
+import { nothingToDo, turnedBack } from '../lib/settled.js';
 import { aside, proved } from '../lib/quiet.js';
 import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
 import { around, IN_DEVELOPMENT, onlyInDevelopment } from '../lib/runs-when.js';
@@ -191,7 +192,13 @@ export function run(root) {
     }
   });
   debugConfig(root, push, gaps);
-  for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt, l.said, l.from);
+  for (const l of leaks) {
+    const had = findings.length;
+    sayLeak(push, l.at, l.verb, l.leak, l.doubt, l.said, l.from);
+    const f = findings.length > had ? findings.at(-1) : null;
+    const why = f?.kerckhoffs.byHand && !l.met.includes('') && turnedBack(root, codeFiles, l.at, l.met.map((m) => { const [, file, line] = /^(.*):(\d+)$/.exec(m); return { file, line: Number(line) }; }));
+    if (why) nothingToDo(f, why);
+  }
   // An app kept both as source and as what it compiles to: a line is said once.
   const twice = copied(root, found, findings.filter((f) => f.check === 'error-detail'));
   if (twice.size) findings.splice(0, findings.length, ...findings.filter((f) => !twice.has(f)));
@@ -569,7 +576,7 @@ function repeated(facts, v, part) {
 const elsewhere = (c) => (reading?.wraps().has(c.name) && (partly || !seen.has(c)) ? `some ${c.name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : '');
 // { text, doubt }: what is sent, and what is unsure of it. json: whether what
 // is sent goes through JSON.stringify(), to which an Error is an empty object.
-function leakOf(body, facts, json = false, quiet = []) {
+function leakOf(body, facts, json = false, quiet = [], met = null) {
   const dev = (held) => { if (!inDevelopment(held)) return false; quiet.push(safe('only-in-development', held.find ? held.find((f) => inDevelopment([f])) : [...held].find((f) => inDevelopment([f])))); return true; };
   if (dev(facts)) return null;
   // What was gone through already with nothing more known: once is enough.
@@ -577,6 +584,7 @@ function leakOf(body, facts, json = false, quiet = []) {
   let maybe = null;
   // An error, or a part of one, unless the project wrote it or it says nothing.
   const told = (text, err, known, part = 'message') => {
+    met?.add(err?.file && err.line ? `${err.file}:${err.line}` : '');
     const by = raised(known, err);
     // What tells it apart is only a guess: the whole try may still be harmless.
     const alone = by.reason ? null : harmless(err, part);
@@ -676,6 +684,8 @@ function reshaped(status, routes) {
 function leaksOf(root) {
   const followed = new Map();
   const leaks = new Map();
+  // By answer: where every error that one of its ways may hold was caught.
+  const caught = new Map();
   // Each answer of a trace, or of an error handler: { e, leak, quiet }, quiet
   // being why what it has of an error is not reported.
   const answered = new Map();
@@ -741,15 +751,17 @@ function leaksOf(root) {
     if (!at?.file) continue;
     if (!t.spent && at === e) { if (!followed.has(e.file)) followed.set(e.file, new Set()); followed.get(e.file).add(e.line); }
     const why = [];
+    const key = `${at.file}:${at.line}`;
+    if (!caught.has(key)) caught.set(key, new Set());
+    const met = caught.get(key);
     // c.json(body, 500, { 'x-why': err.message })
     const beside = e.type === 'respond' && e.v.headers?.k ? e.v.headers : e.type === 'cookie' && e.args?.length > 3 ? { k: 'arr', items: e.args.slice(3) } : null;
-    const leak = body && leakOf(body, e.facts, e.type === 'respond' && e.v.type === 'json' && !reshaped(e.v.status, t.entry?.r ? [t.entry.r] : found.routes.map((r) => r.entry)), why) || beside && leakOf(beside, e.facts, false, why);
-    const key = `${at.file}:${at.line}`;
+    const leak = body && leakOf(body, e.facts, e.type === 'respond' && e.v.type === 'json' && !reshaped(e.v.status, t.entry?.r ? [t.entry.r] : found.routes.map((r) => r.entry)), why, met) || beside && leakOf(beside, e.facts, false, why, met);
     if (!answered.has(of)) answered.set(of, []);
     answered.get(of).push({ e: at, leak, lost: leak ? null : lostIn(beside, e) ?? lostIn(body ?? (e.type === 'respond' && e.v.k === 'x' ? e.v : null), e), quiet: why, failed: left || !!e.node && !!found.ev.files.get(e.file)?.program && failing(found.ev.files.get(e.file).program, e.node.start) });
     if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt, from: whenceErr(leak, e, found), ...whence(leak, at, e, found, t) });
   } }
-  return { followed, leaks: [...leaks.values()], answered };
+  return { followed, leaks: [...leaks.entries()].map(([key, l]) => ({ ...l, met: [...caught.get(key)] })), answered };
 }
 
 // Where the error in a followed answer may come from: what stands around the answer, or around the place that takes it.

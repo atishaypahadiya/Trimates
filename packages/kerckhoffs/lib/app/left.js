@@ -53,6 +53,11 @@ const CLEARS = /^(?:delete|remove|rm|unlink|rmdir|truncate|reset|clear|drop|purg
 const sendsOn = (v) => { const o = settled(v.args?.[1] ?? UNDEF); const how = o.k === 'obj' ? settled(o.props.get('method') ?? UNDEF) : null; return how?.k === 'c' && /^(?:DELETE|PUT|PATCH|POST)$/i.test(how.v ?? '') && says(v) ? how.v.toUpperCase() : null; };
 const sqlOf = (a) => { const v = settled(a); return shape(v.k === 'obj' ? v.props.get('text') ?? v.props.get('sql') ?? v : v) ?? null; };
 const LOGS = /^(?:log|debug|info|warn|error|trace|fatal)$/;
+// Packages that make the project's own objects and hand them out: what such an object does is the project's code.
+export const HANDS_OUT = /^(?:awilix|inversify|typedi|tsyringe|brandi|injection-js)$/;
+// The call that gave what a text or a list is cut from: clients.slice(from) is about where clients came from.
+const PART = /^(?:slice|filter|map|find|findIndex|some|every|reduce|flatMap|flat|sort|reverse|includes|indexOf|concat|join|at|split|trim|toLowerCase|toUpperCase|substring|replace|replaceAll|padStart|padEnd|startsWith|endsWith|toString)$/;
+const cutFrom = (v) => { let at = v; while (at?.args && PART.test(at.name ?? '') && at.recv) { at = at.recv; while (at && !at.args && at.recv) at = at.recv; } return at !== v && at?.args && at.name && !at.name.startsWith('[') ? at : null; };
 const nameOf = (v) => (v.name && !v.name.startsWith('[') ? v.name : 'a function');
 
 // hits.set(ip, { n: n + 1, at: Date.now() }): what was sent only says which one,
@@ -114,6 +119,10 @@ export function unread(e, asks) {
   // Not a call that was made: the client itself, from what it was set up with.
   // A gRPC client says Decrypt and GetUser.
   if (v.made || !asks && ASKS.test((v.name ?? '').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())) && !(INERT.test(spec) && ACTS.test(v.name))) return null;
+  const whole = cutFrom(v);
+  const made = HANDS_OUT.test(spec) && chain(whole ?? v).length > 2;
+  if (whole) return `what ${nameOf(whole)}()${made ? '' : ` of ${spec}`} gives back was not followed${made ? ` (${spec} hands out the object it is called on)` : ''}, and ${nameOf(v)}() (${e.file}:${e.line}) takes a part of it`;
+  if (made) return `what ${nameOf(v)}() does with what it is sent (${e.file}:${e.line}) was not followed: ${spec} hands out the object it is called on`;
   return `what ${nameOf(v)}() of ${spec} does with what it is sent (${e.file}:${e.line}) is not known here`;
 }
 
