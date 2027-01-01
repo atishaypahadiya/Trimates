@@ -1015,6 +1015,15 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const [plain, placed] = [scanned(alike), scanned(alike, { places: true })];
     const { asRead, ...rest } = placed.kerckhoffs;
     ok('--places: each place of one report is written by itself, with none of its words', plain.findings.filter((f) => f.check === 'error-detail').length === 1 && asRead.places.filter((p) => p.check === 'error-detail').map((p) => p.where.locations[0].line).join() === '3,4,5' && !JSON.stringify(asRead).includes('err.message'), JSON.stringify(asRead).slice(0, 400));
+    // What the scan itself makes of several checks' notes was read on this machine like the rest.
+    const noted = join(UNIT, 'places-noted');
+    mkdirSync(noted, { recursive: true });
+    writeFileSync(join(noted, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"fastify":"5.2.0","herons-gate":"1.0.0"}}\n');
+    writeFileSync(join(noted, 'server.js'), "import Fastify from 'fastify';\nimport { gate } from 'herons-gate';\nconst app = Fastify();\napp.post('/herons', { preHandler: gate }, async (req) => db.herons.insert(req.body));\napp.listen({ port: 3000 });\n");
+    const full = scanned(noted, { places: true });
+    const at = (f) => JSON.stringify([f.check, f.where.locations?.[0] ? `${f.where.locations[0].file}:${f.where.locations[0].line}` : null]);
+    const listed = new Set(full.kerckhoffs.asRead.places.map(at));
+    ok('--places: no finding of the report is without its place, those that the scan itself makes included', full.findings.some((f) => f.check === 'routes-not-judged') && full.findings.every((f) => listed.has(at(f))), full.findings.filter((f) => !listed.has(at(f))).map(at).join(' ') || full.findings.map(at).join(' '));
     ok('--places: the rest of the report is as it is without it', plain.kerckhoffs.asRead === undefined && JSON.stringify(placed.findings) === JSON.stringify(plain.findings) && Object.keys(rest).join() === Object.keys(plain.kerckhoffs).join());
     const own = scanned(dir, { measured: false }).findings;
     mergeLive(own, structuredClone(apart.findings), new Map(Object.entries(apart.kerckhoffs.live.answersAt).map(([at, lines]) => [at, new Set(lines)])));
