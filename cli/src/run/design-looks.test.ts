@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import { compareLooks, type Look, pointOf, type SeenPage, type Who } from './design-looks.js';
+
+const who = (words: string, classes = '', tag = 'button'): Who => ({ tag, classes, words });
+const page = (o: Partial<SeenPage> = {}): SeenPage => ({ page: '/', width: 1280, landed: '/', status: 200, faults: [], controls: [], rows: [], lines: [], ...o });
+const look = (o: Partial<SeenPage> = {}, found: Look['found'] = []): Look => ({ seen: [page(o)], found });
+const twice = (l: Look): [Look, Look] => [l, structuredClone(l)];
+const compare = (before: Look | [Look, Look], after: Look | [Look, Look]) => compareLooks(Array.isArray(before) ? before : twice(before), Array.isArray(after) ? after : twice(after));
+const fault = (check: SeenPage['faults'][number]['check'], words: string, by: number, classes = '') => ({ check, who: who(words, classes, 'p'), by });
+const row = (by: number) => ({ a: who('Language', 'menu'), b: who('Save', 'primary'), by });
+const line = (chars: number, words = 'Endpoints receive each event') => ({ who: who(words, 'hint', 'p'), chars });
+const control = (words: string, h = 36, o: Partial<SeenPage['controls'][number]> = {}) => ({ who: who(words), w: 90, h, focus: true, ...o });
+
+describe('the first two cases', () => {
+  it('keeps an edit that leaves a menu of 37 px beside a button of 36, and tells it', () => {
+    const at = (by: number) => look({ page: '/app/settings', landed: '/app/settings', rows: [row(by)] });
+    expect(compare(at(0), at(1))).toMatchObject({ worse: [], told: ['"Language" and "Save" now differ by 1 px in height on /app/settings at 1280 px'] });
+  });
+
+  it('keeps an edit that leaves 41 characters a line, and tells it', () => {
+    const at = (chars: number) => look({ page: '/endpoints', landed: '/endpoints', lines: [line(chars)] });
+    expect(compare(at(47), at(41))).toMatchObject({ worse: [], told: ['the lines of "Endpoints receive each event" went from 47 to 41 characters on /endpoints at 1280 px'] });
+  });
+});
+
+describe('what is worse', () => {
+  it('is a fault both looks after have and neither look before had', () => {
+    const cut = look({ faults: [fault('cut', 'Invoices', 0)] });
+    expect(compare(look(), cut).worse).toEqual(['"Invoices" is cut off on / at 1280 px']);
+    expect(compare(cut, cut).worse).toEqual([]);
+    expect(compare(cut, look()).worse).toEqual([]);
+  });
+
+  it('is each kind of the list', () => {
+    for (const check of ['cut', 'sticks-out', 'overlap', 'scroll', 'faint', 'edge', 'small'] as const) expect(compare(look(), look({ faults: [fault(check, 'Total', 2)] })).worse, check).toHaveLength(1);
+  });
+
+  it('is a fault that was there and moved further from its floor, by more than the looks before differed', () => {
+    const at = (by: number) => look({ faults: [fault('faint', 'Total', by)] });
+    expect(compare(at(0.5), at(0.9)).worse).toHaveLength(1);
+    expect(compare(at(0.5), at(0.3)).worse).toEqual([]);
+    expect(compare([at(0.5), at(0.8)], at(1)).worse).toEqual([]);
+    expect(compare([at(0.5), at(0.8)], at(1.2)).worse).toHaveLength(1);
+  });
+
+  it('is one more of a fault that stood there once', () => {
+    const two = look({ faults: [fault('cut', 'Edit', 0), fault('cut', 'Edit', 0)] });
+    expect(compare(look({ faults: [fault('cut', 'Edit', 0)] }), two).worse).toHaveLength(1);
+  });
+
+  it('is a control that is gone, or takes no focus any more', () => {
+    const had = look({ controls: [control('Save'), control('Cancel')] });
+    expect(compare(had, look({ controls: [control('Save')] })).worse).toEqual(['"Cancel" no longer shows on / at 1280 px']);
+    expect(compare(had, look({ controls: [control('Save'), control('Cancel', 36, { focus: false })] })).worse).toEqual(['"Cancel" no longer takes focus on / at 1280 px']);
+  });
+
+  it('is a row whose two stood level and now differ by more than 1 px, never one that was uneven by choice', () => {
+    const at = (by: number) => look({ rows: [row(by)] });
+    expect(compare(at(0), at(1.1)).worse).toEqual(['"Language" and "Save" now differ by 1.1 px in height on / at 1280 px']);
+    expect(compare(at(16), at(20))).toMatchObject({ worse: [], told: [] });
+    expect(compare(at(1), at(0))).toMatchObject({ worse: [], told: [] });
+  });
+
+  it('is a line that went over 90 characters or fell under 30', () => {
+    const at = (chars: number) => look({ lines: [line(chars)] });
+    expect(compare(at(90), at(91)).worse).toHaveLength(1);
+    expect(compare(at(95), at(99))).toMatchObject({ worse: [], told: [expect.stringContaining('95 to 99')] });
+    expect(compare(at(30), at(29)).worse).toHaveLength(1);
+    expect(compare(at(28), at(26)).worse).toEqual([]);
+  });
+
+  it('is a page that was read before and is not after, or answers otherwise', () => {
+    const none: Look = { seen: [], found: [] };
+    expect(compare(look(), none).worse).toEqual(['/ could not be read at 1280 px any more']);
+    expect(compare(look(), [look(), none]).worse).toHaveLength(1);
+    expect(compare(look(), look({ status: 500 })).worse).toEqual(['/ answers 500 at 1280 px, and answered 200 before']);
+    expect(compare(look(), look({ landed: '/login' })).worse).toEqual(['/ leads to /login at 1280 px, and led to / before']);
+  });
+});
+
+describe('the page’s own unrest', () => {
+  it('proves nothing: what only one look of a side has is neither new nor lost', () => {
+    const cut = look({ faults: [fault('cut', 'Ticker', 0)] });
+    expect(compare(look(), [cut, look()]).worse).toEqual([]);
+    expect(compare([cut, look()], cut).worse).toEqual([]);
+    const shown = look({ controls: [control('Dismiss')] });
+    expect(compare([shown, look()], look()).worse).toEqual([]);
+    expect(compare(shown, [shown, look()]).worse).toEqual([]);
+  });
+
+  it('leaves out a page that one look before did not get', () => {
+    const none: Look = { seen: [], found: [] };
+    expect(compare([look(), none], look({ faults: [fault('cut', 'Total', 0)] }))).toEqual({ worse: [], told: [], pages: [], widths: [] });
+  });
+});
+
+describe('an element', () => {
+  it('is the same one where the edit gave it other classes, and its place is never asked', () => {
+    const at = (classes: string, by = 1) => look({ faults: [fault('faint', 'Total', by, classes)], controls: [{ ...control('Save'), who: who('Save', classes) }] });
+    expect(compare(at('h-9 text-sm'), at('h-10 text-sm')).worse).toEqual([]);
+    expect(compare(at('h-9'), at('h-10', 2)).worse).toHaveLength(1);
+  });
+
+  it('is another one where its words or its tag differ', () => {
+    expect(compare(look({ faults: [fault('cut', 'Total', 0)] }), look({ faults: [fault('cut', 'Sum', 0)] })).worse).toHaveLength(1);
+  });
+});
+
+describe('the point of an edit', () => {
+  const found = (pages = ['/', '/orders'], cause = 'class|h-9'): Look['found'] => [{ check: 'button-height', cause, file: 'app/button.tsx', head: 'Your buttons come in 2 heights.', pages }];
+  const at = (f: Look['found']) => twice(look({}, f));
+  const finding = { rule: 'button-height', cause: { file: 'app/button.tsx', line: 4 } };
+
+  it('is gone only when the same cause is on none of the pages that had it', () => {
+    expect(pointOf(finding, at(found()), at([]))).toBe('gone');
+    expect(pointOf(finding, at(found()), at(found(['/orders'])))).toBe('there');
+    expect(pointOf(finding, at(found()), at(found(['/', '/orders'], 'class|h-11')))).toBe('gone');
+    expect(pointOf(finding, at(found()), [look({}, []), look({}, found(['/']))])).toBe('there');
+  });
+
+  it('cannot be told where the copy does not show it in both looks before', () => {
+    expect(pointOf(finding, at([]), at([]))).toBe('unseen');
+    expect(pointOf(finding, [look({}, found()), look({}, [])], at([]))).toBe('unseen');
+    expect(pointOf({ ...finding, cause: { file: 'app/card.tsx', line: 4 } }, at(found()), at([]))).toBe('unseen');
+  });
+});
+
+it('tells a new finding about the whole app beside the edit, and a pair in a row only once', () => {
+  const now: Look['found'] = [{ check: 'label-style', cause: '', head: 'The label "Name" does not look like your others.', pages: ['/'] }, { check: 'row-height', cause: '', head: '"Language" is 1 px taller.', pages: ['/'] }];
+  expect(compare(look({ rows: [row(0)] }), look({ rows: [row(1)] }, now)).told).toEqual(['"Language" and "Save" now differ by 1 px in height on / at 1280 px', 'The label "Name" does not look like your others, on /']);
+});
+
+it('says which pages and widths it compared', () => {
+  const both: Look = { seen: [page(), page({ width: 390 }), page({ page: '/orders', landed: '/orders' })], found: [] };
+  expect(compare(both, both)).toEqual({ worse: [], told: [], pages: ['/', '/orders'], widths: [390, 1280] });
+});
