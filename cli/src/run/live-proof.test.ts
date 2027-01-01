@@ -167,6 +167,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
     if ('error' in out) throw new Error(out.error);
     expect(out.findings.map((f) => f.line)).toEqual([915, 994, 994]);
     expect(routesProved(JSON.stringify(json), out.findings, TEXT)).toEqual([['POST /verify'], ['POST /password'], ['POST /v1/password']]);
+    expect(routesProved(JSON.stringify(json), [{ ...out.findings[1]!, message: 'in other words' }], TEXT)).toEqual([['POST /password', 'POST /v1/password']]);
   });
   it('proves a report only by its own place, and tells what was seen elsewhere as a finding of its own', () => {
     for (const check of ['error-detail', 'cors-origin', 'cookie-flags']) {

@@ -273,12 +273,14 @@ export type Reproof = { state: 'fixed'; checked: Checked } | { state: 'still'; r
 function provedAt(was: Live, t: Finding): string[] | undefined {
   const seenLive = (e: Entry) => e.detection.includes('live');
   const own = was.entries.find((e) => !onlyLive(e) && samePlace(e.place, t));
-  // One line may answer at several addresses, each seen by itself: what was said of it tells them apart.
+  // One line may answer at several addresses, each seen by itself: what was said of it tells them apart, and where it
+  // does not, a fix is to hold at all of them.
   const here = was.entries.filter((e) => onlyLive(e) && samePlace(e.place, t));
-  const alone = here.find((e) => e.finding.message === t.message) ?? here[0];
+  const said = here.filter((e) => e.finding.message === t.message);
+  const alone = said.length ? said : here;
   // A static finding the probe proved by seeing its check live elsewhere is on the routes it saw it on.
   const sameCheck = was.entries.filter((e) => onlyLive(e) && e.place.rule === t.rule);
-  const from = own && seenLive(own) ? [own] : own && sameCheck.length ? sameCheck : alone ? [alone] : [];
+  const from = own && seenLive(own) ? [own] : own && sameCheck.length ? sameCheck : alone;
   return !from.length || from.some((e) => e.cut) ? undefined : [...new Set(from.flatMap((e) => e.routes))];
 }
 
