@@ -30,6 +30,7 @@ const run = (body: string, { env, ...over }: Partial<Parameters<typeof runInVm>[
 
 describe('running a copy in the VM', () => {
   it("hands back whether the app started, the probe's exit and its report", async () => {
+    expect(await run(`echo '${RUN(',"phases":[{"name":"start","ms":5},{"name":"probe","ms":610200}]')}' > "$out/run.json"`)).toEqual({ appStarted: true, probeExit: 1, probeMs: 610_200 });
     expect(await run(`echo '${RUN()}' > "$out/run.json"; echo '{"schema":"report/1"}' > "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1, report: '{"schema":"report/1"}\n' });
   });
 

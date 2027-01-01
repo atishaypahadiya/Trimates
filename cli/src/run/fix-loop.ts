@@ -4,6 +4,7 @@ import { changesOf, commitMessage, offerMessage, readyOf, shownSaid, where } fro
 import { type Beside, besidesOf, type BranchProof, type Checked, type Compared, type FileCounts, leftToCheck, type Plan, type PolicyCheck, policyCheck, POLICY_RULES, type RouteChange, readCarried, readChanges, readFileCounts, routeChanges } from './control.js';
 import { answerOther, askedOnOne, seenOnOne } from './unasked.js';
 import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
+import type { AgainSaid } from './count-again.js';
 import type { Load, Use, UseKind } from './page-loads.js';
 
 // The fresh VMs one fix run may start, the person's consent promises at most this many. A finding still seen
@@ -38,7 +39,11 @@ export type FixSteps = {
   // proof's.
   // own: the project's own checks after the fix, as judgeChecks found them against the same before it.
   // onOne: routes to ask of the code before every fix too, on the same database.
-  reprove(onOne: string[]): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string } | { error: string }>;
+  // counted: of a finding that rows proved, what they say with the changes for mended in; nothing of any other. lost: why a
+  // fix that an earlier count kept no longer holds.
+  reprove(onOne: string[]): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string; counted?: (f: Finding, mended: Finding[]) => AgainSaid | undefined; lost?: string } | { error: string }>;
+  // Whether rows proved this one: its fix is held against the count, and the reading shows only what else a change brings.
+  byCount?(f: Finding): boolean;
   tell(phase: 'fix' | 'reprove'): void;
   // An attempt that did not hold, and why, in Trimates' words: a run's record keeps each one.
   gaveUp?(finding: Finding, reason: string): void;
@@ -80,6 +85,8 @@ export const RETRY = {
   unclear: 'nothing could tell whether the app still answers as it did',
   added: (what: string) => `${what}, which it did not before`,
   apart: 'its change no longer applied once another attempt was taken out',
+  counted: 'with more rows in the tables of a running copy, it still costs more as they grow, or no longer gives what it gave before',
+  uncounted: 'the same requests could not be counted again on a running copy',
   unproved: 'it could not be reproved',
   broken: (why: string) => `it broke the app: ${why}. Keep every route answering an ordinary request as it did before`,
   refused: 'Trimates did not commit it: links, nested repositories, files named as credentials and changes to .gitattributes, .gitmodules or trimates.lock.json are never committed',
@@ -203,7 +210,8 @@ type Target = { findings: Finding[]; at: number[]; ready?: ReadyEdit[]; readied?
 // How many of each check's findings a reading has in each file: a fix moves the lines below it, so a line tells nothing.
 type Tally = Map<string, number>;
 // silent: what each check did not run on. Where that grows, finding nothing says nothing.
-export type Reading = { found: Tally; silent: Tally };
+// partial: why not all of the code was read.
+export type Reading = { found: Tally; silent: Tally; partial?: string };
 // reason is for the person's record and can hold an inspector's own words; retry goes to the model, so it is a RETRY one.
 type Not = { reason: string; retry: string };
 const same = (retry: string): Not => ({ reason: retry, retry });
@@ -239,7 +247,10 @@ const addedSaid = (key: string) => {
 // A route that changed breaks the finding that owns it, and every other attempt of its round: the change is
 // not told apart from theirs, so with several they are taken out and tried again one at a time. No tree a
 // comparison saw change, or could not check, counts as proved.
-export async function fixLoop(findings: Finding[], before: string | (SeenLive | undefined)[], text: (s: string) => string, steps: FixSteps, signal?: AbortSignal, plans: Plan[] = [], compared?: Compared, brief?: PolicyBrief, { reading = [], routes = [], offer }: { reading?: ReadFinding[]; routes?: string[]; offer?: Taken } = {}): Promise<FixResult> {
+//
+// unprobed: no security report came before the fixes. What Trimates' own edits mend is then held against all but that,
+// and said so; a model's edits, which no one has read, are not tried.
+export async function fixLoop(findings: Finding[], before: string | (SeenLive | undefined)[], text: (s: string) => string, steps: FixSteps, signal?: AbortSignal, plans: Plan[] = [], compared?: Compared, brief?: PolicyBrief, { reading = [], routes = [], offer, unprobed = false }: { reading?: ReadFinding[]; routes?: string[]; offer?: Taken; unprobed?: boolean } = {}): Promise<FixResult> {
   const most = offer ? 1 : MAX_VMS;
   const everything = [...findings, ...reading];
   // What was proved and what was only read never share a change, so each is judged by its own.
@@ -275,7 +286,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const whole = held && tree !== undefined && proved.has(tree);
     const files = held && tree !== undefined ? filesOn.get(tree) : undefined;
     const unsure = held && !whole ? [`Each fix kept was seen to hold, but not reproved together once the attempts that failed were taken out${vms >= most ? `: the run had used its ${most} VMs` : ''}.`] : [];
-    const proof: BranchProof = !whole ? 'not-reproved' : targets.some((t) => fixed(t) && t.checked!.some(leftToCheck)) ? 'to-check' : targets.some((t) => fixed(t) && t.by) ? 'part-read' : 'proved';
+    const proof: BranchProof = !whole ? 'not-reproved' : targets.some((t) => fixed(t) && t.checked!.some(leftToCheck)) ? 'to-check' : targets.some((t) => fixed(t) && t.by && !t.checked!.every((c) => c.counted)) ? 'part-read' : 'proved';
     steps.kept?.(held ? chain.map((t) => ({ commit: t.commit!, findings: t.findings })) : []);
     return { outcomes, ...(held ? { head } : {}), proof, vms, notes: [...notes, ...extra, ...unsure], ...(files ? { files } : {}), ...(noVm !== undefined ? { untried: noVm } : {}) };
   };
@@ -324,15 +335,18 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   let first: Reading | undefined;
   // The most any reading of files whose changes were kept has shown, so what is new at the end is new.
   const usual: Reading = { found: new Map(), silent: new Map() };
-  const readNow = async (): Promise<Reading | { error: string }> => {
-    if (readAt && readAt.head === head) return readAt.reading;
+  const byCount = (f: Finding) => steps.byCount?.(f) === true;
+  const counts = (t: Target) => t.findings.every(byCount);
+  // What was read in part is no proof of anything that was only read.
+  const whole = (r: Reading, byRows: boolean): Reading | { error: string } => (r.partial !== undefined && !byRows ? { error: `only part of the code was read: ${r.partial}` } : r);
+  const readNow = async (byRows: boolean): Promise<Reading | { error: string }> => {
+    if (readAt && readAt.head === head) return whole(readAt.reading, byRows);
     const r = steps.read ? await steps.read() : { error: 'nothing here reads the code' };
     if ('error' in r) return r;
-    if (r.partial !== undefined) return { error: `only part of the code was read: ${r.partial}` };
-    const reading = readingOf(r.found);
+    const reading = { ...readingOf(r.found), ...(r.partial !== undefined ? { partial: r.partial } : {}) };
     first ??= reading;
     readAt = { head, reading };
-    return reading;
+    return whole(reading, byRows);
   };
   const usually = (reading: Reading) => {
     for (const part of ['found', 'silent'] as const) for (const [k, n] of reading[part]) usual[part].set(k, Math.max(n, usual[part].get(k) ?? 0));
@@ -349,12 +363,14 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   const readProofs = async (): Promise<(Reproof & { retry?: string })[]> => {
     const live = targets.filter((t) => t.by && t.state !== 'open');
     if (!live.length) return reading.map(() => ({ state: 'unsure', reason: 'it was not read again' }));
-    const now = await readNow();
+    const now = await readNow(true);
     const mended = new Map<string, number>();
     for (const t of live) for (const [k, n] of mineOf(t)) mended.set(k, (mended.get(k) ?? 0) + n);
     const not = 'error' in now ? { reason: now.error, retry: RETRY.unread } : worse(usual, now);
     return reading.map((f): Reproof & { retry?: string } => {
       if ('error' in now) return { state: 'unsure', ...not! };
+      const part = whole(now, byCount(f));
+      if ('error' in part) return { state: 'unsure', reason: part.error, retry: RETRY.unread };
       const k = tallyKey(f);
       if ((now.found.get(k) ?? 0) > Math.max(0, (first!.found.get(k) ?? 0) - (mended.get(k) ?? 0))) return { state: 'still', reason: RETRY.read };
       if (not) return { state: 'unsure', ...not };
@@ -391,7 +407,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     // Whatever change made it, one declared by a change on these files is one that was meant.
     const may = [...chain.flatMap(mayOf), ...(offer ? [...offer.may, ...offer.also] : [])];
     const against = { changes, may, ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) };
-    const live = reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans: offer ? plans.map((p) => ({ ...p, may: [...(p.may ?? []), ...offer.may] })) : plans, ...against });
+    const live = unprobed && !findings.length ? [] : reproveLive(before, again.report, again.exit, findings, again.text ?? text, { plans: offer ? plans.map((p) => ({ ...p, may: [...(p.may ?? []), ...offer.may] })) : plans, ...against });
     const stood = offer?.standing.length ? reproveLive(offer.before ?? before, again.report, again.exit, offer.standing.map((x) => x.finding), again.text ?? text, { plans: offer.standing.map((x) => x.plan), ...against }) : [];
     if ('error' in stood) return stood;
     const lost = stood.findIndex((p) => p.state !== 'fixed');
@@ -402,10 +418,20 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       const other = p.state === 'fixed' ? answerOther(reading[i]!, changes, carried) : undefined;
       return other ?? (p.state === 'fixed' && seenOnOne(reading[i]!, carried) ? { ...p, checked: { ...p.checked, onOne: true } } : p);
     };
+    const mended = targets.filter((t) => t.by && t.state !== 'open').flatMap((t) => t.findings);
+    const countedToo = (p: Reproof & { retry?: string }, i: number): Reproof & { retry?: string } => {
+      const said = p.state === 'fixed' ? again.counted?.(reading[i]!, mended) : undefined;
+      if (p.state !== 'fixed') return p;
+      if (!said) return byCount(reading[i]!) ? { state: 'unsure', reason: RETRY.uncounted, retry: RETRY.uncounted } : p;
+      if (said.state !== 'fixed') return { ...said, retry: said.state === 'still' ? RETRY.counted : RETRY.uncounted };
+      const { read: _, ...checked } = p.checked;
+      return { ...p, checked: { ...checked, routes: said.on, counted: said.counted } };
+    };
     const altered = offer ? besidesOf(offer, changes) : [];
-    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
+    const marked = (p: Reproof): Reproof => (unprobed && p.state === 'fixed' ? { ...p, checked: { ...p.checked, unprobed: readAt?.reading.partial === undefined || 'read-in-part' } } : p);
+    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map(countedToo).map(marked).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
     const judged = 'error' in tried || lost < 0 ? tried : tried.map((): Reproof => ({ state: 'broken', reason: `with it, the fix for ${offer!.standing[lost]!.finding.rule} no longer held: ${(stood[lost] as { reason: string }).reason}` }));
-    const proofs = 'error' in judged || !own ? judged : judged.map((p): Reproof => (p.state !== 'fixed' ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
+    const proofs = 'error' in judged || !own && again.lost === undefined ? judged : judged.map((p): Reproof => (p.state !== 'fixed' ? p : again.lost !== undefined ? { state: 'broken', reason: again.lost } : !own ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
     const routes = compared ? routeChanges(compared, changes, may) : { broken: [], unsure: [{ route: 'GET /', reason: 'nothing recorded how the routes answered before the fix, so Trimates could not tell whether the app still works' }] };
     const policy = policyCheck(changes, { ...(compared?.loads ? { loads: compared.loads } : {}), ...(compared?.uses ? { uses: compared.uses } : {}), ...(compared?.unread ? { unread: compared.unread } : {}) });
     return 'error' in proofs ? proofs : { proofs, policy, tree: again.tree, ...routes };
@@ -420,7 +446,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   };
   // Never the reason itself, which can hold what an inspector wrote.
   const unsureOf = (t: Target, p: { retry?: string }) => (t.by ? (p.retry ?? RETRY.unclear) : RETRY.unsure);
-  const stillOf = (t: Target) => (t.by ? RETRY.read : RETRY.still);
+  const stillOf = (t: Target, p: { retry?: string }) => (t.by ? (p.retry ?? RETRY.read) : RETRY.still);
   // What one VM says of each target it can judge. A fix kept from before and seen live again was undone by
   // this round's attempts, which are blamed for it.
   const judge = async (r: Seen, label: string) => {
@@ -435,8 +461,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       return;
     }
     for (const t of undone) {
-      const p = proofOf(r.proofs, t) as { state: 'still' | 'broken'; reason: string };
-      await giveUp(t, `it did not hold once the attempts that failed were taken out: ${p.reason}`, p.state === 'broken' ? RETRY.broken(p.reason) : stillOf(t), label);
+      const p = proofOf(r.proofs, t) as { state: 'still' | 'broken'; reason: string; retry?: string };
+      await giveUp(t, `it did not hold once the attempts that failed were taken out: ${p.reason}`, p.state === 'broken' ? RETRY.broken(p.reason) : stillOf(t, p), label);
     }
     for (const t of kept.filter((x) => !undone.includes(x))) {
       const p = proofOf(r.proofs, t);
@@ -454,7 +480,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
         t.on = r.tree;
       } else if (p.state === 'broken') await giveUp(t, p.reason, RETRY.broken(p.reason), label);
       else if (t.state === 'waiting') await giveUp(t, p.state === 'still' ? nothingBy(t) : p.reason, p.state === 'still' ? RETRY.nothing : unsureOf(t, p), label);
-      else await giveUp(t, p.reason, p.state === 'still' ? stillOf(t) : unsureOf(t, p), label);
+      else await giveUp(t, p.reason, p.state === 'still' ? stillOf(t, p) : unsureOf(t, p), label);
     }
     // What the policy did in this VM goes with a policy fix that held. When none did, another change of the tree
     // made it, so every fix kept carries it: it is never lost with a policy finding still open.
@@ -502,14 +528,14 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   };
   if (!compared?.targets.length) for (const t of targets.filter((x) => x.by)) bar(t, 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one');
   // The checkout read before an attempt at what was only read, once the app has answers to compare after it.
-  const comparable = async (): Promise<Reading | { error: string }> => {
-    const now = await readNow();
+  const comparable = async (t: Target): Promise<Reading | { error: string }> => {
+    const now = await readNow(counts(t));
     if (!('error' in now)) usually(now);
     return now;
   };
   // Why the inspectors, reading the changed code, do not bear an attempt out.
   const heldByReading = async (t: Target, was: Reading): Promise<Not | undefined> => {
-    const now = await readNow();
+    const now = await readNow(counts(t));
     if ('error' in now) return { reason: now.error, retry: RETRY.unread };
     for (const [k, n] of mineOf(t)) if ((now.found.get(k) ?? 0) > Math.max(0, (was.found.get(k) ?? 0) - n)) return same(RETRY.read);
     return worse(was, now);
@@ -517,7 +543,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
   // Another change took it away, so it needs none of its own; only files a VM ran say the app still works.
   const coveredByReading = (t: Target) => {
     const own = inState('held').flatMap((x) => x.checked ?? []).find((c) => c.own)?.own;
-    if (tree !== undefined && proved.has(tree)) {
+    if (counts(t)) bar(t, 'another change of this run took it out of the code, and no count with that change in was held against the first');
+    else if (tree !== undefined && proved.has(tree)) {
       t.state = 'covered';
       t.on = tree;
       t.checked = t.findings.map(() => ({ routes: [], answers: [], read: t.by!, ...(own ? { own } : {}) }));
@@ -533,7 +560,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
 
   // Said once, on the attempt it stopped; the findings it left untried stay open as not tried. An offer is the edits the
   // person saw, so no model is ever asked for others.
-  let halted = offer !== undefined;
+  let halted = offer !== undefined || unprobed;
   const canReady = (t: Target) => !!t.ready && !t.readied && !!steps.ready;
   for (let round = 1; vms < most && !signal?.aborted; round++) {
     const every = inState('open').filter((t) => t.strikes < STRIKES && (canReady(t) || (!t.declined && !halted)));
@@ -553,7 +580,7 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       tried.add(t);
       let was: Reading | undefined;
       if (t.by) {
-        const got = await comparable();
+        const got = await comparable(t);
         if ('error' in got) {
           bar(t, got.error);
           continue;

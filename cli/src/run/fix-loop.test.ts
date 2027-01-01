@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Finding } from '../inspectors/types.js';
 import { commitMessage, type FixSteps, fixLoop, fixPrompt, MAX_VMS, type ReadFinding, RETRY } from './fix-loop.js';
 import { type Baselines, comparedSet, type Plan, planFor } from './control.js';
+import type { AgainSaid } from './count-again.js';
 import { proveLive, routesProved } from './live-proof.js';
 
 const TEXT = (s: string) => s;
@@ -654,6 +655,69 @@ describe('a finding made by reading, which nobody proved', () => {
     expect(after.prompts.join('\n')).not.toContain(words);
     const always = world({}, { reads, partly: () => 'two files could not be read' });
     expect((await loop(always)).outcomes[2]).toEqual({ state: 'open', attempts: 0, reason: expect.stringContaining('two files could not be read'), patches: [] });
+  });
+
+  describe('that counting rows proved', () => {
+    const AGAIN = { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } };
+    const held = { state: 'fixed' as const, on: ['GET /orders'], counted: AGAIN };
+    const other: ReadFinding = { ...TIMEOUT, file: 'api/ship.js', rule: 'retry-policy', ready: edits('retry-policy', 'fix') };
+    // said: what the count with the change in says; undefined where it says nothing of it.
+    const counted = async (said: AgainSaid | undefined, over: Parameters<typeof world>[1] = {}, reading = [TIMEOUT]) => {
+      const w = world({ 'no-timeout': ['none', 'none', 'none'] }, { reads, partly: () => 'two files could not be read', ...over });
+      const { reprove } = w.steps;
+      w.steps.byCount = (f) => f.rule === 'no-timeout';
+      w.steps.reprove = async (on) => ((r) => ('error' in r ? r : { ...r, counted: () => said }))(await reprove(on));
+      return loop(w, readyFor('fix', 'fix'), reading);
+    };
+    it('is fixed by the count, where only part of the code could be read', async () => {
+      expect((await counted(held)).outcomes[2]).toMatchObject({ state: 'fixed', checked: { routes: ['GET /orders'], counted: AGAIN } });
+    });
+    it.each<[string, AgainSaid | undefined]>([['says nothing', undefined], ['cannot tell', { state: 'unsure', reason: 'x' }], ['still sees it', { state: 'still', reason: 'x' }]])('is not fixed when the count %s', async (_, said) => {
+      expect((await counted(said)).outcomes[2]!.state).toBe('open');
+    });
+    it('is not fixed when what was read shows something new', async () => {
+      expect((await counted(held, { reads: (c) => (gone(c) ? [other] : [TIMEOUT]) })).outcomes[2]!.state).toBe('open');
+    });
+    it('stays open where its one change is also for something that was only read', async () => {
+      const same = { ...other, ready: TIMEOUT.ready! };
+      const r = await counted(held, { reads: (c) => [...reads(c), same] }, [TIMEOUT, same]);
+      expect(r.outcomes.slice(2).map((o) => o.state)).toEqual(['open', 'open']);
+    });
+    describe('with no security report from before the fixes', () => {
+      // failed: the edits do not take it out of the code, so a model would be asked next.
+      const alone = async (unprobed: boolean, failed = false, partly?: () => string) => {
+        const w = world({ 'no-timeout': ['fix', 'fix', 'fix'] }, { reads: (c) => (failed && !w.prompts.length ? [TIMEOUT] : reads(c)), ...(partly ? { partly } : {}) });
+        const { reprove } = w.steps;
+        w.steps.byCount = () => true;
+        w.steps.reprove = async (on) => ((r) => ('error' in r ? r : { ...r, ...(unprobed ? { report: '' } : {}), counted: () => held }))(await reprove(on));
+        const r = await fixLoop([], unprobed ? '' : BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [TIMEOUT], unprobed });
+        return { w, r };
+      };
+      it('keeps what the count bears out, as one to check, and never as proved', async () => {
+        const { r } = await alone(true);
+        expect(r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { unprobed: true, counted: AGAIN } });
+        expect(r.proof).toBe('to-check');
+        const seen = await alone(false);
+        expect(seen.r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { counted: AGAIN } });
+        expect(JSON.stringify(seen.r)).not.toContain('unprobed');
+        expect(seen.r.proof).toBe('proved');
+      });
+      it('says so where only part of the code was read again', async () => {
+        const some = () => 'two files could not be read';
+        expect((await alone(true, false, some)).r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { unprobed: 'read-in-part' } });
+        expect(JSON.stringify((await alone(false, false, some)).r)).not.toContain('read-in-part');
+      });
+      it('asks no model when the edits do not hold', async () => {
+        const { w, r } = await alone(true, true);
+        expect([w.prompts, r.outcomes[0]!.state]).toEqual([[], 'open']);
+        expect((await alone(false, true)).w.prompts.length).toBeGreaterThan(0);
+      });
+    });
+    it('leaves what was only read beside it open', async () => {
+      const r = await counted(held, { reads: (c) => [...reads(c), other] }, [TIMEOUT, other]);
+      expect(r.outcomes[2]!.state).toBe('fixed');
+      expect(r.outcomes[3]).toMatchObject({ state: 'open', reason: expect.stringContaining('two files could not be read') });
+    });
   });
 
   it('is taken back when the app then answers otherwise, and what the VM proved stays fixed', async () => {
