@@ -70,7 +70,7 @@ describe("the proving VM's settings", () => {
 
   it('tells Kerckhoffs that it stands in a copy by a word that root alone could leave', () => {
     const stage = read('guest/guest.sh').match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
-    const at = stage.indexOf('args+=(--in-copy "$word")');
+    const at = stage.indexOf('args+=(--in-copy "$word" --time ');
     expect(at).toBeGreaterThan(stage.indexOf('wall_run'));
     expect(at).toBeLessThan(stage.indexOf('/opt/vmrun/tool/"${args[@]}"'));
     expect(stage).toContain('chown "root:$PROBE_USER" /run/trimates/copy && chmod 0440 /run/trimates/copy');
