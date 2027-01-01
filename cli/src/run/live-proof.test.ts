@@ -146,6 +146,14 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(lines([at(4), at(5), at(6)])).toEqual(['4 couldnt-test', '5 couldnt-test', '6 proved']);
     expect(lines([at(4)])).toEqual(['4 couldnt-test', '6 proved']);
   });
+  it('names no place in an app that was not started, and tells what was seen by its route', () => {
+    const json = JSON.parse(report(['y', 'x'].map((app, i) => ({ check: 'mass-assignment', detection: i ? ['static'] : ['static', 'live'], endpoints: [{ method: 'POST', route: '/orders' }], message: i ? 'x reads it.' : 'apps/y/server.js:3 reads it. Confirmed live: POST /orders took it.' }))));
+    json.findings.forEach((f: { where: object }, i: number) => (f.where = { ...f.where, locations: [{ file: `apps/${'yx'[i]}/server.js`, line: 3 }] }));
+    const at = (app: string): Finding => ({ rule: 'mass-assignment', severity: 'medium', file: `apps/${app}/server.js`, line: 3, message: 'm' });
+    const told = (started: string) => { const out = proveLive(JSON.stringify(json), 1, [at('x')], { started, ownerOf: (f) => f.split('/').slice(0, 2).join('/') }); return 'error' in out ? out.error : out.findings.slice(1).map((f) => [f.file, f.line, f.proof.state, f.message]); };
+    expect(told('apps/x')).toEqual([['POST /orders', undefined, 'proved', 'POST /orders took it.']]);
+    expect(told('apps/y')).toEqual([['apps/y/server.js', 3, 'proved', 'apps/y/server.js:3 reads it. Confirmed live: POST /orders took it.']]);
+  });
   it('keeps the other places of a doubt named once the first is proved', () => {
     const f: Finding = { rule: 'csrf', severity: 'info', file: 'server.js', line: 2, message: 'Check by hand: a is open. This is not counted as a problem: b was not followed. The same is so at 2 more places: x.js:1, y.js:2.', look: 'by-hand' };
     const out = proveLive(report([{ check: 'csrf', severity: 'error', detection: ['static', 'live'] }]), 1, [f]);

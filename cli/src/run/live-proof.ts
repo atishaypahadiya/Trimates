@@ -249,10 +249,16 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     const seen = seenOf.get(h);
     return { ...(proof.state === 'proved' ? noLongerInDoubt(h, levelOf.get(h)!) : h), inspector: 'kerckhoffs', proof, ...(seen?.length ? { seen } : {}) };
   });
+  // Joined to another app's code, a sighting is still the started app's: its route is known, and that place is not its own.
+  const told = (e: Entry): Finding => {
+    if (onlyLive(e) || !otherApp(e.finding, scope)) return e.finding;
+    const { line: _l, snippet: _s, ...rest } = e.finding;
+    return { ...rest, file: e.routes[0] ?? 'the running app', message: e.finding.message.split(' Confirmed live: ').at(-1)! };
+  };
   const findings: ProvedFinding[] = [
     ...fromHost,
     // Seen at a place of the code that no report here starts at, as one of several under one doubt: it is told by itself.
-    ...entries.filter((e) => e.detection.includes('live') && (onlyLive(e) || !host.some((h) => samePlace(e.place, h))) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
+    ...entries.filter((e) => e.detection.includes('live') && (onlyLive(e) || !host.some((h) => samePlace(e.place, h))) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...told(e), inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
   ];
   const said = [...(partial ? [partial] : []), ...(unread ? [`${unread} finding${unread === 1 ? '' : 's'} in the live report could not be read`] : [])];
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };
