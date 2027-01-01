@@ -65,11 +65,16 @@ export function readTable(url = TABLE) {
   return JSON.parse(readFileSync(url, 'utf8'));
 }
 
+// A page server answers whoever asks. What the code calls by itself is reached
+// only by a call of the right kind.
+const CALLED = new Set(['axios']);
+const noMiddleware = (uses, lockfile) => (uses.texts().some((x) => /(?:^|\/)(?:middleware|proxy)\.[cm]?[jt]sx?$/.test(x.file)) ? null : `it gets past what middleware.js or proxy.js refuses, and ${lockfile.includes('/') ? `${lockfile.slice(0, lockfile.lastIndexOf('/'))} has` : 'the project has'} no such file`);
+
 const ext = (locations, note, advisory) => checked({ strength: 'MUST', cwe: ['CWE-1395'], asvs: ['v5.0.0-15.1.1', 'v5.0.0-15.2.1'], top10: ['A03:2025'], advisory, fix: { kind: 'guided', locations, note } }, CHECK);
 
-function words(row, p, how, clear, table, { add, over }, out) {
+function words(row, p, how, clear, table, { add, over }, out, past) {
   const named = `${row.ghsa}${row.cve ? ` (${row.cve})` : ''}`;
-  const dated = `From Kerckhoffs's advisory table (compiled ${table.compiled}; this advisory checked ${row.checked}). ${out ? `A warning and not an error: ${out}.` : 'Whether the code reaches the vulnerable part is not judged.'}`;
+  const dated = `From Kerckhoffs's advisory table (compiled ${table.compiled}; this advisory checked ${row.checked}). ${out ? `A warning and not an error: ${out}.` : past ? `As it stands ${past}.` : 'Whether the code reaches the vulnerable part is not judged.'}`;
   const first = how.noFix?.nearest ?? how.fixedIn;
   const open = clear !== first;
   const to = !open ? `upgrade to ${first} or later` : clear ? `other advisories in the table cover ${first}, so upgrade to ${clear} or later, the lowest version that none of them covers` : `other advisories in the table cover ${first} too, and it names no version that none of them covers`;
@@ -119,15 +124,20 @@ export function run(root) {
       // Only what is known to do its work when it is loaded may be idle: a
       // bundler takes in the others.
       const idle = p.name === 'next' ? uses.shippedWithout(p.name) : ['axios', 'jsonwebtoken'].includes(p.name) ? uses.idle(p.name) : null;
-      for (const row of rows) {
+      // The first one is what a reader sees, so what the project has nothing of stands last.
+      const none = noMiddleware(uses, l.file);
+      const passed = (row) => (row.reachability === 'middleware-auth' ? none : null);
+      const others = rows.some((row) => !passed(row) && covers(row, p.version));
+      for (const row of [...rows.filter((q) => !passed(q)), ...rows.filter(passed)]) {
         const how = covers(row, p.version);
         if (how === undefined) { gaps.push(`${CHECK}: a range of ${row.ghsa} in the advisory table cannot be read, so ${p.name} ${p.version} (${l.file}) is not known to be outside it`); continue; }
         if (!how) continue;
-        const out = idle ?? (row.needs === 'asymmetric-key' ? onlySharedKeys(uses, p.name) : null);
-        const { says, note } = words(row, p, how, clear, table, installing(l.file), out);
+        const out = idle ?? (row.needs === 'asymmetric-key' ? onlySharedKeys(uses, p.name) : CALLED.has(p.name) ? `${p.name} does only what the code asks of it, and whether any call to it is of the kind this needs is not judged` : null);
+        const past = passed(row);
+        const { says, note } = words(row, p, how, clear, table, installing(l.file), out ?? (others ? null : past), past);
         const locations = [{ file: l.file, line: p.line }];
         const f = finding({
-          specialist: 'kerckhoffs', check: CHECK, severity: out ? 'warning' : 'error',
+          specialist: 'kerckhoffs', check: CHECK, severity: out || past && !others ? 'warning' : 'error',
           fingerprint: fingerprint(CHECK, l.file, p.name, p.version, row.ghsa),
           message: `${l.file}:${p.line} pins ${p.name} ${p.version}: ${says}`,
           floor: 'security', detection: ['config'], rules: ['DEP-01'], where: { locations },

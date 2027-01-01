@@ -21,6 +21,7 @@ import { projects } from '../lib/supabase.js';
 import { read, reachable } from '../lib/migrations.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { byHand } from '../lib/by-hand.js';
 import { checked } from '../lib/extension.js';
 import { commaSplit } from '../lib/sql.js';
 import { who } from './rls-disabled.js';
@@ -33,11 +34,13 @@ const endpoint = (r) => (r.schema === 'public' ? `/rest/v1/${r.name}` : `/rest/v
 // What the query of a view says of itself: the names of the columns it gives
 // out, and whether it chooses rows. Which rows those are, and whether
 // everyone may see them, is for a person.
+// What a page seldom shows of somebody, published or not.
+const PERSONAL = /mail|phone|address|birth|token|secret|passw|user_?id|\bip\b|^ip_|iban|^\*$/i;
 function givesOut(query) {
   const at = (w) => { let depth = 0; return query.findIndex((t) => { if (t.type === 'punct' && t.value === '(') depth++; else if (t.type === 'punct' && t.value === ')') depth--; return depth === 0 && t.type === 'word' && t.value === w; }); };
   const from = at('from');
   const names = from < 0 ? [] : commaSplit(query.slice(at('select') + 1, from)).map((c) => c.at(-1)?.value);
-  return { columns: names.length && names.every((n) => /^[a-z_]\w*$/i.test(n ?? '')) ? names : null, chooses: at('union') < 0 && at('where') > from };
+  return { columns: names.length && names.every((n) => /^[a-z_]\w*$/i.test(n ?? '')) ? names : null, chooses: at('union') < 0 && at('where') > from, counts: at('group') > from && query.slice(0, from).some((t, k, l) => t.type === 'word' && ['count', 'sum', 'avg'].includes(t.value) && l[k + 1]?.value === '('), published: !!names.length && !names.some((n) => !n || PERSONAL.test(n)) && query.slice(at('where') + 1).some((t) => /^(?:is_?)?(?:published|public)(?:_at)?$/i.test(t.value ?? '')) };
 }
 
 export function run(root) {
@@ -82,9 +85,9 @@ export function run(root) {
         if (!guarded.length) return;
         const names = [...new Set(guarded.map((n) => `${n.schema}.${n.name}`))];
         const users = names.includes('auth.users');
-        const { columns, chooses } = givesOut(r.query);
+        const { columns, chooses, counts, published } = givesOut(r.query);
         const shown = `${columns ? columns.slice(0, 12).join(', ') + (columns.length > 12 ? ` and ${columns.length - 12} more` : '') : 'the columns its query selects'}${chooses ? ', of the rows its own where lets through' : ''}`;
-        findings.push(finding({
+        const said = finding({
           specialist: 'kerckhoffs',
           check: 'view-bypasses-rls',
           severity: 'error',
@@ -95,7 +98,8 @@ export function run(root) {
           rules: ['AUZ-05'],
           where: { locations, resources: [{ kind: 'table', name: id }] },
           extension: checked({ strength: 'MUST', cwe: ['CWE-862'], top10: ['A01:2025'], supabase: p.dir || '.', table: id, roles, fix: { kind: 'guided', locations, note: users ? `Drop the view, or revoke select on ${id} from anon and authenticated; publish what users may see through a public table with row-level security.` : `In a new migration: alter view ${id} set (security_invoker = true); then check that the policies on ${names.join(', ')} let callers read what the view should show.` } }, id),
-        }));
+        });
+        findings.push(chooses && counts && !users ? byHand(said, 'it gives out totals of the rows its own where lets through and none of the rows, and whether those totals are meant for everyone is not in the code') : columns && chooses && published && !users ? byHand(said, 'its own where asks for what is published, and whether all that it returns is meant for everyone is not in the code') : said);
         return;
       }
       findings.push(finding({

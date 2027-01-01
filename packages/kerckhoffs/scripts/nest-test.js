@@ -191,8 +191,10 @@ is('ssrf', 'and not one whose address is written there', web("@Post('test') test
   is('ssrf', 'an address that is written in the code', stored(ICON, `${fetched("return this.load('https://icons.example.com/' + row.title);")} private async load(url: string) { return fetch(url); }`), 0);
   is('ssrf', 'a host that is set where it runs', stored(ICON, fetched('return fetch(`${process.env.ICONS_URL}/${row.title}`);')), 0);
   is('ssrf', 'a stored record and no request', stored(ICON, fetched('return row;')), 0);
-  const unproven = (body) => app(`@Post('enter') async enter(@Body() body: { email: string; password: string }, @Req() req: any) { ${body} }`, 'check(a: string, b: string) { return true; }').find((x) => x.check === 'sign-in-unproven')?.severity ?? null;
+  const PEOPLE = 'check(a: string, b: string) { return true; } one(email: string) { return this.prisma.user.findUnique({ where: { email } }); }';
+  const unproven = (body, service = PEOPLE) => app(`@Post('enter') async enter(@Body() body: { email: string; password: string }, @Req() req: any) { ${body} }`, service).find((x) => x.check === 'sign-in-unproven')?.severity ?? null;
   is('sign-in-unproven', 'a session made of the address it is sent', unproven('const { email } = body; req.session.user = { email }; return { ok: true };'), 'error');
+  is('sign-in-unproven', 'the same in an app that keeps no accounts', unproven('const { email } = body; req.session.user = { email }; return { ok: true };', 'check(a: string, b: string) { return true; }'), 'warning');
   is('sign-in-unproven', 'the same where the session is only seen to be there', unproven('const { email } = body; if (req.session) { req.session.user = { email }; } return { ok: true };'), 'error');
   is('sign-in-unproven', 'the same for somebody who is signed in already', unproven('const { email } = body; if (!req.session.user) throw new UnauthorizedException(); if (req.session) { req.session.user = { email }; } return { ok: true };') === 'error', false);
   is('sign-in-unproven', 'the same where a password is sent', unproven('const { email, password } = body; if (!this.notes.check(email, password)) throw new UnauthorizedException(); req.session.user = { email }; return { ok: true };'), 'info');

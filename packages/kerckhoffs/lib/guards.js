@@ -681,7 +681,7 @@ export function sendsRequests(follow, ctx, call) {
     if (def?.range) { const { ctx: at, range } = def; const text = at.text.slice(at.tokens[range[0]].start, at.tokens[range[1]].end); return ASKS_SERVER.test(at.text) && ASKS_SERVER.test(text) && !/\bRouter\s*\(|['"]express['"]/.test(at.text); }
   }
   const def = follow.define(ctx, name);
-  return !!def?.range && /\baxios\s*\.\s*create\s*\(/.test(def.ctx.text.slice(def.ctx.tokens[def.range[0]].start, def.ctx.tokens[def.range[1]].end));
+  return !!def?.range && /\b(?:axios\s*\.\s*create|ky\s*\.\s*(?:create|extend)|got\s*\.\s*extend|ofetch\s*\.\s*create)\s*\(/.test(def.ctx.text.slice(def.ctx.tokens[def.range[0]].start, def.ctx.tokens[def.range[1]].end));
 }
 
 export const NOT_BUILT = 'nothing in the project imports the file this server action is in, though other files of actions are imported, so Next.js may build no way to call it';

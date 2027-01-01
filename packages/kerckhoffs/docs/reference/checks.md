@@ -547,7 +547,7 @@ from the handler, and Hono and Fastify.
 
 - **Check ids:** `sign-in-unproven`.
 - **Rule ids in the source:** `AUZ-02`.
-- **Severity values in the source:** `error`.
+- **Severity values in the source:** `error`, `warning`.
 
 ### Header comment
 

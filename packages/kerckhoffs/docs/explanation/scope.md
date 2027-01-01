@@ -12,7 +12,7 @@ These are not in version 0.9.0, and nothing here promises when they ship.
 
 - Version 0.9.0 reads a UTF-16 file, such as generated database types, as UTF-16, and other text that is not UTF-8 as UTF-8 with U+FFFD for the bytes that are not. Reading other encodings as themselves is not built.
 - Routes in other frameworks, and server code in Python, Go, Ruby and PHP, get an info finding saying they were not read. Reading them is not built.
-- `dependency-advisory` reports every advisory a pinned version falls in, whether or not the code uses the vulnerable part. Judging that is not built.
+- `dependency-advisory` reports every advisory a pinned version falls in, whether or not the code uses the vulnerable part. For `axios`, which does only what the code asks of it, that is a warning.
 
 ## Known limits
 

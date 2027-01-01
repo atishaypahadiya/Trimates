@@ -1184,7 +1184,7 @@ const ASKS_PASSWORD = /sign-?in|log-?in|passw|authenticate/i;
 const SENDS = /forgot|recover|resend|request|send|magic/i;
 // What a script can do there, by what it is sent, and by its name only where that was not read.
 function riskOf(name, sent) {
-  if (SIGNS_UP.test(name)) return 'make accounts, or find out which addresses have one,';
+  if (SIGNS_UP.test(name)) return 'make accounts';
   if (sent === 'password') return 'try passwords';
   if (SENDS.test(name) && sent !== 'code') return 'have mails or codes sent';
   if (sent === 'code') return 'try codes';
@@ -1197,10 +1197,25 @@ const alsoTurned = (text, turned) => (!turned ? text
   : turned.status === 429 ? text.replace('and no rate limit was found before that.', `and ${turned.says}: whether that holds back how often one caller may have this done was not judged.`)
     : text.replace('was found before that.', `was found before that. ${turned.says.replace(/ before that$/, ' before it')}, and whom that turns away was not judged.`));
 const halfSeen = (text, why) => (/looks? like a limit|named like a limit/.test(why ?? '') ? text.replace(/no rate limit was found (?:in front of it or in what it runs|before that)\./, 'whether a limit holds callers back first was not settled.') : text);
+// The sign-in itself is at the API, and that is where a limit holds a script back.
+const passedOnMessage = (r, at) => `${r.method} ${r.path} is a part of signing in, and passes what it is sent on to an API (${at}). No rate limit was found in it, and one there would not hold back a script that asks the API itself: see that the API's own route limits attempts per account (or email) and per client address. Behind this action every visitor has the server's address, so the action has to hand the visitor's own on.`;
+const PASSED_ON_FIX = 'Limit the route of the API that checks the password, sends the mail or makes the account: a few tries in 15 minutes for each account or normalized email, and a limit for each client address that lets the web server through only with the address of the visitor.';
+// It keeps its accounts itself, or has a service for them.
+const KEEPS_ACCOUNTS = /prisma|drizzle|mongoose|mongodb|knex|typeorm|sequelize|kysely|mysql|sqlite|postgres|(?:^|\/)pg$|supabase|firebase|bcrypt|argon|auth|clerk|redis/i;
+function passedOnTo(follow, ctx, range) {
+  const reach = follow.reach(ctx, range);
+  if (reach.packages.some((c) => KEEPS_ACCOUNTS.test(c.spec))) return null;
+  for (const { ctx: at, range: [a, b] } of reach.bodies) {
+    const sent = callsIn(at.tokens, a, b).find((c) => /^(?:post|put|patch|request)$/i.test(c.name) && c.chain.length === 2 && sendsRequests(follow, at, at.tokens.findLastIndex((t, k) => k < c.at && isName(t, c.chain[0]))));
+    if (sent) return `${at.file}:${at.tokens[sent.at].line}`;
+  }
+  return null;
+}
 const LIMIT_SO = 'Limit attempts per account (or email) and per client address, and say what the limits are.';
+const saysName = (r) => (/^server action (\w+)/.exec(r.path)?.[1] ?? r.path).replace(/([a-z])([A-Z])/g, '$1-$2');
 function authMessage(r, sent, tries = false, by = null) {
   if (sent === 'theirs') sent = 'token';
-  const name = (/^server action (\w+)/.exec(r.path)?.[1] ?? r.path).replace(/([a-z])([A-Z])/g, '$1-$2');
+  const name = saysName(r);
   const risk = tries ? 'try one after another' : riskOf(name, sent);
   const what = tries ? `compares a password or a code it is sent with one that is kept${by ? '.' : ', and'}` : `is a part of signing in${by ? '.' : ', and'}`;
   if (by) return `${r.method} ${r.path} ${what} ${standing(by)}. Where it lets more than a few tries a minute by, a script can ${risk} at that pace: see that it is set for a sign-in, and that it counts per account (or email) as well as per client address.`;
@@ -1293,7 +1308,7 @@ export function run(root, { only = null } = {}) {
         const sort = r.kind !== 'action' && sentNoSecret(sent) ? 'none' : ((got) => (got === 'none' ? 'unread' : got))(sortOf(names.filter((n) => n !== null), r.kind === 'action' ? r.handler.name : says));
         const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted && !first ? COUNTED_LATE : by ? HELD(by) : takes === 'long' ? LONG_ONE : sort === 'none' && !SIGNS_UP.test(says) ? NO_SECRET : sort === 'theirs' ? ITS_CODE : quiet.seen;
         if (!openAuth.has(project)) openAuth.set(project, []);
-        openAuth.get(project).push({ r, file, why, by, sent: sort });
+        openAuth.get(project).push({ r, file, why, by, sent: sort, on: r.kind === 'action' && !by && !why ? passedOnTo(follow, ctx, [from, to]) : null });
         continue;
       }
       const c = costly;
@@ -1358,10 +1373,12 @@ export function run(root, { only = null } = {}) {
       `Pass ${d.name} to each route it protects, before the handler (app.post('/api/login', ${d.name}, handler)), or app.use it on their path; check the same for any WebSocket upgrade that reaches the same handlers.`,
       open.length ? open.map(({ r }) => ({ method: 'POST', route: r.path })) : null, open.map(({ r, file }) => ({ file, line: r.line })), framework);
   }
-  for (const [project, open] of openAuth) for (const { r, file, why, by = null, sent, tries, doubt } of open) {
+  for (const [project, open] of openAuth) for (const { r, file, why, by = null, sent, tries, doubt, on = null } of open) {
     const held = by ?? limiterBy(root, r);
     const said = push('auth-rate-limit', [file, `${r.method} ${r.path}`], project, { file, line: r.line },
-      halfSeen(authMessage(r, sent, tries, held), why), held ? HELD_FIX(held) : LIMIT_FIX, [{ method: 'POST', route: r.path }], [], r.framework, doubt ?? (held ? HELD(held) : null));
+      on ? passedOnMessage(r, on) : halfSeen(authMessage(r, sent, tries, held), why), on ? PASSED_ON_FIX : held ? HELD_FIX(held) : LIMIT_FIX, [{ method: 'POST', route: r.path }], [], r.framework, doubt ?? (held ? HELD(held) : null));
+    // Many accounts are a nuisance; a password that is guessed is somebody's account.
+    if (said.severity === 'error' && (on || !tries && SIGNS_UP.test(saysName(r)))) said.severity = 'warning';
     if (why) byHand(said, why);
   }
   findings.push(...unread);

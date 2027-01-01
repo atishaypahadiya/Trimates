@@ -101,6 +101,8 @@ export const CHECK = 'csrf';
 // form of its own: nothing the code can settle.
 const ASKED_FIRST = 'no form can send this method, and a script on another site has the browser ask the server first; nothing in the code answers yes, and whether something in front of it does is not here';
 const PASSED_ON = 'the handler written here calls next() and changes nothing itself, and what answers after it was not found';
+// What is refused after the change holds no change back.
+const firstWrite = (trace) => { const own = new Set(ownWrites(trace).map((w) => w.e)); const i = trace.events.findIndex((e) => own.has(e)); return i < 0 ? Infinity : i; };
 const HELD_BACK = {
   lax: 'the code sets a cookie SameSite=Lax, and a browser does not send that with a form on another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
   strict: 'the code sets a cookie SameSite=Strict, and a browser does not send that from another site; it still does from another subdomain of this one, and whether anyone else has pages there is not in the code',
@@ -487,11 +489,11 @@ export function run(root) {
     const at = cookie ? `${cookie.file}:${cookie.line}` : null;
     const named = cookie && { lax: 'Lax', strict: 'Strict' }[cookie.site.replace('says ', '')];
     const tries = `A page on another site can try to send ${them} a request, ${forms ? 'with a form, or ' : ''}with a script where the app's CORS settings let it`;
-    const sent = ['none', 'absent'].includes(cookie?.site) ? `The cookie is set ${cookie.site === 'none' ? 'with SameSite=None' : 'without SameSite'} (${at}), so ${forms ? `a form on another site can send ${them} a request` : `a script on another site can send ${them} a request, where the app's CORS settings let it,`} with the cookie along${cookie.site === 'none' ? '' : ', in the browsers that do not take a missing one for Lax'}.`
+    const sent = ['none', 'absent'].includes(cookie?.site) ? `${cookie.mixed ? 'The code sets the cookie in more than one place, and one of them sets it' : 'The cookie is set'} ${cookie.site === 'none' ? 'with SameSite=None' : 'without SameSite'} (${at}), so ${forms ? `a form on another site can send ${them} a request` : `a script on another site can send ${them} a request, where the app's CORS settings let it,`} with the cookie along${cookie.site === 'none' ? '' : ', in the browsers that do not take a missing one for Lax'}${cookie.mixed ? ', for whoever got theirs there' : ''}.`
       : !named ? `${tries}, and whether the browser adds the cookie turns on the cookie's SameSite.`
       : cookie.site.startsWith('says') ? `Every SameSite the code sets is ${named} (${at}), and a browser does not add such a cookie to a form on another site. That the cookie that knows the user is one of them was not settled.`
       : `The cookie is SameSite=${named} (${at}), so a browser does not add it to a form on another site, and still does on another subdomain of this one.`;
-    const refusedBy = open.map((r) => [r, r.trace ? refusedBefore(r.trace, Infinity, [403, 415]) : r.ctx && refusedIn(follow, r.ctx, [r.handler.from, r.handler.to], [403, 415])]);
+    const refusedBy = open.map((r) => [r, r.trace ? refusedBefore(r.trace, firstWrite(r.trace), [403, 415]) : r.ctx && refusedIn(follow, r.ctx, [r.handler.from, r.handler.to], [403, 415])]);
     // Of all of them, or the others have none.
     const turned = refusedBy.every(([, q]) => q) ? refusedBy[0][1].says.replace(/ before that$/, '') + (open.length > 1 ? ` on ${open[0].method} ${open[0].path}` : '') : null;
     // The code itself lets the cookie go along: nothing is left in doubt.
@@ -503,6 +505,7 @@ export function run(root) {
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
     }), certain ? false : doubt ?? (named ? null : PLAIN[cookie ? 'csrf/sent' : 'csrf']));
+    if (cookie?.mixed && said.severity === 'error') said.severity = 'warning';
     if (!cookie) keepReason(said, PLAIN.csrf);
     findings.push(held ? leftToPerson(said, held) : said);
   };
@@ -659,7 +662,7 @@ export function run(root) {
       const name = a.by && find(a.by, inCookie)?.src.path[0];
       const ways = name ? set.get(name) : null;
       const library = !ways && !!a.by && !!find(a.by, (w) => !!w.session || KEEPS_COOKIE.test(specOf(w) ?? ''));
-      for (const loose of ['none', 'absent']) if (ways?.includes(loose)) return { site: loose, at: cookieAt(facts, loose) };
+      for (const loose of ['none', 'absent']) if (ways?.includes(loose)) return { site: loose, at: cookieAt(facts, loose), mixed: ways.some((w) => w === 'lax' || w === 'strict') };
       if (!ways && library && wide.has(project)) return { site: 'none', at: wide.get(project), library };
       if (ways?.every((w) => w === 'strict' || w === 'lax') && (told || !set.has(null) && !wide.size && !byHand)) return { site: ways.includes('lax') ? 'lax' : 'strict', at: cookieAt(facts) };
       if (ways) return null;
@@ -715,10 +718,10 @@ export function run(root) {
       if (!['POST', 'ALL'].includes(r.method) && !letsAny(e.facts, trace) && !e.facts.some((f) => f.is === 'override')) { on.safe('asked-for-first', r); continue; }
       const refused = refusesOthers(getsBy(r, e) && ownWrites(trace).length ? e.facts.filter((f) => f.is !== 'csrf') : e.facts, trace, r.framework, filesApart(r));
       if (refused) { if (refused.type) on.safe('read-as-json', restsOn(refused) ? refused : r); else on.safe('refuses-others', shownIn(trace, refused)); continue; }
-      const { site, at, says } = siteOf(r, e.facts);
+      const { site, at, says, mixed = false } = siteOf(r, e.facts);
       // A route for every method answers a link as well, and a link brings a Lax cookie along.
       if (site === 'strict' || site === 'lax' && r.method !== 'ALL') { if (!oneSite(projectOf(root, r.file) ?? '.', e.facts)) { on.safe(`${site}-cookie`, at); continue; } }
-      if (at || says) cookies.set(r, { site: site ?? `says ${says.site}`, ...placeOf(at ?? says.at) });
+      if (at || says) cookies.set(r, { site: site ?? `says ${says.site}`, ...placeOf(at ?? says.at), mixed });
       if ((site === 'none' || site === 'absent') && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);
       if (!byApp.has(r.core)) byApp.set(r.core, []);
       byApp.get(r.core).push(r);

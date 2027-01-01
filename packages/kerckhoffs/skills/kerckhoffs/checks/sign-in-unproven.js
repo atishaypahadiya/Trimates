@@ -26,13 +26,14 @@
 import { ownRoutes } from '../lib/rows.js';
 import { jsFiles, readJs, middlewareOf, authMiddleware } from '../lib/routes.js';
 import { perFile } from '../lib/isolate.js';
+import { projectOf } from '../lib/refs.js';
 import { bodyIn } from '../lib/body.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { follower, callsIn, expressionEnd } from '../lib/follow.js';
 import { authAt, dataOp, answers, filters, find, judgeApps, refusals, signUp, writes, NO_SESSION } from '../lib/app/judge.js';
-import { asksWho, before, behind, byCookie, isRouter, provedByProgram } from '../lib/guards.js';
+import { asksWho, before, behind, byCookie, isRouter, provedByProgram, textsOf } from '../lib/guards.js';
 import { flat, isName, isPunct } from '../lib/js.js';
 import { TESTY } from './secret-in-url.js';
 import { Quiet } from '../lib/quiet.js';
@@ -112,6 +113,10 @@ const extensionOf = (locations, file) => checked({
   fix: { kind: 'guided', locations, note: FIX },
 }, file);
 const believed = (r, file, who, at, doubt) => `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it makes a session of the ${who} it is sent (${at.file === file ? 'line ' : `${at.file}:`}${at.line}), ${doubt ? `and nothing was seen that proves who is calling. If nothing does, anyone` : `and asks for no password, code or token that proves who is calling. Anyone`} who knows the ${who} of somebody can sign in as them. Take the token the provider gave, verify it on the server, and read the ${who} from it.`;
+// Accounts kept in a table or a model, or a store of them that is asked.
+const ACCOUNTS = /\b(?:model|table|pgTable|mysqlTable|sqliteTable|collection|into|from|update|entity|schema)\b[\s("'`]*(?:if\s+not\s+exists\s+)?["'`]?(?:public\.)?(?:app_|auth_)?(?:users?|accounts?|members?|customers?|profiles?|employees?|staff)\b|\b(?:users?|accounts?|members?|customers?|profiles?)(?:Model|Repo(?:sitory)?|Service|Store|Table|s)?\s*\.\s*(?:find\w*|get\w*|create\w*|upsert|insert\w*|save)\b/i;
+const keepsAccounts = (root, follow, file) => textsOf(follow, projectOf(root, file) ?? '.').some(({ text }) => ACCOUNTS.test(text));
+const namedOnly = (r, file, who, at) => `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it makes a session of the ${who} it is sent (${at.file === file ? 'line ' : `${at.file}:`}${at.line}), and asks for no password, code or token that proves who is calling. No store of accounts was found in the code, so there may be nobody's account to get into yet. As soon as something is kept for a user, or a page trusts the session, anyone who knows the ${who} of somebody gets it. Take the token the provider gave, verify it on the server, and read the ${who} from it.`;
 const LOOSELY = (who) => `the request names a ${who}, and whether there is an account behind it to get into could not be told`;
 const NEW_ACCOUNT = 'the route also makes something new, and it may be the account of whoever signs up';
 
@@ -234,9 +239,10 @@ export function run(root) {
       const seen = tokens[looked?.at ?? made];
       const at = { file, line: seen.line, column: seen.column };
       const locations = at.line === route.line ? [route] : [route, at];
+      const nobody = made !== null && !keepsAccounts(root, follow, file);
       const f = finding({
-        specialist: 'kerckhoffs', check: CHECK, severity: 'error', fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
-        message: made !== null ? believed(r, file, who, at, doubt ?? quiet.seen) : `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it finds the account by the ${who} it is sent (line ${at.line}) and hands back a session for it, and asks for no password, code or token that proves who is calling. Anyone who knows the ${who} of an account gets into it. Take the token the provider gave, verify it on the server, and read the ${who} from it.`,
+        specialist: 'kerckhoffs', check: CHECK, severity: nobody ? 'warning' : 'error', fingerprint: fingerprint(CHECK, file, `${r.method} ${r.path}`),
+        message: nobody ? namedOnly(r, file, who, at) : made !== null ? believed(r, file, who, at, doubt ?? quiet.seen) : `${r.method} ${r.path} (${file}:${r.line}) signs in whoever the request names: it finds the account by the ${who} it is sent (line ${at.line}) and hands back a session for it, and asks for no password, code or token that proves who is calling. Anyone who knows the ${who} of an account gets into it. Take the token the provider gave, verify it on the server, and read the ${who} from it.`,
         floor: 'security', detection: ['static'], rules: ['AUZ-02'],
         where: { endpoints: [{ method: r.method, route: r.path }], locations },
         extension: extensionOf(locations, file),

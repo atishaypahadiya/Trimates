@@ -1580,6 +1580,11 @@ const saysOf = (name, check, files, expected, wording = null) => {
   ok('limiter-spoofable-key: a warning where all it guards is how often a thing is sent', grades('/reports') === 'warning', grades('/reports'));
   const action = (schema) => ({ 'package.json': '{"name":"shop","dependencies":{"next":"15"}}', 'app/verify/actions.ts': `'use server';\nimport { schema, signIn } from './lib';\nexport async function verifyEmailAction(form: FormData) {\n  const result = schema.safeParse(Object.fromEntries(form));\n  const { ${schema} } = result.data;\n  return signIn({ ${schema} });\n}\n`, 'app/verify/lib.ts': 'export const schema = null as any;\nexport const signIn = async (o: any) => fetch("https://api.example.com/in", { method: "POST", body: JSON.stringify(o) });\n' });
   saysOf('an action sent a password beside a code', 'auth-rate-limit', action('email, password, code'), 'problem app/verify/actions.ts:3', /try passwords/);
+  const passesOn = (more = '') => ({ 'package.json': '{"name":"shop","dependencies":{"next":"15","ky":"1"}}', 'lib/api.ts': "import ky from 'ky';\nexport const api = ky.create({ prefixUrl: process.env.API_URL });\n", 'lib/sign-in.ts': "import { api } from './api';\nexport async function signIn(body) {\n  return api.post('sessions', { json: body }).json();\n}\n", 'app/login/actions.ts': `'use server';\nimport { signIn } from '../../lib/sign-in';\n${more ? "import bcrypt from 'bcrypt';\n" : ''}export async function loginAction(form: FormData) {\n  const { email, password } = Object.fromEntries(form);\n  ${more}return signIn({ email, password });\n}\n` });
+  reads('of an action that passes a password on where the limit belongs', 'auth-rate-limit', passesOn(), /passes what it is sent on to an API \(lib\/sign-in\.ts:3\)/, /try passwords/);
+  ok('auth-rate-limit: such an action is a warning', saidOf('auth-rate-limit', passesOn(), (f) => f.severity) === 'warning');
+  ok('auth-rate-limit: one that compares the password itself is an error', saidOf('auth-rate-limit', passesOn('if (!(await bcrypt.compare(password, await hashOf(email)))) return;\n  '), (f) => f.severity) === 'error');
+  for (const [path, grade] of [['/register', 'warning'], ['/login', 'error']]) ok(`auth-rate-limit: ${path} is ${grade}`, saidOf('auth-rate-limit', post(path, '  const { email, password } = req.body\n  await db.add(email, password)'), (f) => f.severity) === grade);
   saysOf('an action sent a code alone', 'auth-rate-limit', action('email, code'), 'problem app/verify/actions.ts:3', /try codes/);
   const counted = (key, more = '') => ({ 'package.json': '{"name":"lamps","dependencies":{"fastify":"5","@fastify/rate-limit":"10"}}', 'src/index.ts': `import Fastify from 'fastify'\nimport rateLimit from '@fastify/rate-limit'\nconst app = Fastify({ ${more} })\nawait app.register(rateLimit, { max: 5, timeWindow: 60000${key} })\napp.post('/login', async (req) => {\n  const { password } = req.body as any\n  return { ok: password === process.env.DOOR }\n})\nawait app.listen({ port: 3000 })\n` });
   reads('the setting that hands the address to the sender', 'limiter-spoofable-key', counted('', 'trustProxy: true'), /because trustProxy is on \(src\/index\.ts:3\)/, /limits by the address of/);
@@ -3923,6 +3928,11 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const app = (body, layer = '', more = '') => ({ 'src/app.js': `import express from 'express';\nimport jwt from 'jsonwebtoken';\nimport { db } from './db.js';\n${more}\nconst app = express();\nconst issue = (u) => jwt.sign({ sub: u.id }, process.env.JWT_SECRET);\napp.post('/auth/social', ${layer}async (req, res) => { ${body} });\napp.listen(3000);\n` });
   const go = 'const user = await db.user.findUnique({ where: { email } }); const token = issue(user); res.json({ token });';
   says(C, 'an email from the body is believed', app(`const { email, provider } = req.body; ${go}`), 'problem');
+  {
+    const named = (store) => saidOf(C, app(`const { email } = req.body; const token = jwt.sign({ email }, process.env.JWT_SECRET); res.json({ token });`, '', store), (f) => `${f.severity} ${f.message}`);
+    ok(`${C}: a session of an address, in an app that keeps no accounts`, /^warning .*No store of accounts was found/.test(named('')), named(''));
+    ok(`${C}: the same in an app that keeps them`, /^error /.test(named("app.get('/me', async (req, res) => res.json(await db.user.findUnique({ where: { email: req.user.email } })));")), named("x.user.findUnique()"));
+  }
   says(C, "the provider's token is verified", app(`const { idToken } = req.body; const { email } = await verifyIdToken(idToken); ${go}`), 'nothing');
   says(C, 'a password is asked for', app(`const { email, password } = req.body; if (!(await compare(password))) return res.status(401).end(); ${go}`), 'by hand');
   says(C, 'a password is asked for, by a package that is known', app(`const { email, password } = req.body; if (!(await bcrypt.compare(password, await hashOf(email)))) return res.status(401).end(); ${go}`, '', "import bcrypt from 'bcrypt';"), 'nothing');
@@ -4019,30 +4029,35 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(A, 'the line that pins a package, where another asks for it first', { 'package-lock.json': first }, new RegExp(`package-lock\\.json:${first.split('\n').findLastIndex((l) => l.includes('"jsonwebtoken"')) + 1} pins jsonwebtoken 8\\.5\\.1`));
   const pinned = { 'package-lock.json': lock({ 'node_modules/next': { version: '14.2.24' } }) };
   tells(A, 'a lockfile that package.json has left behind, beside one that answers it', { 'package.json': wants('^99.0.0'), ...pinned, 'pnpm-lock.yaml': "lockfileVersion: '9.0'\npackages:\n  next@99.0.1:\n    resolution: {}\n" }, /^info Check by hand: .*holds 14\.2\.24, so the lockfile is out of date, and pnpm-lock\.yaml beside it answers/, /^error/);
+  const edge = { 'package.json': wants('^14.2.0'), ...pinned };
+  const past = (files) => told(A, files).filter((f) => f.kerckhoffs.advisory.ghsa === 'GHSA-f82v-jwr5-mffw').map((f) => `${f.severity} ${f.message}`).join();
+  ok(`${A} tells: a way past the middleware, where there is none`, /As it stands it gets past what middleware.*the project has no such file/.test(past(edge)) && !/GHSA-f82v/.test(told(A, edge)[0].message), past(edge));
+  ok(`${A} tells: the same where there is one`, /^error .*is not judged/.test(past({ ...edge, 'src/middleware.ts': 'export function middleware() {}\n' })));
   tells(A, 'the same lockfile where package.json asks for what it holds', { 'package.json': wants('^14.2.0'), ...pinned }, /^error /, /out of date/);
 
   {
     const X = { 'package.json': '{"name":"told","private":true,"dependencies":{"axios":"^1.11.0"}}', 'package-lock.json': lock({ 'node_modules/axios': { version: '1.11.0' } }) };
+    const CALLED = /^warning .*axios does only what the code asks of it/;
     const idle = (name, more, re) => tells(A, `axios, ${name}`, { ...X, ...more }, re);
-    idle('that a source imports', { 'src/a.js': "import axios from 'axios';\nexport const f = () => axios.get('https://a.example');\n" }, /^error .*is not judged/);
+    idle('that a source imports', { 'src/a.js': "import axios from 'axios';\nexport const f = () => axios.get('https://a.example');\n" }, /^warning .*A warning and not an error: axios does only what the code asks of it, and whether any call to it is of the kind this needs is not judged/);
     idle('that nothing imports', { 'src/a.js': 'export const f = 1;\n' }, /^warning .*A warning and not an error: no file of the project that was read loads it\./);
-    idle('in a folder that holds no code', {}, /^error /);
+    idle('in a folder that holds no code', {}, CALLED);
     idle('with its import commented out', { 'src/a.ts': "export const f = 1;\n// import { isAxiosError } from 'axios'\n" }, /^warning .*its import at src\/a\.ts:2 is commented out/);
     idle('with its types alone', { 'src/a.d.ts': "import type { AxiosResponse } from 'axios';\nexport type B = AxiosResponse;\n" }, /^warning .*src\/a\.d\.ts:1 imports only its types/);
-    idle('with a value beside the types', { 'src/a.ts': "import type { AxiosResponse } from 'axios';\nconst axios = require('axios');\n" }, /^error /);
-    idle('that is loaded as it runs', { 'src/a.js': "export const f = async () => (await import('axios')).default.get('/');\n" }, /^error /);
+    idle('with a value beside the types', { 'src/a.ts': "import type { AxiosResponse } from 'axios';\nconst axios = require('axios');\n" }, CALLED);
+    idle('that is loaded as it runs', { 'src/a.js': "export const f = async () => (await import('axios')).default.get('/');\n" }, CALLED);
     idle('that a test alone loads', { 'test/a.test.js': "import axios from 'axios';\n" }, /^warning .*only tests and tools .*test\/a\.test\.js:1/);
     idle('that a script run by hand loads', { 'tools/seed.ts': "import axios from 'axios';\naxios.get('https://a.example');\n" }, /^warning .*only tools\/seed\.ts:1 loads it, by its name a script/);
-    idle('that such a script loads, where the app loads the script', { 'tools/seed.ts': "import axios from 'axios';\nexport const f = () => axios.get('https://a.example');\n", 'src/a.ts': "import { f } from '../tools/seed';\nf();\n" }, /^error /);
-    idle('named in a settings file', { 'build.config.json': '{"external":["axios"]}' }, /^error /);
-    idle('named in a page', { 'src/a.vue': "<script>\nimport axios from 'axios';\n</script>\n" }, /^error /);
+    idle('that such a script loads, where the app loads the script', { 'tools/seed.ts': "import axios from 'axios';\nexport const f = () => axios.get('https://a.example');\n", 'src/a.ts': "import { f } from '../tools/seed';\nf();\n" }, CALLED);
+    idle('named in a settings file', { 'build.config.json': '{"external":["axios"]}' }, CALLED);
+    idle('named in a page', { 'src/a.vue': "<script>\nimport axios from 'axios';\n</script>\n" }, CALLED);
     const through = { ...X, 'package.json': '{"name":"told","private":true,"dependencies":{"sheets":"1.0.0"}}', 'package-lock.json': lock({ 'node_modules/axios': { version: '1.11.0' }, 'node_modules/sheets': { version: '1.0.0', dependencies: { axios: '^1.0.0' } } }) };
-    tells(A, 'axios, that a package the app loads asks for', { ...through, 'src/a.js': "import 'sheets';\n" }, /^error /);
+    tells(A, 'axios, that a package the app loads asks for', { ...through, 'src/a.js': "import 'sheets';\n" }, CALLED);
     tells(A, 'axios, that a package nothing loads asks for', { ...through, 'src/a.js': 'export const f = 1;\n' }, /^warning .*sheets, which asks for it too, is loaded by no code that runs either/);
     const { askers } = await import('../lib/package-use.js');
     const by = (file, text) => [...(askers(file, text).get('axios') ?? [])].join();
     ok('package use: who asks for a package, in a lockfile of yarn and of pnpm', by('yarn.lock', 'axios@^1.0.0:\n  version "1.11.0"\n\n"@a/sheets@^1.0.0":\n  version "1.0.0"\n  dependencies:\n    axios "^1.0.0"\n') === '@a/sheets' && by('pnpm-lock.yaml', "packages:\n\n  axios@1.11.0:\n    resolution: {}\n\nsnapshots:\n\n  '@a/sheets@1.0.0':\n    dependencies:\n      axios: 1.11.0\n") === '@a/sheets');
-    tells(A, 'axios, in a lockfile of pnpm, that a loaded package asks for', { 'package.json': through['package.json'], 'pnpm-lock.yaml': "lockfileVersion: '9.0'\npackages:\n\n  axios@1.11.0:\n    resolution: {}\n\n  sheets@1.0.0:\n    resolution: {}\n\nsnapshots:\n\n  sheets@1.0.0:\n    dependencies:\n      axios: 1.11.0\n", 'src/a.js': "import 'sheets';\n" }, /^error /);
+    tells(A, 'axios, in a lockfile of pnpm, that a loaded package asks for', { 'package.json': through['package.json'], 'pnpm-lock.yaml': "lockfileVersion: '9.0'\npackages:\n\n  axios@1.11.0:\n    resolution: {}\n\n  sheets@1.0.0:\n    resolution: {}\n\nsnapshots:\n\n  sheets@1.0.0:\n    dependencies:\n      axios: 1.11.0\n", 'src/a.js': "import 'sheets';\n" }, CALLED);
 
     const J = (more) => ({ 'package.json': '{"name":"told","private":true,"dependencies":{"jsonwebtoken":"^8.5.1"}}', 'package-lock.json': lock({ 'node_modules/jsonwebtoken': { version: '8.5.1' } }), ...more });
     const signs = "const jwt = require('jsonwebtoken');\nexports.f = (u) => jwt.sign({ id: u.id }, process.env.SECRET);\n";
@@ -4141,7 +4156,11 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     const W = 'view-bypasses-rls';
     const view = (query) => ({ 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.notes (id uuid primary key, topic_id uuid, user_id uuid, status text, hidden boolean, email text, body text);\nalter table public.notes enable row level security;\ncreate view public.shown as ${query};\n` });
     tells(W, 'totals for each group', view('select n.topic_id, (count(*))::integer as total from public.notes n group by n.topic_id'), /^error /);
-    tells(W, 'chosen rows', view("select id, body from public.notes n where ((n.status = 'published'::text) and (n.body is not null))"), /^error .*can read every row it returns: id, body, of the rows its own where lets through\. Where that is not meant for everyone, recreate/);
+    tells(W, 'chosen rows', view("select id, body from public.notes n where ((n.status = 'published'::text) and (n.body is not null))"), /^info .*can read every row it returns: id, body, of the rows its own where lets through\. Where that is not meant for everyone, recreate.*asks for what is published/);
+    tells(W, 'chosen rows of no published kind', view("select id, body from public.notes n where n.status = 'open'"), /^error .*id, body, of the rows its own where/);
+    tells(W, 'published rows with an address of somebody in them', view("select id, email from public.notes n where n.status = 'published'"), /^error /);
+    tells(W, 'totals of chosen rows', view("select n.topic_id, (count(*))::integer as total from public.notes n where n.status = 'open' group by n.topic_id"), /^info .*gives out totals/);
+    tells(W, 'chosen rows beside a total, with no group', view("select id, (select count(*) from public.notes) as n from public.notes where status = 'open'"), /^error /);
     tells(W, 'chosen rows with all columns', view("select * from public.notes where status = 'published'"), /^error .*the columns its query selects, of the rows/);
     tells(W, 'every row', view('select id, body from public.notes'), /^error /);
     tells(W, 'a where inside a part of it alone', view('select id, (select count(*) from public.notes x where x.hidden) as n from public.notes'), /^error /);
