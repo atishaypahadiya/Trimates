@@ -22,7 +22,7 @@ export const UNSURE = {
   'unauthenticated-write': 'a check of who is calling may stand in front in a way this reader does not follow',
   'deny-by-default': 'a route may be open on purpose, and code seldom says so',
   'flow-order': 'a row called paid may be marked by hand, or by a payment confirmed in a way this reader does not follow',
-  'limiter-spoofable-key': 'a proxy in front may write that header itself, and an address may be only what is left when nobody is signed in',
+  'limiter-spoofable-key': 'something in front may write or check that value, or a second limit may count by something else, in a way this reader does not follow',
   'limiter-unmounted': 'a limiter may be used from code that was not read',
   ssrf: 'an address may be checked in a way this reader does not follow',
 };
