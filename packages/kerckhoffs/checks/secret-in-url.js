@@ -393,6 +393,14 @@ const webKey = (tokens, i, name) => {
   const read = tokens.slice(d + 2, end < 0 ? d + 24 : end).filter((t) => t.type === 'name').map((t) => t.value);
   return /^\w+ client api_key current_key$/.test(read.join(' ')) ? tokens[d].line : null;
 };
+// const KEY = process.env.NEXT_PUBLIC_KEY: the variable, where its prefix puts the value in what a browser gets.
+function inThePage(tokens, i, name) {
+  const d = tokens.findLastIndex((t, k) => k < i && isName(t, name) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const'));
+  if (d < 0 || !seenFrom(tokens, d, i)) return null;
+  const env = tokens.slice(d + 2, d + 7).findIndex((t) => isName(t, 'env'));
+  const variable = env < 0 ? null : tokens[d + 2 + env + 2]?.value;
+  return /^(?:VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|PUBLIC_|VUE_APP_|NUXT_PUBLIC_|GATSBY_)\w+$/.test(variable ?? '') ? variable : null;
+}
 // A key that names the app to somebody else's service, which may take it no other way.
 const SERVICE_KEY = /^(?:api[_-]?key|apikey|key|appid|app[_-]?key|access[_-]?token|secret)$/i;
 const OUTSIDE = /^https?:\/\/(?!localhost|127\.)[\w.-]+/i;
@@ -408,6 +416,8 @@ function settled(q, v, tokens, text, file) {
   if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
   const web = v.name && v.plain ? webKey(tokens, i, v.name) : null;
   if (web) return { safe: 'it is the web key of a Firebase app, which is public', line: web };
+  const open = v.name && v.plain ? inThePage(tokens, i, v.name) : null;
+  if (open) return { why: `its variable ${open} has a prefix that builds it into the page, so every visitor can have it already, and what it opens was not seen` };
   if (MAPS.test(starts)) return { safe: "a map of Google's takes its key in the address, and in no other way", line: q.at.line };
   // username=a&password=b, with no address before it.
   if (/^[\w.-]+=/.test(starts) && !starts.includes('?')) {
