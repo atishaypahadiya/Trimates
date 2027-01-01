@@ -25,7 +25,7 @@ const SERVED = /(?:^|\/)(?:pages|routes)\/(?:.+\/)?tests?\/|(?:^|\/)app\/(?:.+\/
 const isTest = (f: string) => TEST_FILE.test(f) || (TESTS.test(f) && !SERVED.test(f));
 const MAX_FILES = 3000;
 const MAX_MENTIONS = 500;
-const MADE_UP = 'trimates-made-up-';
+export const MADE_UP = 'trimates-made-up-';
 
 const BRINGS = /\b(?:from|import|require|URL)\s*\(?\s*['"`]([^'"`\n]{1,300})['"`]/g;
 const bringing = (files: Files, by: string[], among: string[]) => {

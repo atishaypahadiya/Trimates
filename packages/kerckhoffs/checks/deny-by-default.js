@@ -207,12 +207,12 @@ export function run(root) {
     const none = !shape && uses.find((u) => u.path !== null && u.path !== '/' && u.names.some((n) => authMiddleware(n) && isRouter(follow, ctx, n)));
     if (none) proved(about, 'what is mounted on one path is a set of routes and no check of who is calling', { file, line: tokens[none.call].line });
     if (!shape) return;
-    const outside = routes.filter((r) => r.handler && !shape.prefixes.some((p) => under(r.path, p)));
+    const outside = routes.filter((r) => r.handler && !shape.prefixes.some((p) => under(r.within ?? r.path, p)));
     const shut = new Map(outside.map((r) => [r, everyPlace(ctx, acts(ctx, r.handler.from, r.handler.to), (k) => callerFor(follow, { r, ctx, home: ctx, uses }, k))]));
     const left = outside.filter((r) => !shut.get(r)?.proof);
     if (!left.length && outside.length) proved(about, 'every route outside the guarded paths refuses a stranger by itself', shut.get(outside[0]).at);
     // Left open on purpose, by the project's own brief.
-    const asks = left.filter((r) => !saidPublic(r.method, r.path, CHECK));
+    const asks = left.filter((r) => !saidPublic(r.method, r.path, CHECK, r.places));
     const open = asks.filter((r) => !middlewareOf(r, uses).some((m) => authMiddleware(m.name)) && guardAt(tokens, r.handler.from, r.handler.to) < 0);
     if (!asks.length) return;
     const doubt = open.length ? null : 'something named like a check of who is calling stands before each, and that it refuses a stranger was not followed';

@@ -657,6 +657,9 @@ export class Rows {
 
   carried(v, out = [], depth = 0) {
     if (depth > 12) return out;
+    // A list of the same list, over and over, carries what it carries once.
+    const been = (out.been ??= new Set());
+    if (['alt', 'list', 'obj'].includes(v.k)) { if (been.has(v)) return out; been.add(v); }
     if (v.k === 'alt' || v.k === 'list') for (const x of v.of) this.carried(x, out, depth + 1);
     else if (v.k === 'obj') for (const x of [...v.props.values(), ...v.spread]) this.carried(x, out, depth + 1);
     else if (v.k === 'cell') out.push(v);
