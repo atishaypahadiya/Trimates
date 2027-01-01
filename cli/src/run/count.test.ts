@@ -11,7 +11,7 @@ import { give } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { storeOf } from '../../vmrun/guest/writes.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { askedBy, claim, count, fill, readsIn, get, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
+import { text, askedBy, claim, count, fill, readsIn, get, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
 const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
@@ -45,6 +45,11 @@ describe('the claim on a database', () => {
 });
 
 describe('what an answer and a plan say', () => {
+  it('quotes a value so that no backslash in it can end the quote, whatever the database is set to', () => {
+    expect(text("o'hara")).toBe("E'o''hara'");
+    expect(text("\\' ; \\! id")).toBe("E'\\\\'' ; \\\\! id'");
+  });
+
   it('ends a request at its time, also where the answer keeps sending and never ends', async () => {
     const app = createServer((q, s) => {
       if (q.url === '/quick') return void s.end('ok');

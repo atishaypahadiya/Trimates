@@ -69,7 +69,9 @@ function sql(db, text, { ms = 60_000, on = db.url } = {}) {
 export const rowsOf = (db, query, o) => JSON.parse(sql(db, `select coalesce(json_agg(t), '[]') from (${query}) t`, o).trim() || '[]');
 
 export const name = (s) => `"${String(s).replace(/"/g, '""')}"`;
-export const text = (s) => `'${String(s).replace(/'/g, "''")}'`;
+// The app may turn standard_conforming_strings off in its own database, and a backslash in one of its rows would then
+// end a plain quote early. This form reads the same either way.
+export const text = (s) => `E'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
 export const full = (t) => `${name(t.schema)}.${name(t.table)}`;
 
 export function tableOf(db, schema, table) {
