@@ -169,7 +169,8 @@ const CASES = {
   'a button as high as the rows of its own side bar is no stray'() {
     const btn = (t, h, o) => control('button', el('button', `b${h}`), { text: t, h, why: { height: cls(`h-${h}`, '1rem', 'height') }, ...o });
     const go = (o) => bring({ 'a.html': '<button class="b44 h-44">Search</button>' }, [page('/a', { controls: [...['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].map((t) => btn(t, 48)), btn('Search', 44, o)] })])('button-height').f;
-    return [[!go({ group: { same: 6, of: 8 } }), 'it is told all the same'], [!!go({ group: { same: 1, of: 8 } }), 'TWIN: one that misses the others of its bar is not told']];
+    const two = (...groups) => bring({ 'a.html': '<button class="b44 h-44">Search</button>' }, groups.map((group, i) => page(`/${i}`, { controls: [...['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].map((t) => btn(t, 48)), btn('Search', 44, { group })] })))('button-height').f;
+    return [[!two({ same: 7, of: 11 }, { same: 7, of: 20 }), 'on a page where its bar shows more rows, it is told'], [!!two({ same: 1, of: 8 }, { same: 2, of: 20 }), 'TWIN: one at home on no page is not told'], [!go({ group: { same: 6, of: 8 } }), 'it is told all the same'], [!!go({ group: { same: 1, of: 8 } }), 'TWIN: one that misses the others of its bar is not told']];
   },
   'a place is named only when it is the page\'s own for certain'() {
     const pages = (e) => [page('/list', { controls: [] , texts: [], labels: ['A', 'B', 'C', 'D'].map((t) => ({ size: 14, t })).concat({ size: 12, t: 'Unit' }).map(({ size, t }) => ({ sel: `#l${++n}`, region: 'main', words: '#w', text: t, classes: 'block', joined: true, field: 0, kind: 'field', size, family: 'Arial', weight: '400', caps: false, label: { ...e, text: t }, worded: el('span', 'block'), why: size === 12 ? { ...cls('text-xs', '1rem', 'font-size', e), inherited: true, classes: e.classes } : null })) })];

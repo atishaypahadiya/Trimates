@@ -285,13 +285,20 @@ export function measures() {
     }
     return behind.get(el);
   };
+  // Coming or going, as a message that fades in: how faint it is at this moment says nothing of how it is read.
+  const fades = new Map();
+  const fading = (el) => {
+    if (!el) return false;
+    if (!fades.has(el)) fades.set(el, el.getAnimations().some((a) => a.playState === 'running' && a.effect?.getKeyframes().some((k) => 'opacity' in k)) || fading(el.parentElement));
+    return fades.get(el);
+  };
   const LARGE = (size, weight) => size >= 24 || (size >= 18.66 && weight >= 700);
   const texts = [];
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n && texts.length < 4000; n = walk.nextNode()) {
     const el = n.parentElement;
     if (!/[\p{L}\p{N}]/u.test(n.data) || !seen(el) || el.closest('svg, select, textarea, script, style, noscript, [aria-hidden=true], :disabled, [aria-disabled=true]')) continue;
-    if (el.closest('label')?.control?.disabled) continue;
+    if (el.closest('label')?.control?.disabled || fading(el)) continue;
     const s = getComputedStyle(el);
     if (s.backgroundClip === 'text' || s.webkitBackgroundClip === 'text') continue;
     range.selectNodeContents(n);
