@@ -62,6 +62,7 @@ export const ASKS_FIRST: Partial<Record<Inspector, Readonly<Record<string, strin
   erlang: {
     'memory-growth': 'the oldest entries are dropped once there are many',
     'no-timeout': 'an answer that takes longer than the limit becomes an error',
+    'oversized-payload': 'the files of the web app go out compressed, which every browser opens by itself',
     'per-row-writes': 'a write to a row that is not there no longer fails',
     'pool-sizing': 'when many ask at once, some wait for a connection and may get an error',
     'retry-policy': 'a call that would have come through late ends in an error',

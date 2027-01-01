@@ -16,7 +16,7 @@ import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { accountsFor, accountsIn, readAccounts } from '../run/accounts.js';
-import { countable, readCount, routesToAsk, waitsForQueries } from '../run/count.js';
+import { countable, judgeCount, readCount, routesToAsk, waitsForQueries } from '../run/count.js';
 import { countAgain, countedSaid, type CountProof, countProof, whoIn } from '../run/count-again.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
 import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, notReadSaid, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, stillToCheck, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
@@ -953,11 +953,15 @@ export const startRun: Tool = {
     const countedAs = (counts: [ProvedFinding, CountProof][]) => {
       const became = new Map(counts);
       const erlang = results.get('erlang');
-      if (erlang && became.size) results.set('erlang', { ...erlang, findings: erlang.findings.map((f) => (became.has(f) ? { ...noLongerInDoubt(f, 'medium'), inspector: f.inspector, proof: { state: 'proved' as const }, counted: became.get(f)! } : f)) });
+      if (erlang && became.size) results.set('erlang', { ...erlang, findings: erlang.findings.map((f) => (became.has(f) ? { ...noLongerInDoubt(f, 'medium'), ...(became.get(f)!.small ? { severity: 'low' as const } : {}), inspector: f.inspector, proof: { state: 'proved' as const }, counted: became.get(f)! } : f)) });
       toRead = mendable();
     };
     const provedByCount = (p: Proving, proved: Proof) => {
       const mine = countables(p);
+      // Only short answers were measured: it stays what the code says, and weighs little.
+      const light = new Map(proved.counted ? mine.flatMap((f) => ((said) => (said.state === 'not-tried' && said.small && !f.look ? [[f, said.reason] as const] : []))(judgeCount(f, mine, proved.counted!))) : []);
+      const erlang = results.get('erlang');
+      if (erlang && light.size) results.set('erlang', { ...erlang, findings: erlang.findings.map((f) => (light.has(f) ? { ...f, severity: 'low' as const, message: `${f.message} On a copy of the app, ${light.get(f)!}.` } : f)) });
       if (proved.counted) countedAs(mine.flatMap((f) => ((c) => (c ? [[f, c] as [ProvedFinding, CountProof]] : []))(countProof(f, mine, proved.counted!, whoIn(proved.accounts)))));
     };
     // With no security report only what rows proved has something to be held against.

@@ -65,6 +65,29 @@ describe('what the counts say of a report', () => {
     expect(state(plain, sent(900, true))).toBe('not-seen');
     expect(state(plain, sent(9000, false, false))).toBe('not-tried');
   });
+  it('judges a fix for the files alone by the files it covers, and says how many bytes those are', () => {
+    const files = (packed: boolean) => [{ path: '/assets/app.js', bytes: 300_000, text: true, packed }, { path: '/assets/app.css', bytes: 20_000, text: true, packed }, { path: '/old/extra.js', bytes: 80_000, text: true, packed: false }];
+    const judged = (covers: string[], packed: boolean) => { const g = f('oversized-payload', { about: { payload: 'uncompressed', covers } }); return judgeCount(g, [g], { ...read({ sent: { bytes: 50_000, packed: false, text: true } }), page: { files: files(packed) } }); };
+    expect(judged(['/assets/*'], false)).toEqual({ state: 'seen', on: ['GET /assets/app.js', 'GET /assets/app.css'], reason: "asked for a compressed answer, it sent uncompressed: 2 scripts and styles its start page loads (320,000 bytes). The fix covers 320,000 of the 400,000 bytes of scripts and styles measured there, and leaves the app's own answers as they are, the longest 50,000 bytes on GET /things" });
+    expect(judged(['/assets/*'], true)).toMatchObject({ state: 'not-seen' });
+    expect(judged(['/old/extra.js'], true)).toMatchObject({ state: 'seen', on: ['GET /old/extra.js'] });
+    // None of the files it covers was measured: what was seen stands, without a word on the fix.
+    expect(judged(['/public/*'], false).reason).not.toContain('The fix covers');
+  });
+  it('weighs a text that fits in the first packets as little, and the start page’s own files together', () => {
+    const plain = f('oversized-payload', { about: { payload: 'uncompressed' } });
+    const file = (path: string, bytes: number, packed = false, text = true) => ({ path, bytes, text, packed, asked: 'gzip, br' });
+    const judged = (bytes: number, files: ReturnType<typeof file>[] = []) => judgeCount(plain, [plain], { ...read({ sent: { bytes, packed: false, text: true, asked: 'gzip, br' } }), page: { files } });
+    expect(judged(900)).toMatchObject({ state: 'not-tried', small: true, reason: expect.stringContaining('the longest had 900 bytes') });
+    expect(judged(9000)).toMatchObject({ state: 'seen', small: true });
+    expect(judged(90_000).small).toBeUndefined();
+    const both = judged(900, [file('/assets/app.js', 300_000), file('/assets/app.css', 20_000), file('/logo.png', 80_000, false, false)]);
+    expect(both).toEqual({ state: 'seen', on: ['GET /assets/app.js', 'GET /assets/app.css'], reason: 'asked for a compressed answer (accept-encoding: gzip, br), it sent uncompressed: 2 scripts and styles its start page loads (320,000 bytes)' });
+    // Each short by itself, and not together.
+    expect(judged(900, [file('/a.js', 9000), file('/b.js', 9000)]).small).toBeUndefined();
+    expect(judged(900, [file('/a.js', 9000, true)]).state).toBe('not-seen');
+    expect(judged(900, [file('/a.js', 9000, true), file('/b.js', 9000)]).state).toBe('not-tried');
+  });
   it('takes only the reports it can count and routes it may ask', () => {
     expect([f('unbounded-query'), f('no-timeout'), f('missing-index'), f('missing-index', { about: { table: 't', columns: ['a'] } }), f('oversized-payload', { about: { payload: 'chatty' } })].map(countable)).toEqual([true, false, false, true, false]);
     expect(routesToAsk([f('unbounded-query', { routes: ['GET /b', 'POST /b'] })], ['GET /a', 'GET /b', 'GET /*', 'DELETE /a'])).toEqual(['GET /b', 'GET /a']);
