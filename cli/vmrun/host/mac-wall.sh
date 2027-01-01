@@ -10,6 +10,8 @@ mac_stop() { say "the wall on this Mac: $*"; exit 4; }
 # An IPv4 address of this Mac written as ::ffff:10.0.0.5 is no localhost to it, so IPv6 is shut whole: the VM's network
 # has none, and Lima reaches the VM over 127.0.0.1. That stands first: in a fence with
 # fewer rules, and with this one last, macOS 27 refused the ssh port too for about half of all numbers.
+# Out of this Mac only 53 for names, 80 for Ubuntu's packages and 443: the VM's own proxy lets an install out to no other,
+# and Lima sets the VM's clock itself. Without the two IPv6 rules before it, the rule for every port shut 53 and 443 too.
 mac_fence() { # <ssh port> <Lima's folder>
   local lima=${2//\\/\\\\}
   cat <<FENCE
@@ -17,6 +19,11 @@ mac_fence() { # <ssh port> <Lima's folder>
 (allow default)
 (deny network-outbound (remote tcp6 "*:*"))
 (deny network-outbound (remote udp6 "*:*"))
+(deny network-outbound (remote ip "*:*"))
+(allow network-outbound (remote tcp4 "*:53"))
+(allow network-outbound (remote tcp4 "*:80"))
+(allow network-outbound (remote tcp4 "*:443"))
+(allow network-outbound (remote udp4 "*:53"))
 (deny network-outbound (remote ip "localhost:*"))
 (deny network-outbound (remote unix-socket))
 (allow network-outbound (literal "/private/var/run/mDNSResponder") (subpath "${lima//\"/\\\"}"))
@@ -77,12 +84,20 @@ mac_try() { # <ssh port>
   tries='
 const net = require("node:net"), [canary, ssh] = process.argv.slice(1).map(Number);
 const ask = (port) => new Promise((ok) => { let got = ""; net.connect({ port, host: "127.0.0.1", timeout: 3000 }).on("data", (d) => (got += d)).on("end", () => ok(got)).on("timeout", () => ok("timeout")).on("error", (e) => ok(e.code)); });
-(async () => { console.log(await ask(canary), await ask(ssh)); process.exit(0); })();'
+// Nobody has 192.0.2.1, so nothing answers: a port that is shut refuses at once, and one that is let out stays silent.
+const shut = (port) => new Promise((ok) => net.connect({ port, host: "192.0.2.1", timeout: 300 }).on("connect", () => ok(false)).on("timeout", () => ok(false)).on("error", (e) => ok(e.code === "EPERM")));
+const names = () => new Promise((ok) => { const s = require("node:dgram").createSocket("udp4").on("error", (e) => ok(e.code === "EPERM")); s.connect(53, "192.0.2.1", (e) => ok(e?.code === "EPERM")); });
+(async () => {
+  const said = [await ask(canary), await ask(ssh)];
+  if (process.argv[3]) { const [other, ...needed] = await Promise.all([shut(8080), shut(53), shut(80), shut(443), names()]); said.push(other ? "kept" : "out", needed.includes(true) ? "shut" : "open"); }
+  console.log(...said); process.exit(0);
+})();'
   outside=$(node -e "$tries" "$canary_port" "$1" 2>/dev/null </dev/null || true)
   [[ $outside == "$canary_says ECONNREFUSED" ]] || mac_stop "no VM was made: the fence that keeps a VM from this Mac could not be tried"
-  inside=$("$SANDBOX_EXEC" -f "$out/fence.sb" node -e "$tries" "$canary_port" "$1" 2>/dev/null </dev/null || true)
+  inside=$("$SANDBOX_EXEC" -f "$out/fence.sb" node -e "$tries" "$canary_port" "$1" ports 2>/dev/null </dev/null || true)
   [[ -n $inside ]] || mac_stop "no VM was made: macOS's sandbox-exec did not start, and without it a VM could reach this Mac; run Trimates outside any other sandbox"
-  [[ $inside == 'EPERM ECONNREFUSED' ]] || mac_stop "no VM was made: the fence that keeps a VM from this Mac did not hold when it was tried"
+  [[ $inside != 'EPERM ECONNREFUSED kept shut' ]] || mac_stop "no VM was made: the fence round it also shut a port its install needs (53, 80 or 443); run again"
+  [[ $inside == 'EPERM ECONNREFUSED kept open' ]] || mac_stop "no VM was made: the fence that keeps a VM from this Mac did not hold when it was tried"
 }
 
 # Whether a name server of this Mac is the Mac itself.
