@@ -78,7 +78,7 @@ import { byDefault } from '../lib/app/notes.js';
 import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
 import { isAside, isMinified as isPacked, isTool, outsideRoutes } from '../lib/aside.js';
 import { ErrorText } from '../lib/error-text.js';
-import { errorWay, mild, takenOf, wayOf } from '../lib/error-ways.js';
+import { errorFrom, errorTaken } from '../lib/error-from.js';
 import { onlyHere } from '../lib/headers.js';
 import { COMPOSE } from '../lib/compose.js';
 import { get, parse as parseYaml } from '../lib/yaml.js';
@@ -189,7 +189,7 @@ export function run(root) {
     }
   });
   debugConfig(root, push, gaps);
-  for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt, l.said, l.way);
+  for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt, l.said, l.from);
   // An app kept both as source and as what it compiles to: a line is said once.
   const twice = copied(root, found, findings.filter((f) => f.check === 'error-detail'));
   if (twice.size) findings.splice(0, findings.length, ...findings.filter((f) => !twice.has(f)));
@@ -745,20 +745,19 @@ function leaksOf(root) {
     const key = `${at.file}:${at.line}`;
     if (!answered.has(of)) answered.set(of, []);
     answered.get(of).push({ e: at, leak, lost: leak ? null : lostIn(beside, e) ?? lostIn(body ?? (e.type === 'respond' && e.v.k === 'x' ? e.v : null), e), quiet: why, failed: left || !!e.node && !!found.ev.files.get(e.file)?.program && failing(found.ev.files.get(e.file).program, e.node.start) });
-    if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt, way: followedWay(leak, e, found), ...whence(leak, at, e, found, t) });
+    if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt, from: whenceErr(leak, e, found), ...whence(leak, at, e, found, t) });
   } }
   return { followed, leaks: [...leaks.values()], answered };
 }
 
-// What is asked of an error on its way to a followed answer, and what can fail before it: of the place that takes the error, or that it was taken elsewhere.
-function followedWay({ of: err }, e, found) {
+// Where the error in a followed answer may come from: what stands around the answer, or around the place that takes it.
+function whenceErr({ of: err }, e, found) {
   const mod = found.ev.files.get(e.file);
-  const way = mod?.program && e.node ? errorWay(mod.program, mod.text ?? '', e.node.start) : null;
-  if (!err?.file || !err.line) return { why: wayOf(way) };
-  const taken = offset(found.ev.files.get(err.file)?.text ?? '', err);
-  if (way && err.file === e.file && way.start <= taken && taken <= way.end) return { why: wayOf(way) };
-  const far = found.ev.files.get(err.file);
-  return { why: way?.tests.length ? wayOf(way) : takenOf(far?.program ? errorWay(far.program, far.text ?? '', taken) : null, `${err.file}:${err.line}`) };
+  const taken = err?.file && err.line ? err : null;
+  const near = mod?.program && e.node && (!taken || taken.file === e.file) ? errorFrom(mod.program, mod.text ?? '', e.node.start, null, taken?.line) : null;
+  if (near || !taken) return near;
+  const far = found.ev.files.get(taken.file);
+  return errorTaken(far?.program, offset(far?.text ?? '', taken), `${taken.file}:${taken.line}`);
 }
 
 // How an answer is said to hold an error where its own line does not show it:
@@ -810,7 +809,7 @@ function writtenAt(name) {
 }
 // What ofSchema() in lib/app/caught.js says where one schema of several reads what the server keeps.
 const KEPT = 'it is what a schema says of something the server keeps, which names its fields and may have a part of it';
-function sayLeak(push, at, verb, leak, doubt = null, said = `${verb} ${leak} to the client`, way = null) {
+function sayLeak(push, at, verb, leak, doubt = null, said = `${verb} ${leak} to the client`, from = null) {
   if (doubt === KEPT) doubt = 'it is what a schema says, and one of the schemas that can fail before this reads something the server keeps, so it may name the fields of that';
   const stack = SHOWS_PLACE.test(leak);
   // A class is named as one of those the project has: this answer may be for others. Its text is not in a field such as kind.
@@ -823,7 +822,7 @@ function sayLeak(push, at, verb, leak, doubt = null, said = `${verb} ${leak} to 
     // What was caught in another file is known to get here by some way, not by this one.
     seen: `${at.file}:${at.line} ${said.replace(/ an answer with (.+ in it \(caught at )(?!line )/, ' an answer that may have $1')}.`,
     fault: `${at.file}:${at.line} ${said}. Error text can name the query, the table, the file and the framework, and a stack trace shows the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
-    open: stack ? UNFOLLOWED[1] : way?.why ?? UNFOLLOWED[0],
+    open: stack ? UNFOLLOWED[1] : from ?? UNFOLLOWED[0],
     harm: stack ? STACK_SHOWN : HARMS.find(([re]) => re.test(doubt ?? ''))[1],
   }, "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.", 'static', doubt);
 }
@@ -1047,10 +1046,8 @@ function errorDetail(file, tokens, push, followed = null, quiet = null, beside =
     if (carried) doubt ??= carried === 'answer' ? 'it is read from what another server answered, and what that one writes there was not followed' : 'it is taken out of what the error carries, and whether that is made to be read by anyone was not followed';
     if (inPage) doubt ??= 'the file holds a part of a page, and whether what it gives this to hands it on to a caller was not followed';
     const program = quiet ?? texts.program(file);
-    const way = program ? errorWay(program, texts.text(file), at ?? t.start, /^(?:String\()?([\w$]+)/.exec(leak)?.[1] ?? null, (name, body) => texts.fnFrom(body, file, name)) ?? errorWay(program, texts.text(file), t.start, null, (name, body) => texts.fnFrom(body, file, name)) : null;
-    // No text of a database or a library was seen to get here: that is no fault to report.
-    if (!SHOWS_PLACE.test(leak)) doubt ??= mild(way);
-    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown ?? (by ? `sends the client what ${by}() makes of ${leak}` : inPage ? `gives ${leak} to ${tokens[on].value}.${t.value}()` : undefined), { why: wayOf(way) });
+    const from = program ? errorFrom(program, texts.text(file), at ?? t.start, /^(?:String\()?([\w$]+)/.exec(leak)?.[1] ?? null) ?? errorFrom(program, texts.text(file), t.start) : null;
+    sayLeak(push, { file, line: t.line, column: t.column }, verb, leak, doubt, shown ?? (by ? `sends the client what ${by}() makes of ${leak}` : inPage ? `gives ${leak} to ${tokens[on].value}.${t.value}()` : undefined), from);
   }
   return left;
 }
