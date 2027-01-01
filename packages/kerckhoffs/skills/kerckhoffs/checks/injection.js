@@ -506,11 +506,23 @@ function judge(f, flow, kinds, push) {
     return made?.type === 'ObjectExpression' ? made : null;
   };
 
+  // document.createElement('link'), document.querySelector('link[rel=icon]'), a name for one, one of those or else the other, or one that is put into the page as it is.
+  const isLink = (n, depth = 0) => {
+    const e = bare(n);
+    if (!e || depth > 4) return false;
+    if (e.type === 'LogicalExpression') return /^(?:\?\?|\|\|)$/.test(e.operator) && isLink(e.left, depth + 1) && isLink(e.right, depth + 1);
+    if (e.type === 'Identifier') { const b = flow.lookup(flow.scopeOf(f, e), e.name); return b?.kind === 'var' && !b.writes.length && !b.path.length && isLink(b.init, depth + 1); }
+    if (!isCall(e) || !isMember(bare(e.callee))) return false;
+    if (called(e) === 'appendChild') return isLink(e.arguments[0], depth + 1);
+    const on = bare(bare(e.callee).object);
+    if (!flow.builtin(isMember(on) && /^(?:head|body)$/.test(keyOf(on)) ? bare(on.object) : on, f, /^document$/)) return false;
+    return called(e) === 'createElement' && bare(e.arguments[0])?.value === 'link' || called(e) === 'querySelector' && /^link(?:\[[^\],]*\])*$/.test(bare(e.arguments[0])?.value ?? '');
+  };
   const loadsOnly = (left) => {
     const o = bare(left.object);
     const b = o.type === 'Identifier' ? flow.lookup(flow.scopeOf(f, o), o.name) : null;
     const made = b?.kind === 'var' && !b.writes.length && !b.path.length ? bare(b.init) : null;
-    return isCall(made) && called(made) === 'createElement' && bare(made.arguments[0])?.value === 'link' ? made : null;
+    return isLink(made) ? made : null;
   };
 
   // A text built with a value in it: here, or one name back.
