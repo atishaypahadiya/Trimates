@@ -29,7 +29,7 @@ import { aside, proved } from '../lib/quiet.js';
 import { ASIDE, isAside } from '../lib/aside.js';
 import { fromAddress, handedTo, ofMessage } from '../lib/address.js';
 import { MAY_BE_TEST, onlyTests } from '../lib/only-tests.js';
-import { indexOf, IN_TYPE, IN_MESSAGE, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
+import { indexOf, IN_TYPE, IN_MESSAGE, notSeenSent, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -114,7 +114,7 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: `Take the ${kind === 'an email address' ? 'email address' : 'phone number'} out of the URL: send it in the body of a POST, or look the person up from the session or an opaque id on the server. A form that pre-fills it can keep it in memory or sessionStorage between pages.` },
         }, file),
       });
-      findings.push(sign || isAside(file) ? aside(said, sign || ASIDE) : q.sent === false ? byHand(said, NOT_SEEN_SENT) : read ? byHand(said, `line ${read} reads it from an address, so it was in one before, and who put it there was not seen`) : said);
+      findings.push(sign || isAside(file) ? aside(said, sign || ASIDE) : q.sent === false ? byHand(said, notSeenSent(q.by)) : read ? byHand(said, `line ${read} reads it from an address, so it was in one before, and who put it there was not seen`) : said);
     }
   });
   return { findings, run: { notes }, incomplete: gaps };

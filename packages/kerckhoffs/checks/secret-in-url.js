@@ -357,7 +357,7 @@ export function* paramsIn(tokens, root = tokens, afterQuery = false) {
         if (!name) continue;
         // params: { email: string; ... } is the type of a parameter, and sends nothing.
         if (axios && isPunct(tokens[a + 1], ':') && isName(tokens[a + 2], TYPES)) { yield { at: k, param: name, toks: [], type: true }; continue; }
-        yield { at: t, param: name, toks: isPunct(tokens[a + 1], ':') ? tokens.slice(a + 2, b + 1) : [k], ...(axios ? { sent: by !== null && SENDS.test(by.name) } : { grant }), how: !axios ? 'in URLSearchParams' : by !== null && SENDS.test(by.name) ? 'in the params of a request, which the client writes into the URL' : 'in an object called params', fragment: false, ...(!axios ? { reach: reachOf(tokens, i, root, afterQuery) } : {}) };
+        yield { at: t, param: name, toks: isPunct(tokens[a + 1], ':') ? tokens.slice(a + 2, b + 1) : [k], ...(axios ? { sent: by !== null && SENDS.test(by.name), by: by?.name } : { grant }), how: !axios ? 'in URLSearchParams' : by !== null && SENDS.test(by.name) ? 'in the params of a request, which the client writes into the URL' : 'in an object called params', fragment: false, ...(!axios ? { reach: reachOf(tokens, i, root, afterQuery) } : {}) };
       }
     }
   }
@@ -369,7 +369,7 @@ export function indexOf(tokens, at) {
   return k < 0 ? 0 : k;
 }
 export const IN_TYPE = 'it stands in a type, which puts nothing anywhere';
-export const NOT_SEEN_SENT = 'no HTTP call was seen to take that object, so whether it ends in an address was not seen';
+export const notSeenSent = (by) => `no HTTP call was seen to take that object, ${by ? `which ${by}() is given, ` : ''}so whether it ends in an address was not seen`;
 export const IN_MESSAGE = 'it is the params of a JSON-RPC message, which are no part of an address';
 
 // The text an address was made from, for one whose parameter is set on it: const url = new URL('/verify', base).
@@ -441,7 +441,7 @@ function settled(q, v, tokens, text, file) {
   const picture = /^token$/i.test(q.param) ? ofPicture(tokens, i) : null;
   if (picture) return { ...found, why: `it is added to ${picture}, by its name the address of a picture, which a browser asks for with no header of the page's own, and whether the token opens more than pictures was not seen` };
   if (/(?:^|\/)(?:dev|dev-server|mock-server)\//.test(file)) return { why: 'the file is in a folder for development, and whether it is ever run on a server was not seen' };
-  if (q.sent === false) return { why: NOT_SEEN_SENT };
+  if (q.sent === false) return { why: notSeenSent(q.by) };
   if (/^token$/i.test(q.param)) {
     const inside = around(tokens, i).find((b) => b.fn)?.fn ?? '';
     if (LINK.test(q.text ?? '') || (tokens[i].holes ?? []).some((h) => h.some((t) => t.type === 'name' && LINK.test(t.value))) || LINK.test(inside) || LINK.test(madeFrom(tokens, i)) || v.plain && /invit/i.test(file.split('/').at(-1))) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };

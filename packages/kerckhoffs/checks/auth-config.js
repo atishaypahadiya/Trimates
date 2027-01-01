@@ -166,7 +166,7 @@ export function run(root) {
         check: 'auth-implicit-flow',
         severity: 'warning',
         fingerprint: fingerprint('auth-implicit-flow', file, String(++n)),
-        message: `${file}:${line} creates a Supabase client with flowType 'implicit': after a sign-in link, a password reset or an OAuth sign-in, Supabase Auth puts the access and refresh tokens in the URL fragment, where browser history, synced tabs and shared screenshots keep them. Use flowType 'pkce', which returns a one-time code that expires in five minutes.`,
+        message: `${file}:${line} creates a Supabase client with flowType 'implicit': after a sign-in link, a password reset or an OAuth sign-in, Supabase Auth puts the access and refresh tokens in the URL fragment, where browser history, synced tabs and shared screenshots keep them. Use flowType 'pkce', which returns a one-time code that expires in five minutes. That code works only in the browser that asked for it, so a link that is opened on another device has to be asked for again.`,
         floor: 'security',
         detection: ['static'],
         rules: ['ATH-02'],

@@ -4008,6 +4008,9 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     const set = (value) => `SIGNING_KEY="${value}"\n`;
     tells(R, 'a private key in an example file', { '.env.example': set(pem.join('\\n')) }, /^warning .*an example to copy.*Leave the value empty there/, /add the file to|git rm/);
     tells(R, 'a private key in an environment file', { '.env.production': set(pem.join('\\n')) }, /^error /);
+    tells('live-key-in-tests', 'its own reason, where it is left to a person', { 'test/a.test.js': `const key = 'sk_live_${'aB3xK9'.repeat(4)}Zq';\n` }, /^info .*whether this one was ever issued was not seen/, /reports of this check/, { measured: true });
+    tells('dockerfile-copies-env', 'its own reason, where it is left to a person', { Dockerfile: 'FROM node:24\nCOPY . .\n', '.env.test': 'API_TOKEN=aB3xK9aB3xK9\n' }, /^info .*what the values in \.env\.test open/, /reports of this check/, { measured: true });
+    tells('auth-implicit-flow', 'that the code works in one browser only', { 'src/a.js': "import { createClient } from '@supabase/supabase-js';\nexport const s = createClient(u, k, { auth: { flowType: 'implicit' } });\n" }, /only in the browser that asked/);
     const stripe = (mode) => `STRIPE_SECRET_KEY=sk_${mode}_KERCKHOFFSFIXTURENOTAKEY0123\n`;
     tells(R, 'a test-mode key', { '.env': stripe('test') }, /^warning .*in the test account alone/);
     tells(R, 'a live key', { '.env': stripe('live') }, /^error /, /test account/);
@@ -4171,7 +4174,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   none('the params of a message', at("agent.send({ jsonrpc: '2.0', method: 'session/prompt', params: { sessionId, prompt } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }));
   tells(U, 'the params of a method, where a client that reads params is installed', at("bot.ask({ method: 'sendMessage', params: { token } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }), /^info .*no HTTP call was seen to take that object/);
   tells(U, 'params, where code of the project makes a query of such an object', at('ask({ params: { token } });', { 'src/ask.js': 'export const ask = ({ params }) => fetch(`/a?${new URLSearchParams(params)}`);\n' }), /src\/a\.js:1 puts .*in an object called params/);
-  tells(U, 'a path parameter', at('callRoute(getRoute, { params: { token } });'), /^info .*no HTTP call was seen to take that object/);
+  tells(U, 'a path parameter', at('callRoute(getRoute, { params: { token } });'), /^info .*no HTTP call was seen to take that object, which callRoute\(\) is given/);
   tells(U, 'the secret of an authenticator app in a form of its own', at('const params = new URLSearchParams({ secret, issuer });\nexport const uri = `otpauth://totp/a?${params.toString()}`;'), /^info .*into an address that opens an app/, /proxies write|history/);
   for (const [how, use] of [
     ['in its query', 'const img = `https://draw.example/?data=${encodeURIComponent(uri)}`;'],
