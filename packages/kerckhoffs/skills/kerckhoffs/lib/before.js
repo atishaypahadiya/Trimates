@@ -24,6 +24,14 @@ const SIGN_INS = /^(?:express-jwt|express-oauth2-jwt-bearer|express-openid-conne
 
 const shown = (text) => { const one = text.replace(/\s+/g, ' ').replace(/ as [\w.<>]+$/, '').trim(); return one.length <= 60 && !/=>|\bfunction\b/.test(one) ? one : null; };
 
+// app.use('*', authThrottle()): what the line itself calls it, where it puts one thing there.
+function writtenAs(node) {
+  const put = (node?.arguments ?? []).filter((a) => !/Literal$/.test(a.type));
+  const at = put.length === 1 ? put[0].type === 'CallExpression' ? put[0].callee : put[0] : null;
+  const dotted = (n) => (n?.type === 'Identifier' ? n.name : n?.type === 'MemberExpression' && !n.computed && dotted(n.object) ? `${dotted(n.object)}.${n.property.name}` : null);
+  return dotted(at);
+}
+
 // A Hono or Fastify route: what the trace saw answer 401, 403 or 429, laid to
 // the middleware it is in.
 function inApp(r) {
@@ -37,7 +45,7 @@ function inApp(r) {
     if (own) break;
     const mine = [...seen].filter(([, p]) => fns(e.handler).some((h) => inside(h, p)));
     for (const [k] of mine) seen.delete(k);
-    const name = e.handler?.name && e.handler.name !== 'null' && !/^\W/.test(e.handler.name) ? e.handler.name : null;
+    const name = e.handler?.name && e.handler.name !== 'null' && !/^\W/.test(e.handler.name) ? e.handler.name : writtenAs(e.node);
     const known = e.handler?.mw ?? null;
     if (mine.length) out.push({ name, file: e.file, line: e.line, answers: [...new Set(mine.map(([, p]) => p.status))], at: mine[0][1] });
     else if (!known && name && GUARDISH.test(name) && !NO_GUARD.test(name)) out.push({ name, file: e.file, line: e.line, answers: [] });
@@ -69,15 +77,27 @@ function layerOf(follow, ctx, range) {
   const at = { name, file: ctx.file, line: t.line };
   const head = name?.split('(')[0] ?? '';
   if (NO_GUARD.test(head)) return null;
+  // express-unless, which the sign-ins for Express carry.
+  const some = [{ ctx, range }, ...layer.bodies].some((q) => callsIn(q.ctx.tokens, q.range[0], q.range[1]).some((c) => c.name === 'unless')) ? { some: true } : {};
   const pack = layer.packages.find((c) => c.spec && (COUNTERS.test(c.spec) || SIGN_INS.test(c.spec)));
-  if (pack) return { ...at, answers: [COUNTERS.test(pack.spec) ? 429 : 401] };
+  if (pack) return { ...at, ...some, answers: [COUNTERS.test(pack.spec) ? 429 : 401] };
   const answers = answersOf(layer);
-  if (answers.length) return { ...at, answers };
+  if (answers.length) return { ...at, ...some, answers };
   return GUARDISH.test(head) || authMiddleware(head) || LIMIT_NAME.test(head) && !/size|body/i.test(head) ? { ...at, answers: [] } : null;
+}
+// Nest answers 403 for a guard that gives back false.
+function answersOfGuard(follow, found) {
+  if (found?.length !== 1) return null;
+  const [{ ctx, range: [a, b] }] = found;
+  const body = ctx.tokens.slice(a, b + 1);
+  if (!body.some((t) => isName(t, 'canActivate'))) return null;
+  const got = new Set(answersOf(follow.reach(ctx, [a, b])));
+  if (body.some((t, k) => isName(t, 'return') && isName(body[k + 1], 'false'))) got.add(403);
+  return got.size ? [...got].sort() : null;
 }
 function inTokens(follow, { r, ctx, home, uses }, before) {
   const out = [];
-  if (r.kind === 'nest') for (const g of r.stands ?? []) out.push({ name: g.name, file: r.file, line: r.line, answers: g.limit ? [429] : g.is === 'caller' ? [401] : g.is === 'key' ? [401] : [], guard: true });
+  if (r.kind === 'nest') for (const g of r.stands ?? []) out.push({ name: g.name, file: r.file, line: r.line, answers: g.limit ? [429] : answersOfGuard(follow, r.classes?.get(g.name)) ?? (g.is === 'caller' || g.is === 'key' ? [401] : []), guard: true });
   if (!r.kind) {
     const { tokens } = home;
     for (const u of uses.filter((q) => q.call < r.call && (q.path === null || r.path === q.path || r.path.startsWith(q.path.endsWith('/') ? q.path : `${q.path}/`)) && isName(tokens[r.call], tokens[q.call].value))) for (const range of parts(tokens, u.call + 3, callEnd(tokens, u.call + 3)).slice(u.path === null ? 0 : 1)) out.push(layerOf(follow, home, range));
@@ -108,16 +128,22 @@ function tokenRoutes(root) {
   if (scan && byScan.has(scan)) return byScan.get(scan);
   const follow = follower(root);
   const all = [];
+  const classes = new Map();
   for (const file of jsFiles(root)) {
     let read;
     try { read = readJs(root, file, []); } catch { continue; }
     if (!read) continue;
     const ctx = follow.at(file);
     if (!ctx) continue;
+    ctx.tokens.forEach((t, k) => {
+      if (!isName(t, 'class') || ctx.tokens[k + 1]?.type !== 'name' || isPunct(ctx.tokens[k - 1], '.')) return;
+      const open = ctx.tokens.findIndex((q, i) => i > k && isPunct(q, '{'));
+      if (open > 0) classes.set(ctx.tokens[k + 1].value, [...classes.get(ctx.tokens[k + 1].value) ?? [], { ctx, range: [open, callEnd(ctx.tokens, open)] }]);
+    });
     const { routes, uses } = routesIn(file, ctx.text, ctx.tokens);
     for (const w of expressRoutes(follow, ctx, routes)) if (!w.other) all.push({ ...w, home: ctx, uses });
   }
-  const out = { follow, all };
+  const out = { follow, all, classes };
   if (scan) byScan.set(scan, out);
   return out;
 }
@@ -130,19 +156,19 @@ export function standsBefore(root, { method, route }, places) {
   const like = (r) => r.path === route && (r.method === method || r.method === 'ALL');
   const followed = mine(apps(root).routes.filter((r) => like(r) && r.trace), (r) => [r.file]);
   if (followed) return inApp(followed);
-  const { follow, all } = tokenRoutes(root);
+  const { follow, all, classes } = tokenRoutes(root);
   // Its address has what other files mount it under, so the lines of its handler say which it is.
   const holds = ({ r, ctx }) => r.handler?.from >= 0 && (r.method === method || r.method === 'ALL') && places.some((p) => p.file === ctx.file && ctx.tokens[r.handler.from]?.line <= p.line && p.line <= ctx.tokens[r.handler.to]?.line);
   const nest = nestOf(root).routes;
   const guarded = [...nest.values?.() ?? nest].find((n) => n.path === route && n.method === method);
-  if (guarded) return inTokens(follow, { r: { kind: 'nest', file: guarded.file, line: guarded.line, stands: guarded.stands }, ctx: null, home: null, uses: [] }, null);
+  if (guarded) return inTokens(follow, { r: { kind: 'nest', file: guarded.file, line: guarded.line, stands: guarded.stands, classes }, ctx: null, home: null, uses: [] }, null);
   const w = all.find(holds) ?? mine(all.filter(({ r }) => like(r)), (q) => [q.home.file, q.ctx.file]);
   return w ? inTokens(follow, w, places.find((p) => p.file === w.ctx.file && w.r.handler && p.line > w.ctx.tokens[w.r.handler.from]?.line)?.line ?? null) : null;
 }
 
 const WHO = new Set(['object-ownership', 'unauthenticated-write', 'unauthenticated-read', 'client-derived-value', 'mass-assignment', 'flow-order', 'route-callers']);
 const HOW_OFTEN = new Set(['auth-rate-limit', 'costly-unlimited']);
-const said = (g) => `${g.name ? `${g.guard || g.own ? g.name : g.name.replace(/^(\w[\w.]*)$/, '$1()')} (${g.file}:${g.line})` : `a middleware (${g.file}:${g.line})`}${g.answers.length ? `, which can answer ${g.answers.join(' and ')}` : ', which was not followed'}`;
+const said = (g) => `${g.name ? `${g.guard || g.own ? g.name : g.name.replace(/^(\w[\w.]*)$/, '$1()')} (${g.file}:${g.line})` : `a middleware (${g.file}:${g.line})`}${g.answers.length ? `, which ${g.some ? 'leaves some requests out and ' : ''}can answer ${g.answers.join(' and ')}` : ', which was not followed'}`;
 const ASIDE = ' This is not counted as a problem:';
 const NO_LIMIT = / This is not counted as a problem: all that the app runs before it was read and holds no limit,.*$/;
 const MAY_STAND = 'a check of who is calling may stand in front in a way this reader does not follow';
@@ -170,6 +196,8 @@ export function nameGuards(root, findings) {
     if (fresh.length) {
       if (kind === 'often') f.message = f.message.replace(/ and no rate limit was found (?:in front of it or in what it runs|before that)\. With none,/, ' and whether what limits it is enough was not settled. Without a limit,').replace(NO_LIMIT, ' This is not counted as a problem: how many requests the limit lets by, and whom it counts them for, was not judged.');
       f.message = f.message.replace(/ and never compares what it reaches at (\S+) with the signed-in caller: if it belongs/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised. If it belongs`);
+      // Shutting out whoever a role lets in is no mend.
+      if (kind === 'who' && /^\S.*reaches it\. Scope the query to the caller/s.test(f.message)) f.message = f.message.replace('reaches it. Scope the query to the caller', 'reaches it: then scope the query to the caller').replace(/(and answer 404 when nothing matches\.)(?! If it is there for a role)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.');
       const more = fresh.length - 3;
       put(` Before ${ends.length === 1 ? 'it' : (([least, most]) => (least === most ? `${most === ends.length ? 'all' : most} of them` : 'most of them'))([Math.min(...fresh.map((g) => g.times)), Math.max(...fresh.map((g) => g.times))])} ${fresh.length > 1 ? 'stand' : 'stands'} ${fresh.slice(0, 3).map(said).join('; ')}${more > 0 ? `; and ${more} more` : ''}: see ${kind === 'often' ? 'how many requests it lets by and whom it counts them for' : `whom ${fresh.length > 1 ? 'each of them' : 'it'} turns away`}.`);
     } else if (f.check === 'unauthenticated-write' && !common.length && here.every((w) => w.bare && !w.list.length) && f.message.includes(MAY_STAND)) {

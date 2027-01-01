@@ -107,12 +107,47 @@ export default app;
 `,
 });
 const login = (front, inside) => reported({ hono: '4.9.0' }, LOGIN(front, inside), 'auth-rate-limit', '/login');
+const made = followed({ front: "app.use('*', signedIn);\napp.use('*', hasRole('member'));" }, 'object-ownership');
+stays('a role put on by a call, for every path', made, own);
+const either = login("const slow = () => (process.env.STRICT ? async (c, next) => { if (tooMany(c)) return c.json({}, 429); await next(); } : async (c, next) => { if (tries.size > 9) return c.json({}, 429); await next(); });\napp.use('*', slow());");
+is('a limit made by a call is told by the name of the call', either.length === 1 && /slow\(\) \(index\.js:\d+\), which can answer 429/.test(either[0].message), either[0]?.message);
+const excused = reported({ express: '4.21.0', 'express-jwt': '8.4.1' }, { ...express({ front: 'app.use(tokens());', on: '' }), 'tokens.js': "import { expressjwt } from 'express-jwt';\nexport function tokens() {\n  return expressjwt({ secret: process.env.JWT_SECRET, algorithms: ['HS256'] }).unless({ path: [{ url: /berths/, methods: ['PUT'] }] });\n}\n", 'server.js': express({ front: 'app.use(tokens());', on: '' })['server.js'].replace("import { db }", "import { tokens } from './tokens.js';\nimport { db }") }, 'unauthenticated-write', '/berths/:id');
+is('a sign-in that leaves paths out keeps the report, and is told as that', excused.length === 1 && /tokens\(\) \(server\.js:\d+\), which leaves some requests out and can answer 401/.test(excused[0].message), excused[0]?.message);
+
 const none = login('');
 is('a sign-in with no limit says that none was found', none.length === 1 && /no rate limit was found/.test(none[0].message), none[0]?.message);
 const unset = login('', 'if (tooMany(c)) return c.json({}, 429);');
 is('a count that nothing adds to keeps the report, which no longer says that there is no limit', unset.length === 1 && !/no rate limit was found|holds no limit/.test(unset[0].message) && /429/.test(unset[0].message), unset[0]?.message);
 const elsewhere = login("app.use('/quays/*', async (c, next) => { if (tooMany(c)) return c.json({}, 429); await next(); });");
 is('a limit on another path is no limit here', elsewhere.length === 1 && /no rate limit was found/.test(elsewhere[0].message) && !/429:/.test(elsewhere[0].message), elsewhere[0]?.message);
+
+// A password that is compared inside the branch that signs in, and one that is read and never looked at.
+const shop = (test) => reported({ express: '4.21.0' }, { 'migrations/001.sql': 'create table users (id uuid primary key, email text, hash text);\n', 'server.js': `import express from 'express';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { User } from './user.js';
+const app = express();
+app.use(express.json());
+app.post('/login', async (req, res) => {
+  const user = await User.findOne({ email: req.body.email });
+  if (${test}) { const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET); return res.json({ token }); }
+  res.status(400).end();
+});
+app.listen(3000);
+`, 'user.js': "import mongoose from 'mongoose';\nexport const User = mongoose.model('User', new mongoose.Schema({ email: String, hash: String }));\n" }, 'sign-in-unproven', '/login');
+const unasked = shop('user');
+is('a sign-in that asks for nothing says so', unasked.length === 1 && /asks for no password/.test(unasked[0].message), unasked[0]?.message);
+const unused = shop('user && bcrypt.compareSync(req.body.password, req.body.hash)');
+is('a password compared with what the caller sends is still reported, and the call is named', unused.length === 1 && /compareSync\(\) is given it at line 9/.test(unused[0].message) && !/asks for no password/.test(unused[0].message), unused[0]?.message);
+const dialed = reported({ hono: '4.9.0' }, { 'index.js': `import { Hono } from 'hono';
+import https from 'node:https';
+import dns from 'node:dns';
+const app = new Hono();
+function look(host, options, done) { dns.lookup(host, options, done); }
+app.get('/icon', async (c) => { const body = await new Promise((ok) => https.request(new URL(c.req.query('url')), { lookup: look }, ok).end()); return c.body(body); });
+export default app;
+` }, 'ssrf', '/icon');
+is('a look-up of its own that refuses nothing is still reported, with its line', dialed.length === 1 && /\(lookup, index\.js:5\)/.test(dialed[0].message), dialed[0]?.message);
 
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');
