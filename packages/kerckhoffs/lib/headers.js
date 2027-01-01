@@ -101,15 +101,34 @@ function headersFile(p, file, text) {
   });
 }
 
+const anyOf = (t, marks) => t?.type === 'punct' && t.value.length === 1 && marks.includes(t.value);
 const literal = (t) => (t?.type === 'str' ? t.value : t?.type === 'tpl' && !t.holes.length ? t.value : null);
 
+// The object that a source is written in: a rule of headers() has headers
+// beside it, one of rewrites() or redirects() a destination.
+function ruleOf(tokens, i) {
+  let d = 0;
+  for (let k = i - 1; k >= 0; k--) {
+    if (anyOf(tokens[k], '})]')) d++;
+    else if (anyOf(tokens[k], '{([')) {
+      if (d) { d--; continue; }
+      if (!isPunct(tokens[k], '{')) return 'other';
+      const keys = parts(tokens, k, closing(tokens, k)).map(([a]) => tokens[a]);
+      return keys.some((t) => isName(t, 'destination')) ? 'other' : 'headers';
+    }
+  }
+  return 'other';
+}
+
 function nextConfig(p, file, tokens) {
+  let moved = null;
   for (let i = 0; i < tokens.length; i++) {
     // const name = enforce ? 'Content-Security-Policy' : '...-Report-Only'
     if (literal(tokens[i])?.toLowerCase() === 'content-security-policy' && (isPunct(tokens[i - 1], '?') || isPunct(tokens[i - 1], ':') && !isName(tokens[i - 2], 'key'))) p.partly.push({ name: 'content-security-policy', file, line: tokens[i].line });
     if (isName(tokens[i], 'source') && isPunct(tokens[i + 1], ':') && literal(tokens[i + 2]) !== null) {
       const scope = literal(tokens[i + 2]);
-      p.anchors.push({ file, line: tokens[i].line, via: 'next.config headers()', scope });
+      if (ruleOf(tokens, i) === 'headers') p.anchors.push({ file, line: tokens[i].line, via: 'next.config headers()', scope });
+      else moved ??= tokens[i];
     }
     if (!isName(tokens[i], 'key') || !isPunct(tokens[i + 1], ':') || literal(tokens[i + 2]) === null) continue;
     const name = literal(tokens[i + 2]).toLowerCase();
@@ -117,6 +136,10 @@ function nextConfig(p, file, tokens) {
     for (let k = i + 3; k < i + 8; k++) if (isName(tokens[k], 'value') && isPunct(tokens[k + 1], ':')) { value = literal(tokens[k + 2]); break; }
     p.headers.push({ name, value, file, line: tokens[i].line, via: 'next.config headers()', scope: '' });
   }
+  if (!moved || p.anchors.some((a) => a.file === file)) return;
+  const own = tokens.find((t) => isName(t, 'headers'));
+  const start = tokens.find((t, i) => isName(t, 'export') && isName(tokens[i + 1], 'default') || isName(t, 'module') && isPunct(tokens[i + 1], '.') && isName(tokens[i + 2], 'exports'));
+  p.anchors.push({ file, line: (own ?? start ?? moved).line, via: own ? 'next.config headers()' : 'next.config', elsewhere: !!own });
 }
 
 // helmet({ contentSecurityPolicy: { directives: { baseUri: ["'none'"] } } }),
@@ -162,14 +185,42 @@ export function onlyHere(tokens) {
 
 const ASKED = /content-security-policy|x-content-type-options|referrer-policy/i;
 const PAGE = /text\/html|<!doctype html|\.html['"`]\s*\)|\bsendFile\(|\.render\(|\bserveStatic\b|\bfastifyStatic\b|['"]@fastify\/static['"]|\bexpress\.static\b|['"](?:sirv|serve-static|koa-static)['"]/i;
+// const NAME = '...', or a list of them that is joined.
+function constant(tokens, name) {
+  const i = tokens.findIndex((t, k) => isName(t, 'const') && tokens[k + 1]?.type === 'name' && tokens[k + 1].value === name && isPunct(tokens[k + 2], '='));
+  if (i < 0) return null;
+  const [at, to] = [i + 3, isPunct(tokens[i + 3], '[') ? closing(tokens, i + 3) : -1];
+  if (to < 0) return [';', undefined].includes(tokens[at + 1]?.value) || tokens[at + 1].line > tokens[at].line ? literal(tokens[at]) : null;
+  const list = parts(tokens, at, to).map(([a, b]) => (a === b ? literal(tokens[a]) : null));
+  return isName(tokens[to + 2], 'join') && literal(tokens[to + 4]) !== null && !list.includes(null) ? list.join(literal(tokens[to + 4])) : null;
+}
+
+// app.use('*', async (c, next) => { c.header(...) }): on every answer, where
+// no condition stands over it.
+function onEvery(tokens, i) {
+  for (let k = i - 1, d = 0; k > 0; k--) {
+    if (anyOf(tokens[k], ')}]')) d++;
+    else if (anyOf(tokens[k], '({[')) {
+      if (d) { d--; continue; }
+      if (isPunct(tokens[k], '(') && isName(tokens[k - 1], 'use') && isPunct(tokens[k - 2], '.')) return ['*', '/*'].includes(literal(tokens[k + 1]));
+      if (isPunct(tokens[k], '{') && !isPunct(tokens[k - 1], '=>')) return false;
+      if (isPunct(tokens[k], '[')) return false;
+    }
+  }
+  return false;
+}
+
 // 'X-Content-Type-Options': 'nosniff' in an object, a pair or a call: named
 // with a value, wherever it is sent from.
-function named(p, file, tokens) {
+function named(p, file, tokens, asServer) {
   for (let i = 0; i < tokens.length; i++) {
     const name = literal(tokens[i])?.toLowerCase();
     if (!name || !ASKED.test(name) || !HEADER_NAME.test(name)) continue;
     const reads = isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], ['get', 'has', 'delete', 'removeHeader', 'getHeader', 'toBe']);
-    if (!reads && (isPunct(tokens[i + 1], ':') || isPunct(tokens[i + 1], ','))) p.partly.push({ name, file, line: tokens[i].line });
+    if (!asServer && isPunct(tokens[i - 1], '(') && isName(tokens[i - 2], 'header') && isPunct(tokens[i - 3], '.') && isPunct(tokens[i + 1], ',') && onEvery(tokens, i - 1)) {
+      const value = literal(tokens[i + 2]) ?? (isPunct(tokens[i + 3], ')') ? constant(tokens, tokens[i + 2].value) : null);
+      p.headers.push({ name, value, file, line: tokens[i].line, via: 'app.use()', scope: '' });
+    } else if (!reads && (isPunct(tokens[i + 1], ':') || isPunct(tokens[i + 1], ','))) p.partly.push({ name, file, line: tokens[i].line });
   }
 }
 
@@ -296,7 +347,7 @@ export function headersOf(root, gaps, perFile, all = false) {
       if (!serves && !ASKED.test(text)) return;
       let tokens;
       try { tokens = tokenize(text, { jsx: /x$/.test(name) }); } catch (e) { if (serves) p.notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
-      named(p, file, tokens);
+      named(p, file, tokens, serves);
       if (serves) serverCode(p, file, tokens, /from\s+['"](?:node:)?https?['"]|require\(\s*['"](?:node:)?https?['"]\s*\)/.test(text));
     }
   });
