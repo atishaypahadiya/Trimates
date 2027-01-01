@@ -63,6 +63,17 @@ const GIVES = /^(?:auth|getToken|getServerSession|getSession|currentUser|getUser
 const CHECKS = /^(?:verify|verifyAsync|jwtVerify|verifyIdToken|verifySessionCookie|decrypt|jwtDecrypt|unsealData)$/;
 const STORES = /^(?:findUnique|findFirst|findOne|findById|findByPk|get|query|execute|first|one|oneOrNone|single|maybeSingle|hget|select|from|getSession|validateSession)$/;
 
+// The parts of a condition that all have to hold: a && b. None where one of several is enough.
+function allOf(tokens, [a, b]) {
+  const out = [];
+  let start = a;
+  for (let k = a; k <= b; k++) {
+    if (isOne(tokens[k], ['||', '??', '?', ','])) return [];
+    if (isPunct(tokens[k], '&&')) { out.push([start, k - 1]); start = k + 1; } else if (['(', '[', '{'].some((p) => isPunct(tokens[k], p))) { k = closing(tokens, k); if (k < 0) return []; }
+  }
+  return [...out, [start, b]];
+}
+
 // The parts of a condition that each, by itself, make the refusal happen: null
 // where one more thing has to hold as well.
 export function eitherOf(tokens, [a, b]) {
@@ -827,6 +838,11 @@ export function proofAsked(follow, ctx, from, w) {
   const { ifs, calls } = before(ctx, from, w);
   for (const { at, cond } of ifs) for (const [a, b] of eitherOf(tokens, cond)) {
     const spec = isPunct(tokens[a], '!') ? judgedBy(follow, ctx, from, at, [a + 1, b]) : isOne(tokens[b - 1], EQUAL) && isName(tokens[b], 'false') ? judgedBy(follow, ctx, from, at, [a, b - 2]) : '';
+    if (spec) return says(at, spec);
+  }
+  // if (user && compareSync(sent, user.hash)) { ...a session }: only a right one comes to it.
+  for (const { at, cond } of holding(ctx, from, w)) for (const part of allOf(tokens, cond)) {
+    const spec = judgedBy(follow, ctx, from, at, part);
     if (spec) return says(at, spec);
   }
   for (const c of calls) {
