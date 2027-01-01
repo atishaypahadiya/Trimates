@@ -1213,7 +1213,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       one.close();
       if (both) two.close();
       const f = (path) => p.findings.find((x) => x.check === 'limiter-spoofable-key' && x.where.endpoints[0].route === path);
-      return { from, said: POSTS.map((path) => `${f(path)?.severity} ${f(path)?.kerckhoffs.live.beside ?? 'seen'} ${p.probed.find((x) => x.check === 'limiter-spoofable-key' && x.route === path)?.outcome}`), f };
+      return { from, notes: p.notes.filter((x) => / was asked \d+ times? from /.test(x)), said: POSTS.map((path) => `${f(path)?.severity} ${f(path)?.kerckhoffs.live.beside ?? 'seen'} ${p.probed.find((x) => x.check === 'limiter-spoofable-key' && x.route === path)?.outcome}`), f };
     };
     const open = await ask({ both: true });
     ok('live, in a copy: a header believed only from the app\'s own machine weighs little and is not seen; one believed from elsewhere is', open.said.join() === 'info own not-seen,error seen seen,info own not-seen,error seen seen', open.said.join());
@@ -1221,6 +1221,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const beside = open.from.filter((x) => x.at === '::1');
     const asked = POSTS.map((u) => beside.filter((x) => x.url === u).length).join();
     ok('live, in a copy: no more than four requests where the count is told, and two past the refusal where it is not', asked === '3,4,7,8', asked);
+    ok('live, in a copy: a note says how often each was asked from there, and names no check', open.notes.length === 4 && /\/api\/login\/near was asked 3 times from ::1,/.test(open.notes[0]) && !open.notes.some((x) => x.includes('limiter-')), open.notes.join(' | '));
     const control = open.from.filter((x) => x.url === '/api/login/near-refused').at(-1);
     ok('live, in a copy: before a refusal from there is laid to the caller, the trick is tried once more where it works', control.at === '127.0.0.1' && control.said && open.from.filter((x) => x.said === control.said).length === 1, JSON.stringify(control));
     ok('live, in a copy: every address made up for it is one kept for documents', open.from.every((x) => !x.said || x.said.startsWith('203.0.113.')));
@@ -1238,7 +1239,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const used = await ask({ both: true, first: 5 });
     ok('live, in a copy: a limit used up before the first attempt from there tells nothing, and is not asked on', used.said.slice(2).every((x) => x === 'error unknown unclear') && used.from.filter((x) => x.at === '::1' && x.url.endsWith('refused')).length === 2, used.said.join());
     const none = await ask({ both: true, interfaces: () => ({ lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true }] }) });
-    ok('live, in a copy: with no other address nothing is asked from one', none.said.every((x) => x === 'error unknown unclear') && none.from.every((x) => x.at === '127.0.0.1'), none.said.join());
+    ok('live, in a copy: with no other address nothing is asked from one', none.said.every((x) => x === 'error unknown unclear') && none.from.every((x) => x.at === '127.0.0.1') && !none.notes.length, none.said.join());
     const mine = await ask({ both: true, copy: false });
     ok('live: outside a copy nothing is asked from another address', mine.from.every((x) => x.at === '127.0.0.1') && mine.said.every((x) => x === 'error seen seen'), mine.said.join());
   }

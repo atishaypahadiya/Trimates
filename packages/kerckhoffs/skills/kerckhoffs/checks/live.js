@@ -656,17 +656,18 @@ export async function probe(root, { target, live = null, env = process.env, only
   // proxy stands. In a copy the same is asked again from the machine's other address: plainly until the count falls or
   // the limit is met, once under a made-up address, and once plainly. seen: the header is believed from there too;
   // own: it is not; unknown: with why.
-  const besides = async (r, n, policy) => {
+  const besides = async (r, n, policy, from) => {
     const asked = [];
     const body = { email: `kerckhoffs-probe-beside-${n}@example.invalid`, username: `kerckhoffs-probe-beside-${n}`, password: 'kerckhoffs-probe-wrong-password' };
     const post = async (header, beside = true) => {
       const res = await send({ method: 'POST', path: r.path, body, beside, ...(header ? { headers: { 'x-forwarded-for': header } } : {}) });
+      if (beside) from.beside++;
       const h = limitHeaders(res.headers);
       asked.push({ ...res, ...(header ? { header: `X-Forwarded-For: ${header}` } : {}) });
       return { status: res.status, h, no: refusal(res.status, h), left: (p) => h.counters[p]?.remaining ?? null };
     };
     const made = `203.0.113.${100 + n}`;
-    const end = (from, why) => ({ from, ...(why ? { why } : {}), asked });
+    const end = (says, why) => ({ from: says, ...(why ? { why } : {}), asked });
     const works = () => (isPrivate(besideLoopback(interfaces) ?? '') ? end('unknown', 'it works from another address of this machine too, but that is a private one, and the app may believe those alone') : end('seen'));
     try {
       let had = null;
@@ -702,8 +703,11 @@ export async function probe(root, { target, live = null, env = process.env, only
     const said = { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r) };
     const note = 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.';
     const before = http.sent();
-    const b = copy ? await besides(r, n, policy) : null;
+    const from = { beside: 0 };
+    const b = copy ? await besides(r, n, policy, from) : null;
     const aside = http.sent() - before;
+    // Without the check's name: a note that names one says that it did not run.
+    if (from.beside) notes.push(`live: POST ${r.path} was asked ${from.beside} ${from.beside === 1 ? 'time' : 'times'} from ${besideLoopback(interfaces)}, which is this machine's own address and not loopback`);
     const all = [...requests, ...(b?.asked ?? [])];
     const row = probed.find((p) => p.check === 'limiter-spoofable-key' && p.method === r.method && p.route === r.path);
     if (!b || b.from === 'seen') add('limiter-spoofable-key', { ...said, requests: all, note, message: `${what}: the limiter keys on a header any caller writes.${b ? ' Asked from another address, it did the same.' : ''}` });
