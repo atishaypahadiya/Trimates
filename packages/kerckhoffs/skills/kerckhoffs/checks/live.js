@@ -332,7 +332,9 @@ export async function probe(root, { target, live = null, env = process.env, only
   };
   const at = (r) => (r.file ? [{ file: r.file, line: r.line }] : []);
   const ep = (r) => [{ method: r.method, route: r.path }];
-  const tryRun = async (name, fn) => { try { await fn(); } catch (e) { gaps.push(`live ${name}: stopped by an error (${why(e)}); what it would have found is not reported`); } };
+  // Which of the requests are whose: a check's own run from here to there in the log.
+  const spans = new Map();
+  const tryRun = async (name, fn) => { const from = http.log.length; try { await fn(); } catch (e) { gaps.push(`live ${name}: stopped by an error (${why(e)}); what it would have found is not reported`); } finally { spans.set(name, [from, http.log.length]); } };
   // One route's or path's requests: an answer that cannot be read (headers
   // over 16 KB, no complete answer in 10 s, a reset connection) stops that
   // one only, says so, and leaves every other verdict as it was.
@@ -381,7 +383,9 @@ export async function probe(root, { target, live = null, env = process.env, only
   const pages = allPages.slice(0, 20);
   if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
   const pageResponses = [];
+  const pagesFrom = http.log.length;
   for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { pageResponses.push(await send({ path: p, headersOnly: 'stream' })); });
+  spans.set('pages', [pagesFrom, http.log.length]);
   const headerFinding = (check, hits, message, note) => {
     if (!hits.length || !wants(check)) return;
     add(check, { key: check === 'stack-headers' ? hits.map((h) => h.name).filter((v, i, a) => a.indexOf(v) === i).join('+') : 'pages', endpoints: hits.map((h) => ({ method: 'GET', route: h.r.path })), requests: hits.map((h) => h.r), message: message(hits), note });
@@ -826,6 +830,15 @@ export async function probe(root, { target, live = null, env = process.env, only
     gaps.push(said);
     // A label without a method is of a path asked in more than one way.
     left = { said, routes: late.map((l) => / (?:([A-Z]+) )?(\/\S*)$/.exec(` ${l}`)).map((m) => (m ? { method: m[1] ?? 'ALL', path: m[2] } : null)) };
+  }
+  const SECTION = { 'auth-rate-limit': 'rate limits', 'limiter-spoofable-key': 'rate limits', 'mass-assignment': 'example requests', 'client-derived-value': 'example requests', 'input-bounds': 'example requests' };
+  const PAGE_CHECKS = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff', 'stack-headers', 'cookie-flags']);
+  for (const p of probed) {
+    if (p.outcome === 'skipped') continue;
+    // The checks that read a page share its one request.
+    const like = new RegExp(`^${p.route.split('/').map((s) => (s.startsWith(':') ? '[^/]+' : s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/')}$`);
+    const who = new Set([SECTION[p.check] ?? p.check, ...(PAGE_CHECKS.has(p.check) ? ['pages'] : [])].flatMap((s) => http.log.slice(...(spans.get(s) ?? [0, 0]))).filter((q) => q.method === p.method && like.test(q.path.split('?')[0])).map((q) => q.as));
+    if (who.size) p.as = ['anonymous', 'a', 'b'].filter((w) => who.has(w));
   }
   for (const p of probed) {
     if (p.outcome) continue;

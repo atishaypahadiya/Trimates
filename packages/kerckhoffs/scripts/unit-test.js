@@ -825,6 +825,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const inside = await run(true, pack({ cookie: 'sid=of-a; more=1' }));
     ok('live: in a copy a session handed over is somebody signed in', inside.p.findings.length === 1 && inside.came.includes('sid=of-a; more=1'), `${inside.came.join(' | ')}; ${inside.p.notes.join('; ')}`);
     ok('live: a session handed over is in no finding and no note', !/of-[ab]/.test(JSON.stringify(inside.p)));
+    ok('live: who asked is kept with the route', inside.p.probed.find((x) => x.check === 'unauthenticated-write')?.as?.includes('anonymous'), JSON.stringify(inside.p.probed));
     const outside = await run(false, pack({ cookie: 'sid=of-a' }));
     ok('live: outside a copy a session handed over is never sent', outside.came.length > 0 && !outside.came.some((x) => /of-/.test(x)) && outside.p.notes.some((n) => /names no test accounts/.test(n)), outside.came.join(' | '));
     const bad = await run(true, 'nothing that reads');
@@ -848,7 +849,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       return { came, found: p.findings.length, at: p.probed.find((x) => x.route === '/reeds') };
     };
     const leaks = await ask(true);
-    ok('live: a route that writes for who is signed in is asked as nobody, and what it tells is found', leaks.came.join() === '' && leaks.came.length === 1 && leaks.found === 1, JSON.stringify(leaks));
+    ok('live: a route that writes for who is signed in is asked as nobody, and what it tells is found', leaks.came.join() === '' && leaks.came.length === 1 && leaks.found === 1 && leaks.at.as?.join() === 'anonymous', JSON.stringify(leaks));
     const shut = await ask(false);
     ok('live: turned away as nobody, it is said that nothing behind the sign-in was asked', shut.found === 0 && shut.at?.outcome === 'unclear' && /only as nobody/.test(shut.at.reason ?? ''), JSON.stringify(shut));
   }
@@ -1132,6 +1133,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
     ok('live: of an answer that never ends, the headers are read where they are all that is asked', quick.status === 200 && quick.cut && p.findings.some((f) => f.check === 'cors-origin') && !p.gaps.length && Date.now() - began < 5000, JSON.stringify([quick.status, p.gaps, Date.now() - began]));
+    const all = await (async () => { const s = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<p>reeds</p>'); }); await new Promise((r) => s.listen(0, '127.0.0.1', r)); const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${s.address().port}`).target }); await new Promise((d) => s.close(d)); return p.probed; })();
+    ok('live: a page that several checks read names who asked for each of them', ['nosniff', 'stack-headers', 'cookie-flags', 'cors-origin'].every((c) => all.find((x) => x.check === c && x.route === '/stream')?.as?.join() === 'anonymous'), JSON.stringify(all));
     ok('live: read for its text, it is still no answer', whole === 'DEADLINE', String(whole));
   }
   {
