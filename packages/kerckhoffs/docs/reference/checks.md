@@ -1419,7 +1419,8 @@ app.enableCors({...}) and a name of the file that is handed to one of them.
 An Origin echoed to anyone with no credentials gives no more than '*' does,
 '*' with credentials: true is a pair browsers refuse, and where the caller is
 told by its Authorization header alone another site has nothing to send:
-each is to be checked by hand.
+each is to be checked by hand. So is one where the code sets its cookies to
+SameSite=Lax or Strict, which another site's fetch does not carry.
 cors() with no options sends '*' without credentials: browsers send no
 cookies with it, so it is not judged (HDR-08 asks that '*' cover only
 public responses, which only a reading of every route's data could say).

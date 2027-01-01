@@ -1499,6 +1499,16 @@ const saysOf = (name, check, files, expected, wording = null) => {
   }
   saysOf('cookie options that are handed over are said not to have been followed, and nothing else', 'cookie-flags', cookieFrom('given', LAXLY), 'hand src/login.ts:3', /with given, and what that holds was not followed: see that it gives SameSite\./);
   saysOf('the same spread beside others', 'cookie-flags', cookieFrom('{ ...given, httpOnly: true }', LAXLY), 'hand src/login.ts:3', /names no SameSite itself: see whether what it spreads/);
+  const whole = (line, type) => { return { 'package.json': '{"name":"x"}', 'src/named.ts': 'export const named = (o) => o;\n', 'src/serve.ts': `import { named } from './named';\nexport function serve(req, res, list${type}) {\n${line}\n  res.setHeader('Vary', 'Origin');\n}\n` }; };
+  const SENT = "  if (origin && list.includes(origin)) res.setHeader('Access-Control-Allow-Origin', origin);";
+  const TEXT = "  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';\n";
+  saysOf('the Origin is one of a list handed over, read behind typeof', 'cors-origin', whole(TEXT + SENT, ': string[]'), '');
+  saysOf('the same of a text handed over, which a part of an origin is in', 'cors-origin', whole(TEXT + SENT, ': string'), 'hand src/serve.ts:4', /which origins that lets through was not followed\. See that it compares/);
+  saysOf('what another function gives back is said not to have been followed', 'cors-origin', whole("  const origin = named(req.headers.origin);\n  if (origin) res.setHeader('Access-Control-Allow-Origin', origin);", ''), 'hand src/serve.ts:4', /as named\(\) gives it, and which origins that lets through was not followed/);
+  saysOf('the Origin as it is, with credentials', 'cors-origin', whole("  const origin = req.headers.origin;\n  res.setHeader('Access-Control-Allow-Origin', origin);\n  res.setHeader('Access-Control-Allow-Credentials', 'true');", ''), 'problem src/serve.ts:4', /no check of it against a list was found/);
+  const corsWith = (origin, more = '') => ({ 'package.json': '{"name":"x"}', 'src/serve.ts': `import cors from 'cors';\nimport express from 'express';\nconst app = express();\napp.use(cors({ origin: ${origin}, credentials: true }));\n${more}` });
+  saysOf('every origin only where it is not production', 'cors-origin', corsWith("process.env.NODE_ENV === 'production' ? false : true"), '');
+  saysOf('every origin in production', 'cors-origin', corsWith("process.env.NODE_ENV === 'production' ? true : false || true"), 'hand src/serve.ts:4');
   saysOf('a Map of this scope is no cookie jar', 'cookie-flags', app("export function keep() {\n  const cookies = new Map();\n  cookies.set('session', 'v');\n}\n"), '');
   saysOf('a Map of another function by the same name', 'cookie-flags', app("function keep() {\n  const cookieStore = new Map();\n  return cookieStore;\n}\nexport async function login() {\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:6');
   saysOf('the cookies of an answer, beside a Map of that name', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response.cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');
