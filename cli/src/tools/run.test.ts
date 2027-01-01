@@ -2963,7 +2963,7 @@ describe('start_run fixing what it proves', () => {
       expect(open(outcome)).toMatchObject({ severity: 'high', proof: { state: 'proved' }, seen: [PUT], wrote: [{ did: 'changed', table: 'public.reeds' }] });
       expect(recordIn(m.home, outcome.run!.plan.id).findings.find((f) => f.rule === 'unauthenticated-write')).toMatchObject({ wrote: [{ route: PUT, as: 'a stranger', did: 'changed' }] });
       expect(facts.find(([k]) => k === 'Costs')?.[1]).toContain('up to 8 minutes more to sign in two made-up people in the copy and send requests that write');
-      expect(facts.find(([k]) => k === 'Sends')?.[1]).toBe('in the copy only, requests that write, with made-up values; it deletes only rows it made there');
+      expect(facts.find(([k]) => k === 'Sends')?.[1]).toBe('In the copy only, Trimates sends requests that write, with made-up values. It deletes only rows it made there.');
     });
 
     it('sends nothing that writes in a run that fixes, nor to an app without a database of the copy’s own', async () => {
@@ -2980,16 +2980,17 @@ describe('start_run fixing what it proves', () => {
 
   it('signs two people in for the probe of a run that only reports, whatever database the app has, and for none that fixes', async () => {
     const withRoutes = (text: string) => JSON.stringify({ ...(JSON.parse(text) as object), kerckhoffs: { ...(JSON.parse(text) as { kerckhoffs?: object }).kerckhoffs, routes: [{ method: 'POST', path: '/sign-up' }, { method: 'POST', path: '/sign-in' }, { method: 'GET', path: '/me' }] } });
-    const asked = async (fix: boolean) => {
+    const asked = async (fix: boolean, back?: object) => {
       const made = fixSetup(CSP_FIX, { kerckhoffs: { report: JSON.parse(withRoutes(JSON.stringify(STATIC))) as object, exit: 1 } });
       const run = made.ctx.inspectors!.prover!.run;
       const out: unknown[] = [];
       made.ctx.inspectors!.prover!.run = async (r) => (out.push([r.accounts?.signUp, r.mark, r.writes]), run(r));
       const costs: string[] = [];
+      made.ctx.inspectors!.prover!.run = ((was) => async (r) => { const got = await was(r); return 'error' in got || !back ? got : { ...got, accounts: JSON.stringify(back) }; })(made.ctx.inspectors!.prover!.run);
       const ask = made.ctx.permit!.ask;
       made.ctx.permit = { ...made.ctx.permit!, ask: async (r) => (costs.push(...((r as { facts?: [string, string][] }).facts ?? []).flatMap(([k, v]) => (k === 'Costs' ? [v] : []))), ask(r)) };
-      await start(made.ctx, { inspectors: ['kerckhoffs'], ...(fix ? { fix } : {}) });
-      return { out, costs: costs[0] };
+      const { forModel } = await start(made.ctx, { inspectors: ['kerckhoffs'], ...(fix ? { fix } : {}) });
+      return { out, costs: costs[0], forModel };
     };
     const reports = await asked(false);
     expect(reports.out).toEqual([[['/sign-up'], undefined, undefined]]);
@@ -2998,6 +2999,11 @@ describe('start_run fixing what it proves', () => {
     expect(fixes.out.length).toBeGreaterThan(0);
     expect(fixes.out.every((x) => (x as unknown[])[0] === undefined)).toBe(true);
     expect(fixes.costs).not.toContain('made-up people');
+    // Who it asked as is told, and why where it was nobody.
+    expect(fixes.forModel).toContain('On the copy, the security check asked only as a stranger, as a run that fixes does, so what is behind a sign-in was not tried.');
+    expect(reports.forModel).toContain('On the copy, the VM sent nothing back on who could sign in, so what is behind a sign-in was not tried.');
+    const none = await asked(false, { format: 'trimates-accounts/1', people: 0, shut: 3, why: 'the sign-up answered 403', given: [] });
+    expect(none.forModel).toContain('On the copy, nobody could sign in: the sign-up answered 403. 3 of the routes asked want a sign-in, and what is behind them was not tried.');
   });
 
   // Handed over by a check: an offer for what the VM proves.

@@ -15,7 +15,7 @@ import { countOf, countsText, type Finding, type InspectorAdapter, type Inspecto
 import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
-import { accountsFor, accountsIn, readAccounts } from '../run/accounts.js';
+import { accountsFor, accountsSaid, accountsIn, readAccounts } from '../run/accounts.js';
 import { countable, readCount, routesToAsk, waitsForQueries } from '../run/count.js';
 import { toWriteFor } from '../run/written.js';
 import { countAgain, countedSaid, type CountProof, countProof, whoIn } from '../run/count-again.js';
@@ -171,7 +171,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
       ['Runs', runs],
       ...(unproved ? [['Not proved', 'Trimates may also fix load problems it finds only by reading your code, without seeing them happen. It marks each one'] as [string, string]] : []),
       ...(offers ? [['Asks later', 'about each change to what your users see or can do; this yes takes none'] as [string, string]] : []),
-      ...(writing ? [['Sends', `in the copy only, requests that write, with made-up values; it deletes only rows it made there`] as [string, string]] : []),
+      ...(writing ? [['Sends', 'In the copy only, Trimates sends requests that write, with made-up values. It deletes only rows it made there.'] as [string, string]] : []),
       ['Changes', changed.length ? `${changed.join(', and ')}; nothing else in your folder` : 'nothing in your folder'],
       ['Costs', costs.length > 1 ? `${costs.slice(0, -1).join(', ')}, and ${costs.at(-1)}` : (costs[0] ?? 'nothing but time')],
       ...(fixing?.instead ? [['Instead', `${fixing.instead}, your /agent choice, is turned off in this version of Trimates, so ${fixing.name} writes the fixes; your choice is kept`] as [string, string]] : []),
@@ -961,6 +961,14 @@ export const startRun: Tool = {
       const people = committed && accountsFor(routes, committed.files.filter((f) => !at || f.startsWith(`${at}/`)), accountsIn(committed));
       return { ...(count ? { count } : {}), ...(people ? { people } : {}), ...(writes.length ? { writes: { routes: writes } } : {}) };
     };
+    // Who the security check asked as: nobody it could have been is a gap, and is told with its reason.
+    const tellWho = (proved: Proof, asking: Counting | undefined, of = '') => {
+      if (!proved.report) return;
+      const said = fixing ? 'the security check asked only as a stranger, as a run that fixes does, so what is behind a sign-in was not tried'
+        : asking?.people && !proved.accounts ? 'the VM sent nothing back on who could sign in, so what is behind a sign-in was not tried'
+          : accountsSaid(proved.accounts, proved.probe?.rows ?? []);
+      shown.push(`On the copy${of}, ${said}.`);
+    };
     // Rows showed it, so it is no longer one to check by hand. What they did not show stays as it was.
     const countedAs = (counts: [ProvedFinding, CountProof][]) => {
       const became = new Map(counts);
@@ -1114,7 +1122,9 @@ export const startRun: Tool = {
         if (ctx.signal.aborted) break;
         const part = { ...read, findings: groups.get(p.app!.dir)! };
         const baseline = fixing ? provingControl(part.findings, [...routes, ...pagesFor(p, folder, rel)], examples, salt) : undefined;
-        const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline?.input, countingOn(p));
+        const asking = countingOn(p);
+        const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline?.input, asking);
+        tellWho(proved, asking, ` of ${appName(p.app!.dir)}`);
         provedByCount(p, proved);
         // From here on each finding says whose it is, so no other app's of the same rule and place is taken for it.
         proved.part = { ...proved.part, findings: proved.part.findings.map((f) => ({ ...guided(f), app: p.app!.dir })) };
@@ -1272,7 +1282,9 @@ export const startRun: Tool = {
           const salt = reuse?.control?.salt ?? newSalt();
           const examples = examplesFor(inCheckout!, routes);
           const baseline = fixing && !reuse ? provingControl(read.findings, [...routes, ...pagesFor(proving, inCheckout!, repo!.rel)], examples, salt) : undefined;
-          const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input, countingOn(proving));
+          const asking = countingOn(proving);
+          const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input, asking);
+          if (!reuse) tellWho(proved, asking);
           if (reuse) countedAs(countables(proving).flatMap((f) => ((was) => (was ? [[f, was] as [ProvedFinding, CountProof]] : []))(from!.findings.find((r) => r.inspector === 'erlang' && findingKey(r) === findingKey(f))?.counted)));
           else provedByCount(proving, proved);
           // A continued run keeps the earlier baseline, which recorded no addresses Trimates can read again.
