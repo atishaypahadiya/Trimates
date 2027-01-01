@@ -30,6 +30,8 @@ import { container } from './group.js';
 import { toFinding, pagePath, REPORT } from './finding.js';
 import { readTimings, writeTimings, estimate, record as recordTime, makespan, duration, timingKey } from './timings.js';
 import { take as takeLock } from './lock.js';
+import { patience, turnedAwaySaid, TurnedAway, watch } from './patience.js';
+import { shared } from './shared.js';
 import { readArgs, bad, badInput, inputJSON, inputFolder, outputPath, failureText, exitCode, EXIT } from './usage.js';
 import { timedIn, judge, environmentCauses, isSoftware, RUNS } from './timing.js';
 import { validate } from '../scripts/lib/schema.js';
@@ -482,6 +484,10 @@ export async function readOnly(ctx, held = () => {}) {
 // page went still (see waitStill) at least `until` ms after the load event.
 export async function load(page, url, o = {}, T = null, until = 0) {
   await page.goto(url, { waitUntil: 'load', timeout: 60000 });
+  return loaded(page, o, T, until);
+}
+// The same for a page that is open already.
+export async function loaded(page, o = {}, T = null, until = 0) {
   const networkIdle = await page.waitForLoadState('networkidle', { timeout: 10000 }).then(() => true, () => false);
   const waited = o.waitFor ? await page.waitForSelector(o.waitFor, { state: 'attached', timeout: 30000 }).then(() => true, () => false) : null;
   // Scroll through once so lazy content and reveal-on-scroll elements render.
@@ -883,6 +889,7 @@ async function pool(jobs, order, n, work) {
 // The server gave no answer, reset the connection, or answered with an
 // error that may pass (5xx, 408, 425, 429): nothing can be judged now, and
 // trying again may work. The run is refused and blocked; the command exits 75.
+// A 429, or a 503 that names a time, is waited out first (patience.js).
 export class Blocked extends Error {}
 // The address answered with something that is no web page, such as JSON: what is drawn then is the browser's.
 class NoPage extends Error {}
@@ -1027,11 +1034,20 @@ async function inspectRun(url, o = {}) {
   // response, a reset, a 5xx, or a 4xx on something the first load was
   // sent: the page's own missing file fails on every load and is the page's.
   const firstOk = new Set(), firstFailed = new Set();
+  // What was not measured because the app turned it away, and the one patience of the run.
+  const turned = [], care = o.patience ?? patience({ say: (m) => log(`  ${m}`) });
+  const share = shared(url);
   const isPhone = (pass) => !pass.resize && pass.w < PHONE_WIDTH;
-  const newContext = async (b, { dpr = 1, width, failed = null, init = [], stop = 0, health = null, okUrls = null, fixed = false, phone = false } = {}) => {
+  const newContext = async (b, { dpr = 1, width, failed = null, init = [], stop = 0, health = null, okUrls = null, fixed = false, phone = false, timed = false } = {}) => {
     const touch = phone ? { hasTouch: true, ...(b.browserType().name() === 'firefox' ? {} : { isMobile: true }) } : {};
     const c = await b.newContext({ ...NO_WORKER, viewport: { width, height: VIEW_H }, deviceScaleFactor: dpr, colorScheme: 'light', ...touch });
-    if (o.getOnly) await readOnly(c);
+    watch(c);
+    if (o.getOnly) {
+      await readOnly(c);
+      share.take(c);
+      // What is timed comes from the app itself.
+      if (!timed) await share.give(c);
+    }
     const refused = (r) => o.getOnly && !READS.test(r.method());
     for (const s of init) await c.addInitScript(s);
     // A frame-clock context (fixedFramesInit) is stepped by hand and watches nothing.
@@ -1154,7 +1170,8 @@ async function inspectRun(url, o = {}) {
       // same load: a reader switching the scheme does not reload.
       if (passes.has('contrast') && keyWidths.includes(w)) {
         const cdp = await page.context().newCDPSession(page);
-        await cdp.send('DOM.enable'); await cdp.send('CSS.enable');
+        await cdp.send('DOM.enable');
+        await (o.getOnly ? share.styles(cdp) : cdp.send('CSS.enable'));
         const states = [];
         for (const scheme of ['light', 'dark']) await within(TO.check, `contrast and fonts in ${scheme}`, async () => {
           await page.emulateMedia({ colorScheme: scheme });
@@ -1269,17 +1286,25 @@ async function inspectRun(url, o = {}) {
   // A job the server failed is run again once. A second run that the server
   // serves is used, and the report names the first one's failed requests. A
   // job that fails again is dropped: nothing it measured is kept.
+  const nothing = { events: [], data: null, timedOut: null, abandoned: [], errors: [], failed: [], requests: [], remeasured: 0, coverage: { contrastSamples: 0, contrastSkipped: 0 }, fonts: [], fontGroups: 0, log: null, s: 0 };
   const runHealthy = async (job) => {
-    const first = await runJob(job);
+    try { return await healthy(job); } catch (e) {
+      if (!(e instanceof TurnedAway)) throw e;
+      log(`  ${job.pass.label}: ${e.message}; nothing of it is kept`);
+      return { ...nothing, turnedAway: e.status };
+    }
+  };
+  const healthy = async (job) => {
+    const first = await care.whole(url, () => runJob(job));
     if (first.skipped || o.health === false) return first;
     const bad = serverFaults(first);
     if (!bad.length) return first;
     log(`  ${job.pass.label}: ${plural(bad.length, 'request')} failed that the first load was sent (${bad[0].why}); run again`);
-    const again = await runJob(job);
+    const again = await care.whole(url, () => runJob(job));
     const still = serverFaults(again);
     if (!still.length) return { ...again, s: first.s + again.s, retried: { failed: bad } };
     log(`  ${job.pass.label}: failed again; the job is dropped`);
-    return { events: [], data: null, timedOut: null, abandoned: [], errors: [], failed: [], requests: [], remeasured: 0, coverage: { contrastSamples: 0, contrastSkipped: 0 }, fonts: [], fontGroups: 0, log: null, s: first.s + again.s, dropped: { failed: still } };
+    return { ...nothing, s: first.s + again.s, dropped: { failed: still } };
   };
 
   try {
@@ -1303,13 +1328,16 @@ async function inspectRun(url, o = {}) {
       let wctx = null;
       const watchFailed = new Map();
       try {
-        watched = await within(TO.load + T.horizon + T.ceiling, 'the watch load', async () => {
-          wctx = await newContext(browser, { width: widths[0], failed: watchFailed, okUrls: firstOk });
+        watched = await care.whole(url, () => within(TO.load + T.horizon + T.ceiling, 'the watch load', async () => {
+          watchFailed.clear();
+          firstOk.clear();
+          wctx = await newContext(browser, { width: widths[0], failed: watchFailed, okUrls: firstOk, timed: true });
           const wpage = await wctx.newPage();
           await slow(wpage);
           return watchLoad(wpage, url, o, T);
-        });
+        }));
       } catch (e) {
+        if (e instanceof TurnedAway) throw new Blocked(e.message);
         if (!(e instanceof StepTimeout)) throw e;
         watched.timedOut = { step: e.step, ms: e.ms };
         log(`  ${widths[0]} px, the watch load: timed out after ${Math.round(e.ms / 1000)} s; the sweep goes on`);
@@ -1325,17 +1353,17 @@ async function inspectRun(url, o = {}) {
         for (let k = 1; k < RUNS; k++) {
           let c = null;
           try {
-            watched.values.push(timedBy(await within(TO.load + T.horizon + T.ceiling, 'the watch load, again', async () => {
-              c = await newContext(browser, { width: widths[0] });
+            watched.values.push(timedBy(await care.whole(url, () => within(TO.load + T.horizon + T.ceiling, 'the watch load, again', async () => {
+              c = await newContext(browser, { width: widths[0], timed: true });
               const wpage = await c.newPage();
               await slow(wpage);
               return watchLoad(wpage, url, o, T);
-            })));
+            }))));
           } catch (e) {
-            if (!(e instanceof StepTimeout) && !(e instanceof Blocked)) throw e;
+            if (!(e instanceof StepTimeout) && !(e instanceof Blocked) && !(e instanceof TurnedAway)) throw e;
             // The server failed a repeat: the findings it would have judged are info (fewer than three
             // measurements), and the run says so and is partial, so it cannot pass as complete.
-            if (e instanceof Blocked) watched.repeatBlocked = e.message;
+            if (!(e instanceof StepTimeout)) watched.repeatBlocked = e.message;
             break;
           } finally { await closeQuietly(c); }
         }
@@ -1356,18 +1384,20 @@ async function inspectRun(url, o = {}) {
       const engineWidths0 = o.engineWidths ?? (o.full ? widths : DEFAULT_WIDTHS);
       let sctx = null;
       if (passes.has('scan') || passes.has('resize')) try {
-        scan = await within(TO.load + TO.check, 'the breakpoint scan', async () => {
+        scan = await care.whole(url, () => within(TO.load + TO.check, 'the breakpoint scan', async () => {
           sctx = await newContext(browser, { width: widths[0] });
           const page = await openPass(sctx, { w: widths[0] });
           const ask = [...new Set([...widths, ...engineWidths0])].sort((a, b) => a - b);
           const s = await scanBreakpoints(page, widths[0], widths.at(-1), ask);
           if (around) for (const w of aroundBreakpoints(widths, s.breakpoints)) if (!s.sigs.has(w)) { await page.setViewportSize({ width: w, height: VIEW_H }); s.sigs.set(w, await page.evaluate(breakpointState)); }
           return s;
-        });
+        }));
       } catch (e) {
-        if (!(e instanceof StepTimeout)) throw e;
-        scan.timedOut = { step: e.step, ms: e.ms };
-        log(`  the breakpoint scan timed out after ${Math.round(e.ms / 1000)} s; no resize pass, and no widths added around breakpoints`);
+        if (e instanceof TurnedAway) { scan.turnedAway = e.status; log(`  the breakpoint scan: ${e.message}`); } else if (!(e instanceof StepTimeout)) throw e;
+        else {
+          scan.timedOut = { step: e.step, ms: e.ms };
+          log(`  the breakpoint scan timed out after ${Math.round(e.ms / 1000)} s; no resize pass, and no widths added around breakpoints`);
+        }
       } finally { await closeQuietly(sctx); }
       scanDone();
       took.push(['scan', (Date.now() - t0) / 1000]);
@@ -1623,7 +1653,7 @@ async function inspectRun(url, o = {}) {
     const cropsDone = phase('crops');
     let cropCount = 0;
     const cropJobs = groupCrops(cropQueue);
-    const cropResults = await pool(cropJobs, cropJobs.map((_, i) => i), workers, async (cj) => {
+    const cropResults = await pool(cropJobs, cropJobs.map((_, i) => i), workers, (cj) => care.whole(url, async () => {
       const pass = cj.pass;
       let b = browser;
       if (pass.engine) { const e = await engineBrowser(pass.engine); if (e.error) return { shots: [] }; b = e.b; }
@@ -1661,7 +1691,7 @@ async function inspectRun(url, o = {}) {
         return { shots, frame, timedOut: { step: e.step, ms: e.ms } };
       } finally { await closeQuietly(ctx); }
       return { shots, frame };
-    });
+    }).catch((e) => { if (!(e instanceof TurnedAway)) throw e; log(`  ${cj.pass.label}: no crops, since ${e.message}`); return { shots: [] }; }));
     // Named in the order the findings asked for them, up to o.maxCrops.
     const byQ = new Map();
     cropResults.forEach((cr, i) => {
@@ -1701,7 +1731,10 @@ async function inspectRun(url, o = {}) {
     const countedFlash = new Set(); // a script's flashes counted on the controlled clock: not timed
     const noteTimed = (raw) => { if (timedIn(raw) === 'motion' && typeof raw.timed === 'number' && !countedFlash.has(raw.check + '|' + raw.key)) { const k = raw.check + '|' + raw.key; if (!timedValues.has(k)) timedValues.set(k, []); timedValues.get(k).push(raw.timed); } };
     loads.motion.before = tenv.now();
+    // A finding that is recorded stays, so a pass is not done anew after its first.
+    let merged = 0;
     const motionMerge = async (page, raw, pass) => {
+      merged++;
       if (raw.timed !== undefined && countedFlash.has(raw.check + '|' + raw.key)) return;
       noteTimed(raw);
       const r = { events: [] };
@@ -1721,10 +1754,10 @@ async function inspectRun(url, o = {}) {
     let flashClock = null;
     if (passes.has('motion') && o.flashClock !== false) try {
       const w = keyWidths.at(-1);
-      flashClock = await within(TO.check, 'the script flash count', () => scriptFlashes(browser, url, w, async (page, raw) => {
+      flashClock = await care.whole(url, () => within(TO.check, 'the script flash count', () => scriptFlashes(browser, url, w, async (page, raw) => {
         countedFlash.add(raw.check + '|' + raw.key);
         await motionMerge(page, raw, { w, mode: 'motion', label: `${w} px, motion`, dpr: 1 });
-      }, TO.frame, o.getOnly));
+      }, TO.frame, o.getOnly)), { again: () => merged === 0 });
       log(`  ${w} px, script flashes: ${flashClock.seconds} s of page time on the controlled clock, ${plural(flashClock.findings, 'finding')}`);
     } catch (e) {
       flashClock = { counted: false, why: String(e.message || e).split('\n')[0] };
@@ -1739,12 +1772,15 @@ async function inspectRun(url, o = {}) {
       }
       for (const c of browser.contexts()) await closeQuietly(c);
     }
+    merged = 0;
     if (passes.has('motion')) try {
-      motion = await within(TO.motion, 'the motion passes', () => motionPasses(browser, url, o, system, keyWidths.at(-1), motionMerge, log, T, watched.until));
+      motion = await care.whole(url, () => within(TO.motion, 'the motion passes', () => motionPasses(browser, url, o, system, keyWidths.at(-1), motionMerge, log, T, watched.until)), { again: () => merged === 0 });
     } catch (e) {
-      if (!(e instanceof StepTimeout)) throw e;
-      timedOut('motion', keyWidths.at(-1), e, `${keyWidths.at(-1)} px, motion`);
-      log(`  ${keyWidths.at(-1)} px, motion: timed out after ${Math.round(e.ms / 1000)} s`);
+      if (e instanceof TurnedAway) { turned.push({ at: 'motion', status: e.status }); log(`  motion: ${e.message}`); } else if (!(e instanceof StepTimeout)) throw e;
+      else {
+        timedOut('motion', keyWidths.at(-1), e, `${keyWidths.at(-1)} px, motion`);
+        log(`  ${keyWidths.at(-1)} px, motion: timed out after ${Math.round(e.ms / 1000)} s`);
+      }
       for (const c of browser.contexts()) await closeQuietly(c);
       motion = null;
     }
@@ -1753,8 +1789,8 @@ async function inspectRun(url, o = {}) {
     // verdict, it runs twice more, measuring only.
     if (motion && timedValues.size && !environmentCauses({ cpus: tenv.cpus, load: { before: loads.motion.before, after: tenv.now() }, renderer: tenv.renderer }).length) {
       for (let k = 1; k < RUNS; k++) {
-        try { await within(TO.motion, 'the motion passes, again', () => motionPasses(browser, url, o, system, keyWidths.at(-1), async (page, raw) => noteTimed(raw), () => {}, T, watched.until)); motionTries++; }
-        catch (e) { if (!(e instanceof StepTimeout)) throw e; for (const c of browser.contexts()) await closeQuietly(c); break; }
+        try { await care.whole(url, () => within(TO.motion, 'the motion passes, again', () => motionPasses(browser, url, o, system, keyWidths.at(-1), async (page, raw) => noteTimed(raw), () => {}, T, watched.until)), { again: () => false }); motionTries++; }
+        catch (e) { if (!(e instanceof StepTimeout) && !(e instanceof TurnedAway)) throw e; for (const c of browser.contexts()) await closeQuietly(c); break; }
       }
       log(`  motion timed ${plural(timedValues.size, 'finding')}: measured ${RUNS} times`);
     }
@@ -1831,6 +1867,8 @@ async function inspectRun(url, o = {}) {
     // The server's health: the jobs run again, and the jobs dropped.
     const health = { retried: [], dropped: [] };
     for (const job of plan.jobs) for (const k of ['retried', 'dropped']) if (results[job.i]?.[k]) health[k].push({ job: job.pass.label, failed: results[job.i][k].failed });
+    if (plan.scanTurnedAway) turned.push({ at: 'the page between two widths', status: plan.scanTurnedAway });
+    for (const job of plan.jobs) if (results[job.i]?.turnedAway) turned.push({ at: job.pass.label.replaceAll(',', ''), status: results[job.i].turnedAway });
     const nameJobs = (js) => js.map((j) => `${j.job} (${j.failed.slice(0, 3).map((q) => `${q.method} ${q.url}, ${q.why}`).join('; ')}${j.failed.length > 3 ? `; and ${j.failed.length - 3} more` : ''})`).join('; ');
     const gaps = [
       health.dropped.length ? `the server failed ${plural(health.dropped.length, 'job')} twice, and ${health.dropped.length === 1 ? 'it was' : 'they were'} dropped with nothing measured: ${nameJobs(health.dropped)}` : '',
@@ -1838,12 +1876,13 @@ async function inspectRun(url, o = {}) {
       nAbandoned ? `${nAbandoned} ${nAbandoned === 1 ? 'step was' : 'steps were'} abandoned at ${nAbandoned === 1 ? 'its' : 'their'} time limit, and the rest of ${nAbandoned === 1 ? 'that width' : 'those widths'} was measured: ${list.filter((i) => i.abandoned).map((i) => `${i.abandoned.step} (${i.first})`).join('; ')}` : '',
       watched.waited === false ? `no element matched --wait-for ${o.waitFor}, so the page was measured without it` : '',
       watched.repeatBlocked ? `the first load could not be measured a second and third time (${watched.repeatBlocked}), so its timing findings are info` : '',
+      ...turnedAwaySaid(turned).map((t) => t.replace(/\.$/, '')),
     ].filter(Boolean);
     const report = {
       schema: REPORT, specialist: 'itten', version: VERSION,
       status: gaps.length ? 'partial' : 'complete', ...(gaps.length ? { reason: gaps.join('; ') + '.' } : {}),
       // Every job dropped for the server's failures: only the first load was judged, and trying again may work.
-      ...(plan.jobs.length && health.dropped.length === plan.jobs.length ? { blocked: true } : {}),
+      ...(plan.jobs.length && health.dropped.length + plan.jobs.filter((j) => results[j.i]?.turnedAway).length === plan.jobs.length ? { blocked: true } : {}),
       subject: url, started: started.toISOString(),
       tool: 'itten-inspector', date: new Date().toISOString(),
       environment: { platform: `${platform()} ${release()}`, browser: `Chromium ${browser.version()}`, timing: { cpus: tenv.cpus, renderer: tenv.renderer, software: isSoftware(tenv.renderer), load: loads } },
@@ -1980,7 +2019,7 @@ function makePlan(widths, keyWidths, engineWidths, engineNames, scan, added, pas
     for (const w of engineWidths) J('engine:' + name, 'layout', { w, mode: name, engine: name, label: `${w} px, ${N}`, dpr: 1, checks: ENGINE_CHECKS });
     for (const [a, b] of resizePairs(engineWidths, scan.sigs, keyWidths.at(-1))) J('engine-resize:' + name, 'layout', { w: b, mode: `${N} resize`, engine: name, resize: [a, b], label: `${b} px after resize from ${a} px, ${N}`, dpr: 1, checks: ENGINE_CHECKS.filter((c) => c !== 'hairline-subpixel') });
   }
-  return { widths, keyWidths, engineWidths, engines: engineNames, pairs, breakpoints: scan.breakpoints, added, scanTimedOut: scan.timedOut ?? null, jobs };
+  return { widths, keyWidths, engineWidths, engines: engineNames, pairs, breakpoints: scan.breakpoints, added, scanTimedOut: scan.timedOut ?? null, ...(scan.turnedAway ? { scanTurnedAway: scan.turnedAway } : {}), jobs };
 }
 
 const countKinds = (jobs) => {
@@ -2497,6 +2536,7 @@ function flashClockInit() {
 }
 async function scriptFlashes(browser, url, w, each, limit = TIMEOUTS.frame * 1000, getOnly = false) {
   const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: 'no-preference' });
+  watch(ctx);
   try {
     if (getOnly) await readOnly(ctx);
     await ctx.addInitScript(flashClockInit);
@@ -2538,6 +2578,7 @@ async function motionPasses(browser, url, o, system, w, merge, log, T, until) {
   const runs = {};
   for (const mode of ['motion', 'reduced']) {
     const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: w, height: VIEW_H }, deviceScaleFactor: 1, colorScheme: 'light', reducedMotion: mode === 'reduced' ? 'reduce' : 'no-preference' });
+    watch(ctx);
     if (o.getOnly) await readOnly(ctx);
     await ctx.addInitScript(motionInit);
     await ctx.addInitScript(lateInit, T.window);
