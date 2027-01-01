@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { isValueKind, madeUpValue, PLAIN_FOLDER, type Service, VALUE_KINDS, valueAs, type ValueKind } from './apps.js';
+import { heldBuilds, isValueKind, madeUpValue, PLAIN_FOLDER, type Service, VALUE_KINDS, valueAs, type ValueKind } from './apps.js';
 import { type AppRecipe, readOwn, writeOwn } from './recipe.js';
 import { SHAPE, type Shape } from './env-shape.js';
 import { mayShow, secretSetting, type TryRecipe } from './recipe-model.js';
@@ -143,7 +143,8 @@ export function toSaved(r: TryRecipe, rules: AppRecipe): SavedRecipe {
 }
 
 export function fromSaved(s: SavedFields, rules: AppRecipe): TryRecipe {
-  const { install: _i, build: _b, mayFail: _m, port: _p, siblings: _s, shapes, ...carried } = rules;
+  const { install: _i, build: _b, mayFail: _m, port: _p, siblings, shapes, ...carried } = rules;
+  const held = heldBuilds(siblings, s.steps.map((x) => `${x.folder}/ ${x.run}`).join('\n'));
   const kept = Object.entries(rules.env).filter(([n]) => !s.without.includes(n));
   const env: Record<string, string> = Object.fromEntries(kept);
   const made = { ...shapes };
@@ -159,6 +160,7 @@ export function fromSaved(s: SavedFields, rules: AppRecipe): TryRecipe {
     installDir: s.install?.folder ?? s.folder,
     ...(s.install ? { install: s.install.run } : {}),
     ...(s.steps.length ? { steps: s.steps.map((x) => ({ dir: x.folder, run: x.run })) } : {}),
+    ...(held.length ? { siblings: held } : {}),
     start: s.start,
     migrate: s.migrate,
     seed: s.seed,

@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 import { NOT_PLAIN, PLAIN_FOLDER } from './apps.js';
 import type { CommitFiles } from './commit-files.js';
+import { uncommented } from './served-app.js';
 import { appName, GUEST_ROOT, type Seen, type SeenProc } from './started-app.js';
 import type { VmStart } from './vm.js';
 
@@ -24,8 +25,6 @@ function pkgOf(files: Files, dir: string): Pkg {
     return NO_PKG;
   }
 }
-// A setting that is commented out sets nothing.
-const uncommented = (s: string) => s.replace(/\/\*[\s\S]*?\*\/|(^|[^:'"`\\])\/\/.*$/gm, '$1');
 const configOf = (files: Files, dir: string, name: string) => uncommented(['ts', 'mts', 'js', 'mjs', 'cjs', 'cts'].map((x) => files.read(at(dir, `${name}.config.${x}`)) ?? '').join('\n'));
 const holds = (files: Files, dir: string, re: RegExp) => files.files.some((f) => (!dir || f.startsWith(`${dir}/`)) && re.test(dir ? f.slice(dir.length + 1) : f));
 

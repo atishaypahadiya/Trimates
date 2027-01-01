@@ -29,6 +29,8 @@ export type Followed = {
   // Where the image has a folder of the repository, for scripts that name it by its place there; and empty folders it makes.
   links: { at: string; to: string }[];
   folders: string[];
+  // Folders its last stage takes from another stage, and where they lie then, both by their place in the repository.
+  copied: { from: string; to: string }[];
   skipped: { line: number; text: string }[];
   // What it starts with, its entry script's text included, and what it builds: for telling which app it is for.
   starts: string;
@@ -303,6 +305,7 @@ export function follow(repo: DockerRepo, place: DockerPlace, tracked = new Set(r
   const skipped: Followed['skipped'] = [];
   const globals: string[] = [];
   const makes = new Set<string>();
+  const taken: Followed['copied'] = [];
   let install: DockerStep | undefined;
   let cmd: Instruction | undefined;
   let entry: Instruction | undefined;
@@ -388,6 +391,7 @@ export function follow(repo: DockerRepo, place: DockerPlace, tracked = new Set(r
       const parent = (f: string) => (posix.dirname(f) === '.' ? '' : posix.dirname(f));
       const target = file && isDir ? posix.join(to, posix.basename(rel)) : to;
       const known = repoPath(p, target);
+      if (other && p === places.get(last) && rel && !file && !globbed && taken.length < 20) taken.push({ from: rel, to: known ?? rel });
       if (known === undefined) {
         // One file into a folder of the system's, as an entry script is, says nothing of the rest of that folder.
         if (file && !mayPlace(target)) p.files.set(target, rel);
@@ -454,6 +458,7 @@ export function follow(repo: DockerRepo, place: DockerPlace, tracked = new Set(r
     ...(port !== undefined ? { port } : {}),
     links: links.slice(0, 10),
     folders: [...makes].filter((f) => !links.some((l) => inside(f, l.at) || inside(l.at, f))).slice(0, 10),
+    copied: taken,
     skipped,
     starts: `${started.start}\n${started.script ?? ''}`,
     builds: steps.map((s) => `${s.dir}/ ${s.run}`).join('\n'),

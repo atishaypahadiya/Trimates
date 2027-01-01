@@ -8,6 +8,7 @@ import { type NodeMajor, nodeMajor } from './node-major.js';
 import { gitHubDeps, type GitHubDeps } from './github-deps.js';
 import { developed } from './production-headers.js';
 import { filesNamed } from './setting-files.js';
+import { copiesIn, pagesBuilt, servedFolders } from './served-app.js';
 import { saysProduction } from './shipped-settings.js';
 import { type AppRecipe, type Store, gitHubPart, lockHosts, readOwn, servicesIn } from './recipe.js';
 import { mayChoose, strongValue, switchValue, trustsAnyone, undecided, weakens } from './weakens.js';
@@ -22,7 +23,10 @@ export type EnvVar = { name: string; value: string; from: string; shape?: Shape 
 export type Example = { from: string; to: string };
 export type Reach = { host: string; file: string; line: number };
 // A package of the workspace the app loads built: its folder, the file its build makes, and that build.
-export type Sibling = { dir: string; makes: string; run: string };
+// held: an app this one serves the built files of, which goes on being built however this one is started.
+export type Sibling = { dir: string; makes: string; run: string; held?: true };
+// An app of the project whose built files this one serves, and the folder its build writes, both from the top.
+export type HeldApp = { dir: string; out: string };
 export type FoundApp = {
   dir: string;
   name: string;
@@ -34,6 +38,7 @@ export type FoundApp = {
   mayFail?: true;
   examples?: Example[];
   siblings?: Sibling[];
+  holds?: HeldApp[];
   // Files its scripts name with --env-file, which Node stops without; made empty, as the settings are given apart.
   envFiles?: string[];
   // Secrets the code calls optional, so left unset, which the VM makes up only when the app stops without them.
@@ -967,7 +972,8 @@ function examplesIn(repo: Repo, pkgs: Map<string, Pkg | undefined>, owned: Map<s
   return out.sort((a, b) => (a.from < b.from ? -1 : 1)).slice(0, 20);
 }
 
-export function findApps(root: string, scope: string, saved: Record<string, string>, commit: string = 'HEAD'): AppsFound {
+// alone: the folders the person gave a start command for now, each an app of its own whatever else serves it.
+export function findApps(root: string, scope: string, saved: Record<string, string>, commit: string = 'HEAD', alone: readonly string[] = []): AppsFound {
   const found: AppsFound = { apps: [], skipped: [] };
   const repo = openRepo(root, commit);
   const s = posix.normalize(scope || '.').replace(/^\.\/?|\/$/g, '');
@@ -1182,6 +1188,7 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   };
 
   const ports = new Map<string, { port?: number; targets: Set<number> }>();
+  const roles = new Map<string, Role>();
   for (const dir of dirs) {
     if (!inside(dir, s)) continue;
     // An app's folder is said to the model and on the Yes/No screen: one whose name is not a plain path is left
@@ -1465,6 +1472,9 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     const toolBeside = TOOL_SERVER.test(runs) && (listens || SERVER_FRAMEWORKS.has(framework ?? ''));
     const beside = ((serves && listens) || toolBeside) && /\b(?:concurrently|npm-run-all|run-p)\b|[^&]&[^&]/.test(runs);
     const bun = inst.pm === 'bun' || [started.text, ...(started.build ? [scripts.build ?? ''] : [])].some((t) => /(?:^|[\s;&|(])bunx?(?=\s|$)/.test(t));
+    const asked = saved[dir];
+    const reread = asked === undefined ? undefined : findStart(repo, dir, pkg, inst.pm, worker, hasWrangler, framework, undefined, files, [pkg, installPkg, rootPkg].some((p) => p?.all.has('@nestjs/cli')));
+    roles.set(dir, { pm: inst.pm, listens, sources, scripts, deps: all, ownStart: alone.includes(dir) || (asked !== undefined && !(reread && !('why' in reread) && reread.start === asked)), ...(worker?.assets !== undefined ? { assets: within(dir, worker.assets) } : {}) });
     found.apps.push({
       dir,
       name: safeName,
@@ -1505,10 +1515,6 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
       talksTo: [],
     });
   }
-  for (const app of found.apps) {
-    const mine = ports.get(app.dir)!;
-    app.talksTo = found.apps.filter((o) => o.dir !== app.dir && o.port !== undefined && mine.targets.has(o.port)).map((o) => o.dir);
-  }
   // Each Dockerfile goes to the one app it starts, and each app takes the likeliest of its own.
   const offers = found.apps.filter((a) => a.runtime !== 'worker').flatMap((app) =>
     dockerPlaces(repo, app.dir).flatMap((p, i) => {
@@ -1523,6 +1529,11 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
     taken.add(f.file);
     const env = Object.entries(f.env).filter(([n, v]) => v !== '' && !/^(?:PORT|HOST|HOSTNAME)$/.test(n));
     app.docker = { ...f, fit, env: Object.fromEntries(env.map(([n, v]) => [n, n === 'NODE_ENV' || weakens(n, v) || (A_PLACE.test(n) && /^\/[\w@./-]+$/.test(v)) ? v : envVar(n, v, f.file, app.services).value])) };
+  }
+  found.apps = joined(repo, found.apps, roles, (d) => pkgs.get(d)?.scripts ?? {});
+  for (const app of found.apps) {
+    const mine = ports.get(app.dir)!;
+    app.talksTo = found.apps.filter((o) => o.dir !== app.dir && o.port !== undefined && mine.targets.has(o.port)).map((o) => o.dir);
   }
   for (const app of found.apps) {
     if (!app.docker?.together) continue;
@@ -1548,6 +1559,84 @@ export function findApps(root: string, scope: string, saved: Record<string, stri
   return found;
 }
 
+type Role = { pm: Pm; listens: boolean; sources: string[]; scripts: Record<string, string>; deps: Set<string>; ownStart: boolean; assets?: string };
+// An app that only makes the files another one of them serves is part of that one. It stays an app of its own where it
+// answers requests itself, where the person started it alone, and where the files do not say for certain who serves it.
+function joined(repo: Repo, apps: FoundApp[], roles: Map<string, Role>, scriptsIn: (dir: string) => Record<string, string>): FoundApp[] {
+  if (apps.length < 2) return apps;
+  const pages = apps.flatMap((app) => {
+    const role = roles.get(app.dir)!;
+    if (app.runtime === 'worker' || role.listens || role.ownStart || role.scripts.build === undefined || UNSAFE.test(role.scripts.build)) return [];
+    repo.load(repo.files.filter((f) => dirOf(f) === app.dir && /\.config\.[cm]?[jt]s$|^angular\.json$/.test(posix.basename(f))));
+    const outs = pagesBuilt(repo, app.dir, role.scripts, role.deps);
+    return outs.length && outs.every((o) => absent(repo, o)) ? [{ app, role, outs }] : [];
+  });
+  if (!pages.length) return apps;
+  type Way = { build?: Sibling; copyTo?: string; builds?: true };
+  const served = new Map<FoundApp, { by: FoundApp; out: string; way: Way }[]>();
+  for (const by of apps) {
+    const role = roles.get(by.dir)!;
+    if (by.page || !(by.runtime === 'worker' || role.listens)) continue;
+    repo.load(role.sources);
+    const { folders, unsure } = by.runtime === 'worker' ? { folders: role.assets === undefined ? [] : [{ dir: role.assets, production: false }], unsure: false } : servedFolders(repo, by.dir, role.sources);
+    const production = by.production || by.env.some((e) => e.name === 'NODE_ENV' && e.value === 'production') || /\bNODE_ENV=["']?production\b/.test(`${by.start} ${by.runs ?? ''}`);
+    const serves = new Set(folders.filter((f) => production || !f.production).map((f) => f.dir));
+    if (!serves.size && !unsure) continue;
+    for (const { app, role: its, outs } of pages) {
+      if (app === by) continue;
+      const way = ((): Way | undefined => {
+        if (outs.some((o) => serves.has(o))) return {};
+        const copied = (dir: string, scripts: Record<string, string>) => copiesIn(dir, scripts).flatMap((c) => (outs.includes(c.from) ? (c.to.find((t) => serves.has(t)) ?? []) : []))[0];
+        if (copied(app.dir, its.scripts) !== undefined) return {};
+        if (copied(by.dir, role.scripts) !== undefined) return { builds: true };
+        const top = by.installDir;
+        const to = top === by.dir || top === app.dir ? undefined : copied(top, scriptsIn(top));
+        if (to !== undefined && inside(to, top)) return { build: { dir: top, makes: top ? to.slice(top.length + 1) : to, run: run(role.pm, 'build'), held: true } };
+        const d = by.docker;
+        if (!d || (d.fit < 4 && by.dir !== '') || d.starts.split(/[\s'"=]+/).some((w) => app.dir !== '' && inside(w.replace(/^(?:\.?\/)?/, ''), app.dir))) return undefined;
+        const copy = d.copied.find((c) => outs.includes(c.from) && (serves.has(c.to) || (unsure && !serves.size)));
+        return copy && { ...(copy.to === copy.from ? {} : { copyTo: copy.to }) };
+      })();
+      if (way) served.set(app, [...(served.get(app) ?? []), { by, out: outs[0]!, way }]);
+    }
+  }
+  const gone = new Set<FoundApp>();
+  for (const { app, role } of pages) {
+    const ways = served.get(app) ?? [];
+    if (ways.length !== 1) continue;
+    const { by, out, way } = ways[0]!;
+    const apart = app.installDir !== by.installDir;
+    // Packages kept on GitHub are fetched for one install alone.
+    if (apart && (app.github || app.githubLeft)) continue;
+    const makes = app.dir === '' ? out : inside(out, app.dir) ? out.slice(app.dir.length + 1) : undefined;
+    const to = way.copyTo === undefined ? undefined : posix.relative(`/${app.dir}`, `/${way.copyTo}`);
+    if (to !== undefined && makes === undefined) continue;
+    const install = apart && app.install ? (app.installDir === app.dir ? `${app.install} && ` : `(cd ${posix.relative(`/${app.dir}`, `/${app.installDir}`)} && ${app.install}) && `) : '';
+    const build: Sibling = way.build ?? {
+      dir: app.dir,
+      // One written into another folder is not there to be found in this one, so it is always built.
+      makes: makes ?? out,
+      run: `${install ? 'unset NODE_ENV && ' : ''}${install}${run(role.pm, 'build')}${to === undefined ? '' : ` && mkdir -p ${to} && cp -R ${makes}/. ${to}`}`,
+      held: true,
+    };
+    if (build.run.length > MAX_COMMAND || !PLAIN_FOLDER.test(build.makes) || (build.dir && !PLAIN_FOLDER.test(build.dir))) continue;
+    // Yarn installs only the packages it is told of.
+    if (by.install?.includes(' workspaces focus ') && !apart) by.install += ` ${app.name}`;
+    by.siblings = [...(by.siblings ?? []).filter((x) => x.dir !== build.dir), build];
+    by.holds = [...(by.holds ?? []), { dir: app.dir, out }];
+    if (way.builds && !by.build && roles.get(by.dir)!.scripts.build !== undefined) by.build = run(roles.get(by.dir)!.pm, 'build');
+    by.egress = [...new Set([...by.egress, ...app.egress])];
+    const reaches = [...(by.reaches ?? []), ...(app.reaches ?? [])];
+    if (reaches.length) by.reaches = reaches;
+    if (app.bun) by.bun = true;
+    gone.add(app);
+  }
+  return apps.filter((a) => !gone.has(a));
+}
+
+// What another way to start an app leaves out of the build of what it holds, which it still serves.
+export const heldBuilds = (siblings: Sibling[] | undefined, builds: string): Sibling[] => (siblings ?? []).filter((s) => s.held && !builds.split(/[\s'"=]+/).some((w) => s.dir !== '' && inside(w.replace(/^\.\//, ''), s.dir)));
+
 // What a folder left out is: '' says nothing of the repository, and undefined is an app that could not be started.
 function kindOf(why: string, pkg: Pkg | undefined): Nothing | '' | undefined {
   if (why.startsWith('it is a desktop app')) return 'a desktop app';
@@ -1561,7 +1650,8 @@ function kindOf(why: string, pkg: Pkg | undefined): Nothing | '' | undefined {
 export function followingDocker(recipe: AppRecipe, app: FoundApp): AppRecipe | undefined {
   const d = app.docker;
   if (!d) return undefined;
-  const { build: _build, mayFail: _mayFail, siblings: _siblings, beside: _beside, ...rest } = recipe;
+  const { build: _build, mayFail: _mayFail, siblings, beside: _beside, ...rest } = recipe;
+  const held = heldBuilds(siblings, d.builds);
   const own = d.install?.run ? d.install : undefined;
   const back = posix.relative(`/${d.startDir}`, `/${app.dir}`);
   return {
@@ -1572,6 +1662,7 @@ export function followingDocker(recipe: AppRecipe, app: FoundApp): AppRecipe | u
     steps: d.steps.map(({ dir, run, env }) => ({ dir, run, ...(env ? { env } : {}) })),
     links: d.links,
     folders: d.folders,
+    ...(held.length ? { siblings: held } : {}),
     env: { ...recipe.env, ...d.env },
     appDir: d.startDir,
     start: d.start,
