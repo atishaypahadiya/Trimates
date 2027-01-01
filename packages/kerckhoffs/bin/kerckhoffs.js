@@ -112,6 +112,7 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 // report stays small on an app with thousands of generated routes; the rest
 // are not listed. A caller asks far fewer of them (Trimates asks at most 60).
 const ROUTES_LISTED = 500;
+const LEFT_LISTED = 5000;
 
 // `only` limits the run to the named checks (the fixture test scans each
 // check's pair with that check alone); by default every check runs.
@@ -140,6 +141,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   if (scope.error) return report({ ...base, status: 'refused', reason: `${scope.error}; what is in scope is unknown, so nothing was scanned` });
   const findings = [];
   const incomplete = [];
+  const left = { said: [], routes: [] };
   const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
   const asked = reading?.scan.asked ?? new Map();
   if (reading) resume(reading.scan);
@@ -166,9 +168,12 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     followed = apps(root).used.length > 0;
     const all = apps(root).routes;
     for (const why of ['time the run was given', 'memory there is']) {
-      const left = all.filter((r) => r.trace.spent?.endsWith(`past the ${why}`)).length;
-      if (left) incomplete.push(`${left} of ${all.length} routes were not followed to their end, since they were past the ${why}`);
+      const past = all.filter((r) => r.trace.spent?.endsWith(`past the ${why}`));
+      if (!past.length) continue;
+      left.said.push(`${past.length} of ${all.length} routes were not followed to their end, since they were past the ${why}`);
+      left.routes.push(...past.map((r) => (r.method && r.path ? { method: r.method, path: r.path } : null)));
     }
+    incomplete.push(...left.said);
     const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
     let partly = short.length;
     // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
@@ -209,6 +214,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings, live.answersAt);
     run.live = { target: live.target, requests: live.requests, notes: live.notes, probed: live.probed ?? [] };
     incomplete.push(...live.gaps);
+    if (live.left) { left.said.push(live.left.said); left.routes.push(...live.left.routes); }
   }
   if (liveDb) {
     const contradicted = mergeLiveDb(findings, only ? liveDb.findings.filter((f) => only.includes(f.check)) : liveDb.findings, liveDb);
@@ -229,6 +235,11 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   const noted = only || !followed ? findings : gather(findings);
   // What a probe saw is proved place by place.
   const said = measured && !live && !liveDb ? gathered(noted) : noted;
+  // A route at no known address cannot be told from the others by whoever reads this, so then the list is not whole.
+  if (left.said.length) {
+    const named = new Map(left.routes.filter(Boolean).map((r) => [`${r.method} ${r.path}`, r]));
+    run.left = { only: left.routes.every(Boolean) && named.size <= LEFT_LISTED && incomplete.every((g) => left.said.includes(g)), routes: [...named.values()].slice(0, LEFT_LISTED) };
+  }
   // Checks that share a reader report the same gaps; each is said once.
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });
   return report({ ...base, findings: said, run });

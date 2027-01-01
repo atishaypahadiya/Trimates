@@ -54,7 +54,7 @@ const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file
 // and the .env files; each is looked up in that report by check and place.
 // probed: each check and route the probe ran (Kerckhoffs 0.7.1), absent from an older Kerckhoffs.
 type Probed = { check: string; route: string; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
-type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; probed?: Probed[]; lost: number };
+type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; probed?: Probed[]; lost: number; left?: Set<string> };
 const OUTCOMES = new Set(['seen', 'not-seen', 'skipped', 'unclear']);
 
 // One live report as Kerckhoffs in the VM wrote it, read as far as it can be relied on.
@@ -94,21 +94,34 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     lost: probed ? (live.probed as unknown[]).length - probed.length : 0,
     requests: typeof live.requests === 'number' ? live.requests : 0,
     notes: (strings(live.notes) ?? []).slice(0, MAX_LIST).map((n) => clean(n, text, 500)),
-    ...(r.status === 'partial' || probeExit === 3 ? { partial: reason || 'not everything could be probed' } : {}),
+    ...(r.status === 'partial' || probeExit === 3 ? { partial: reason || 'not everything could be probed', ...leftOf(r, text) } : {}),
   };
 }
 
-// Why the probe cannot vouch that it would have seen rule, or undefined when it can.
-function gapOf(live: Live): string | undefined {
-  if (live.partial) return `the live probe was partial: ${live.partial}`;
+// The routes a report is partial for, when it says that they are all it lacks; without a list that can be relied on, it
+// is partial for everything.
+function leftOf(r: Record<string, unknown>, text: (s: string) => string): { left?: Set<string> } {
+  const { only, routes } = record(record(r.kerckhoffs).left);
+  if (only !== true || !Array.isArray(routes) || !routes.length || routes.length > 5000) return {};
+  const names = routes.map((v) => record(v)).map(({ method, path }) => (typeof method === 'string' && /^[A-Z]{1,10}$/.test(method) && typeof path === 'string' && path.startsWith('/') && path.length <= MAX_ROUTE ? `${method} ${clean(path, text)}` : ''));
+  return names.every(Boolean) ? { left: new Set(names) } : {};
+}
+const isLeft = (live: Live, route: string) => live.left !== undefined && (live.left.has(route) || live.left.has(`ALL ${route.slice(route.indexOf(' ') + 1)}`));
+
+// Why the probe cannot vouch that it would have seen rule, or undefined when it can. on: the routes it is asked of; for
+// none, a route left unread could be where it is.
+function gapOf(live: Live, on: string[] = []): string | undefined {
+  const left = on.find((r) => isLeft(live, r));
+  if (left) return `there was no time or memory left for ${left}`;
+  if (live.partial && !(live.left && on.length)) return `the live probe was partial: ${live.partial}`;
   if (live.unread) return `${live.unread} finding${live.unread === 1 ? '' : 's'} in the live report could not be read`;
   // Which check a lost line was of is not known, so none can be told to have seen nothing.
   if (live.lost) return `${live.lost} ${live.lost === 1 ? 'line' : 'lines'} of what the live probe ran could not be read`;
   return live.requests ? undefined : 'the live probe sent no request';
 }
 
-function gapFor(rule: string, live: Live): string | undefined {
-  const gap = gapOf(live);
+function gapFor(rule: string, live: Live, on: string[] = []): string | undefined {
+  const gap = gapOf(live, on);
   if (gap) return gap;
   const skipped = live.notes.find((n) => n.includes(rule));
   return skipped ? `the live probe did not run it: ${skipped}` : undefined;
@@ -133,9 +146,10 @@ export type ProbeRow = { rule: string; route: string; outcome: Probed['outcome']
 export function probeRows(reportJson: string, text: (s: string) => string, probeExit: number | null): { rows: ProbeRow[]; gap?: string } {
   const live = readLive(reportJson, probeExit, text);
   if ('error' in live) return { rows: [], gap: live.error };
-  const gap = gapOf(live) ?? (live.probed ? undefined : 'the live report does not say which checks ran');
+  // What was left is told route by route below.
+  const gap = gapOf(live.left ? { ...live, partial: undefined } : live) ?? (live.probed ? undefined : 'the live report does not say which checks ran');
   const rows = (live.probed ?? []).map(({ check, ...p }): ProbeRow => {
-    const missed = p.outcome === 'not-seen' && !gap ? gapFor(check, live) : undefined;
+    const missed = p.outcome === 'not-seen' && !gap ? gapFor(check, live, [p.route]) : undefined;
     return { ...p, rule: check, ...(missed ? { outcome: 'skipped' as const, reason: missed } : {}) };
   });
   return { rows, ...(gap ? { gap } : {}) };
@@ -309,7 +323,7 @@ export function reproveLive(before: string | (SeenLive | undefined)[], after: st
       if (p.outcome === 'seen') return { state: 'still', reason: `the live probe still sees it on ${r}` };
       if (p.outcome !== 'not-seen') return { state: 'unsure', reason: `the live probe did not judge ${t.rule} on ${r}${p.reason ? `: ${p.reason}` : ''}` };
     }
-    const gap = gapFor(t.rule, now);
+    const gap = gapFor(t.rule, now, plan.routes);
     if (gap) return { state: 'unsure', reason: gap };
     // Held, with what the person must still check: hosts the app ships that the new policy blocks, used in a way
     // Trimates could not tell, and, for a policy for the whole app, why not everything it ships was read.

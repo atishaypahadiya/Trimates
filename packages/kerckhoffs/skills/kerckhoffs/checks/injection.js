@@ -44,8 +44,9 @@ import { CHANGED, Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { keepReason, settle } from '../lib/reasons.js';
 import { straight } from '../lib/straight.js';
+import { sendsTo, servedBy } from '../lib/served.js';
 
-const OWN_SITE = "Compare where it leads with your own site (origin, such as 'https://example.com'), and go to the address that was compared: const to = typeof next === 'string' && URL.canParse(next, origin) ? new URL(next, origin) : null; res.redirect(to?.origin === origin ? to.href : '/'); Don't send on the value as it came: https:evil.example reads as a path of an https site, and as another site from a page served over http. Keep URL.canParse (Node 18.17 or later): new URL throws on an address it can't read, and that can stop the server. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.";
+const ownSite = (by) => `Compare where it leads with your own site (origin, such as 'https://example.com'), and go to the address that was compared: const to = typeof next === 'string' && URL.canParse(next, origin) ? new URL(next, origin) : null; ${sendsTo(by, "to?.origin === origin ? to.href : '/'")} Don't send on the value as it came: https:evil.example reads as a path of an https site, and as another site from a page served over http. Keep URL.canParse (Node 18.17 or later): new URL throws on an address it can't read, and that can stop the server. A test for a first / is not enough: browsers read both // and /\\ as the start of another site.`;
 export const CHECKS = ['sql-concat', 'shell-exec', 'html-sink', 'unsafe-url-scheme', 'dynamic-eval', 'postgrest-filter', 'redirect-filter'];
 const META = {
   'sql-concat': { rule: 'INJ-01', cwe: ['CWE-89'], asvs: ['v5.0.0-1.2.4'], top10: ['A05:2025'] },
@@ -665,7 +666,7 @@ function judge(f, flow, kinds, push) {
     if (lets !== '//' && isCall(n) && escapesBackslash(n) && proved({ check: 'redirect-filter', file, line }, 'this version of Express writes a backslash as %5C in the address it sends', { file, line })) return;
     const r = routeAt(n);
     push('redirect-filter', file, line, `${r ? `${r.method} ${r.path}` : 'This code'} sends the visitor to a path taken from the request (${file}:${line}), and the filter in front lets ${lets}other.example through, which a browser reads as ${lets === '//' ? 'an address on that site' : '//other.example, an address on that site'}. A link to your site can send people on to a look-alike sign-in page.`,
-      OWN_SITE, v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
+      ownSite(servedBy(flow.root, file)), v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
   };
   const away = (n, line) => {
     // redirect(308, to), redirect(StatusCodes.FOUND, to): the first says how, and not where to.
@@ -682,7 +683,7 @@ function judge(f, flow, kinds, push) {
       fault: `${r ? `${r.method} ${r.path}` : 'This code'} redirects to a URL ${/^(?:the request|the path of the request|the page's address)/.test(v.from ?? '') ? 'taken from the request' : 'that the app does not choose'} (${file}:${line}), and no check of where it goes was seen. A link to your site can send users on to a look-alike sign-in page. Redirect only to a path on this site, or to an allow-list of hosts.`,
       seen: `${r ? `${r.method} ${r.path} (${file}:${line})` : `${file}:${line}`} redirects to ${into(v, to)}.`,
       harm: 'It is one if whoever made the link can choose where it leads: a link to your site can then send people on to a look-alike sign-in page.',
-    }, v.level === 'hand' ? `Where a caller can choose the address: ${OWN_SITE}` : OWN_SITE, v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
+    }, v.level === 'hand' ? `Where a caller can choose the address: ${ownSite(servedBy(flow.root, file))}` : ownSite(servedBy(flow.root, file)), v, r ? [{ method: r.method === 'ALL' ? 'GET' : r.method, route: r.path }] : null);
   };
 
   const visit = (n) => {
