@@ -333,6 +333,8 @@ export function nameGuards(root, findings) {
       f.message = f.message.replace(/ and never compares what it reaches at (\S+) with the signed-in caller: if it belongs/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised. If it belongs`);
       // Shutting out whoever a role lets in is no mend.
       if (kind === 'who' && /^\S.*reaches it\. Scope the query to the caller/s.test(f.message)) f.message = f.message.replace('reaches it. Scope the query to the caller', 'reaches it: then scope the query to the caller').replace(/(and answer 404 when nothing matches\.)(?! If it is there for a role)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.');
+      // An owner in the query would shut out the staff that the route is for.
+      if (kind === 'who' && f.check === 'object-ownership' && f.message.includes('If it is there for a role') && /^Add the owner to the query/.test(f.kerckhoffs.fix?.note ?? '')) f.kerckhoffs.fix.note = `Where the record is there for a role, or for everyone who is signed in, change nothing. Where it belongs to one user: a${f.kerckhoffs.fix.note.slice(1)}`;
       const more = fresh.length - 3;
       const [only] = fresh;
       if (fresh.length === 1 && only.out) {
@@ -343,6 +345,11 @@ export function nameGuards(root, findings) {
         continue;
       }
       put(` Before ${ends.length === 1 ? 'it' : (([least, most]) => (least === most ? `${most === ends.length ? 'all' : most} of them` : 'most of them'))([Math.min(...fresh.map((g) => g.times)), Math.max(...fresh.map((g) => g.times))])} ${fresh.length > 1 ? 'stand' : 'stands'} ${fresh.slice(0, 3).map(said).join('; ')}${more > 0 ? `; and ${more} more` : ''}: see ${kind === 'often' ? 'how many requests it lets by and whom it counts them for' : `whom ${fresh.length > 1 ? 'each of them' : 'it'} turns away`}.`);
+      const held = kind === 'often' ? fresh.find((g) => g.note && !g.note.includes('was not seen to read that')) : null;
+      if (held && f.kerckhoffs.fix?.note) {
+        const off = /skipIf at (\S+) can turn it off/.exec(held.note)?.[1];
+        f.kerckhoffs.fix.note = `The route has a limit of its own. ${off ? `See at ${off} that it is on where this is hosted. ` : ''}Where its numbers are meant, change nothing. Where they are not, change them in @Throttle rather than adding another limit.`;
+      }
       const g429 = kind === 'often' ? fresh.find((g) => g.answers.includes(429)) : null;
       const where = g429 && (g429.limit ?? g429.at ?? (g429.own ? g429 : null));
       const turnsOn = where ? letsThrough(root, where.file, where.line) : null;

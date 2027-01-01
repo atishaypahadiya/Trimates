@@ -289,7 +289,7 @@ function lookNext(flow, kind, s, part) {
   const said = names.map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).filter((q) => q.at);
   const guard = kind === 'html' && !names.some((n) => ESCAPES.test(n)) ? [...new Set((flow.text(s.file) ?? '').match(/\b[a-z]\w*(?=\()/g) ?? [])].filter((n) => ESCAPES.test(n)).map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).find((q) => q.at) : null;
   const list = [...said.slice(0, 2), ...(guard ? [guard] : [])].map(({ n, at }) => `${n}() is at ${at.file}:${at.line}${asksOf(flow, kind, at)}`);
-  const pieces = kind === 'html' && guard ? said.map((q) => piecesSaid(flow, q)).find(Boolean) ?? '' : '';
+  const pieces = kind === 'html' && (guard || names.some((n) => ESCAPES.test(n))) ? said.map((q) => piecesSaid(flow, q)).find(Boolean) ?? '' : '';
   return list.length ? ` (${list.join(', ')}${pieces}: ${SEE[kind] ?? 'see what it lets through'})` : '';
 }
 // assertAllowedReturnUrl() for data.returnUrl: a function that by its name looks at this field is the place to open.
@@ -351,7 +351,7 @@ function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the
   const handed = open.length < starts.length && open.every((x) => x.what === CHANGED);
   const written = handed ? starts.find((x) => x.what !== CHANGED && x.line) : null;
   const why = handed ? `every value that was seen put into ${part} is written in the code or made by it${written ? ` (at ${says(written)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
-    : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${s.what}${lookNext(flow, see, s, part)}`
+    : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${see === 'html' && ESCAPES.test(/^it is what ([\w$]+)\(\) gives/.exec(s.what)?.[1] ?? '') ? s.what.replace('it is', 'one piece of it is') : s.what}${lookNext(flow, see, s, part)}`
       : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed${see === 'html' ? lookNext(flow, see, s, part) : see === 'link' || see === 'away' ? heldByName(flow, part) : ''}`;
   return { level: 'hand', checked: s.checked, why: s.checked ? why : why + met };
 }

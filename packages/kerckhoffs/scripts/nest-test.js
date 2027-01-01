@@ -135,6 +135,15 @@ const told = (label, wanted, not, method, more = {}) => {
 };
 const BY = "@Throttle({ default: { getTracker: ({ user }) => { return user.id; }, limit: MOST, ttl: LONG } })";
 told('the numbers of the route and whom it counts by', /@Throttle at line \d+ gives the route `limit: MOST` and `ttl: LONG`, counted by `user\.id`\)/, /not seen to read/, `${BY} @UseGuards(ThrottlerGuard) ${AT}`);
+{
+  const fixOf = (method, more = {}) => app(method, LOGIN, { ...SET, ...more }).find((f) => f.check === 'auth-rate-limit')?.kerckhoffs.fix?.note ?? 'nothing';
+  const OWN = "import { CanActivate } from '@nestjs/common';\nexport class SlowGuard implements CanActivate { canActivate() { return true; } }\n";
+  for (const [label, got, ok] of [
+    ['the advice for a route with its own limit adds no other', fixOf(`${BY} @UseGuards(ThrottlerGuard) ${AT}`), (t) => /^The route has a limit of its own\./.test(t) && !/^Add/.test(t)],
+    ['the advice for a guard alone does not speak of numbers of the route', fixOf(`@UseGuards(ThrottlerGuard) ${AT}`), (t) => !/limit of its own/.test(t)],
+    ['the advice where no guard reads @Throttle does not call it a limit', fixOf(`${BY} @UseGuards(SlowGuard) ${AT}`, { 'src/slow.guard.ts': OWN }), (t) => !/limit of its own/.test(t)],
+  ]) { n++; if (!ok(got)) failed++; console.log(`${ok(got) ? 'PASS' : 'FAIL'}  ${label}${ok(got) ? '' : `  (${got})`}`); }
+}
 const began = Date.now();
 told('the numbers beside a very long tracker, at once', /gives the route `limit: MOST`/, /counted by/, `@Throttle({ default: { getTracker: (q) => { return ${'a'.repeat(60000)}${' '.repeat(60000)}+ 1; }, limit: MOST, ttl: LONG } }) @UseGuards(ThrottlerGuard) ${AT}`);
 n++;
