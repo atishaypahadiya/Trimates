@@ -46,7 +46,7 @@ export function declarations(css) {
     else if (c === ';' || c === '}') {
       const said = text.slice(from, i), m = /^\s*(--[\w-]+|[a-z-]+)\s*:\s*([\s\S]*\S)/.exec(said);
       const at = from + said.search(/\S/);
-      if (m) out.push({ selector: selector(), prop: m[1], value: m[2], at, to: at + said.trim().length });
+      if (m) out.push({ selector: selector(), ...(stack.some((s) => /^@media\s+(only\s+)?print\b[^,]*$/i.test(s)) ? { print: true } : {}), prop: m[1], value: m[2], at, to: at + said.trim().length });
       else if (/^\s*@apply\s/.test(said)) out.push({ selector: selector(), prop: '@apply', value: said.trim().slice(7), at, to: at + said.trim().length });
       if (c === '}') stack.pop();
       from = i + 1;
@@ -199,6 +199,8 @@ export function openSource(root, { only = null } = {}) {
     },
     holding: (token) => holding.get(token) ?? [],
     uses: (pattern) => [...holding.keys()].some((t) => pattern.test(t)),
+    // Whether the app's own build makes its utility classes from the code, so that a class need not be in use to exist.
+    made: entries.length > 0,
     markup,
     at: ({ file, text }, at) => { const { line, reason } = placed({ file, text, at }); return { file, line, reason }; },
     // The custom properties the page's root has, those that a theme changes among them.
@@ -209,8 +211,8 @@ export function openSource(root, { only = null } = {}) {
       return stem ? [...new Set(styles.filter((d) => d.prop !== name && d.prop.startsWith(stem) && /^\d+$/.test(d.prop.slice(stem.length))).map((d) => d.prop))].map((p) => this.token(p)).filter(Boolean) : [];
     },
     shows: (page, file) => made(page)(file) > 0,
-    // All the values a custom property has, each with the theme that gives it.
-    values: (name) => styles.filter((d) => d.prop === name).map(({ selector, value }) => ({ selector, value })),
+    // All the values a custom property has, each with the theme that gives it. print: on paper only.
+    values: (name) => styles.filter((d) => d.prop === name).map(({ selector, value, print }) => ({ selector, value, print: !!print })),
     // How often a class list is written out just so, wherever it is.
     copies(l) { return this.alike(l).length; },
     alike: (l) => (holding.get(l.tokens[0]) ?? []).filter((x) => x.tokens.length === l.tokens.length && x.tokens.every((t) => l.tokens.includes(t))),

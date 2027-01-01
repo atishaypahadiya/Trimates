@@ -408,14 +408,14 @@ export function nextStep({ code, classIn, setters }, uses, { prop, token, rest =
   const to = all.filter((s) => (darker[0] ? lum(s.c.c) < was : lum(s.c.c) > was)).sort((a, b) => Math.abs(lum(a.c.c) - was) - Math.abs(lum(b.c.c) - was)).find((s) => uses.every((u) => good(s.c.c, u)));
   if (!to) return none('no step of that scale stands out enough', 'choice');
   // A dark theme stands on the other side, so there the scale has to run the other way. A root that is set twice is taken
-  // for one, since the rule round it is not known.
-  const themes = (name) => { const seen = new Map(); return new Map(code.values(name).map((v) => { const n = (seen.get(v.selector) ?? 0) + 1; seen.set(v.selector, n); return [`${v.selector}|${n}`, colourIn(v.value)]; })); };
+  // for one, since the rule round it is not known. Paper is white, whatever the theme on the screen.
+  const themes = (name) => { const seen = new Map(); return new Map(code.values(name).map((v) => { if (v.print) return [`print ${v.selector}`, colourIn(v.value)]; const n = (seen.get(v.selector) ?? 0) + 1; seen.set(v.selector, n); return [`${v.selector}|${n}`, colourIn(v.value)]; })); };
   const [mine, next] = [themes(token), themes(to.name)], base = Math.sign(lum(to.c.c) - was);
   for (const key of new Set([...mine.keys(), ...next.keys()])) {
     const [a, b] = [mine.has(key) ? mine.get(key) : now, next.has(key) ? next.get(key) : to.c];
     if (!a || !b) return none('a theme of yours puts that scale together from several colours', 'choice');
-    const other = /dark|light|night/i.test(key) || !key.endsWith('|1'), way = Math.sign(lum(b.c) - lum(a.c));
-    if (way && way === (other ? base : -base)) return none('the next step would be fainter in another theme of yours', 'choice');
+    const way = Math.sign(lum(b.c) - lum(a.c)), print = key.startsWith('print '), other = /dark|light|night/i.test(key) || !key.endsWith('|1');
+    if (way && way === (print ? 1 : other ? base : -base)) return none('the next step would be fainter in another theme of yours', 'choice');
   }
   const edits = new Map(), places = new Map(), left = [];
   const put = (e, at, seen) => { const k = `${e.file}:${e.line}:${e.column}`; edits.set(k, e); places.set(`${at.file}:${at.line}`, seen || places.get(`${at.file}:${at.line}`) || false); };
@@ -431,8 +431,10 @@ export function nextStep({ code, classIn, setters }, uses, { prop, token, rest =
       continue;
     }
     const cls = classIn(w.selector), from = token.slice(stem.length), other = cls?.endsWith(`-${from}`) ? cls.slice(0, -from.length) + to.name.slice(stem.length) : null;
-    // A class the app uses nowhere may be one its build does not make.
-    if (!other || !code.holding(other).length) { left.push({ text: u.text, why: other ? `the app uses ${other} nowhere yet` : 'its class does not name the step' }); continue; }
+    // A class the app uses nowhere may be one its build does not make. Tailwind makes each that it finds, where its scale
+    // has the step, as another of its classes shows.
+    const step = to.name.replace(/^--(color-|c-)?/, ''), known = code.made && other?.endsWith(`-${step}`) && code.uses(new RegExp(`(^|:)(text|bg|border|ring|fill|stroke|outline|divide|placeholder)-${step}(/\\d+)?$`));
+    if (!other || !(known || code.holding(other).length)) { left.push({ text: u.text, why: other ? `the app uses ${other} nowhere yet` : 'its class does not name the step' }); continue; }
     const at = code.classes(w.inherited ? w.classes ?? '' : u.classes, cls, u.page);
     if (!at) { left.push({ text: u.text, why: 'where it is written was not found' }); continue; }
     const same = code.alike(at.spot);

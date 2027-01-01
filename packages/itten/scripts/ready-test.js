@@ -83,13 +83,20 @@ const CASES = {
     const go = (files = {}, texts = [t()], dark = '148 163 184') => bring({ 'a.css': css(dark), 'tailwind.config.js': conf, 'a.html': html, ...files }, [page('/a', { texts })])('faint-text');
     const got = go(), twice = go({ 'b.html': '<a class="foot text-slate-400">Away</a>\n' });
     const unused = go({ 'a.html': '<a class="foot text-slate-400">Home</a>\n' }), worse = go({}, [t()], '71 85 105');
+    const only = '<a class="foot text-slate-400">Home</a>\n', sheet = { 'main.css': '@tailwind utilities;\n' };
+    const built = go({ ...sheet, 'a.html': `${only}<b class="bg-slate-500">Bar</b>\n` }), unknown = go({ ...sheet, 'a.html': only });
+    const print = (five) => go({ 'print.css': `@media print {\n  [data-mode="dark"] {\n    --c-slate-400: 148 163 184;\n    --c-slate-500: ${five};\n  }\n}\n` }), paper = print('100 116 139'), pale = print('203 213 225');
     const unlike = go({ 'a.html': `${html}<b class="bar text-slate-400">Bar</b>\n` }, [t({ classes: 'text-slate-400', why: cls('text-slate-400', 'rgb(var(--c-slate-400) / 1)', 'color', el('i', 'text-slate-400')) })]);
     return [
       [!got.edits && /class="foot text-slate-500">Home/.test(got.after['a.html']) && !got.after['a.css'].includes('400: 100'), `the text does not get the next step: ${got.none}`],
       [/--c-slate-500.*#64748b.*4\.\d+:1/i.test(got.note ?? ''), `the colour is not named: ${got.note}`],
       [/text-slate-500">Away/.test(twice.after['b.html'] ?? '') && /2 places/.test(twice.note), `the same text on another page is left out: ${twice.note ?? twice.none}`],
       [!unused.all.length, 'TWIN: a class is written that the app uses nowhere, so it may not exist'],
+      [/class="foot text-slate-500">Home/.test(built.after['a.html'] ?? ''), `Tailwind makes the class from the code, and it is not offered: ${built.none}`],
+      [!unknown.all.length, 'TWIN: no class shows that the scale Tailwind knows has that step, and it is offered'],
       [!worse.all.length && /dark|theme/.test(worse.none), `TWIN: the next step is fainter in the dark theme: ${worse.none}`],
+      [/class="foot text-slate-500">Home/.test(paper.after['a.html'] ?? ''), `a dark theme that is light again on paper refuses the step: ${paper.none}`],
+      [!pale.all.length && /theme/.test(pale.none), `TWIN: the next step is fainter on paper: ${pale.none}`],
       [!unlike.all.length, `TWIN: a text is edited though its place is not sure: ${JSON.stringify(unlike.all)}`],
     ];
   },
