@@ -32,6 +32,7 @@
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && vitest run",
+    "test:part": "npm run build && node scripts/test-part.js",
     "prepare": "npm run build",
     "bundle": "node scripts/bundle-inspectors.js",
     "prepack": "npm run bundle",
