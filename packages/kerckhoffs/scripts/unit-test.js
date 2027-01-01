@@ -3944,6 +3944,41 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(A, 'a lockfile that package.json has left behind, beside one that answers it', { 'package.json': wants('^99.0.0'), ...pinned, 'pnpm-lock.yaml': "lockfileVersion: '9.0'\npackages:\n  next@99.0.1:\n    resolution: {}\n" }, /^info Check by hand: .*holds 14\.2\.24, so the lockfile is out of date, and pnpm-lock\.yaml beside it answers/, /^error/);
   tells(A, 'the same lockfile where package.json asks for what it holds', { 'package.json': wants('^14.2.0'), ...pinned }, /^error /, /out of date/);
 
+  {
+    const X = { 'package.json': '{"name":"told","private":true,"dependencies":{"axios":"^1.11.0"}}', 'package-lock.json': lock({ 'node_modules/axios': { version: '1.11.0' } }) };
+    const idle = (name, more, re) => tells(A, `axios, ${name}`, { ...X, ...more }, re);
+    idle('that a source imports', { 'src/a.js': "import axios from 'axios';\nexport const f = () => axios.get('https://a.example');\n" }, /^error .*is not judged/);
+    idle('that nothing imports', { 'src/a.js': 'export const f = 1;\n' }, /^warning .*A warning and not an error: no file of the project that was read loads it\./);
+    idle('in a folder that holds no code', {}, /^error /);
+    idle('with its import commented out', { 'src/a.ts': "export const f = 1;\n// import { isAxiosError } from 'axios'\n" }, /^warning .*its import at src\/a\.ts:2 is commented out/);
+    idle('with its types alone', { 'src/a.d.ts': "import type { AxiosResponse } from 'axios';\nexport type B = AxiosResponse;\n" }, /^warning .*src\/a\.d\.ts:1 imports only its types/);
+    idle('with a value beside the types', { 'src/a.ts': "import type { AxiosResponse } from 'axios';\nconst axios = require('axios');\n" }, /^error /);
+    idle('that is loaded as it runs', { 'src/a.js': "export const f = async () => (await import('axios')).default.get('/');\n" }, /^error /);
+    idle('that a test alone loads', { 'test/a.test.js': "import axios from 'axios';\n" }, /^warning .*only tests and tools .*test\/a\.test\.js:1/);
+    idle('that a script run by hand loads', { 'tools/seed.ts': "import axios from 'axios';\naxios.get('https://a.example');\n" }, /^warning .*only tools\/seed\.ts:1 loads it, by its name a script/);
+    idle('that such a script loads, where the app loads the script', { 'tools/seed.ts': "import axios from 'axios';\nexport const f = () => axios.get('https://a.example');\n", 'src/a.ts': "import { f } from '../tools/seed';\nf();\n" }, /^error /);
+    idle('named in a settings file', { 'build.config.json': '{"external":["axios"]}' }, /^error /);
+    idle('named in a page', { 'src/a.vue': "<script>\nimport axios from 'axios';\n</script>\n" }, /^error /);
+    const through = { ...X, 'package.json': '{"name":"told","private":true,"dependencies":{"sheets":"1.0.0"}}', 'package-lock.json': lock({ 'node_modules/axios': { version: '1.11.0' }, 'node_modules/sheets': { version: '1.0.0', dependencies: { axios: '^1.0.0' } } }) };
+    tells(A, 'axios, that a package the app loads asks for', { ...through, 'src/a.js': "import 'sheets';\n" }, /^error /);
+    tells(A, 'axios, that a package nothing loads asks for', { ...through, 'src/a.js': 'export const f = 1;\n' }, /^warning .*sheets, which asks for it too, is loaded by no code that runs either/);
+    const { askers } = await import('../lib/package-use.js');
+    const by = (file, text) => [...(askers(file, text).get('axios') ?? [])].join();
+    ok('package use: who asks for a package, in a lockfile of yarn and of pnpm', by('yarn.lock', 'axios@^1.0.0:\n  version "1.11.0"\n\n"@a/sheets@^1.0.0":\n  version "1.0.0"\n  dependencies:\n    axios "^1.0.0"\n') === '@a/sheets' && by('pnpm-lock.yaml', "packages:\n\n  axios@1.11.0:\n    resolution: {}\n\nsnapshots:\n\n  '@a/sheets@1.0.0':\n    dependencies:\n      axios: 1.11.0\n") === '@a/sheets');
+    tells(A, 'axios, in a lockfile of pnpm, that a loaded package asks for', { 'package.json': through['package.json'], 'pnpm-lock.yaml': "lockfileVersion: '9.0'\npackages:\n\n  axios@1.11.0:\n    resolution: {}\n\n  sheets@1.0.0:\n    resolution: {}\n\nsnapshots:\n\n  sheets@1.0.0:\n    dependencies:\n      axios: 1.11.0\n", 'src/a.js': "import 'sheets';\n" }, /^error /);
+
+    const J = (more) => ({ 'package.json': '{"name":"told","private":true,"dependencies":{"jsonwebtoken":"^8.5.1"}}', 'package-lock.json': lock({ 'node_modules/jsonwebtoken': { version: '8.5.1' } }), ...more });
+    const signs = "const jwt = require('jsonwebtoken');\nexports.f = (u) => jwt.sign({ id: u.id }, process.env.SECRET);\n";
+    tells(A, 'an advisory on pairs of keys, where a shared secret signs', J({ 'src/a.js': signs }), /^warning .*it only concerns tokens signed with a pair of keys.*tokens are handled at src\/a\.js:1/);
+    tells(A, 'the same advisory, where a pair of keys signs', J({ 'src/a.js': signs.replace('SECRET)', "SECRET, { algorithm: 'RS256' })") }), /^error /);
+    tells(A, 'the same advisory, where the key is a private one by its name', J({ 'src/a.js': signs, '.env.example': 'JWT_PRIVATE_KEY=\n' }), /^error /);
+
+    const desk = (pkg) => ({ 'package.json': JSON.stringify({ name: 'told', private: true, ...pkg }), 'package-lock.json': lock({ 'node_modules/next': { version: '14.2.24', dev: true } }) });
+    tells(A, 'next, that a desktop app is built with', desk({ main: 'electron/main.js', devDependencies: { next: '14.2.24', electron: '43.0.0' } }), /^warning .*package\.json lists next under devDependencies and starts a desktop app/);
+    tells(A, 'next under devDependencies of a site', desk({ main: 'index.js', devDependencies: { next: '14.2.24' } }), /^error /);
+    tells(A, 'next, that the desktop app ships', desk({ main: 'electron/main.js', dependencies: { next: '14.2.24' }, devDependencies: { electron: '43.0.0' } }), /^error /);
+  }
+
   const H = 'csp-missing';
   const page = { 'pages/login.js': "export default () => fetch('/login', { method: 'POST' });\n" };
   tells(H, 'a config with rewrites and no headers()', { ...page, 'next.config.js': "module.exports = {\n  async rewrites() { return [{ source: '/api/:p*', destination: 'https://a.example/:p*' }]; },\n};\n" }, /^warning .*next\.config\.js sets no Content-Security-Policy, as it has no headers\(\)/, /header configuration|looked in/);
@@ -3993,17 +4028,13 @@ const says = (check, name, files, want, only) => { const got = said(check, files
 
     const W = 'view-bypasses-rls';
     const view = (query) => ({ 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.notes (id uuid primary key, topic_id uuid, user_id uuid, status text, hidden boolean, email text, body text);\nalter table public.notes enable row level security;\ncreate view public.shown as ${query};\n` });
-    tells(W, 'totals for each group', view('select n.topic_id, (count(*))::integer as total from public.notes n group by n.topic_id'), /^info Check by hand: .*gives out totals for each group and no row of the tables/);
-    tells(W, 'totals of everything', view('select count(*) as total from public.notes'), /^info .*gives out totals and no row/);
-    tells(W, 'totals for each person', view('select user_id, count(*) as total from public.notes group by user_id'), /^error /);
-    tells(W, 'the newest text of each group', view('select topic_id, max(body) as last from public.notes group by topic_id'), /^error /);
-    tells(W, 'a column beside the totals that no group is made by', view('select topic_id, body, count(*) over () as total from public.notes'), /^error /);
-    tells(W, 'the rows with one fixed status', view("select id, body from public.notes n where ((n.status = 'published'::text) and (n.body is not null))"), /^info .*only the rows whose status is 'published'/);
-    tells(W, 'those rows, with a mail address', view("select id, email from public.notes where status = 'published'"), /^error /);
-    tells(W, 'those rows or others', view("select id, body from public.notes where status = 'published' or hidden"), /^error /);
-    tells(W, 'those rows and a union with all', view("select id, body from public.notes where status = 'published' union select id, body from public.notes"), /^error /);
-    tells(W, 'the rows that are not empty', view('select id, body from public.notes where body is not null'), /^error /);
+    tells(W, 'totals for each group', view('select n.topic_id, (count(*))::integer as total from public.notes n group by n.topic_id'), /^error /);
+    tells(W, 'chosen rows', view("select id, body from public.notes n where ((n.status = 'published'::text) and (n.body is not null))"), /^warning .*id, body, of the rows its own where lets through/);
+    tells(W, 'chosen rows with all columns', view("select * from public.notes where status = 'published'"), /^warning .*the columns its query selects, of the rows/);
     tells(W, 'every row', view('select id, body from public.notes'), /^error /);
+    tells(W, 'a where inside a part of it alone', view('select id, (select count(*) from public.notes x where x.hidden) as n from public.notes'), /^error /);
+    tells(W, 'chosen rows and a union with all', view("select id, body from public.notes where status = 'published' union select id, body from public.notes"), /^error /);
+    tells(W, 'chosen accounts', view("select id, email from auth.users where email is not null"), /^error /);
 
     const C = 'privilege-column-writable';
     const grants = (asks) => ({ 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.user_roles (id uuid primary key, user_id uuid, role text);\nalter table public.user_roles enable row level security;\ncreate function public.is_boss() returns boolean language sql security definer as $$ select exists (select 1 from public.user_roles where user_id = auth.uid() and role = 'super_admin'); $$;\ncreate function public.is_here() returns boolean language sql security definer as $$ select exists (select 1 from public.user_roles where user_id = auth.uid()); $$;\ncreate policy "give" on public.user_roles for insert to authenticated with check ((select ${asks}() as "${asks.split('.')[1]}"));\n` });
@@ -4012,10 +4043,12 @@ const says = (check, name, files, want, only) => { const got = said(check, files
 
     const F = 'firebase-open-rules';
     const poems = (comment, allow = 'read', path = 'poems/{id}') => ({ 'firestore.rules': `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /${path} {\n${comment}      allow ${allow}: if true;\n    }\n  }\n}\n` });
-    tells(F, 'a read under a comment that says everyone may', poems('      // Anyone can read poems.\n'), /^info Check by hand: .*the comment at firestore\.rules:5 says "Anyone can read poems\."/);
+    tells(F, 'a read under a comment that says everyone may', poems('      // Anyone can read poems.\n'), /^warning .*The comment at firestore\.rules:5 says "Anyone can read poems\.", so it looks meant/);
     tells(F, 'a read with no comment', poems(''), /^error /);
     tells(F, 'a read under a comment of something else', poems('      // Poems, by id.\n'), /^error /);
     tells(F, 'a read that is open for now', poems('      // Anyone can read, for now. TODO close this.\n'), /^error /);
+    for (const c of ['Anyone signed in can read.', 'Anyone can read if they are a member.', 'Only the owner. Anyone can read.', 'Anyone can read for now.']) tells(F, `a read under the comment: ${c}`, poems(`      // ${c}\n`), /^error /);
+    tells(F, 'a read under two lines of comment', poems('      // Signed in users only.\n      // Anyone can read.\n'), /^error /);
     tells(F, 'a write under such a comment', poems('      // Anyone can read and write poems.\n', 'read, write'), /^error /);
   }
 

@@ -11,6 +11,10 @@
 //          11.x for CVE-2025-29927, which names the nearest fixed
 //          version). Each is critical or high on GitHub, and DEP-01 treats
 //          a known advisory as overdue.
+//   warning  the same, where the project's own files show that no code that
+//          runs loads the package (no import, or one in a comment, a test, a
+//          script run by hand or of its types alone), or that what the
+//          advisory needs is not there; the text says which.
 // Whether the code reaches the vulnerable part is not judged. A lockfile
 // that stands among a project's tests, or that package.json has left behind,
 // is to be checked by hand.
@@ -18,6 +22,7 @@
 import { readFileSync } from 'node:fs';
 import { lockfilesOf } from './known-vuln-dependency.js';
 import { packageAt } from '../lib/shell.js';
+import { onlySharedKeys, usesOf } from '../lib/package-use.js';
 import { installing } from '../lib/lockfile.js';
 import { satisfies, compareVersions, isVersion } from '../lib/semver.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -62,9 +67,9 @@ export function readTable(url = TABLE) {
 
 const ext = (locations, note, advisory) => checked({ strength: 'MUST', cwe: ['CWE-1395'], asvs: ['v5.0.0-15.1.1', 'v5.0.0-15.2.1'], top10: ['A03:2025'], advisory, fix: { kind: 'guided', locations, note } }, CHECK);
 
-function words(row, p, how, clear, table, { add, over }) {
+function words(row, p, how, clear, table, { add, over }, out) {
   const named = `${row.ghsa}${row.cve ? ` (${row.cve})` : ''}`;
-  const dated = `From Kerckhoffs's advisory table (compiled ${table.compiled}; this advisory checked ${row.checked}). Whether the code reaches the vulnerable part is not judged.`;
+  const dated = `From Kerckhoffs's advisory table (compiled ${table.compiled}; this advisory checked ${row.checked}). ${out ? `A warning and not an error: ${out}.` : 'Whether the code reaches the vulnerable part is not judged.'}`;
   const first = how.noFix?.nearest ?? how.fixedIn;
   const open = clear !== first;
   const to = !open ? `upgrade to ${first} or later` : clear ? `other advisories in the table cover ${first}, so upgrade to ${clear} or later, the lowest version that none of them covers` : `other advisories in the table cover ${first} too, and it names no version that none of them covers`;
@@ -103,6 +108,7 @@ export function run(root) {
   const seen = new Set();
   for (const l of locks) {
     const stale = staleness(root, l, locks);
+    const uses = usesOf(root, l.file);
     for (const p of l.packages ?? []) {
       const rows = byPackage.get(p.name);
       const key = `${l.file}|${p.name}|${p.version}`;
@@ -110,14 +116,18 @@ export function run(root) {
       seen.add(key);
       if (!isVersion(p.version)) { notes.push(`${l.file}:${p.line} pins ${p.name} ${p.version}, which is not a version the table's ranges can be compared with; not checked`); continue; }
       const clear = clearOf(rows, p.version);
+      // Only what is known to do its work when it is loaded may be idle: a
+      // bundler takes in the others.
+      const idle = p.name === 'next' ? uses.shippedWithout(p.name) : ['axios', 'jsonwebtoken'].includes(p.name) ? uses.idle(p.name) : null;
       for (const row of rows) {
         const how = covers(row, p.version);
         if (how === undefined) { gaps.push(`${CHECK}: a range of ${row.ghsa} in the advisory table cannot be read, so ${p.name} ${p.version} (${l.file}) is not known to be outside it`); continue; }
         if (!how) continue;
-        const { says, note } = words(row, p, how, clear, table, installing(l.file));
+        const out = idle ?? (row.needs === 'asymmetric-key' ? onlySharedKeys(uses, p.name) : null);
+        const { says, note } = words(row, p, how, clear, table, installing(l.file), out);
         const locations = [{ file: l.file, line: p.line }];
         const f = finding({
-          specialist: 'kerckhoffs', check: CHECK, severity: 'error',
+          specialist: 'kerckhoffs', check: CHECK, severity: out ? 'warning' : 'error',
           fingerprint: fingerprint(CHECK, l.file, p.name, p.version, row.ghsa),
           message: `${l.file}:${p.line} pins ${p.name} ${p.version}: ${says}`,
           floor: 'security', detection: ['config'], rules: ['DEP-01'], where: { locations },
