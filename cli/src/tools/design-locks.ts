@@ -8,9 +8,12 @@ import type { ProvedFinding, RunWorktree } from '../run/types.js';
 import { rebuildRunWorktree, sealRunWorktree } from '../run/worktree.js';
 import { roomForLocks, saysIn } from './locks.js';
 import { names } from './on-copy.js';
+import { secretByAnySpelling } from './paths.js';
 import type { ToolContext } from './types.js';
 
 export type DesignReadRequest = { adapter: typeof ITTEN_HELD; path: string; folder: string; files: string[]; locks: { check: string; file: string }[] };
+// some: a part of the files only.
+type Unread = { error: string; some?: true };
 type Asked = {
   // What became of each finding with edits, as it was measured.
   findings: ProvedFinding[];
@@ -46,8 +49,10 @@ export async function lockDesign(o: Asked): Promise<{ head: string; notes: strin
   const withIt = 'error' in without ? without : await readAt(o.head, locks, script, o);
   const back = await rebuildRunWorktree(o.wt, o.head, [], opts);
   if ('error' in back) return same(`No design fix was locked: the run's checkout could not be put back: ${back.error}.`);
+  const unreadSaid = (r: Unread) => (r.some ? r.error : `the code could not be read: ${r.error}`);
   const why = (l: ReadLock): string | undefined => {
-    if ('error' in without || 'error' in withIt) return `the code could not be read: ${'error' in without ? without.error : (withIt as { error: string }).error}`;
+    if ('error' in without) return unreadSaid(without);
+    if ('error' in withIt) return unreadSaid(withIt);
     const [was, now] = [without.judge(l), withIt.judge(l)];
     if (was.state !== 'broken') return was.state === 'unsure' ? `of the code without the fix Trimates could not tell: ${was.why}` : 'the code without the fix did not show the mistake';
     return now.state === 'holds' ? undefined : now.state === 'unsure' ? now.why : 'the code with the fix still shows the mistake';
@@ -68,7 +73,13 @@ export async function lockDesign(o: Asked): Promise<{ head: string; notes: strin
   return { ...same(wrote, ...(untracked ? [`Nothing was added to ${untracked}, since one is in the folder and not in the commit.`] : []), ...not), head: sealed.head };
 }
 
-async function readAt(commit: string, locks: ReadLock[], path: string, o: Asked): Promise<{ judge: (l: ReadLock) => Held } | { error: string }> {
+// The fence round the check keeps such files shut, whatever is in them.
+export function partSaid(partial: string, files: string[]): string {
+  const shut = files.some((f) => partial.includes(f) && f.split('/').some(secretByAnySpelling));
+  return `${partial.replace(/\.$/, '')}${shut ? ' (Trimates opens no file whose name says that it may hold a secret)' : ''}, and the mistake could be there too`;
+}
+
+async function readAt(commit: string, locks: ReadLock[], path: string, o: Asked): Promise<{ judge: (l: ReadLock) => Held } | Unread> {
   const at = await rebuildRunWorktree(o.wt, commit, [], { home: o.ctx.home, signal: o.ctx.signal });
   if ('error' in at) return at;
   const top = o.rel ? `${o.rel}/` : '';
@@ -76,6 +87,7 @@ async function readAt(commit: string, locks: ReadLock[], path: string, o: Asked)
   if (!files) return { error: 'git could not give the files of the commit' };
   let judge: Judge | undefined;
   const r = await o.read({ adapter: ITTEN_HELD, path, folder: o.folder, files, locks: locks.map(({ check, file }) => ({ check, file })) }, (j) => void (judge = j));
-  if (r.status === 'error' || r.partial || !judge) return { error: (r.error ?? r.partial ?? 'the check gave no report').replace(/\.$/, '') };
+  if (r.status !== 'error' && r.partial) return { error: partSaid(r.partial, files), some: true };
+  if (r.status === 'error' || !judge) return { error: (r.error ?? 'the check gave no report').replace(/\.$/, '') };
   return { judge };
 }

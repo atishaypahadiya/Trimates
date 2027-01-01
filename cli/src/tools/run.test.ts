@@ -2598,6 +2598,7 @@ describe('start_run fixing what it proves', () => {
         ['cannot tell of the code with it', { report: says(BACK), then: { file: 'site.css', has: '16px', report: says({ state: 'unsure', why: 'open' }) } }, 'a class, a style or an id is worked out as the app runs'],
         ['still sees it with the edit in', { report: says(BACK) }, 'the code with the fix still shows the mistake'],
         ['gives no report', { exit: 70 }, 'the code could not be read: '],
+        ['could not open a file', { report: { ...says({ state: 'unsure', why: 'open' }), status: 'partial', reason: 'ui/Field.vue could not be read' } }, 'ui/Field.vue could not be read, and the mistake could be there too.'],
       ] as [string, FakeInspectorPlan, string][])('writes none where the reader %s, and keeps the fix', async (_what, held, why) => {
         const made = withHeld(held);
         const { outcome } = await go(made.ctx);

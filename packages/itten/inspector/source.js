@@ -76,10 +76,10 @@ function kept(root, names) {
 }
 
 // only: the files that may be read, from the root, for a caller that knows them; else all but what git ignores.
-// unread: how many files and folders could not be read, so that a place written in one of them may be missed.
+// unread: how many files and folders could not be read, so that a place written in one of them may be missed; shut: those of them known by name.
 export function openSource(root, { only = null } = {}) {
   const files = [];
-  const passed = [];
+  const passed = [], shut = [];
   let unread = 0;
   const names = only ? only.filter((n) => wanted(n)) : kept(root, [...walk(root, () => unread++)].map((p) => relative(root, p).split('\\').join('/')));
   for (const file of names) {
@@ -89,7 +89,7 @@ export function openSource(root, { only = null } = {}) {
       if (!st.isFile()) continue;
       if (st.size > MOST) { passed.push(file); continue; }
       text = readFileSync(p, 'utf8');
-    } catch { unread++; continue; }
+    } catch { unread++; shut.push(file); continue; }
     if (!built(text)) files.push({ file, text, style: STYLE.has(extname(file)) });
   }
 
@@ -143,6 +143,7 @@ export function openSource(root, { only = null } = {}) {
   return {
     files: files.length,
     unread,
+    shut,
     // Those too large to be read.
     passed,
     all: files,

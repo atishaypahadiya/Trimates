@@ -554,14 +554,15 @@ export function heldIn(project, { check, file }) {
 }
 
 const SAID = { 'field-text-phone': 'The text of a field is under 16 px on a phone again, so an iPhone zooms the page in.', 'label-loose': 'A label is joined to no field again.', 'checkbox-blue': 'Checkboxes turn the browser\'s blue again.' };
+const unreadNamed = (n, shut) => { const first = shut.slice(0, 3), more = n - first.length; return !first.length ? `${n} of the project's files` : more ? `${first.join(', ')} and ${more} more` : first.length > 1 ? `${first.slice(0, -1).join(', ')} and ${first.at(-1)}` : first[0]; };
 export function held(root, locks, files = null) {
-  const started = new Date().toISOString(), project = open(root, files), { unread } = project.code;
+  const started = new Date().toISOString(), project = open(root, files), { unread, shut } = project.code;
   const each = locks.map(({ check, file }) => ({ check, file, ...heldIn(project, { check, file }) }));
   const findings = each.filter((l) => l.state === 'broken').map((l, n) => ({
     ...toFinding({ id: `i${String(n + 1).padStart(3, '0')}`, fingerprint: `${l.check}|held|${l.file}`, check: l.check, severity: 'warning', message: SAID[l.check], count: 1, rule: 'The app\'s own measures' }),
     where: { locations: [{ file: l.file, line: l.line ?? 1 }] },
   }));
-  return { schema: REPORT, specialist: 'itten', version: VERSION, status: unread ? 'partial' : 'complete', ...(unread ? { reason: `${unread} of the project's files could not be read` } : {}), subject: 'source', started, findings, itten: { held: each } };
+  return { schema: REPORT, specialist: 'itten', version: VERSION, status: unread ? 'partial' : 'complete', ...(unread ? { reason: `${unreadNamed(unread, shut)} could not be read` } : {}), subject: 'source', started, findings, itten: { held: each } };
 }
 
 const CLI = {

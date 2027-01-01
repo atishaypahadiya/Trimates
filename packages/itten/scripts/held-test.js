@@ -195,6 +195,14 @@ function ignored() {
   return l.state === HOLDS ? [] : [`a file that git ignores has a say: ${JSON.stringify(l)}`];
 }
 
+// A file named in the list that cannot be opened is named, so that a person knows which one stands in the way.
+function closed() {
+  const files = plain(SMALL), dir = planted(files), also = (n) => Array.from({ length: n }, (_, i) => `shut/${i}.vue`);
+  const said = (n) => held(dir, [{ check: 'field-text-phone', file: 'site.css' }], [...Object.keys(files), ...also(n)]);
+  const want = { 0: undefined, 1: 'shut/0.vue could not be read', 5: 'shut/0.vue, shut/1.vue, shut/2.vue and 2 more could not be read' };
+  return Object.entries(want).filter(([n, w]) => said(Number(n)).reason !== w).map(([n]) => `${n} closed files: ${said(Number(n)).reason}`);
+}
+
 export async function run() {
   const fails = [];
   try {
@@ -203,7 +211,7 @@ export async function run() {
       try { got = told(check, file, files); } catch (e) { got = e.stack.split('\n').slice(0, 3).join(' '); }
       if (got !== want) fails.push(`${check}, ${name}: ${got}, and not ${want}`);
     }
-    fails.push(...command(), ...ignored());
+    fails.push(...command(), ...ignored(), ...closed());
   } finally { for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true }); }
   return fails;
 }
