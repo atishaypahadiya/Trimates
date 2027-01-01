@@ -63,6 +63,14 @@ describe('a run record', () => {
     expect([back[1]!.edits, back[1]!.change]).toEqual([undefined, 'Darken it.']);
   });
 
+  it('keeps where a design fix was measured, and never reads one back as fixed for sure when that is lost', () => {
+    const home = temp();
+    const measured = { pages: ['/', '/team'], widths: [390, 1280], beside: ['a thing changed'] };
+    const at = (m: unknown) => ({ ...base().findings[2]!, inspector: 'itten' as const, fix: { state: 'fixed' as const, attempts: 0, checked: { routes: [], answers: [], measured: m as typeof measured } } });
+    writeRecord(home, base({ findings: [at(measured), at({ pages: '/', widths: [390], beside: [] }), at({ ...measured, widths: ['wide'] })] }), {});
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings.map((f) => f.fix?.checked)).toEqual([{ routes: [], answers: [], measured }, undefined, undefined]);
+  });
+
   it('is written whole, through a temporary file, readable only by the user, and with no key in it', () => {
     const home = temp();
     const key = 'plain-looking-value-from-the-environment';

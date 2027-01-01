@@ -106,7 +106,7 @@ describe("a run's report", () => {
           "    The edits of 1 finding                     left out: they don’t fit the code in your folder",
           "    4 smaller notes                            on /; ask for the design check of that page to see them",
           "",
-          "  Trimates doesn't put design fixes in yet, because it can't measure the page again with the fix in it.",
+          "  /run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse. A fix that is your choice is never put in.",
           "",
           "  Nothing in your folder changed.",
         ]
@@ -117,8 +117,24 @@ describe("a run's report", () => {
       const open = text(reportLines({ parts: [PART], plan }, 400, true)).map((l) => l.trim());
       for (const line of ['- color: #999', '+ color: #666', '+ --faint: #767676;', 'Left without an edit: the footer.']) expect(open).toContain(line);
       const none = { ...PART, findings: PART.findings.slice(2) };
-      expect(flat(reportLines({ parts: [none], plan }, 400))).not.toContain('design fixes');
-      expect(flat(reportLines({ parts: [PART], plan }, 400)).split('put design fixes in yet')).toHaveLength(2);
+      expect(flat(reportLines({ parts: [none], plan }, 400))).not.toContain('design fix');
+      expect(flat(reportLines({ parts: [PART], plan }, 400)).split('tries each ready design fix')).toHaveLength(2);
+    });
+
+    it('tells which design fixes stayed, which went back and why, and where they were measured, in one line', () => {
+      const measured = { pages: ['/', '/team'], widths: [390, 1280], beside: ['the lines of "About" went from 70 to 74 characters on / at 390 px'] };
+      const [field, faint, border] = PART.findings;
+      const part: PartResult = { ...PART, pages: { read: ['/', '/team'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } }, findings: [{ ...field!, fix: { state: 'fixed', checked: { routes: [], answers: [], own: { passed: 2, unchecked: [] }, measured } } }, { ...faint!, fix: { state: 'open', attempts: 0, reason: 'its edit was put back: with it, "Invoices" is cut off on / at 390 px' } }, border!] };
+      const fixing = { ...plan, fix: true };
+      const said = text(reportLines({ parts: [part], plan: fixing }, 400)).join('\n');
+      expect(said).toMatch(/ {2}Fixed\n +info +An iPhone zooms into 3 fields +src\/site\.css:3\n +Set the text of fields to 16 px\. In src\/site\.css:3, “[^”]+” becomes “[^”]+”\. The project's own 2 checks pass after it\.\n/);
+      expect(said).toMatch(/ {2}Still open\n +high +Some text is too faint +src\/site\.css:1\n +its edit was put back: with it, "Invoices" is cut off on \/ at 390 px\. Darken it\./);
+      expect(said.match(/Measured in a VM/g)).toHaveLength(1);
+      expect(said).toContain('  Measured in a VM with the design fixes that stayed: / and /team at 390 and 1280 px. What also changed there: the lines of "About" went from 70 to 74 characters on / at 390 px.');
+      expect(said).not.toContain('/run fix tries');
+      const unchecked = { ...part, findings: [{ ...field!, fix: { state: 'fixed' as const, checked: { routes: [], answers: [], own: { passed: 0, unchecked: ['test (it did not run)'] }, measured } } }] };
+      expect(text(reportLines({ parts: [unchecked], plan: fixing }, 400)).join('\n')).toMatch(/ {2}To check\n[\s\S]*did not all tell whether it still works: test \(it did not run\)/);
+      expect(text(reportLines({ parts: [part], plan: fixing }, 400, true)).join('\n')).not.toContain('it ran the check on');
     });
   });
 

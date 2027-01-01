@@ -141,6 +141,16 @@ describe('explain_finding', () => {
     expect((await call(ctx, 'explain_finding', { file: 'api/pay.js:9' })).forModel).toContain('- Fix: not tried: what is only found by reading is tried when Trimates has its own edits for it and the app runs in the VM.');
   });
 
+  it('tells a design fix that stayed by where it was measured, and one that went back by what it did', async () => {
+    const { ctx, trimatesHome } = setup();
+    const design = { change: 'Set it to 16 px.', edits: [{ file: 'site.css', line: 3, from: 'a', to: 'b' }] };
+    const f = { inspector: 'itten' as const, rule: 'field-text-phone', severity: 'info' as const, file: '#q', message: 'm', proof: { state: 'couldnt-test' as const, reason: 'r' }, design };
+    writeRecord(trimatesHome, record({ findings: [{ ...f, fix: { state: 'fixed', attempts: 0, checked: { routes: [], answers: [], measured: { pages: ['/'], widths: [390, 1280], beside: [] } } } }] }), {});
+    expect((await call(ctx, 'explain_finding', { rule: 'field-text-phone' })).forModel).toContain('- Fix: put on the fix branch: what it was made for was gone on / at 390 and 1280 px, and nothing measured there got worse.');
+    writeRecord(trimatesHome, record({ findings: [{ ...f, fix: { state: 'open', attempts: 0, reason: 'its edit was put back: it cut a word' } }] }), {});
+    expect((await call(ctx, 'explain_finding', { rule: 'field-text-phone' })).forModel).toContain('- Fix: not on the fix branch: its edit was put back: it cut a word.');
+  });
+
   it("says why one is open from the record: its proof, where the VM saw it and each attempt's reason, saying where each came from", async () => {
     const { ctx } = setup();
     const { outcome, forModel } = await call(ctx, 'explain_finding', { run: 'last', rule: 'cors-origin' });

@@ -316,7 +316,7 @@ describe('start_run', () => {
       expect(readFileSync(join(project, 'site.css'), 'utf8')).toBe(CSS);
       expect(git(project, 'status', '--porcelain')).toBe('');
       expect(git(project, 'rev-parse', 'HEAD')).toBe(head);
-      expect(forModel).toContain("Trimates doesn't put design fixes in yet, because it can't measure the page again with the fix in it.");
+      expect(forModel).toContain('/run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse. A fix that is your choice is never put in.');
       expect(forModel).not.toMatch(/16px|tan\b/);
       const id = readdirSync(join(home, '.trimates', 'runs'))[0]!;
       const record = JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8')) as RunRecord;
@@ -2529,6 +2529,31 @@ describe('start_run fixing what it proves', () => {
       expect(designOf(outcome)).toEqual([['field-text-phone', 'open', expect.stringMatching(/^its edit was put back: the pages could not be measured without it: The design check failed \(exit 70\)/)]]);
       expect(made.branch()).toBe('');
       expect(made.looked).toHaveLength(1);
+    });
+
+    const SAID = 'To see whether a design fix holds, Trimates opens the fixed page from the VM in a hidden browser on this Mac. For that it opens one port on 127.0.0.1, only while it measures, and the VM gets no way back to this Mac.';
+    it('says the one port in the first question, and only where a design edit may be measured', async () => {
+      const ask = async (look: boolean, input: Record<string, unknown>) => {
+        const made = look ? designSetup([FIELD], { report: looksAt([]) }, undefined, { answer: 'no' }) : fixSetup({ fixes: {} }, { files: FILES, itten: { pages: pages([FIELD]) }, answer: 'no' });
+        await start(made.ctx, { inspectors: ['kerckhoffs', 'itten'], url: 'http://localhost:5173/', ...input });
+        expect(made.asked).toHaveLength(1);
+        return { reason: made.asked[0]!.reason!, costs: Object.fromEntries(made.asked[0]!.facts!).Costs };
+      };
+      const yes = await ask(true, { fix: true });
+      expect(yes.reason.split(SAID)).toHaveLength(2);
+      expect(yes.costs).toContain('up to 5 more VMs to measure design fixes');
+      for (const no of [await ask(true, {}), await ask(true, { fix: true, inspectors: ['kerckhoffs'] }), await ask(false, { fix: true })]) expect(no.reason + no.costs).not.toMatch(/127\.0\.0\.1|measure design fixes/);
+    });
+
+    it('tells the model which design fixes stayed, and no words of the pages', async () => {
+      const made = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } });
+      const { forModel } = await go(made.ctx);
+      expect(forModel).toContain('- field-text-phone at site.css:1: put on the branch: what it was made for was gone on / and /orders at 390 and 1280 px, and nothing measured there got worse.');
+      expect(forModel).not.toContain("the fixes couldn't be tested: the page is served");
+      const back = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([], true) } });
+      const said = (await go(back.ctx)).forModel;
+      expect(said).toContain('- field-text-phone at site.css:1: not on the branch: its edit did not hold when it was measured, and the report says why.');
+      expect(said).not.toContain('Invoices');
     });
 
     it('opens no way into a VM in a run that only reports', async () => {

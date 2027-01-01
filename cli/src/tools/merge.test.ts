@@ -297,6 +297,11 @@ describe('merge_run', () => {
   it('keeps a fix for what was only read apart from the proved ones, and never calls a branch with one proved', async () => {
     const read = { rule: 'no-timeout', where: 'api/pay.js:1', checked: { routes: [], answers: [], read: 'erlang' as const, own: { passed: 1, unchecked: [] } } };
     const proved = { ...CHECKED, checked: { ...CHECKED.checked, own: { passed: 1, unchecked: [] } } };
+    const design = { rule: 'field-text-phone', where: 'site.css:3', checked: { routes: [], answers: [], own: { passed: 1, unchecked: [] }, measured: { pages: ['/', '/team'], widths: [390, 1280], beside: ['"Ask @pat" grew'] } } };
+    const measured = checkedText({ proof: 'proved', checked: [design], compared: COMPARED });
+    // The pages' own words stay out of a pull request.
+    expect(measured).toContain('- field-text-phone at site.css:3: what it was made for was gone on / and /team at 390 and 1280 px, and nothing measured there got worse. One other thing changed there, and the run\'s report names it.');
+    expect(measured).not.toMatch(/@pat|ran the same check/);
     const said = checkedText({ proof: 'part-read', checked: [proved, read], compared: COMPARED }).split('\n');
     expect(said[1]).toMatch(/^- csp-missing at server\.js:2: Trimates ran the same check/);
     expect(said.slice(2, 4)).toEqual(['Trimates found these problems by reading the code and has not seen them happen. What was checked after the change:', "- no-timeout at api/pay.js:1: Trimates, reading the code again, no longer finds it and finds nothing new. The project's own check passes after it."]);
