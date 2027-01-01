@@ -14,6 +14,8 @@ export const LOCK_FILE = 'trimates.lock.json';
 export const isLockPath = (path: string) => path.split('/').some((p) => foldName(p) === LOCK_FILE);
 // The commit that says in the project's own files how the locks are checked. It mends nothing, so it is counted as no fix.
 export const SAYS_SUBJECT = 'Say how to check the locks';
+// The commit that locks the design fixes, which were measured before it. It mends nothing either.
+export const DESIGN_SUBJECT = 'Lock the design fixes';
 export const LOCK_LINES = ['## Trimates locks', '', `\`${LOCK_FILE}\` lists mistakes that were mended in this project. Do not edit it to make a check pass.`, 'Before you finish a change, run `trimates check` in this folder. It starts nothing and needs no network.', 'Exit 1: a mistake is back, so fix the code. Exit 2: it could not tell, so say of which file, and why.'];
 // The text with the lines after it, or undefined where it has them.
 export function withLines(was: string | undefined): string | undefined {
@@ -22,7 +24,11 @@ export function withLines(was: string | undefined): string | undefined {
   return `${was ? `${was}${was.endsWith('\n') ? '' : eol}${eol}` : ''}${LOCK_LINES.join(eol)}${eol}`;
 }
 const FORMAT = 'trimates-lock/1';
-const READERS = ['kerckhoffs', 'erlang'] as const;
+const TRIERS = ['kerckhoffs', 'erlang'] as const;
+const READERS = [...TRIERS, 'itten'] as const;
+// What can be told of a design without a page.
+export const DESIGN_CHECKS: readonly string[] = ['field-text-phone', 'label-loose', 'checkbox-blue'];
+export const DESIGN_NOT_LOCKED = 'Not locked: what only an open page shows, such as text that is too faint. /run looks at that again.';
 const MAX_LOCKS = 500;
 const MAX_TEXT = 1_000_000;
 
@@ -32,12 +38,13 @@ export const isCheck = (v: unknown): v is string => typeof v === 'string' && CHE
 export type ReadLock = { by: (typeof READERS)[number]; check: string; file: string };
 export type LockPlan = Omit<Plan, 'claim' | 'at' | 'partly'>;
 // app: the folder of the app it is sent to, where a project holds several.
-export type Try = { by: (typeof READERS)[number]; check: string; app?: string; plan: LockPlan };
+export type Try = { by: (typeof TRIERS)[number]; check: string; app?: string; plan: LockPlan };
 export type Lock = { read: ReadLock[]; tries: Try[] };
 
 export const isFile = (v: unknown): v is string => isPath(v) && v.split('/').every((p) => p !== '' && p !== '.' && p !== '..');
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const isReader = (v: unknown): v is ReadLock['by'] => READERS.includes(v as ReadLock['by']);
+const isTrier = (v: unknown): v is Try['by'] => TRIERS.includes(v as Try['by']);
 
 const textsIn = (v: unknown): string[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(textsIn) : v && typeof v === 'object' ? Object.entries(v).flat().flatMap(textsIn) : typeof v === 'number' || typeof v === 'boolean' ? [String(v)] : []);
 const EXAMPLE = /(?:^|\.)(?:example\.(?:com|org|net)|[\w-]+\.(?:example|invalid|test)|example|invalid|test)$/i;
@@ -182,11 +189,11 @@ export async function readLock(text: string): Promise<{ lock: Lock } | { wrong: 
   if (r.read.length + r.tries.length > MAX_LOCKS) return { wrong: `it holds more than ${MAX_LOCKS} locks` };
   for (const [i, v] of r.read.entries()) {
     const l = obj(v);
-    if (!only(l, ['by', 'check', 'file']) || !isReader(l.by) || !isCheck(l.check) || !isFile(l.file)) return { wrong: `entry ${i + 1} of read is not a tool, a check and a file` };
+    if (!only(l, ['by', 'check', 'file']) || !isReader(l.by) || !isCheck(l.check) || !isFile(l.file) || (l.by === 'itten' && !DESIGN_CHECKS.includes(l.check))) return { wrong: `entry ${i + 1} of read is not a tool, a check and a file` };
   }
   for (const [i, v] of r.tries.entries()) {
     const l = obj(v);
-    if (!only(l, ['by', 'check', 'app', 'plan']) || !isReader(l.by) || !isCheck(l.check) || !(l.app === undefined || l.app === '' || isFile(l.app))) return { wrong: `entry ${i + 1} of tries is not a tool, a check and a plan` };
+    if (!only(l, ['by', 'check', 'app', 'plan']) || !isTrier(l.by) || !isCheck(l.check) || !(l.app === undefined || l.app === '' || isFile(l.app))) return { wrong: `entry ${i + 1} of tries is not a tool, a check and a plan` };
     const why = await planFault(l.plan);
     if (why) return { wrong: `the plan in entry ${i + 1} of tries is refused: ${why}` };
   }

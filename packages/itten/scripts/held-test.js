@@ -23,7 +23,7 @@ function planted(files) {
   return dir;
 }
 const told = (check, file, files) => {
-  const l = held(planted(files), [{ check, file }], Object.keys(files)).held[0];
+  const l = held(planted(files), [{ check, file }], Object.keys(files)).itten.held[0];
   return `${l.state}${l.why ? ` ${l.why}` : ''}${l.line ? ` ${l.line}` : ''}`;
 };
 
@@ -179,7 +179,7 @@ function command() {
 function ignored() {
   const dir = planted({ '.gitignore': 'old.html\n', 'site.css': SMALL + EDIT, 'index.html': PAGE, 'old.html': '<input class="x" style="font-size: 9px">' });
   execFileSync('git', ['init', '-q', dir]);
-  const l = held(dir, [{ check: 'field-text-phone', file: 'site.css' }]).held[0];
+  const l = held(dir, [{ check: 'field-text-phone', file: 'site.css' }]).itten.held[0];
   return l.state === HOLDS ? [] : [`a file that git ignores has a say: ${JSON.stringify(l)}`];
 }
 

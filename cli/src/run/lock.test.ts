@@ -25,6 +25,14 @@ const LOCK: Lock = {
 };
 
 describe('trimates.lock.json', () => {
+  it('takes a design lock of a check that the code can tell, and of no other, nor one that is tried', async () => {
+    const LABEL = { by: 'itten' as const, check: 'label-loose', file: 'login.ejs' };
+    expect(await readLock(lockText(undefined, { read: [LABEL], tries: [] }))).toEqual({ lock: { read: [LABEL], tries: [] } });
+    const wrong = async (o: object) => 'wrong' in (await readLock(JSON.stringify({ format: 'trimates-lock/1', read: [], tries: [], ...o })));
+    expect(await wrong({ read: [{ ...LABEL, check: 'faint-text' }] })).toBe(true);
+    expect(await wrong({ tries: [{ by: 'itten', check: 'label-loose', plan: bare }] })).toBe(true);
+  });
+
   it('is written in one order whatever order its locks came in, and read back whole', async () => {
     const text = lockText(undefined, LOCK);
     expect(JSON.parse(text)).toEqual({ format: 'trimates-lock/1', ...LOCK });

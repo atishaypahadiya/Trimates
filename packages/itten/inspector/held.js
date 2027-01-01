@@ -533,7 +533,7 @@ export function held(root, locks, files = null) {
     ...toFinding({ id: `i${String(n + 1).padStart(3, '0')}`, fingerprint: `${l.check}|held|${l.file}`, check: l.check, severity: 'warning', message: SAID[l.check], count: 1, rule: 'The app\'s own measures' }),
     where: { locations: [{ file: l.file, line: l.line ?? 1 }] },
   }));
-  return { schema: REPORT, specialist: 'itten', version: VERSION, status: unread ? 'partial' : 'complete', ...(unread ? { reason: `${unread} of the project's files could not be read` } : {}), subject: 'source', started, findings, held: each };
+  return { schema: REPORT, specialist: 'itten', version: VERSION, status: unread ? 'partial' : 'complete', ...(unread ? { reason: `${unread} of the project's files could not be read` } : {}), subject: 'source', started, findings, itten: { held: each } };
 }
 
 const CLI = {
@@ -554,6 +554,6 @@ if (startedAsCommand(import.meta.url)) {
   try { report = held(resolve(root), locks, files); } catch (e) { console.error(failureText(CLI, e)); process.exit(EXIT.internal); }
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
-  for (const l of report.held) console.log(`${l.file}: ${l.check} ${l.state === 'broken' ? `is back${l.line ? `, line ${l.line}` : ''}` : l.state === 'holds' ? 'holds' : `could not be told: ${WHY[l.why]}${l.at ? ` (${l.at.file}:${l.at.line})` : ''}`}`);
+  for (const l of report.itten.held) console.log(`${l.file}: ${l.check} ${l.state === 'broken' ? `is back${l.line ? `, line ${l.line}` : ''}` : l.state === 'holds' ? 'holds' : `could not be told: ${WHY[l.why]}${l.at ? ` (${l.at.file}:${l.at.line})` : ''}`}`);
   process.exit(exitCode(report.status, report.findings.length));
 }

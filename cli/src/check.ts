@@ -3,10 +3,12 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { trimatesHome } from './config/store.js';
 import { detectInspectors, INSPECTORS, notReady } from './inspectors/index.js';
+import { besideInspect, ITTEN_HELD } from './inspectors/itten.js';
 import { inspect, reportText } from './inspectors/runner.js';
 import type { Judge } from './run/held.js';
-import { LOCK_FILE, readLock, type ReadLock } from './run/lock.js';
+import { DESIGN_NOT_LOCKED, LOCK_FILE, readLock, type ReadLock } from './run/lock.js';
 import { partResult } from './run/proof.js';
+import { readGit } from './tools/shell.js';
 import { capital, type Inspector, tradeNamed } from './ui/theme.js';
 
 type Asked = { folder: string; env: NodeJS.ProcessEnv; home: string; trimatesHome: string; bundled?: string };
@@ -26,19 +28,20 @@ export async function checkLocks(o: Asked): Promise<LocksChecked> {
   const parts = await Promise.all(
     INSPECTORS.map(async (adapter) => {
       const label = capital(tradeNamed(adapter.id as Inspector));
-      if (adapter.input === 'page') return { lines: [`${label}: not checked yet. It has no locks.`], broken: 0, unsure: 0 };
       const mine = read.filter((l) => l.by === adapter.id);
       if (!mine.length) return { lines: [`${label}: no locks.`], broken: 0, unsure: 0 };
       const at = found.find((f) => f.id === adapter.id);
       let judge: Judge | undefined;
-      const part = at?.status === 'found' ? partResult(adapter.id as ReadLock['by'], await inspect({ adapter, path: at.path!, target: o.folder, env: o.env, home: o.home, trimatesHome: o.trimatesHome, onReport: (j) => void (judge = j) }).done) : undefined;
-      const lost = part ? (part.couldntTest ?? (part.partial && `Trimates read only part of the code: ${part.partial}`)) : notReady(adapter, at);
+      const design = adapter.id === 'itten' ? designReader(o.folder, at?.status === 'found' ? at.path : undefined, mine) : undefined;
+      const part = at?.status === 'found' && !design?.lost ? partResult(adapter.id as ReadLock['by'], await inspect({ adapter, path: at.path!, ...design?.asks, target: o.folder, env: o.env, home: o.home, trimatesHome: o.trimatesHome, onReport: (j) => void (judge = j) }).done) : undefined;
+      const lost = part ? (part.couldntTest ?? (part.partial && `Trimates read only part of the code: ${part.partial}`)) : at?.status === 'found' && design?.lost ? design.lost : notReady(adapter, at);
       const broken: string[] = [];
       const unsure: string[] = [];
       for (const l of mine) {
         const held = judge?.(l);
         const file = reportText(l.file, o.env);
-        const why = away(o.folder, l) ?? lost ?? (held?.state === 'holds' ? undefined : held?.state === 'unsure' ? held.why : 'the check gave no report');
+        const see = held?.state === 'unsure' && held.at ? `, see ${held.at.file === l.file ? '' : `${reportText(held.at.file, o.env)}, `}line ${held.at.line}` : '';
+        const why = away(o.folder, l) ?? lost ?? (held?.state === 'holds' ? undefined : held?.state === 'unsure' ? `${held.why}${see}` : 'the check gave no report');
         // Seen in a part of the code, it is there, whatever else was left unread.
         if (held?.state === 'broken') broken.push(`  ${l.check} is back in ${file}${held.line ? `, line ${held.line}` : ''}`);
         else if (why) unsure.push(`  ${l.check} in ${file}: ${why}`);
@@ -50,9 +53,19 @@ export async function checkLocks(o: Asked): Promise<LocksChecked> {
     }),
   );
   return {
-    lines: [...parts.flatMap((p) => p.lines), ...(tries.length ? [`Not tried, since that takes a running copy of the app: ${tries.map((t) => t.plan.id).join(', ')}.`] : [])],
+    lines: [...parts.flatMap((p) => p.lines), ...(tries.length ? [`Not tried, since that takes a running copy of the app: ${tries.map((t) => t.plan.id).join(', ')}.`] : []), ...(read.some((l) => l.by === 'itten') ? [DESIGN_NOT_LOCKED] : [])],
     exit: parts.some((p) => p.broken) ? 1 : parts.some((p) => p.unsure) ? 2 : 0,
   };
+}
+
+// Itten's reader of the code, with the files it may read: the fence starts no git that could say what is ignored.
+function designReader(folder: string, path: string | undefined, locks: ReadLock[]) {
+  const script = path && besideInspect(path, 'held.js');
+  if (!script) return { lost: 'this copy of Itten cannot read the code for a lock' };
+  const listed = readGit(['-c', 'core.quotePath=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], folder);
+  if (listed === undefined) return { lost: 'git could not list the files of this folder' };
+  const files = [...new Set(listed.split('\0'))].filter((f) => f && lstatSync(join(folder, f), { throwIfNoEntry: false })?.isFile());
+  return { asks: { adapter: ITTEN_HELD, path: script, files, locks: locks.map(({ check, file }) => ({ check, file })) } };
 }
 
 // Why the tool did not come to the file, though it may have read all it was to read.

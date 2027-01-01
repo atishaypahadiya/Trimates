@@ -37,6 +37,8 @@ export type InspectRequest = {
   also?: readonly string[];
   // The only files of target it may read for the code, from its top, for an inspector that is given them.
   files?: readonly string[];
+  // The locks to tell of, for an inspector that is given them.
+  locks?: readonly { check: string; file: string }[];
   // The person's environment; the inspector gets it less Trimates' own keys and settings.
   env: NodeJS.ProcessEnv;
   home: string;
@@ -274,6 +276,8 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
   const out = join(outDir, 'report.json');
   const files = request.files && join(outDir, 'files.json');
   if (files) writeFileSync(files, JSON.stringify(request.files), { mode: 0o600 });
+  const locks = request.locks && join(outDir, 'locks.json');
+  if (locks) writeFileSync(locks, JSON.stringify(request.locks), { mode: 0o600 });
   const code = ownCode(request.path, adapter.binary);
   const env = { ...agentEnv(request.env), ...adapter.envFor?.(outDir, request.send) };
   // A script is read by node, not started: node is the one program that is.
@@ -301,7 +305,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
   const cleanWith = (hide: (s: string) => string) => (s: string) => reportText(hide(s), request.env);
   const limit = request.timeoutMs ?? adapter.timeoutMs ?? INSPECT_TIMEOUT_MS;
   const run = launch({
-    argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}), ...(request.also ? { also: request.also } : {}), ...(files ? { files } : {}) })],
+    argv: [...start, ...adapter.args({ target: '.', out, folder: target, ...(page ? { url: page.url } : {}), ...(request.also ? { also: request.also } : {}), ...(files ? { files } : {}), ...(locks ? { locks } : {}) })],
     cwd: target,
     env,
     redact: request.env,

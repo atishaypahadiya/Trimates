@@ -20,7 +20,7 @@ import type { ToolContext } from './types.js';
 // As many as the VM takes at once (vmrun/guest/plan.mjs).
 const MAX_TRIES = 12;
 
-type Reader = ReadLock['by'];
+type Reader = Try['by'];
 type Mend = RecordChange['mends'][number];
 type Asked = {
   wt: RunWorktree;
