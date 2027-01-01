@@ -17,6 +17,7 @@
 
 import { readFileSync } from 'node:fs';
 import { lockfilesOf } from './known-vuln-dependency.js';
+import { installing } from '../lib/lockfile.js';
 import { satisfies, compareVersions, isVersion } from '../lib/semver.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -60,7 +61,7 @@ export function readTable(url = TABLE) {
 
 const ext = (locations, note, advisory) => checked({ strength: 'MUST', cwe: ['CWE-1395'], asvs: ['v5.0.0-15.1.1', 'v5.0.0-15.2.1'], top10: ['A03:2025'], advisory, fix: { kind: 'guided', locations, note } }, CHECK);
 
-function words(row, p, how, clear, table) {
+function words(row, p, how, clear, table, { add, over }) {
   const named = `${row.ghsa}${row.cve ? ` (${row.cve})` : ''}`;
   const dated = `From Kerckhoffs's advisory table (compiled ${table.compiled}; this advisory checked ${row.checked}). Whether the code reaches the vulnerable part is not judged.`;
   const first = how.noFix?.nearest ?? how.fixedIn;
@@ -80,7 +81,7 @@ function words(row, p, how, clear, table) {
   }
   return {
     says: `${named}, rated ${row.severity} by GitHub, covers it. Fixed in ${first}: ${to}. ${dated}`,
-    note: `Upgrade ${p.name} to ${clear ?? first} or later (npm install ${p.name}@^${clear ?? first}; for a transitive dependency, upgrade the package that pulls it in, or add an overrides entry), then commit the lockfile.`,
+    note: `Upgrade ${p.name} to ${clear ?? first} or later (${add} ${p.name}@^${clear ?? first}; for a transitive dependency, upgrade the package that pulls it in, or add ${over}), then commit the lockfile.`,
   };
 }
 
@@ -111,7 +112,7 @@ export function run(root) {
         const how = covers(row, p.version);
         if (how === undefined) { gaps.push(`${CHECK}: a range of ${row.ghsa} in the advisory table cannot be read, so ${p.name} ${p.version} (${l.file}) is not known to be outside it`); continue; }
         if (!how) continue;
-        const { says, note } = words(row, p, how, clear, table);
+        const { says, note } = words(row, p, how, clear, table, installing(l.file));
         const locations = [{ file: l.file, line: p.line }];
         const f = finding({
           specialist: 'kerckhoffs', check: CHECK, severity: 'error',

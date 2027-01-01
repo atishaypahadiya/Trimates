@@ -4031,6 +4031,17 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells('pii-in-url', 'a request to another server', at('export const find = async (email) => { const r = await fetch(`${base}/people?email=${email}`); return r.json(); };'), /^warning .*the address of a request/, /history|Referer/);
   tells('known-vuln-dependency', 'what the table of its own covers', pinned, /only Kerckhoffs's own table was looked in\. It holds the critical and high advisories for axios, next.*other packages were not checked/);
 
+  const V = 'known-vuln-dependency';
+  const one = lock({ 'node_modules/left': { version: '1.0.0' } });
+  const pnpm = "lockfileVersion: '9.0'\npackages:\n  left@1.0.0:\n    resolution: {}\n";
+  tells(V, "npm's own command where npm wrote the lockfile", { 'package-lock.json': one }, /Run npm audit --json > audit\.json and name audit\.json in/, /osv-scanner/);
+  tells(V, 'the folder to run it in', { 'web/package.json': '{"name":"web"}', 'web/package-lock.json': one }, /Run npm audit --json > audit\.json in web\/ and name web\/audit\.json in/);
+  tells(V, 'no npm audit where pnpm wrote the only lockfile', { 'pnpm-lock.yaml': pnpm }, /Run osv-scanner --lockfile pnpm-lock\.yaml --format json > osv\.json and name osv\.json in/, /npm audit/);
+  tells(V, 'nor where yarn did', { 'yarn.lock': '# yarn lockfile v1\n\nleft@^1.0.0:\n  version "1.0.0"\n' }, /osv-scanner --lockfile yarn\.lock/, /npm audit/);
+  tells(V, 'nor where one of two is not of npm', { 'package-lock.json': one, 'api/pnpm-lock.yaml': pnpm }, /--lockfile package-lock\.json/, /npm audit/);
+  const how = (file, text) => told(A, { [file]: text })[0]?.kerckhoffs.fix.note;
+  ok(`${A} tells: the upgrade in the words of who wrote the lockfile`, /npm install next@/.test(how('package-lock.json', pinned['package-lock.json'])) && /\(pnpm add next@/.test(how('pnpm-lock.yaml', pnpm.replace('left@1.0.0', 'next@14.2.24'))) && /\(yarn add next@.*resolutions/.test(how('yarn.lock', '# yarn lockfile v1\n\nnext@^14.0.0:\n  version "14.2.24"\n')));
+
   const B = 'secret-build-arg';
   const image = (more) => ({ 'Dockerfile': `FROM postgres:17\nARG DB_PASSWORD\n${more}` });
   tells(B, 'an argument that only the program that starts reads', image('ENV POSTGRES_PASSWORD=${DB_PASSWORD}\n'), /^warning .*Dockerfile:3 writes it into the environment of the image as POSTGRES_PASSWORD.*when the container starts/, /--mount|RUN/);
