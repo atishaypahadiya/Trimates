@@ -147,6 +147,8 @@ function marksOn(follow, r) {
   return all.filter(([a, b]) => MARKS.test(tokens[a + 1].value) && !/^Api/.test(tokens[a + 1].value) && tokens.slice(a + 3, b).some((t) => t.type === 'str') && tokens.slice(a + 3, b).every((t) => t.type === 'str' || isPunct(t, ',') || isPunct(t, '[') || isPunct(t, ']')))
     .map(([a, b]) => ({ text: shown(source(text, tokens, a, b)), line: tokens[a].line })).filter((m) => m.text && !A_KEY.test(m.text));
 }
+// Whether one of the guards before a route reads what the route is marked with: a mark that none reads holds nobody back.
+const readsMarks = (follow, r) => (r.stands ?? []).some((g) => (r.classes?.get(g.name) ?? []).some(({ ctx, range: [a, b] }) => [...follow.reach(ctx, [a, b]).bodies, { ctx, range: [a, b] }].some((q) => q.ctx.tokens.slice(q.range[0], q.range[1] + 1).some((t) => isName(t, ['getAllAndOverride', 'getAllAndMerge', 'getMetadata', 'Reflector']) || isName(t, 'reflector')))));
 function inTokens(follow, { r, ctx, home, uses }, before) {
   const out = [];
   if (r.kind === 'nest') for (const g of r.stands ?? []) out.push({ name: g.name, file: r.file, line: r.line, answers: g.limit ? [429] : answersOfGuard(follow, r.classes?.get(g.name)) ?? (g.is === 'caller' || g.is === 'key' ? [401] : []), guard: true });
@@ -170,7 +172,7 @@ function inTokens(follow, { r, ctx, home, uses }, before) {
     const answers = answersOf(follow.reach(def.ctx, def.range, def.within ?? null));
     if (answers.length) out.push({ name: `${c.chain.join('.')}()`, file: ctx.file, line, answers, helper: true });
   }
-  return { list: out.filter(Boolean), bare: false, ...(r.kind === 'nest' ? { marks: marksOn(follow, r), file: r.file } : {}) };
+  return { list: out.filter(Boolean), bare: false, ...(r.kind === 'nest' ? { marks: marksOn(follow, r), file: r.file, asked: readsMarks(follow, r) } : {}) };
 }
 const callEnd = (tokens, open) => { let depth = 0; for (let k = open; k < tokens.length; k++) { if (['(', '[', '{'].some((p) => isPunct(tokens[k], p))) depth++; else if ([')', ']', '}'].some((p) => isPunct(tokens[k], p)) && --depth === 0) return k; } return tokens.length - 1; };
 
@@ -316,9 +318,17 @@ export function nameGuards(root, findings) {
       const g429 = kind === 'often' ? fresh.find((g) => g.answers.includes(429)) : null;
       const where = g429 && (g429.limit ?? g429.at ?? (g429.own ? g429 : null));
       const turnsOn = where ? letsThrough(root, where.file, where.line) : null;
-      if (turnsOn?.cond) put(` It answers 429 where \`${turnsOn.cond}\` (${where.file}:${where.line})${turnsOn.set ? `, with what \`${turnsOn.set.said}\` (line ${turnsOn.set.line}) sets` : ''}.`);
+      if (turnsOn?.cond) {
+        const { set } = turnsOn;
+        const open = [!turnsOn.ends && 'it does not leave there, so what comes after it runs all the same', set?.alone && `nothing else in that file is called on \`${set.name}\`: see that a wrong try is added to it`, set?.header && `a client can write ${set.header} itself, and each new value has a fresh allowance where no proxy writes over it`].filter(Boolean);
+        put(` It answers 429 where \`${turnsOn.cond}\` (${where.file}:${where.line})${set ? `. It goes by ${set.said.join(', ')} (line ${set.line})${set.by ? `, and is asked with ${set.by}` : ''}` : ''}.${open.length ? ` ${open.map((q) => q[0].toUpperCase() + q.slice(1)).join('. ')}.` : ''}`);
+        if (set) {
+          f.message = f.message.replace(/: see how many requests it lets by and whom it counts them for\./, '.').replace('how many requests the limit lets by, and whom it counts them for, was not judged', open.length ? 'whether the limit holds was not settled' : 'whether these numbers are meant is not said in the code');
+          if (f.kerckhoffs.fix?.note === MORE_LIMIT) f.kerckhoffs.fix.note = `${open.length ? 'Mend first what is said of the limit that stands there. ' : ''}Where its numbers are meant, change nothing. Where they are not, change them at ${where.file}:${set.line} rather than adding another limit.`;
+        }
+      }
       const marks = kind === 'who' && ends.length === 1 ? here[0].marks ?? [] : [];
-      if (marks.length) put(` The route is marked ${marks.map((m) => `${m.text} (${here[0].file}:${m.line})`).join(' and ')}: see who is given that.`);
+      if (marks.length) put(` The route is marked ${marks.map((m) => `${m.text} (${here[0].file}:${m.line})`).join(' and ')}${here[0].asked ? ': see who is given that' : ', and no guard before it was seen to read that: see what does, since a mark by itself holds nobody back'}.`);
     } else if (f.check === 'unauthenticated-write' && !common.length && here.every((w) => w.bare && !w.list.length) && f.message.includes(MAY_STAND)) {
       f.message = f.message.replace(MAY_STAND, 'nothing in the code that was read stands before it and asks who is calling, and whether it is meant for everyone is not said there');
     }

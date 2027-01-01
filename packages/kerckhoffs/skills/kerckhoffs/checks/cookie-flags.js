@@ -375,7 +375,7 @@ export function run(root) {
       const options = [!c.secure && 'secure: true', !c.httpOnly && 'httpOnly: true', !same && "sameSite: 'lax'"].filter(Boolean);
       const rename = !PREFIXED.test(c.name ?? '__Host-');
       // What a sign-in keeps while it is under way is held by nobody who is signed in.
-      const passing = /state|nonce|verifier|pkce|challenge/i.test(c.name ?? '');
+      const passing = /(?:oauth|oidc|openid|saml|google|github)\w*state|nonce|verifier|pkce/i.test(c.name ?? '');
       const attributes = [!c.secure && 'Secure', !c.httpOnly && 'HttpOnly', !same && 'SameSite=Lax'].filter(Boolean);
       const what = c.name ? `the cookie ${c.name}` : 'a cookie';
       const lacks = missing.join(', ');

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { decode } from './isolate.js';
 import { parseText } from './parse.js';
 import { bare, children } from './flow.js';
+import { SPOOFABLE } from './limits.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class)Method$/.test(n.type);
 // A key written out in the code would stand in the condition that compares with it.
@@ -50,7 +51,7 @@ export function letsThrough(root, file, line) {
     look(fn, []);
   }
   const ways = [...on.values()].sort((a, b) => a.line - b.line);
-  return { cond, on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, set: test ? setBy(it, test) : null };
+  return { cond, on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, set: test ? setBy(it, test) : null, ends: !at || endsThere(at, way) };
 }
 
 const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !MAY_BE_KEY.test(said) ? said : null; };
@@ -77,28 +78,67 @@ function whereOf(text, n, up) {
   const k = up.findLastIndex((u) => u.type === 'IfStatement');
   return k >= 0 && (up[k + 1] ?? n) === up[k].consequent ? short(text, up[k].test) : null;
 }
-// const limiter = new Attempts({ max: 5, windowMs: 60_000 }), which the condition or the name in it was asked of: where
-// the numbers stand. Null where there is none, or more than one.
+// const limiter = new Attempts({ max: 5, windowMs: 60_000 }), which the condition or the name in it was asked of: its
+// numbers, what it is asked with, and whether anything else in the file is called on it. Null where there is none, or more
+// than one.
+const A_LIMIT = /max|limit|rpm|burst|window|point|duration|attempt|fail|lock|interval|ttl|token|refill/i;
+const plural = (n, unit) => `${Number(n.toFixed(2))} ${unit}${n === 1 ? '' : 's'}`;
+const span = (ms) => (ms >= 3_600_000 && ms % 3_600_000 === 0 ? plural(ms / 3_600_000, 'hour') : ms >= 60_000 ? plural(ms / 60_000, 'minute') : plural(ms / 1000, 'second'));
+function numberOf(n, inits, left = 4) {
+  const q = bare(n);
+  if (!q || !left) return null;
+  if (/^(?:Numeric)?Literal$/.test(q.type) && typeof q.value === 'number') return q.value;
+  if (q.type === 'Identifier') return inits.get(q.name) ? numberOf(inits.get(q.name), inits, left - 1) : null;
+  if (q.type !== 'BinaryExpression') return null;
+  const [a, b] = [numberOf(q.left, inits, left - 1), numberOf(q.right, inits, left - 1)];
+  return a === null || b === null ? null : q.operator === '*' ? a * b : q.operator === '+' ? a + b : q.operator === '/' && b ? a / b : null;
+}
 function setBy(it, test) {
   const inits = new Map();
   const all = (n) => { if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) inits.set(n.id.name, inits.has(n.id.name) ? null : bare(n.init)); for (const c of children(n)) all(c); };
   all(it.program);
   const seen = new Set();
-  const found = new Set();
+  const found = new Map();
   const look = (n) => {
-    if (n.type === 'Identifier' && !seen.has(n.name)) {
+    const on = n.type === 'CallExpression' && bare(n.callee).type === 'MemberExpression' ? bare(bare(n.callee).object) : null;
+    const made = on?.type === 'Identifier' ? inits.get(on.name) : null;
+    const set = /^(?:New|Call)Expression$/.test(made?.type ?? '') && made.arguments.length ? bare(made.arguments[0]) : null;
+    if (set?.type === 'ObjectExpression') {
+      const parts = set.properties.filter((p) => p.value && !p.computed && A_LIMIT.test(p.key?.name ?? p.key?.value ?? ''));
+      if (parts.length) found.set(made, { name: on.name, parts, asked: n });
+    }
+    if (n.type === 'Identifier' && !seen.has(n.name) && seen.size < 6) {
       seen.add(n.name);
-      let made = inits.get(n.name);
-      if (made?.type === 'AwaitExpression') made = bare(made.argument);
-      if (/^(?:New|Call)Expression$/.test(made?.type ?? '') && made.arguments.length === 1 && bare(made.arguments[0]).type === 'ObjectExpression' && /\d/.test(it.text.slice(made.start, made.end))) found.add(made);
-      else if (made && made.end - made.start < 200 && seen.size < 6) look(made);
+      const from = inits.get(n.name);
+      if (from && from.end - from.start < 300 && !isFn(from)) look(from);
     }
     for (const c of children(n)) if (!(n.type === 'MemberExpression' && !n.computed && c === n.property)) look(c);
   };
   look(test);
-  const [one] = found;
-  const said = found.size === 1 && short(it.text, one);
-  return said ? { said, line: one.loc.start.line } : null;
+  if (found.size !== 1) return null;
+  const [[made, { name, parts, asked }]] = found;
+  const said = parts.slice(0, 4).map((p) => {
+    const key = p.key.name ?? p.key.value;
+    const n = numberOf(p.value, inits);
+    return n === null ? short(it.text, p.value) && `${key} \`${short(it.text, p.value)}\`` : `${key} ${/ms$|millis/i.test(key) ? span(n) : n}`;
+  });
+  if (!said.every(Boolean)) return null;
+  const by = asked.arguments.map((a) => short(it.text, a));
+  const first = bare(asked.arguments[0]);
+  const from = first?.type === 'Identifier' ? inits.get(first.name) : null;
+  const whole = from && it.text.slice(from.start, from.end).replace(/\s+/g, ' ');
+  // The name of a header is no key, however long it is.
+  const header = whole?.length <= 120 ? /header\w*(?:\.get)?[([]\s*['"]([a-z-]+)['"]\s*[)\]]/i.exec(whole)?.[1] ?? null : null;
+  const filled = from && (header && !MAY_BE_KEY.test(whole.replace(header, '')) ? whole : short(it.text, from));
+  let others = 0;
+  const count = (n) => { if (n.type === 'CallExpression' && n !== asked && bare(n.callee).type === 'MemberExpression' && bare(bare(n.callee).object).name === name) others++; for (const c of children(n)) count(c); };
+  count(it.program);
+  return { name, line: made.loc.start.line, said, header: header && SPOOFABLE.test(header) ? header : null, by: !by.length ? 'nothing that tells callers apart' : by.every(Boolean) ? `${by.map((q) => `\`${q}\``).join(', ')}${filled ? `, which is \`${filled}\` (line ${from.loc.start.line})` : ''}` : null, alone: !others && !/consume|take|hit|incr|limit|try|add|use/i.test(bare(asked.callee).property?.name ?? '') };
+}
+// Whether what follows the refusal is not come to: it leaves, or nothing stands after it.
+function endsThere(at, way) {
+  const block = way[way.indexOf(at) - 1];
+  return leaves(at.consequent) || !!at.alternate || block?.type !== 'BlockStatement' || block.body.at(-1) === at;
 }
 // Where the name that the refusal turns on, !userId, gets its value in the same function.
 function filledAt(fn, test, at) {

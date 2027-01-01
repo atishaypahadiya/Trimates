@@ -16,6 +16,7 @@ function reported(deps, files, check, route) {
     for (const [name, text] of Object.entries(all)) { mkdirSync(dirname(join(dir, name)), { recursive: true }); writeFileSync(join(dir, name), text); }
     const { findings, reason = '' } = scan(dir);
     if (/an error stopped/.test(reason)) is('every file is read', false, reason);
+    if (!route) return findings.filter((f) => f.check === check);
     return findings.filter((f) => f.check === check && f.where.endpoints?.some((e) => e.route.endsWith(route)));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
@@ -127,8 +128,25 @@ const none = login('');
 is('a sign-in with no limit says that none was found', none.length === 1 && /no rate limit was found/.test(none[0].message), none[0]?.message);
 const unset = login('', 'if (tooMany(c)) return c.json({}, 429);');
 is('a count that nothing adds to keeps the report, which no longer says that there is no limit', unset.length === 1 && !/no rate limit was found|holds no limit/.test(unset[0].message) && /429/.test(unset[0].message), unset[0]?.message);
-const numbers = login('class Keeper { constructor(o) { this.o = o; this.n = 0; } locked() { return Math.max(0, (this.until ?? 0) - Date.now()); } fail() { this.until = Date.now() + this.o.windowMs; } }\nconst gate = new Keeper({ max: 5, windowMs: 60_000 });', 'const locked = gate.locked(); if (locked > 0) return c.json({}, 429); if (c.req.query("again")) gate.fail();');
-is('a limit that stands there is told with what it turns on and where its numbers are', numbers.length === 1 && /, and a limit stands before it\..* It answers 429 where `locked > 0` \(index\.js:\d+\), with what `new Keeper\(\{ max: 5, windowMs: 60_000 \}\)` \(line \d+\) sets\./.test(numbers[0].message) && !/Limit attempts per/.test(numbers[0].message) && /^See whether the limit that stands there/.test(numbers[0].kerckhoffs.fix.note), numbers[0]?.message);
+const KEEPER = "class Keeper { constructor(o) { this.o = o; this.failures = []; this.until = 0; } locked() { return Math.max(0, Math.ceil((this.until - Date.now()) / 1000)); } fail() { const t = Date.now(); this.failures = [...this.failures.filter((f) => t - f < this.o.windowMs), t]; if (this.failures.length >= this.o.maxFailures) { this.until = t + this.o.lockMs; this.failures = []; } } }\nconst gate = new Keeper({ maxFailures: 5, windowMs: 10 * 60_000, lockMs: 60_000 });";
+const limitedBy = (inside) => login(KEEPER, inside)[0];
+const numbers = limitedBy('const locked = gate.locked(email); if (locked > 0) return c.json({}, 429); if (c.req.query("again")) gate.fail(email);');
+is('the numbers of a limit are read out, with what it is asked with, and the question is whether they are meant', /and a limit stands before it\..* It answers 429 where `locked > 0` \(index\.js:\d+\)\. It goes by maxFailures 5, windowMs 10 minutes, lockMs 1 minute \(line \d+\), and is asked with `email`\./.test(numbers?.message) && /whether these numbers are meant is not said in the code/.test(numbers.message) && !/Limit attempts per|see how many/.test(numbers.message) && /^Where its numbers are meant, change nothing/.test(numbers.kerckhoffs.fix.note), numbers?.message);
+const everybody = limitedBy('const locked = gate.locked(); if (locked > 0) return c.json({}, 429); if (c.req.query("again")) gate.fail();');
+is('a limit that is asked with nothing says that it tells no callers apart', /asked with nothing that tells callers apart/.test(everybody?.message), everybody?.message);
+const sender = limitedBy('const ip = c.req.header("x-forwarded-for"); const locked = gate.locked(ip); if (locked > 0) return c.json({}, 429); if (c.req.query("again")) gate.fail(ip);');
+is('a limit counted by a header that the caller writes shows that header', /asked with `ip`, which is `c\.req\.header\("x-forwarded-for"\)` \(line \d+\).*A client can write x-forwarded-for itself/.test(sender?.message) && !/whether these numbers are meant/.test(sender.message), sender?.message);
+const idle = limitedBy('const locked = gate.locked(email); if (locked > 0) return c.json({}, 429);');
+is('a limit that nothing adds to is never told as one whose numbers are only to be meant', idle && !/whether these numbers are meant/.test(idle.message), idle?.message);
+const falls = limitedBy('const locked = gate.locked(email); if (locked > 0) { c.json({}, 429); } if (c.req.query("again")) gate.fail(email);');
+is('a limit that answers and goes on is never told as one whose numbers are only to be meant', falls && !/whether these numbers are meant/.test(falls.message), falls?.message);
+const header = (cookie) => reported({ hono: '4.9.0' }, { 'index.js': `import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/in', (c) => { c.header('Set-Cookie', \`${cookie}\`, { append: true }); return c.text('ok'); });\nexport default app;\n` }, 'cookie-flags')[0];
+const passing = header('oauth_state=${crypto.randomUUID()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600');
+is('a header that is written by hand is mended in the header, and a sign-in that is under way starts again', /without Secure/.test(passing?.message) && /^(?:Change nothing .*? does not: )?Add Secure to the header/.test(passing.kerckhoffs.fix.note) && /under way/.test(passing.kerckhoffs.fix.note) && !/Signed-in users/.test(passing.kerckhoffs.fix.note), passing?.kerckhoffs.fix.note);
+const lasting = header('session_state=${crypto.randomUUID()}; Path=/; HttpOnly; SameSite=Lax');
+is('the cookie of a session that is only named like a state signs its users in again', /Signed-in users sign in again once/.test(lasting?.kerckhoffs.fix.note), lasting?.kerckhoffs.fix.note);
+const inValue = header('oauth_state=Secure; Path=/; HttpOnly; SameSite=Lax');
+is('Secure in the value of a cookie is not the attribute', /without Secure/.test(inValue?.message), inValue?.message);
 const elsewhere = login("app.use('/quays/*', async (c, next) => { if (tooMany(c)) return c.json({}, 429); await next(); });");
 is('a limit on another path is no limit here', elsewhere.length === 1 && /no rate limit was found/.test(elsewhere[0].message) && !/429:/.test(elsewhere[0].message), elsewhere[0]?.message);
 
