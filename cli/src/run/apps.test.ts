@@ -546,6 +546,16 @@ describe('what an app needs', () => {
     });
   });
 
+  it('starts Redis for a queue or a cache built on it, and for what a compose file in a docker folder runs', () => {
+    const on = (dependencies: Record<string, string>, more: Record<string, string> = {}) => only(findApps(repo({ 'package.json': pkg({ scripts: { start: 'node a.js' }, dependencies }), 'a.js': "require('http').createServer().listen(process.env.PORT);\n", ...more }), '', {}));
+    for (const name of ['bull', 'bullmq', '@nestjs/bull', '@keyv/redis', '@redis/client', 'connect-redis', 'rate-limit-redis', '@fastify/redis', '@nest-lab/throttler-storage-redis', '@socket.io/redis-adapter', 'cache-manager-redis-yet']) expect([name, on({ [name]: '1' }).services]).toEqual([name, ['redis']]);
+    for (const name of ['@types/redis', 'ioredis-mock', 'redis-memory-server', '@upstash/redis', 'redis-parser', 'bulletin', 'express']) expect([name, on({ [name]: '1' }).services]).toEqual([name, []]);
+    const compose = { 'docker/docker-compose.yml': 'services:\n  redis:\n    image: docker.io/library/redis:8-alpine\n' };
+    expect(on({ pg: '8' }, compose).services).toEqual(['postgres', 'redis']);
+    // The name a container has on its own network is nobody's in the VM.
+    expect(on({ bull: '4' }, { '.env.example': 'REDIS_HOST=redis\nREDIS_PORT=6379\n' }).env.map((e) => [e.name, e.value])).toEqual([['REDIS_HOST', '127.0.0.1'], ['REDIS_PORT', '6379']]);
+  });
+
   it('gives the address of the database the VM runs even where some file has a fallback for it, as a test config does', () => {
     const app = only(findApps(repo({
       'package.json': pkg({ scripts: { start: 'node server.js' }, dependencies: { postgres: '^3' } }),
