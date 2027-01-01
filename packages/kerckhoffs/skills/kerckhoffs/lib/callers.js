@@ -264,11 +264,15 @@ const runsKnown = (follow, own, calls, w) => calls.find((c) => {
 });
 
 // fetch, a package that sends requests, or a client made with one.
+// export const api = ky.create({ ... }): what it is asked for, another server does.
+const clientOf = (follow, ctx, name) => {
+  const def = name ? follow.define(ctx, name) : null;
+  const made = def?.range && callsIn(def.ctx.tokens, ...def.range).find((x) => x.chain.length === 2 && SENDS.test(x.chain[0]) && /^(?:create|extend)$/.test(x.name));
+  return made ? { file: def.ctx.file, line: def.ctx.tokens[def.range[0]].line, name } : null;
+};
+export const sentElsewhere = (follow, ctx, at) => (ctx.tokens[at - 1]?.value === '.' && ctx.tokens[at - 2]?.type === 'name' && ctx.tokens[at - 3]?.value !== '.' ? clientOf(follow, ctx, ctx.tokens[at - 2].value) : null);
 const asksElsewhere = (follow, reach) => reach.lost.some((c) => c.name === 'fetch') || reach.packages.some((c) => SENDS.test(c.spec))
-  || reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => {
-    const def = c.chain.length > 1 && c.chain[0] ? follow.define(ctx, c.chain[0]) : null;
-    return !!def?.range && callsIn(def.ctx.tokens, ...def.range).some((x) => x.chain.length === 2 && SENDS.test(x.chain[0]) && /^(?:create|extend)$/.test(x.name));
-  }));
+  || reach.bodies.some(({ ctx, range }) => callsIn(ctx.tokens, ...range).some((c) => c.chain.length > 1 && !!clientOf(follow, ctx, c.chain[0])));
 
 const refusalIn = (reach) => {
   for (const { ctx, range } of reach.bodies) for (const t of ctx.tokens.slice(range[0], range[1] + 1)) {

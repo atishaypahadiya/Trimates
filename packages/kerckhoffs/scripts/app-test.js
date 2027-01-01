@@ -576,6 +576,10 @@ for (const [name, line] of [
   const mounted = at('mounted', { 'src/pots.js': router, 'src/plugin.js': plug("const app = new Hono()\napp.route('/kiln', pots)\nexport default app\n") }, ['unauthenticated-write']);
   ok('true: the same router where its mount is read is', mounted.length === 1 && !mounted[0].kerckhoffs.notJudged && /\/kiln\/pots/.test(mounted[0].message), JSON.stringify(mounted.map((f) => f.message)));
 
+  // A change asked of another server, and one made here through a thing of the same name.
+  const action = (i, api) => at(`away-${i}`, { 'package.json': JSON.stringify({ dependencies: { next: '15.0.0', ky: '1.0.0', '@prisma/client': '6.0.0' } }), 'app/actions.js': "'use server'\nimport { drop } from '../lib/drop'\nexport async function dropBowl(slug) { await drop(slug) }\n", 'lib/drop.js': "import { API } from './api'\nexport async function drop(slug) { return API.delete(`bowls/${slug}`) }\n", 'lib/api.js': api }, ['unauthenticated-write']).map((f) => f.message);
+  const away = [action(0, "import ky from 'ky'\nexport const API = ky.create({ prefixUrl: process.env.API_URL })\n"), action(1, "import { PrismaClient } from '@prisma/client'\nexport const API = new PrismaClient().bowl\n")];
+  ok('true: a change asked of another server is told so, and one made here is not', away[0].length === 1 && /asks another server for a change \(lib\/drop\.js:2\) through API \(lib\/api\.js:2\)/.test(away[0][0]) && !/asks another server/.test(away[1][0] ?? ''), JSON.stringify(away));
   // Who they are, kept on their first visit, and a part in it they gave themselves.
   const visits = (i, kept, asks) => at(`visits-${i}`, { 'package.json': JSON.stringify({ type: 'module', dependencies: { hono: '^4.6.0', 'drizzle-orm': '^0.38.0' } }), 'index.js': `import { Hono } from 'hono'
 import { verify } from 'hono/jwt'

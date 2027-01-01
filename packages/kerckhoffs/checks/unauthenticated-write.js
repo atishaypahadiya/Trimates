@@ -46,7 +46,7 @@ import { middlewareFor } from '../lib/next.js';
 import { projectOf } from '../lib/refs.js';
 import { sentNames, usesSent } from '../lib/standing.js';
 import { Quiet } from '../lib/quiet.js';
-import { mayTurnAway } from '../lib/callers.js';
+import { mayTurnAway, sentElsewhere } from '../lib/callers.js';
 import { asksForCaller, bestOf, callerFor, programFor } from '../lib/proofs.js';
 
 const TEST = outsideRoutes(TESTS);
@@ -313,6 +313,7 @@ export function run(root) {
   const gaps = [];
   const stood = new Map();
   const turnedBy = new Map();
+  const asksOf = new Map();
   let judged = 0;
   const follow = follower(root);
   const report = (r, write, how, named, locations, gives = null, open = null, staff = null, sure = false, asked = null) => {
@@ -384,10 +385,12 @@ export function run(root) {
       quiet.sign(UNDER_WAY.test(spoken), 'by its name what it writes belongs to a sign-in that is under way');
       const may = r.kind === 'nest' && !makes ? mayTurnAway(follow, home, r) : null;
       const why = may ?? (stored ? `it keeps this in memory only (${stored.name}), and what rests on it could not be told` : [...sent.values()].some((f) => PROOF.test(f)) ? 'the request carries a token, which the caller may have to know before anything is changed' : asks === null ? 'it runs more code than was followed, and some of that may ask who is calling' : meant(follow, home, { r, ctx, uses, layers, project }, at, sent));
+      const elsewhere = stored || kept >= 0 ? null : sentElsewhere(follow, at.ctx, at.w);
       const route = { file, line: r.line };
       const write = { file: at.ctx.file, line: at.ctx.tokens[at.w].line, column: at.ctx.tokens[at.w].column };
       report({ method: r.method, path: r.path, file }, write, signsPeopleIn(follow, project) ? OTHERS_ASK : NEVER_ASKS, false, write.file === file && write.line === route.line ? [route] : [route, write]);
       if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
+      else if (elsewhere) { asksOf.set(findings.at(-1), elsewhere); byHand(findings.at(-1), 'the other server is the one to ask who is calling, and what it does was not read here'); }
       else if (why) byHand(findings.at(-1), why);
       quiet.tell(findings.at(-1));
       if (held[0] && !left) stood.set(findings.at(-1), { r, file, why: held[0].says });
@@ -479,6 +482,8 @@ export function run(root) {
     if (!f.kerckhoffs.byHand) continue;
     const said = f.message.match(OPENS);
     const seen = said && leftToSee(said[4], f.kerckhoffs.byHand.why, turnedBy.get(f));
+    const other = said && asksOf.get(f);
+    if (other) { f.message = `${said[1]}${said[2]} asks another server for a change (${said[3]}) through ${other.name} (${other.file}:${other.line}), and no check of who is calling was found before it here. See that the other server turns away whoever is not signed in, and that what is sent along says who that is.${f.message.slice(said[0].length)}`; continue; }
     if (seen) f.message = `${said[1]}${said[2]} changes data (${said[3]})${seen}${f.message.slice(said[0].length)}`;
     // What may stand in front was just named.
     if (seen && (turnedBy.get(f) || said[4].startsWith(STANDS))) f.message = f.message.replace(UNSURE[CHECK], 'the check that stands before it was not judged');
