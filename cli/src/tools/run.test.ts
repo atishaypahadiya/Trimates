@@ -2549,7 +2549,7 @@ describe('start_run fixing what it proves', () => {
     it('tells the model which design fixes stayed, and no words of the pages', async () => {
       const made = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } });
       const { forModel } = await go(made.ctx);
-      expect(forModel).toContain('- field-text-phone at site.css:1: put on the branch: what it was made for was gone on / and /orders at 390 and 1280 px, and nothing measured there got worse.');
+      expect(forModel).toContain('- field-text-phone at site.css:1: put on the branch: what it was made for was gone on `/` and `/orders` at 390 and 1280 px, and nothing measured there got worse.');
       expect(forModel).not.toContain("the fixes couldn't be tested: the page is served");
       const back = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([], true) } });
       const said = (await go(back.ctx)).forModel;

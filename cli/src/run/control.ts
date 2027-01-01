@@ -587,9 +587,16 @@ export function measuredOf(v: unknown): MeasuredOn | undefined {
 // Without the pages' own words, which may say anything: those stand only in the report.
 export function measuredSaid(m: MeasuredOn): string {
   const n = m.beside.length;
-  return `what it was made for was gone on ${measuredAt(m)}, and nothing measured there got worse.${n ? ` ${n === 1 ? 'One other thing' : `${n} other things`} changed there, and the run's report names ${n === 1 ? 'it' : 'them'}.` : ''}`;
+  return `what it was made for was gone on ${plainly(m.pages)} at ${inWords(m.widths)} px, and nothing measured there got worse.${n ? ` ${n === 1 ? 'One other thing' : `${n} other things`} changed there, and the run's report names ${n === 1 ? 'it' : 'them'}.` : ''}`;
 }
 const inWords = (list: (string | number)[]) => (list.length < 2 ? String(list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+// A path is the app's own writing too: in a commit or a pull request it could be a link, an image or a name to notify.
+const PLAIN = /^\/(?!\/)(?:[\w\-.]|\/(?!\/)){0,120}$/;
+function plainly(pages: string[]): string {
+  const plain = pages.filter((p) => PLAIN.test(p));
+  const more = pages.length - plain.length;
+  return inWords([...plain.map((p) => `\`${p}\``), ...(more ? [`${more}${plain.length ? ' more' : ''} page${more === 1 ? '' : 's'}`] : [])]);
+}
 export const measuredAt = (m: MeasuredOn) => `${inWords(m.pages)} at ${inWords(m.widths)} px`;
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a

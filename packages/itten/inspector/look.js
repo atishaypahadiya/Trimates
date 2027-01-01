@@ -17,7 +17,7 @@ import { app, filesIn } from './app.js';
 import { collect } from './collect.js';
 import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, bad, EXIT } from './usage.js';
 
-const SMALL = 24, EDGE = 3;
+const SMALL = 24, EDGE = 3, MOST = 2000;
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 
@@ -66,12 +66,16 @@ async function more(page, facts) {
   const all = [...marked, ...faint, ...edges, ...small];
   const { known, lines, sideways } = await page.evaluate(inPage, [...new Set([...all, ...facts.controls].map((x) => x.sel))]);
   const named = (list) => list.filter((x) => known[x.sel]);
-  return {
+  const measured = {
     faults: [...(sideways > 0.5 ? [{ check: 'scroll', who: { tag: 'html', classes: '', words: '' }, by: r1(sideways) }] : []), ...named(all).map(({ check, sel, by }) => ({ check, who: known[sel].who, by }))],
     controls: named(facts.controls).map((c) => ({ who: known[c.sel].who, w: c.w, h: c.h, focus: known[c.sel].focus })),
     rows: facts.rows.map((r) => [facts.controls[r.a], facts.controls[r.b]]).filter((ab) => named(ab).length === 2).map(([a, b]) => ({ a: known[a.sel].who, b: known[b.sel].who, by: r1(Math.abs(a.h - b.h)) })),
     lines,
   };
+  // Measured in part, a page with more faults than these could call an edit harmless.
+  const over = Object.entries(measured).find(([, list]) => list.length > MOST);
+  if (over) throw new Error(`it has more than ${MOST} ${over[0]}`);
+  return measured;
 }
 
 export async function looks(url, { paths = [], src = null, only = null, quiet = false, send = null } = {}) {

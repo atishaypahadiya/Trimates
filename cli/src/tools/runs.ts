@@ -194,10 +194,11 @@ function designLines(d: NonNullable<RecordFinding['design']>, whole: boolean): s
   const under = (lead: string, list: ToldEdit[] | undefined) => (list ? (([at, ...rest]) => [`${lead}${at}`, ...rest])(edits(list)) : []);
   return [`- What to change: ${d.change}`, ...under('- Its edit is for ', d.edits), ...under(`- The user's choice, since ${d.choice}: an edit for `, d.offered), ...(d.rest ? [`- Left without an edit: ${d.rest}.`] : []), ...(d.unready ? [`- No edit is ready: ${d.unready}.`] : [])];
 }
+// The reason quotes the pages, whose words the model never hears (designFixSaid in run.ts).
 function designFix(f: RecordFinding): string[] {
   const not = notPutIn([f], false);
   const m = f.fix?.checked?.measured;
-  const became = !f.fix ? [] : f.fix.state === 'open' ? [`- Fix: not on the fix branch: ${f.fix.reason ?? 'no reason was recorded'}.`] : [`- Fix: put on the fix branch${m ? `: ${measuredSaid(m)}` : ', and what was measured of it could not be read back.'}${ownChecksSaid(f.fix.checked?.own)}`];
+  const became = !f.fix ? [] : f.fix.state === 'open' ? ['- Fix: not on the branch; the report says why.'] : [`- Fix: put on the fix branch${m ? `: ${measuredSaid(m)}` : ', and what was measured of it could not be read back.'}${ownChecksSaid(f.fix.checked?.own)}`];
   return [...became, ...(not ? [`- ${not}`] : [])];
 }
 

@@ -330,7 +330,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
     if (r.timedOut) return { ...failed(`${capital(theCheck(adapter))} did not finish within ${Math.round(limit / 1000)}s and was stopped.`, r.ms, raw), ended: 'timedOut' };
     let parsed: Parsed;
     try {
-      parsed = adapter.parse({ code: r.code, lines: r.lines, ...report });
+      parsed = adapter.parse({ code: r.code, lines: r.lines, ...(request.also ? { also: request.also } : {}), ...report });
     } catch (error) {
       parsed = { status: 'error', counts: noCounts(), findings: [], error: `${capital(theCheck(adapter))} gave an output that could not be read (${(error as Error).message})` };
     }

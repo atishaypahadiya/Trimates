@@ -22,6 +22,8 @@ const CSS = (field) => `body { font: 16px/1.5 sans-serif; margin: 16px; backgrou
 const PROSE = 'Each event is sent to the endpoints you choose, in the order it came, and is tried again for a day when one of them does not answer.';
 const html = (body) => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>Events</title><link rel="stylesheet" href="/site.css"></head><body><main>${body}</main></body></html>`;
 const pagesAt = (worse) => ({
+  // The page shares its arrays with what measures it, so its own script can hand back any number of lines.
+  '/many': html('<p>Words enough on this page to be a line that is measured here</p><script>const { push } = Array.prototype; Array.prototype.push = function (...a) { if (a[0]?.chars && a[0].who) for (let i = 0; i < 2100; i++) push.call(this, { ...a[0], chars: i }); return push.apply(this, a); };</script>'),
   '/downloads': html('<p>Words</p><a id="a" href="/file" download>a</a><script>a.click()</script>'),
   '/': html(`<label for="q">Find</label> <input id="q" class="field"><div class="bar"><button>Save</button><button class="${worse ? 'tall' : ''}">Language</button><button ${worse ? 'tabindex="-1"' : ''}>Cancel</button></div>
     <p class="${worse ? 'faint' : ''}">A word about it</p><p class="text">${PROSE}</p>`),
@@ -74,6 +76,9 @@ export async function run() {
     const report = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
     is('the report', [report.status, report.findings, report.looks.length, [...new Set(report.looks[0].seen.map((p) => p.page))]], ['complete', [], 2, ['/more']]);
     // The browser fetches a style sheet again by itself, to say where a rule is written, and no header of a page goes with that.
+    const many = await looks(servers[0].url, { paths: ['/many', '/more'], quiet: true });
+    is('a page with more than a look may hold is left out, not measured in part', [...new Set(many.looks[0].seen.map((p) => p.page))], ['/more']);
+
     const shut = await app(false, true);
     servers.push(shut);
     writeFileSync(join(dir, 'site.css'), CSS(14));

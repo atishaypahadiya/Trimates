@@ -144,7 +144,7 @@ export type InspectorResult = {
 };
 
 // What the runner hands an adapter to read: how the program ended, what it printed, and the report it wrote.
-export type RunOutput = { code: number | null; lines: string[]; report?: string; reportError?: string };
+export type RunOutput = { code: number | null; lines: string[]; report?: string; reportError?: string; also?: readonly string[] };
 
 // Where a value an inspector read is, as its report places it: a line of a file in the folder, and, when the
 // report says, the column it starts at, its length and the public prefix it opens with. Trimates reads it

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareLooks, type Look, pointOf, type SeenPage, type Who } from './design-looks.js';
+import { cleanLooks, compareLooks, type Look, pointOf, type SeenPage, type Who } from './design-looks.js';
 
 const who = (words: string, classes = '', tag = 'button'): Who => ({ tag, classes, words });
 const page = (o: Partial<SeenPage> = {}): SeenPage => ({ page: '/', width: 1280, landed: '/', status: 200, faults: [], controls: [], rows: [], lines: [], ...o });
@@ -133,4 +133,23 @@ it('tells a new finding about the whole app beside the edit, and a pair in a row
 it('says which pages and widths it compared', () => {
   const both: Look = { seen: [page(), page({ width: 390 }), page({ page: '/orders', landed: '/orders' })], found: [] };
   expect(compare(both, both)).toEqual({ worse: [], told: [], pages: ['/', '/orders'], widths: [390, 1280] });
+});
+
+describe('a page that means harm', () => {
+  it('holds Trimates up no longer for many lines than their number asks', () => {
+    const many = (of: string, n: number) => look({ lines: Array.from({ length: n }, (_, i) => line(99, `${of}${i}`)) });
+    const took = (n: number) => {
+      const from = performance.now();
+      expect(compareLooks([many('a', n), many('b', n)], twice(many('c', n))).worse).toHaveLength(n);
+      return performance.now() - from;
+    };
+    took(500);
+    expect(took(16_000)).toBeLessThan(2000);
+  });
+
+  it('says nothing that reads in another order or cannot be seen', () => {
+    const words = 'Save\u202e\u2066 \u{e0041}\u200bnow\u2028';
+    const [a] = cleanLooks(twice(look({ lines: [line(50, words)] })), (s) => s.replace('Save now', 'found whole'));
+    expect(a.seen[0]!.lines[0]!.who.words).toBe('found whole');
+  });
 });

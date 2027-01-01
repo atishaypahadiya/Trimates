@@ -157,8 +157,11 @@ function pagesIn(json: string | undefined): PagesRead | undefined {
 
 const text = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length <= max;
 const size = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1_000_000;
-const all = (v: unknown, ok: (x: Record<string, unknown>) => boolean) => Array.isArray(v) && v.length <= 20_000 && v.every((x) => ok(obj(x)));
-const isWho = (v: unknown): v is Who => ((w) => text(w.tag, 100) && text(w.classes, 10_000) && text(w.words))(obj(v));
+const all = (v: unknown, ok: (x: Record<string, unknown>) => boolean) => Array.isArray(v) && v.length <= LOOK_MOST && v.every((x) => ok(obj(x)));
+// The page under the browser writes these, whatever look.js takes: past what it may hold, the look is refused and nothing measured.
+const LOOK_MOST = 2000;
+const LOOK_WIDTHS = 2;
+const isWho = (v: unknown): v is Who => ((w) => text(w.tag, 100) && text(w.classes, 10_000) && text(w.words, 60))(obj(v));
 const isPage = (v: unknown): v is SeenPage => {
   const p = obj(v);
   return text(p.page, 2000) && text(p.landed, 2000) && size(p.width) && size(p.status)
@@ -181,7 +184,7 @@ export function parseLook(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
   try {
     looks = obj(JSON.parse(run.report ?? '')).looks;
   } catch {}
-  if (!Array.isArray(looks) || looks.length !== 2 || !looks.every(isLook)) return { status: 'error', counts: noCounts(), findings: [], error: 'The design check did not say what it measured, so there is nothing to compare' };
+  if (!Array.isArray(looks) || looks.length !== 2 || !looks.every(isLook) || looks.some((l) => l.seen.length > LOOK_WIDTHS * Math.max(1, run.also?.length ?? 0))) return { status: 'error', counts: noCounts(), findings: [], error: 'The design check did not say what it measured, so there is nothing to compare' };
   return { ...r, looks: looks as unknown as Looks };
 }
 

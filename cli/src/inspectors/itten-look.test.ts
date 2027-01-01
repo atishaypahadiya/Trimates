@@ -30,6 +30,20 @@ describe('the two looks at a copy', () => {
     expect(parse([LOOK, LOOK], 75).status).toBe('error');
   });
 
+  it('is refused whole when it holds more than was asked for', () => {
+    const parsed = (page: object, pages = 1, also = ['/']) => {
+      const one = { ...LOOK, seen: Array.from({ length: pages }, () => ({ ...PAGE, ...page })) };
+      return ITTEN_LOOK.parse({ code: 0, lines: [], also, report: JSON.stringify({ ...ittenReport([]), looks: [one, one] }) }).status;
+    };
+    const line = (words: string) => ({ who: { ...WHO, words }, chars: 44 });
+    expect(parsed({ lines: Array(2000).fill(line('w'.repeat(60))) }, 2)).not.toBe('error');
+    expect(parsed({ lines: Array(2001).fill(line('w')) })).toBe('error');
+    expect(parsed({ lines: [line('w'.repeat(61))] })).toBe('error');
+    for (const list of ['faults', 'controls', 'rows'] as const) expect(parsed({ [list]: Array(2001).fill(PAGE[list][0]) }), list).toBe('error');
+    expect(parsed({}, 3)).toBe('error');
+    expect(parsed({}, 4, ['/', '/more'])).not.toBe('error');
+  });
+
   it('runs beside inspect.js in the same fence, which opens the one port, and hides a key a page shows', async () => {
     const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
     const shown = { ...PAGE, lines: [{ who: { ...WHO, words: key }, chars: 50 }] };

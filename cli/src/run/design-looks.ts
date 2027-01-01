@@ -26,7 +26,8 @@ export type Looks = readonly [Look, Look];
 // Every string in it, as the pages and the code wrote them. The same words come many times, and hiding is slow.
 export function cleanLooks(looks: Looks, clean: (text: string) => string): Looks {
   const known = new Map<string, string>();
-  const once = (s: string) => known.get(s) ?? (known.set(s, clean(s)), known.get(s)!);
+  // What no reader sees goes first, since a key with such a character inside it is not known for one.
+  const once = (s: string) => known.get(s) ?? (known.set(s, clean(s.replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, ''))), known.get(s)!);
   return JSON.parse(JSON.stringify(looks), (_key, v: unknown) => (typeof v === 'string' ? once(v) : v)) as Looks;
 }
 export type LooksCompared = { worse: string[]; told: string[]; pages: string[]; widths: number[] };
@@ -48,7 +49,11 @@ function paired<A extends Known, B extends Known>(as: A[], bs: B[]): { pairs: [A
   let [onlyA, onlyB] = [[...as], [...bs]];
   for (const key of [exact, loose]) {
     const waiting = new Map<string, B[]>();
-    for (const b of [...onlyB].sort((x, y) => x.by - y.by)) waiting.set(key(b.who), [...(waiting.get(key(b.who)) ?? []), b]);
+    for (const b of [...onlyB].sort((x, y) => x.by - y.by)) {
+      const same = waiting.get(key(b.who));
+      if (same) same.push(b);
+      else waiting.set(key(b.who), [b]);
+    }
     const left: A[] = [];
     for (const a of [...onlyA].sort((x, y) => x.by - y.by)) {
       const b = waiting.get(key(a.who))?.shift();
@@ -111,7 +116,8 @@ function comparePage(before: [SeenPage, SeenPage], after: [SeenPage, SeenPage], 
 
   const [linesWere, linesAre] = sides((p) => p.lines, (l) => ({ who: l.who, by: l.chars }));
   const lines = paired(steady(linesWere), steady(linesAre));
-  for (const x of lines.onlyB) if (x.lo > LONG && !linesWere.some((b) => b.once && loose(b.who) === loose(x.who))) worse.push(`a line of ${named(x.who)} has ${x.lo} characters ${where}`);
+  const unsure = new Set(linesWere.filter((b) => b.once).map((b) => loose(b.who)));
+  for (const x of lines.onlyB) if (x.lo > LONG && !unsure.has(loose(x.who))) worse.push(`a line of ${named(x.who)} has ${x.lo} characters ${where}`);
   for (const [b, a] of lines.pairs) {
     const moved = Math.max(a.lo - b.hi, b.lo - a.hi);
     if (moved <= spread(b) || moved <= 0) continue;
