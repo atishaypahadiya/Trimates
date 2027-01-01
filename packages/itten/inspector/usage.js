@@ -75,8 +75,18 @@ export function startedAsCommand(moduleUrl) {
   try { return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(moduleUrl)); } catch { return false; }
 }
 
+// With ITTEN_PARENT, the id of the program that started this one, a command ends with that program: nobody else would end it
+// where the parent was killed, and its browser would go on with a page that never stands still. process.exit ends the browser too.
+function endWithParent(given = process.env.ITTEN_PARENT) {
+  if (!/^[1-9]\d*$/.test(given ?? '')) return;
+  const first = process.ppid;
+  if (first === 1 && given !== '1') process.exit(EXIT.internal);
+  setInterval(() => { if (process.ppid !== first) process.exit(EXIT.internal); }, 1000).unref();
+}
+
 // --help, or parse(), or the message, the usage line and exit 64.
 export function readArgs(argv, spec = {}) {
+  endWithParent();
   if (argv.includes('--help')) help(spec);
   try { return parse(argv, spec); } catch (e) {
     if (!(e instanceof UsageError)) throw e;

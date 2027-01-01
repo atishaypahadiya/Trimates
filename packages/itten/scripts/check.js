@@ -551,6 +551,12 @@ try {
 } catch (e) {
   fail('App', `the test of what a page measures could not run: ${e.message.split('\n')[0]}`);
 }
+try {
+  const { run: parentTest } = await import('./parent-test.js');
+  for (const f of await parentTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the test of what ends with its parent could not run: ${e.message.split('\n')[0]}`);
+}
 
 // What nobody sees, beside the fault it was mistaken for (fixtures/unseen.html).
 try {

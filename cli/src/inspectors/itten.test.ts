@@ -54,7 +54,7 @@ describe('finding Itten', () => {
     expect(ITTEN.args({ target: '.', out: '/tmp/run/report.json', folder: project, url: 'http://127.0.0.1:4173/' })).toEqual(['http://127.0.0.1:4173/', '--no-engines', '--no-motion', '--out', '/tmp/run']);
     writeFileSync(join(project, 'itten.system.json'), '{}');
     expect(ITTEN.args({ target: '.', out: '/tmp/run/report.json', folder: project, url: 'http://127.0.0.1:4173/' })).toEqual(['http://127.0.0.1:4173/', '--no-engines', '--no-motion', '--out', '/tmp/run', '--system', 'itten.system.json']);
-    expect(ITTEN.envFor!('/tmp/run')).toEqual({ ITTEN_TIMINGS: '/tmp/run/timings.json', ITTEN_LOCK_DIR: '/tmp/run/locks' });
+    expect(ITTEN.envFor!('/tmp/run')).toEqual({ ITTEN_TIMINGS: '/tmp/run/timings.json', ITTEN_LOCK_DIR: '/tmp/run/locks', ITTEN_PARENT: String(process.pid) });
     expect(ITTEN).toMatchObject({ kind: 'design', input: 'page', entry: 'inspector/inspect.js', offline: false, readsSecrets: false, startsProcesses: true });
   });
 

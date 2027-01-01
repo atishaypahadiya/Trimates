@@ -52,7 +52,7 @@ export const ITTEN: InspectorAdapter = {
   readsSecrets: false,
   startsProcesses: true,
   programs: ({ env, home, code }) => [browsersFolder(env, home, code)],
-  envFor: (scratch) => ({ ITTEN_TIMINGS: join(scratch, 'timings.json'), ITTEN_LOCK_DIR: join(scratch, 'locks') }),
+  envFor: (scratch) => ({ ITTEN_TIMINGS: join(scratch, 'timings.json'), ITTEN_LOCK_DIR: join(scratch, 'locks'), ITTEN_PARENT: String(process.pid) }),
   timeoutMs: 300_000,
   scope: 'Layout, spacing, type, lines, contrast, fonts and 200% text, from 320 to 1920 px in Chromium. Nothing on the page was clicked, so motion and what only shows after a click were not checked, nor were other browsers.',
   // --out is a folder, and report.json is written in it.

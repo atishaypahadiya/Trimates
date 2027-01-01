@@ -41,6 +41,7 @@
     "test:app-fix": "node scripts/app-fix-test.js",
     "test:pages": "node scripts/pages-test.js",
     "test:look": "node scripts/look-test.js",
+    "test:parent": "node scripts/parent-test.js",
     "test:ready": "node scripts/ready-test.js",
     "test:unseen": "node scripts/unseen-test.js",
     "test:clicks": "node scripts/clicks-test.js",
