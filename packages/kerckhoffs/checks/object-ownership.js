@@ -31,7 +31,7 @@ import { jsFiles, readJs, routesIn, middlewareOf, authenticatedAt, guardAt } fro
 import { closing, isName, isPunct, flat, dottedFrom } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen, isInput } from '../lib/app/judge.js';
+import { always, signedBy, signedOver, parameters, placed, shownBy, judgeApps, accesses, authAt, authsIn, callerOf, provedFor, rowOf, readFrom, heldOn, columnsHeld, ADMINISH, keepsSecret, adminAt, leaveAt, barredAt, isCaller, holdsCaller, credential, dataOp, answers, found, opaque, place, find, filters, opens, isOpen, isInput, refusedAt } from '../lib/app/judge.js';
 import { MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTally, unread } from '../lib/app/left.js';
 import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
@@ -1161,6 +1161,13 @@ export function run(root) {
   const sql = sqlFilesOf(root, gaps);
   const seen = new Map();
   const follow = follower(root);
+  const bars = new Map();
+  const barOf = (r) => {
+    if (r.trace) return refusedAt(r.trace, Infinity, [403]);
+    const tokens = r.handler ? readJs(root, r.file, [])?.tokens : null;
+    const t = tokens?.slice(r.handler.from, r.handler.to + 1).find((q) => q.type === 'num' && q.value === '403');
+    return t ? `${r.file}:${t.line} answers 403` : null;
+  };
   const say = (r, key, message, note, locations) => {
     findings.push(finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'error',
@@ -1351,5 +1358,10 @@ export function run(root) {
   }, null, REASONS));
   findings.push(...untoldFindings(root, CHECK, meta, untold, 'reach a record by an id from the request, and read who is calling or ask for a role on the way: whether that holds the record to its owner was not followed to the end', 'it reaches a record by an id from the request, and whether what it reads of the caller holds the record to its owner was not followed to the end'));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes reach records by an id from the request without checking the owner'));
+  // Left to a person, it says what was looked for and not that there is none.
+  for (const f of findings) if (f.kerckhoffs.byHand && bars.has(f)) {
+    const bar = bars.get(f);
+    f.message = f.message.replace(/ and never compares it with the signed-in caller \(([^()]+)\): if it belongs/, (_, at) => `, and no comparison of it with the signed-in caller (${at}) was found.${bar ? ` ${bar} to some requests: see whether that is for a record that is not theirs.` : ''} If it belongs`);
+  }
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

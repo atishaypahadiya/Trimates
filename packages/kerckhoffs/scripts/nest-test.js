@@ -53,6 +53,18 @@ const ADD = 'add(dto: NoteDto) { return this.prisma.note.create({ data: { title:
 says('a write nobody is asked for', 'unauthenticated-write', 'look', '@Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', `signIn() {} ${ADD}`);
 says('the same behind a guard', 'unauthenticated-write', null, '@UseGuards(AuthGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', ADD);
 says('the same behind a guard that was not read', 'unauthenticated-write', 'look', '@UseGuards(OddGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', ADD);
+{
+  const NEW = (ask, where = 'email: dto.email') => `async recover(dto: RecoverDto, user?: any) { ${ask} const found = await this.prisma.user.findFirst({ where: { ${where} } }); if (!found) throw new Error('no'); return this.prisma.user.update({ where: { id: found.id }, data: { password: dto.newPassword } }); }`;
+  const POST = "@Post('recover') recover(@Body() dto: RecoverDto) { return this.notes.recover(dto); }";
+  const more = (fields) => ({ 'src/dto.ts': `export class NoteDto { title!: string; text?: string; }\nexport class RecoverDto { email!: string; newPassword!: string; ${fields} }\n` });
+  const same = "if (dto.newPassword !== dto.confirm) throw new Error('differ');";
+  says('a new password for whoever the address names', 'sign-in-unproven', 'error', POST, NEW(same), more('confirm!: string;'));
+  says('one that asks for the token that was mailed', 'sign-in-unproven', null, POST, NEW(same, 'email: dto.email, resetToken: dto.token'), more('confirm!: string; token!: string;'));
+  says('one that asks for a code', 'sign-in-unproven', null, POST, NEW("if (!(await this.prisma.user.count({ where: { email: dto.email, resetCode: dto.code } }))) throw new Error('no');"), more('code!: string;'));
+  says('one that asks for the old password', 'sign-in-unproven', null, POST, NEW("const own = await this.prisma.user.findFirst({ where: { email: dto.email } }); if (!(await compare(dto.oldPassword, own.password))) throw new Error('no');"), more('oldPassword!: string;'));
+  says('one for a signed-in person', 'sign-in-unproven', null, "@UseGuards(AuthGuard) @Post('recover') recover(@Body() dto: RecoverDto) { return this.notes.recover(dto); }", NEW(same), more('confirm!: string;'));
+  says('a controller under a decorator of the project\'s own', 'sign-in-unproven', 'error', POST, NEW(same), { ...more('confirm!: string;'), 'src/api.ts': "import { applyDecorators, Controller } from '@nestjs/common';\nexport const Api = (path: string) => applyDecorators(Controller(path));\n", 'src/notes.controller.ts': `import { Body, Post } from '@nestjs/common';\nimport { Api } from './api';\nimport { RecoverDto } from './dto';\nimport { NotesService } from './notes.service';\n@Api('notes')\nexport class NotesController {\n  constructor(private readonly notes: NotesService) {}\n  ${POST}\n}\n` });
+}
 
 says('a change that asks nobody', 'route-callers', 'look', "@Delete(':id') drop(@Param('id') id: string) { return this.notes.drop(id); }", 'drop(id: string) { return this.prisma.note.delete({ where: { id } }); }');
 says('the same behind a guard', 'route-callers', null, "@UseGuards(AuthGuard) @Delete(':id') drop(@Param('id') id: string) { return this.notes.drop(id); }", 'drop(id: string) { return this.prisma.note.delete({ where: { id } }); }');

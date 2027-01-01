@@ -567,7 +567,12 @@ sent, with no account looked up, is the same fault, in Hono and Fastify too;
 where the request names a user name or the route makes an account, whether
 there is an account to take over is left to a person.
 
-Not seen: a sign-in made with an authentication library's own callbacks,
+The other way to the same end is found here too: a new password kept for the
+account the request names, with no mailed code or token, old password or
+signed-in caller asked for (lib/account-taken.js).
+
+Not seen: a token that is sent and never looked at, a new address in place
+of a new password, a sign-in made with an authentication library's own callbacks,
 one a class hands over, and in Hono and Fastify an account looked up first.
 ```
 
