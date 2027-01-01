@@ -1,11 +1,6 @@
 // What becomes of an address that a secret is written into, and what the secret
 // is there: read from tokens (lib/js.js), in the function that writes it.
 
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { walk } from './env.js';
-import { decode } from './isolate.js';
-import { jsFiles } from './routes.js';
 import { isName, isPunct, closing, parts } from './js.js';
 import { around } from './runs-when.js';
 
@@ -14,7 +9,6 @@ const VERB = /^(?:get|delete|head|options|post|put|patch|request|fetch)$/i;
 const WRITES = /^(?:post|put|patch)$/i;
 const GOES = /^(?:redirect|permanentRedirect|navigate|assign|replace|push|open)$/;
 const MAKES = /random|uuid|nanoid/i;
-const CUSTOM = /"(?:axios|@nestjs\/axios|ofetch|ky|got|superagent|nuxt|umi-request|@angular\/common|needle|request)"\s*:/;
 
 const inner = (tokens, i) => around(tokens, i).find((b) => 'fn' in b);
 const has = (toks, test, k0 = 0, k1 = toks.length - 1) => { for (let k = k0; k <= k1; k++) if (test(toks[k], k, toks) || toks[k]?.type === 'tpl' && toks[k].holes.some((h) => has(h, test))) return true; return false; };
@@ -118,13 +112,4 @@ export function ofMessage(tokens, i) {
 // Whether the same variable is sent in a header elsewhere in the file: the service takes it that way.
 export function alsoInHeader(tokens, name) {
   return tokens.some((t, k) => isName(t, 'headers') && isPunct(tokens[k + 1], ':') && isPunct(tokens[k + 2], '{') && has(tokens, (x) => x?.type === 'name' && x.value === name, k + 3, closing(tokens, k + 2)));
-}
-
-// Whether anything here may write an option called params into an address: a client
-// that a manifest names, or code that makes a query of one.
-const MAKES_QUERY = /URLSearchParams|searchParams|querystring|\bqs\b|stringify/;
-export function takesParams(root) {
-  const read = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return null; } };
-  return walk(root, (n) => n === 'package.json').some((f) => { const t = read(f); return t === null || CUSTOM.test(t); })
-    || jsFiles(root).some((f) => { const t = read(f); return t === null || MAKES_QUERY.test(t) && /\bparams\b/.test(t); });
 }

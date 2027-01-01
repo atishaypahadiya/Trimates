@@ -8,12 +8,12 @@
 // axios's params. The parameter's name says email or phone (email, e_mail,
 // emailAddress, phone, phone_number, mobile, tel, msisdn), and its value is
 // an expression, not a literal: a fixed address in code is the app's own.
-// Not reported: a line that runs only in development, or that only tests load.
+// Not reported: a line that runs only in development.
 // Left to a person: an address that also carries a token or a code, or whose
 // path names a step of confirming an account (reset, verify, invite, confirm,
 // magic link, unsubscribe), where the email says which one.
-// A params object that no HTTP call is seen to take is left to a person, and
-// not reported where no client that reads one is installed.
+// A params object that no HTTP call is seen to take is left to a person, and so
+// is code that only tests seem to load.
 //
 // A warning (SHOULD): the name is the evidence that the value is personal.
 
@@ -27,9 +27,9 @@ import { IN_DEVELOPMENT, onlyInDevelopment } from '../lib/runs-when.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { ASIDE, isAside } from '../lib/aside.js';
-import { handedTo, ofMessage, takesParams } from '../lib/address.js';
-import { MAY_BE_TEST, onlyTests, UNDER_TEST } from '../lib/only-tests.js';
-import { indexOf, IN_TYPE, NO_CLIENT, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
+import { handedTo, ofMessage } from '../lib/address.js';
+import { MAY_BE_TEST, onlyTests } from '../lib/only-tests.js';
+import { indexOf, IN_TYPE, IN_MESSAGE, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -67,8 +67,6 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const tested = onlyTests(root);
-  let clients = null;
-  const client = () => (clients ??= takesParams(root));
   for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
     if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
@@ -86,11 +84,10 @@ export function run(root) {
       if (!expr && kind && !params.some((o) => o !== q && o.param === q.param && o.at.line === q.at.line && expression(o.toks))) proved({ check: CHECK, file, line: q.at.line }, 'what is put there is written in the code', { file, line: q.at.line });
       if (!expr) continue;
       const i = indexOf(tokens, q.at);
-      if (q.sent === false && (ofMessage(tokens, i) || !client()) && proved({ check: CHECK, file, line: q.at.line }, NO_CLIENT, { file, line: q.at.line })) continue;
+      if (q.sent === false && ofMessage(tokens, i) && proved({ check: CHECK, file, line: q.at.line }, IN_MESSAGE, { file, line: q.at.line })) continue;
       const dev = onlyInDevelopment(tokens, i);
       if (dev?.proof && proved({ check: CHECK, file, line: q.at.line }, IN_DEVELOPMENT, { file, line: dev.line })) continue;
       const test = tested(file);
-      if (test?.sure && proved({ check: CHECK, file, line: q.at.line }, UNDER_TEST, test)) continue;
       const sign = dev ? DEV_BY_NAME : test ? MAY_BE_TEST(test) : flow(q.text ?? '', kind.replace(/^an? /, 'the '));
       const to = handedTo(tokens, i);
       const kept = q.sent === false ? 'An HTTP client that takes such an object writes it into the address, which servers and proxies write to their logs.'

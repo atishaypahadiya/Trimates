@@ -50,8 +50,8 @@ import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { ASIDE, isAside, outsideRoutes } from '../lib/aside.js';
-import { alsoInHeader, beginning, handedTo, linkOfAny, madeFresh, ofMessage, takesParams } from '../lib/address.js';
-import { MAY_BE_TEST, onlyTests, UNDER_TEST } from '../lib/only-tests.js';
+import { alsoInHeader, beginning, handedTo, linkOfAny, madeFresh, ofMessage } from '../lib/address.js';
+import { MAY_BE_TEST, onlyTests } from '../lib/only-tests.js';
 
 export const CHECK = 'secret-in-url';
 export const CODE = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|vue|svelte)$/;
@@ -370,7 +370,7 @@ export function indexOf(tokens, at) {
 }
 export const IN_TYPE = 'it stands in a type, which puts nothing anywhere';
 export const NOT_SEEN_SENT = 'no HTTP call was seen to take that object, so whether it ends in an address was not seen';
-export const NO_CLIENT = 'nothing here writes an object called params into an address';
+export const IN_MESSAGE = 'it is the params of a JSON-RPC message, which are no part of an address';
 
 // The text an address was made from, for one whose parameter is set on it: const url = new URL('/verify', base).
 function madeFrom(tokens, i) {
@@ -402,6 +402,9 @@ function settled(q, v, tokens, text, file) {
   const i = indexOf(tokens, q.at);
   const starts = beginning(tokens, i) || (q.text ?? '');
   const dev = onlyInDevelopment(tokens, i);
+  // A service that draws the code for the page is sent the secret in the address of the picture.
+  const drawn = schemeOf(starts) === 'otpauth' && tokens.find((x) => (x.type === 'str' || x.type === 'tpl') && /^https?:\/\//i.test(x.value));
+  if (drawn) return { why: `an otpauth: address is for an authenticator app, and whether it is part of the address at line ${drawn.line} too was not followed` };
   if (schemeOf(starts) === 'otpauth') return { safe: 'an otpauth: address is shown to an authenticator app and sent to no server', line: q.at.line };
   if (dev?.proof) return { safe: 'it runs in development alone', line: dev.line };
   if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
@@ -443,8 +446,6 @@ export function run(root) {
   const gaps = [];
   const sources = [];
   const tested = onlyTests(root);
-  let clients = null;
-  const client = () => (clients ??= takesParams(root));
   for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
     if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
@@ -501,11 +502,10 @@ export function run(root) {
       if (q.type && proved({ check: CHECK, file, line: q.at.line }, IN_TYPE, { file, line: q.at.line })) continue;
       if (q.reach === 'body' && proved({ check: CHECK, file, line: q.at.line }, 'it is sent as the body of a request, and not in its address', { file, line: q.at.line })) continue;
       const v = secretValue(q.toks, resolve, { file, text });
-      if (q.sent === false && (ofMessage(tokens, indexOf(tokens, q.at)) || !client()) && proved({ check: CHECK, file, line: q.at.line }, NO_CLIENT, { file, line: q.at.line })) continue;
+      if (q.sent === false && ofMessage(tokens, indexOf(tokens, q.at)) && proved({ check: CHECK, file, line: q.at.line }, IN_MESSAGE, { file, line: q.at.line })) continue;
       const so = v && settled(q, v, tokens, text, file);
       if (!v || so.safe && proved({ check: CHECK, file, line: q.at.line }, so.safe, { file, line: so.line })) continue;
       const test = tested(file);
-      if (test?.sure && proved({ check: CHECK, file, line: q.at.line }, UNDER_TEST, test)) continue;
       report(q.at, q.param, v, q.how, test ? { ...so, sign: MAY_BE_TEST(test) } : so, q.fragment || q.reach === 'fragment', q.reach === 'unknown');
     }
   });

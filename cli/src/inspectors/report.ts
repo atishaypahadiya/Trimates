@@ -67,7 +67,7 @@ function apart(v: unknown): unknown[] {
   if (!ext || !Array.isArray(ext.same) || typeof f.message !== 'string') return [v];
   const { same, ...own } = ext;
   return [
-    { ...f, message: f.message.replace(/ The same is so at \d+ more places?: [^]*$/, ''), [f.specialist as string]: own },
+    { ...f, message: f.message.replace(/ (?:The same is so at \d+ more places?: |The table has \d+ more advisor(?:y|ies) for the same pin: |The table also covers )[^]*$/, ''), [f.specialist as string]: own },
     ...(same as unknown[]).slice(0, MAX_PLACES).map((x) => {
       const { message, locations, endpoints, fix } = (x ?? {}) as Record<string, unknown>;
       const { fix: _, ...rest } = own;

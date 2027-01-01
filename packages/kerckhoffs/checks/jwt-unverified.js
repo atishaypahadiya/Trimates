@@ -31,7 +31,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
-import { MAY_BE_TEST, onlyTests, UNDER_TEST } from '../lib/only-tests.js';
+import { MAY_BE_TEST, onlyTests } from '../lib/only-tests.js';
 import { unloaded } from '../lib/loaded.js';
 
 export const CHECK = 'jwt-unverified';
@@ -284,7 +284,6 @@ export function run(root) {
       const safe = harmless(tokens, d.at);
       if (safe && proved({ check: CHECK, file, line: d.line }, safe, { file, line: d.line })) continue;
       const runner = tested(file);
-      if (runner?.sure && proved({ check: CHECK, file, line: d.line }, UNDER_TEST, runner)) continue;
       const sign = test
         ?? (runner ? MAY_BE_TEST(runner) : null)
         ?? (d.token && vs.some((v) => v.token === d.token) ? 'a token of the same name is verified in this file, and whether that is this one, and comes first, was not followed' : null)

@@ -258,7 +258,7 @@ export function judge(p, f, roles, { where, fixAt = null, functions = new Map(),
     : f.maybeClosed ? `the do block at ${f.maybeClosed.file}:${f.maybeClosed.line} revokes rights on functions and may take them from this one`
     : through ? 'it calls a function that knows who is calling, and whether that stops anyone was not followed'
     : policy ? `it only answers yes or no, and policy ${policy} asks it, so its callers must be able to run it; what it tells about somebody else's id is for you to weigh`
-    : touches && !sign && rowByToken(runs(f.body), f.args, callsOne(functions)) ? 'it finds the row by a token that its caller must bring, and how hard that token is to guess and who is given it was not seen'
+    : touches && !sign && rowByToken(runs(f.body), f, callsOne(functions)) ? 'it finds the row by a token that its caller must bring, and how hard that token is to guess and who is given it was not seen'
     : touches && !sign && justTotals(f) ? 'it takes no argument, writes nothing and answers with counts and sums, and whether those are for everyone to see is for you to weigh' : null;
   const does = !touches ? 'runs code that may read or write tables' : WRITES.test(runs(f.body)) ? 'writes to tables' : 'reads tables';
   const rpc = `/rest/v1/rpc/${f.name}${f.schema === 'public' ? '' : ` (with the Content-Profile: ${f.schema} header)`}`;

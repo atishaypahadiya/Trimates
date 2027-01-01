@@ -35,12 +35,21 @@ function split(text, seps) {
 
 // Whether every statement that reads or writes a table finds its row by a token
 // that is an argument. called(text): whether it calls a function of the project.
-export function rowByToken(text, args, called) {
+export function rowByToken(text, { name, args }, called) {
   const mine = (args ?? []).filter((a) => a && /token|secret/i.test(a));
   if (!mine.length || /\b(?:execute|perform|call|union|intersect|except)\b|\bwith\b/i.test(text)) return false;
-  const column = '(?:\\w+\\s*\\.\\s*)?(?!\\w*hash)\\w*(?:token|secret)\\w*(?:\\s*::\\s*\\w+)?';
-  const given = `(?:${mine.join('|')})(?:\\s*::\\s*\\w+)?`;
-  const finds = new RegExp(`(?:^|\\band)\\s+(?:${column}\\s*=\\s*${given}|${given}\\s*=\\s*${column})\\s*(?=$|\\band\\b)`, 'i');
+  // An argument named as the column is the column, unless the function's own name stands before it.
+  const column = '(?:(\\w+)\\s*\\.\\s*)?(?!\\w*hash)(\\w*(?:token|secret)\\w*)(?:\\s*::\\s*\\w+)?';
+  const one = new RegExp(`(?:^|\\band)\\s+${column}\\s*=\\s*${column}\\s*(?=$|\\band\\b)`, 'i');
+  const argument = (by, word) => mine.some((a) => a.toLowerCase() === word.toLowerCase()) && (!by || by.toLowerCase() === name.toLowerCase());
+  const finds = (where) => {
+    const m = one.exec(where);
+    if (!m) return false;
+    const [, t1, c1, t2, c2] = m;
+    const same = c1.toLowerCase() === c2.toLowerCase();
+    const given = (by, word) => argument(by, word) && (!same || !!by);
+    return given(t1, c1) !== given(t2, c2);
+  };
   let found = 0;
   for (const s of text.replace(/\bfor\s+(?:no\s+key\s+)?(?:update|share)\b/gi, ' ').split(';')) {
     const verbs = s.match(VERB)?.length ?? 0;
@@ -48,8 +57,7 @@ export function rowByToken(text, args, called) {
     const at = outside(s, /^where\b/i);
     if (verbs !== 1 || at < 0 || called(s.slice(0, at))) return false;
     const where = flat(s.slice(at + 5)).split(/\b(?:group\s+by|order\s+by|limit|returning|window|offset)\b/i)[0];
-    // The argument is no name of a column, or the comparison is of the column with itself.
-    if (/\bor\b/i.test(where) || !finds.test(where.replace(/\s+$/, ''))) return false;
+    if (/\bor\b/i.test(where) || !finds(where.trimEnd())) return false;
     found++;
   }
   return found > 0;

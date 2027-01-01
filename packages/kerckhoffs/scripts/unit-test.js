@@ -3565,9 +3565,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'a key that says it is fake', at("const API_KEY = 'fake-api-key';\nfetch(`${emulator}/v1?key=${API_KEY}`);"), 'by hand');
   const P = 'pii-in-url';
   says(P, 'the type of a parameter called params', at('export async function add(params: { email: string; name: string }) { return params; }', 'src/a.ts'), 'nothing');
-  const handed = at("api.proxy({ action: 'find', params: { type: 'customer', email } });");
-  says(P, 'params of a call that is not HTTP', handed, 'nothing');
-  says(P, 'the same where a client that reads params is installed', { ...handed, 'package.json': '{"name":"unit-said","dependencies":{"axios":"1.20.0"}}' }, 'by hand');
+  says(P, 'params of a call that is not HTTP', at("api.proxy({ action: 'find', params: { type: 'customer', email } });"), 'by hand');
   says(P, 'params of a get', at("axios.get('/api/me', { params: { email: user.email } });"), 'problem');
   says(P, 'params of a get with a type argument', at("api.get<Me>('/api/me', { ...more, params: { email: user.email } });", 'src/a.ts'), 'problem');
   says(P, 'after production has left', at("app.get('/dev', (req, reply) => {\n  if (process.env.NODE_ENV === 'production') return reply.code(404).send();\n  return reply.redirect(`${base}/?email=${user.email}`);\n});"), 'nothing');
@@ -3859,10 +3857,10 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(H, "plugins kept to the site by default-src 'self'", policy("default-src 'self'; base-uri 'self'"), /^info Check by hand: .*plugins load from this site alone, by its default-src/, /from elsewhere|<base>/);
   tells(H, 'plugins from anywhere', policy("script-src 'self'; base-uri 'self'"), /^warning .*a plugin that an injection adds can load from elsewhere/, /<base>/);
   const hono = (path, over = '', { before = '', last = 'export default app;', file = 'src/index.js', use = 'app.use' } = {}) => ({ 'public/index.html': '<html><form method="post" action="/login"></form></html>', [file]: `import { Hono } from 'hono';\nconst POLICY = ["default-src 'self'", "object-src 'none'", "base-uri 'none'"].join('; ');\nconst app = new Hono();\n${before}${use}('${path}', async (c, next) => { await next(); ${over}c.header('Content-Security-Policy', POLICY); });\n${last}\n`, 'test/a.test.js': "import express from 'express';\nexpress().listen(0);\n" });
-  const quiet = told(H, hono('*'));
-  ok(`${H} tells: a policy that a middleware puts on every answer is found`, !quiet.length, quiet.map((f) => f.message).join(' | '));
   tells(H, 'a policy put on some answers', hono('/files/*'), /a page with no Content-Security-Policy of its own\..*src\/index\.js:4 sets one/, /nothing .*sets one for it/);
   for (const [how, files] of [
+    ['that a middleware sets', hono('*')],
+    ['after a middleware that may answer first', hono('*', '', { before: "app.use('*', gate);\n" })],
     ['under a condition', hono('*', "if (c.req.query('x')) ")],
     ['behind an &&', hono('*', "c.req.query('x') && ")],
     ['after an early return', hono('*', "if (c.req.query('x')) return; ")],
@@ -3876,8 +3874,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const stub = { 'test/stub.test.js': node('') };
   const named = { ...stub, 'src/site.js': "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/a', (c) => { c.header('X-Content-Type-Options', 'nosniff'); return c.text('a'); });\n" };
   tells('nosniff', "a test's server, where the app's own code sets the header on one answer", named, /^info /);
-  const all = { ...stub, 'src/index.js': "import { Hono } from 'hono';\nconst app = new Hono();\napp.use('*', async (c, next) => { await next(); c.header('X-Content-Type-Options', 'nosniff'); });\nexport default app;\n" };
-  ok("nosniff tells: nothing of a test's server, where the app's own code sets the header on all", !told('nosniff', all).length);
+  const all = { ...stub, 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }] }] }) };
+  ok("nosniff tells: nothing of a test's server, where the app's own settings send the header with all", !told('nosniff', all).length);
   tells('nosniff', "a test's server, where no code of the app does", stub, /The server at test\/stub\.test\.js:2 sets no X-Content-Type-Options, and no other file that was read sets one/, /The project sets no/);
 
   const U = 'secret-in-url';
@@ -3895,9 +3893,10 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   none('the params of a message', at("agent.send({ jsonrpc: '2.0', method: 'session/prompt', params: { sessionId, prompt } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }));
   tells(U, 'the params of a method, where a client that reads params is installed', at("bot.ask({ method: 'sendMessage', params: { token } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }), /^info .*no HTTP call was seen to take that object/);
   tells(U, 'params, where code of the project makes a query of such an object', at('ask({ params: { token } });', { 'src/ask.js': 'export const ask = ({ params }) => fetch(`/a?${new URLSearchParams(params)}`);\n' }), /src\/a\.js:1 puts .*in an object called params/);
-  none('a path parameter, where no client reads params', at('callRoute(getRoute, { params: { token } });'));
-  none('a kit that only tests load', { 'kit/routes.js': "import { it } from 'vitest';\nit('a', () => fetch(`/api/me?token=${token}`));\n" });
-  none('a fake that only a test imports', { 'src/testing/fake.js': 'export const ask = () => fetch(`/api/me?token=${token}`);\n', 'src/a.test.js': "import { it } from 'node:test';\nimport { ask } from './testing/fake.js';\nit('a', ask);\n" });
+  tells(U, 'a path parameter', at('callRoute(getRoute, { params: { token } });'), /^info .*no HTTP call was seen to take that object/);
+  tells(U, 'an otpauth address that a service draws', at("const uri = `otpauth://totp/a?secret=${secret}`;\nconst img = `https://draw.example/?data=${encodeURIComponent(uri)}`;"), /^info .*part of the address at line 2 too/);
+  tells(U, 'a kit that only tests load', { 'kit/routes.js': "import { it } from 'vitest';\nit('a', () => fetch(`/api/me?token=${token}`));\n" }, /^info .*kit\/routes\.js:1 imports a test runner/);
+  tells(U, 'a fake that only a test imports', { 'src/testing/fake.js': 'export const ask = () => fetch(`/api/me?token=${token}`);\n', 'src/a.test.js': "import { it } from 'node:test';\nimport { ask } from './testing/fake.js';\nit('a', ask);\n" }, /^info .*src\/a\.test\.js:1 imports a test runner/);
   tells(U, 'the same file, which the app imports too', { 'src/testing/fake.js': 'export const ask = () => fetch(`/api/me?token=${token}`);\n', 'src/a.test.js': "import { it } from 'node:test';\nimport { ask } from './testing/fake.js';\nit('a', ask);\n", 'src/main.js': "import { ask } from './testing/fake.js';\nask();\n" }, /^error /);
   tells('pii-in-url', 'a page that asks for a code', at("app.post('/register', (c) => c.redirect(`/verify?email=${encodeURIComponent(email)}`));"), /name a step such as confirming an account/, /used once|Referer/);
   tells('pii-in-url', 'a request to another server', at('export const find = async (email) => { const r = await fetch(`${base}/people?email=${email}`); return r.json(); };'), /^warning .*the address of a request/, /history|Referer/);
@@ -3912,7 +3911,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const claims = "JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())";
   const fake = `export const who = (token) => ${claims}.sub;\n`;
   const run = "import { it } from 'node:test';\nimport { who } from './testing/who.js';\nit('a', () => who('a'));\n";
-  ok(`${J} tells: nothing of a fake that only a test imports`, !told(J, { 'src/testing/who.js': fake, 'src/a.test.js': run }).length);
+  tells(J, 'a fake that only a test imports', { 'src/testing/who.js': fake, 'src/a.test.js': run }, /^info .*src\/a\.test\.js:1 imports a test runner/);
+  tells(J, 'a fake that a page names too', { 'src/testing/who.js': fake, 'src/a.test.js': run, 'src/App.vue': "<script setup>\nimport { who } from './testing/who.js';\n</script>\n" }, /^info /, /imports a test runner/);
   const handler = `import { it } from 'node:test';\nimport { GET } from './route.js';\nit('a', () => GET());\n`;
   const get = `export function GET(req) {\n  const token = req.headers.get('authorization');\n  return Response.json(${claims});\n}\n`;
   tells(J, 'a route that runs by its place, which only a test imports', { 'app/api/me/route.js': get, 'app/api/me/route.test.js': handler }, /^error app\/api\/me\/route\.js:3/);
@@ -3934,6 +3934,9 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(F, 'a count for each name', db('', 'json', 'select json_object_agg(owner, n) from (select owner, count(*) as n from public.meals group by owner) x'), /^error /);
   tells(F, 'a row found by the token its caller brings', db('p_token text', 'void', 'delete from public.meals m where m.token::text = p_token'), /^info .*Its body writes to tables\..*by a token that its caller must bring/);
   const body = (b, args = 'p_token text') => db(args, 'void', b);
+  tells(F, 'an argument named as the column, which is the column', db('token uuid', 'void', 'delete from public.meals where token = token'), /^error /);
+  tells(F, 'the same behind the name of the table', db('token uuid', 'void', 'delete from public.meals m where m.token = token'), /^error /);
+  tells(F, "the same behind the function's own name", db('token uuid', 'void', 'delete from public.meals m where m.token = f.token'), /^info .*by a token that its caller must bring/);
   for (const [how, files] of [
     ['a token, beside an insert', body('delete from public.meals m where m.token::text = p_token; insert into public.meals (owner) values (p_token)')],
     ['a token, beside a select of everything', body('update public.meals set grams = 0 where token::text = p_token; select count(owner) from public.meals')],
