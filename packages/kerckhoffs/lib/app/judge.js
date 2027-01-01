@@ -704,7 +704,7 @@ const onlyAdmin = once((f) => !!(holdsBit(f) || (f.eq && f.t && f.eq.some((v) =>
   // const admin = role === 'admin' || ADMIN_EMAILS.has(email)
   || (f.t && f.v?.k === 'any' && f.v.alts.some((a) => !(a.v.k === 'c' && !a.v.v)) && f.v.alts.every((a) => (a.v.k === 'c' && !a.v.v) || adminAt(a.v.k === 'c' ? [...a.facts] : [...a.facts, ...(a.v.when?.T ?? [fact({ v: a.v, t: true })])])))
   // ADMIN_EMAILS.has(me.email), a list whoever deploys the app writes.
-  || (f.t && !!f.v?.call && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && (f.v.args ?? []).some((a) => proof(a) === 'yes') && !!find(f.v.recv.store ?? f.v.recv, (w) => /(?:^|_)admins?(?:_|$)/i.test(w.name ?? '') && (!!w.env || !!w.recv?.env || w.recv?.name === 'process.env')))
+  || (f.t && !!f.v?.call && ['has', 'includes'].includes(f.v.name) && !!f.v.recv && (f.v.args ?? []).some((a) => proof(a) === 'yes') && !!find(f.v.recv.store?.k ? f.v.recv.store : f.v.recv, (w) => /(?:^|_)admins?(?:_|$)/i.test(w.name ?? '') && (!!w.env || !!w.recv?.env || w.recv?.name === 'process.env')))
   || ranked(f)
   || (f.how === 'either' && f.ways.every((w) => w.fact && adminAt([w.fact])))));
 export const adminAt = (facts) => facts.some(onlyAdmin);
