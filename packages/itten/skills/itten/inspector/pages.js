@@ -10,7 +10,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { app, filesIn, short, unreadSaid } from './app.js';
+import { app, filesIn, pathOf, short, unreadSaid } from './app.js';
 import { NO_WORKER, readOnly } from './inspect.js';
 import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, bad, EXIT } from './usage.js';
 
@@ -63,15 +63,15 @@ export function choose(start, links, also = []) {
 
 // ----------------------------------------------------- one look at a page
 async function visit(browser, url, held) {
-  const began = Date.now(), { origin } = new URL(url), asked = new URL(url).pathname;
+  const began = Date.now(), { origin } = new URL(url), asked = pathOf(url);
   const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width: 1280, height: 900 }, colorScheme: 'light', acceptDownloads: false });
-  let last = url, status = null;
+  let last = url, status = null, loads = 0, building = false;
   try {
     await readOnly(ctx, held);
     const page = await ctx.newPage();
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
-    page.on('request', (r) => { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) last = r.url(); });
-    page.on('response', (r) => { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) status = r.status(); });
+    page.on('request', (r) => { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) { last = r.url(); loads += r.url().split('#')[0] === url.split('#')[0]; } });
+    page.on('response', (r) => { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) status = r.status(); else if (r.status() >= 500 && /^(script|stylesheet)$/.test(r.request().resourceType())) building = true; });
     const failed = await page.goto(url, { waitUntil: 'load', timeout: 30000 }).then(() => null, (e) => String(e.message).split('\n')[0].replace(/^page\.goto: /, '').slice(0, 120));
     if (!failed) {
       await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
@@ -82,16 +82,16 @@ async function visit(browser, url, held) {
     const facts = await page.evaluate(() => ({
       passwords: [...document.querySelectorAll('input[type=password]')].filter((i) => i.getClientRects().length).length,
       links: [...document.querySelectorAll('a[href]')].filter((a) => a.origin === location.origin).slice(0, 2000).map((a) => ({
-        path: a.pathname + a.search,
+        path: a.pathname + a.search + (/^#!?\/./.test(a.hash) ? a.hash : ''),
         text: [a.innerText, a.getAttribute('aria-label'), a.title, ...[...a.querySelectorAll('img[alt], svg title')].map((i) => i.alt ?? i.textContent)].filter(Boolean).join(' ').slice(0, 300),
         method: ['data-method', 'data-turbo-method', 'data-confirm', 'data-turbo-confirm', 'hx-post', 'hx-delete'].some((n) => a.hasAttribute(n)),
         download: a.hasAttribute('download'),
       })),
     }));
-    const path = new URL(page.url()).pathname, moved = same(path) !== same(asked);
+    const path = pathOf(page.url()).split('?')[0], moved = same(path) !== same(asked);
     // The sign-in page itself can be read by anyone; a page that turns into it was not seen.
     const door = status === 401 || status === 403 || (moved && DOOR.test(path) && !DOOR.test(asked)) || (facts.passwords === 1 && !WANTS_PASSWORD.test(asked));
-    return { asked, path, status, door, links: facts.links, ms: Date.now() - began };
+    return { asked, path, status, door, links: facts.links, ready: !building && loads < 2, ms: Date.now() - began };
   } catch (e) {
     return { asked, failed: String(e.message).split('\n')[0].slice(0, 120), ms: Date.now() - began };
   } finally { await ctx.close().catch(() => {}); }
@@ -106,21 +106,24 @@ export async function pages(url, { src = null, only = null, also = [], seconds =
   let first, spent = 0;
   const landed = new Set(), sent = new Set();
   // By the page it was sent from, as the page was called then.
-  const held = (at) => { const u = new URL(at); if (u.origin === origin) sent.add(same(u.pathname)); };
+  const held = (at) => { const u = new URL(at); if (u.origin === origin) sent.add(same(pathOf(at).split('?')[0])); };
+  // A dev server builds a page when it is first asked for, and turns away a script or loads the page again until it has.
+  const ready = async (at) => { let v; for (let i = 0; i < 3 && !v?.ready; i++) { v = await visit(browser, at, held); if (v.ready === undefined) break; } return v; };
   try {
-    first = await visit(browser, url, held);
+    first = await ready(url);
     read.push(url);
     if (first.path) landed.add(same(first.path));
     if (first.door) door.push(pathname);
     spent = first.ms * READS + READ_MS;
-    const { go, acts, alike } = choose(first.path ?? pathname, first.links ?? [], also);
+    const drawn = (first.links ?? []).find((l) => /#!?\//.test(l.path))?.path.split(/(?<=#!?)\//)[0];
+    const { go, acts, alike } = choose(first.path ?? pathname, first.links ?? [], drawn ? also.map((p) => drawn + p) : also);
     left.acts = acts;
     left.more = alike + Math.max(0, go.length - (MOST - 1));
     const list = first.failed || first.away ? [] : go.slice(0, MOST - 1);
     for (const [i, path] of list.entries()) {
       // What is still to be read counts too, so the list ends short and says so instead of being stopped.
       if (Date.now() - began + spent > seconds * 1000) { left.time = list.length - i; break; }
-      const v = await visit(browser, origin + path, held);
+      const v = await ready(origin + path);
       if (v.door || v.away) door.push(path);
       else if (v.failed || v.status >= 400) failed.push(`${short(path)} ${v.failed ? `did not open (${v.failed})` : `answered ${v.status}`}`);
       else if (!landed.has(same(v.path))) { landed.add(same(v.path)); read.push(origin + path); spent += v.ms * READS + READ_MS; }

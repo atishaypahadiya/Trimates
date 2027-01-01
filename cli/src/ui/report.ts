@@ -145,8 +145,10 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
   }
   if (section === 'Still open' && f.fix?.state === 'open' && FROM_THE_STOP.test(f.fix.reason)) return `${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}, ` : ''}not checked: the run was stopped`;
   if (section === 'Still open' && f.fix?.state === 'open') return `${f.inspector === 'erlang' && f.proof.state !== 'proved' ? 'found by reading the code, not seen happen. ' : ''}${f.fix.attempts ? `${s(f.fix.attempts, 'attempt')}: ` : ''}${printable(f.fix.reason)}`;
+  // A place in the page says little to a person, so what was seen there stands under it; opened, the whole of it does.
+  if (f.closer) return expanded ? undefined : firstSentence(f.message);
   // With several apps each says why it was not tried under its own rows, and the one thing to do when known.
-  if ((section === 'To review' || f.closer) && f.proof.state === 'couldnt-test' && !unproved) {
+  if (section === 'To review' && f.proof.state === 'couldnt-test' && !unproved) {
     const can = whatYouCanDo(printable(f.proof.reason));
     // One that was seen, or looked for, has been tested: only what that is worth is open.
     return `${/^(?:not )?seen on the copy(?:, but| with) /.test(f.proof.reason) ? '' : 'not tested: '}${printable(f.proof.reason)}${can ? `. What you can do: ${can}` : ''}`;
@@ -157,6 +159,8 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
   if (section === 'Proved' && f.proof.state === 'proved' && f.proof.unset) return 'seen on a copy that ran without NODE_ENV=production, since the app did not start with it';
   return undefined;
 }
+
+const firstSentence = (message: string) => printable(message).replace(/\s*\((?:WCAG|[A-Z]{3}-\d)[^)]*\)/g, '').split(/(?<=[.!?])\s/)[0]!;
 
 // What a finding's place is: its file and line, or the route or resource it is on.
 const placeOf = (f: ProvedFinding) => printable(f.file);
@@ -256,6 +260,7 @@ function pageRows({ read, door, failed, held, left, unread, noCode, dropped, sma
     ...(left.acts ? [row(s(left.acts, 'address', 'addresses'), `not opened, since ${left.acts === 1 ? 'it' : 'they'} may change something`)] : []),
     ...(left.more ? [row(s(left.more, 'more page'), `Trimates opens up to ${PAGES_MOST}, and one of each kind`)] : []),
     ...(left.time ? [row(s(left.time, 'page'), 'no time was left')] : []),
+    ...(read.length === 1 && !door.length && !failed.length && !left.acts && !left.more && !left.time ? [row('Any other page', `none is linked on ${named(read)} or named in the code Trimates can read, and it clicks nothing to find one`)] : []),
     ...(noCode ? [row('Where a fix goes', 'there is no committed code to read')] : []),
     ...(unread ? [row(s(unread, 'file'), 'could not be read, so an edit may miss a place')] : []),
     ...(dropped ? [row(`The edits of ${s(dropped, 'finding')}`, 'left out: they don’t fit the code in your folder')] : []),
@@ -411,13 +416,21 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
           if (r.place) out.push(...(r.placeIsPath ? hardWrap([place], Math.max(1, width - lead)) : wrap([place], Math.max(1, width - lead))).map((l) => [under, ...l]));
         }
         const manyFiles = new Set(r.findings.map((f) => f.file)).size > 1;
-        if (expanded)
+        if (expanded) {
+          // What is said in the same words of several places is said once, after all of them.
+          const told = new Map<string, ProvedFinding[]>();
           for (const f of r.findings) {
+            const key = f.design ? JSON.stringify(f.design) : JSON.stringify([f.rule, f.message, evidenceOf(f)]);
+            told.set(key, [...(told.get(key) ?? []), f]);
+          }
+          for (const [f, ...others] of [...told.values()] as [ProvedFinding, ...ProvedFinding[]][]) {
             // The row already says where when it is one file; a rule names its line only when several share the row.
-            const at = manyFiles ? ` in ${printable(f.file)}${f.line ? `:${f.line}` : ''}` : r.findings.length > 1 && f.line ? ` at line ${f.line}` : '';
+            const all = [f, ...others];
+            const at = manyFiles ? ` in ${listed(all.map((x) => `${printable(x.file)}${x.line ? `:${x.line}` : ''}`))}` : r.findings.length > 1 && f.line ? ` at ${all.length === 1 ? 'line' : 'lines'} ${listed(all.flatMap((x) => (x.line ? [String(x.line)] : [])))}` : '';
             const said = [`${f.rule}${at}`, printable(f.message), ...(f.design ? designSaid(f, true) : []), evidenceOf(f)].filter((x): x is string => Boolean(x));
             for (const para of said) out.push(...wrap([{ text: para, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));
           }
+        }
         // A reason neighbours share is said once, under the last of them.
         const next = secRows[i + 1];
         if (r.detail && next?.detail !== r.detail) out.push(...wrap([{ text: r.detail, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));

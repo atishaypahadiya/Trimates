@@ -36,6 +36,8 @@ const most = (xs, key) => [...by(xs, key)].sort((a, b) => b[1].length - a[1].len
 const pagesOf = (xs) => [...new Set(xs.flatMap((x) => x.on ?? [x.page]))].sort();
 // An id says nothing to a reader, so it is left out of a sentence. The report's fields keep it.
 export const short = (text) => text.replace(/([/=])(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,}|\d{7,}|(?=\w*\d)(?=\w*[a-z])\w{18,})(?![\w-])/gi, '$1…');
+// An app that draws its pages itself may keep their address after a #: /#/edit is a page, #top is a place on one.
+export const pathOf = (url) => { const u = new URL(url), route = /^#!?\/./.test(u.hash) ? u.hash : ''; return u.pathname + u.search + route; };
 const shortly = (paths) => and([...new Set(paths.map(short))]);
 const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
 
@@ -156,7 +158,7 @@ async function readPage(browser, url, width, held) {
     await within(TIMEOUTS.load * 1000, `loading ${url}`, () => load(page, url));
     got.status = answer?.status() ?? null;
     got.type = answer?.headers()['content-type'] ?? '';
-    got.path = new URL(page.url()).pathname + new URL(page.url()).search;
+    got.path = pathOf(page.url());
     if (/[/+]json\b/.test(got.type)) return { ...got, raw: true };
     const facts = await within(TIMEOUTS.check * 1000, `measuring ${url}`, () => page.evaluate(measures));
     const src = await attach(page), cache = new Map();
@@ -513,7 +515,7 @@ export async function app(urls, o = {}) {
   try {
     for (const url of [...new Set(urls)]) {
       for (const width of [PHONE, DESK]) {
-        const shown = new URL(url).pathname;
+        const shown = pathOf(url);
         try {
           const p = await readPage(browser, url, width, o.held);
           if (!p.raw && p.status >= 400) { missed.push(`${shown} answered ${p.status}`); break; }

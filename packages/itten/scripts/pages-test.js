@@ -129,6 +129,15 @@ export async function run({ quiet = true } = {}) {
     is('a script that was being rebuilt is no fault, one that never comes is', [await looked('map'), await looked('stuck')], [0, 1]);
     dev.close();
 
+    // An app that draws its own pages after a #, and whose server is still building the script that draws them when it is first asked.
+    let drawn = 0;
+    const view = `const V = { '#/edit': '<label>Shelf <input class="field"></label>', '#/team': '<p>Team</p>' };
+      document.body.innerHTML = V[location.hash] ?? '<a href="#/edit">Edit</a> <a href="#/team">Team</a> <a href="#/edit?id=3">Three</a> <a href="#/delete">Delete all</a> <a href="#top">Top</a>';`;
+    const one = await shop({ '/': html('<script src="/draw.js"></script>'), '/draw.js': () => (drawn++ ? [200, view] : [504]) });
+    const h = await pages(one.url, { quiet }).finally(one.close);
+    is('pages after a #, of an app that was not ready at first', [h.pages.read, h.pages.left.acts], [['/', '/#/edit', '/#/team'], 2]);
+    is('a finding of such a page names it', h.findings.find((f) => f.check === 'field-text-phone')?.itten.pages, ['/#/edit']);
+
     const big = await shop(Object.fromEntries([['/', html(Array.from({ length: 14 }, (_, i) => `<a href="/${'abcdefghijklmn'[i]}-page">${i}</a>`).join(' '))], ...Array.from({ length: 14 }, (_, i) => [`/${'abcdefghijklmn'[i]}-page`, html(`<p>${i}</p>`)])]));
     const few = await pages(big.url, { quiet, seconds: 12 });
     is('a list ended by its time says so', [few.pages.left.time > 0, few.pages.read.length + few.pages.left.time + few.pages.left.more], [true, 15]);

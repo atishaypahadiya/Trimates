@@ -51,6 +51,23 @@ describe("a run's report", () => {
     };
     const plan: RunPlan = { ...PLAN, fix: false, parts: [{ inspector: 'itten', reads: 'up to 10 pages of the running app, from http://localhost:5173/' }] };
 
+    it('says that one page was all it found, and what the closer look saw in words', () => {
+      const one: PartResult = { inspector: 'itten', findings: [k({ inspector: 'itten', rule: 'overflow', severity: 'high', file: 'nav > a', message: 'Sticks out 31 px past the right edge; the page scrolls sideways (WCAG 1.4.10, LAY-03). Let it wrap.', closer: true })], pages: { read: ['/'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } };
+      const said = text(reportLines({ parts: [one], plan }, 400)).join('\n');
+      expect(said).toMatch(/Any other page +none is linked on \/ or named in the code Trimates can read, and it clicks nothing to find one/);
+      expect(said).toMatch(/Sticks out 31 px past the right edge; the page scrolls sideways\.\n/);
+      expect(said).not.toContain('not tested');
+      expect(text(reportLines({ parts: [{ ...one, pages: { ...one.pages!, left: { acts: 1, more: 0, time: 0 } } }], plan }, 400)).join('\n')).not.toContain('Any other page');
+    });
+
+    it('tells a note that several files share once, with each of its places', () => {
+      const note = (file: string, line: number, message = 'Nothing caps the requests in flight.') => k({ inspector: 'erlang', rule: 'no-load-shedding', severity: 'info', file, line, look: 'good-practice', message });
+      const said = text(reportLines({ parts: [{ inspector: 'erlang', findings: [note('a/one.ts', 5), note('b/two.ts', 59), note('b/three.ts', 7, 'Another thing.')] }], plan: PLAN }, 400, true)).join('\n');
+      expect(said.match(/Nothing caps the requests in flight\./g)).toHaveLength(1);
+      expect(said).toContain('no-load-shedding in a/one.ts:5 and b/two.ts:59');
+      expect(said).toContain('no-load-shedding in b/three.ts:7');
+    });
+
     it('keeps the order of the list, tells each edit with its place, says once why none went in, and what nobody looked at', () => {
       expect(text(reportLines({ parts: [PART], plan }, 400))).toMatchInlineSnapshot(`
         [
@@ -67,7 +84,7 @@ describe("a run's report", () => {
           "",
           "  In a closer look at the first page",
           "    high    Contrast, in dark mode             body > p",
-          "            not tested: x",
+          "            contrast message",
           "",
           "  Not checked",
           "    1 page behind a sign-in                    /account; Trimates signs in nowhere",
