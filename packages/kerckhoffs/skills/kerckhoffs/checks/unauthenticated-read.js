@@ -173,7 +173,9 @@ export function shutAt(follow, ctx, r, uses, h, node) {
 export function closedFor(quiet, follow, ctx, r, uses, h, node) {
   if (shutAt(follow, ctx, r, uses, h, node).some((held) => quiet.weigh(held))) return false;
   const closed = closedBy(follow, ctx, r, uses, h, node);
-  if (closed === false) quiet.sign(true, 'something in front of it looks like a check of who is calling, and that it refuses a stranger was not followed');
+  // Both are told from a route with nothing in front of it: front is why it may be shut.
+  if (closed === false) quiet.sign(true, (quiet.front = 'something in front of it looks like a check of who is calling, and that it refuses a stranger was not followed'));
+  else if (closed) quiet.front = closed;
   return closed || null;
 }
 
@@ -286,7 +288,7 @@ export function run(root) {
       const at = { file: op.f.file, line: op.node.loc.start.line };
       const mounts = r.kind ? [] : mountedAt(follow, file).slice(0, 3);
       const locations = [...(at.file === route.file && at.line === route.line ? [route] : [route, at]), ...mounts];
-      const f = made(r, file, locations, `${named(r)} (${file}:${r.line}${mounts.length ? `, mounted at ${mounts.map((x) => `${x.file}:${x.line}`).join(' and ')}` : ''}) answers anyone, signed in or not, with ${said}${picked.how === 'one' ? `, asked for by ${picked.by}, a number that counts up` : ''}${signed || doubt ? '' : ', and nothing in the project signs anyone in'}. Refuse whoever is not signed in before the query runs, and answer only with rows the caller may see.`);
+      const f = made(r, file, locations, `${named(r)} (${file}:${r.line}${mounts.length ? `, mounted at ${mounts.map((x) => `${x.file}:${x.line}`).join(' and ')}` : ''}) ${quiet.front ? `answers with ${said}, and ${quiet.front}` : `answers anyone, signed in or not, with ${said}`}${picked.how === 'one' ? `, asked for by ${picked.by}, a number that counts up` : ''}${signed || doubt ? '' : ', and nothing in the project signs anyone in'}. ${quiet.front ? 'See that it turns away everyone who is not signed in' : 'Refuse whoever is not signed in before the query runs'}, and answer only with rows the caller may see.`);
       findings.push(quiet.tell(doubt ? byHand(f, doubt) : f));
     }
   });

@@ -55,8 +55,10 @@ export function gather(findings) {
     const where = project === '.' ? 'this project' : project;
     const list = [...routes.values()];
     const checks = [...new Set([...whole, ...list.flatMap((r) => r.checks)])].sort();
+    // A file that was not read to its end is no route: it may add some, or none.
+    const files = new Set(list.filter((r) => !r.method && !r.path).map((r) => `${r.file}:${r.line}`)).size;
     const places = new Set(list.map((r) => `${r.method} ${r.path} ${r.file}:${r.line}`)).size;
-    const at = (r) => `${[r.method, r.path].filter(Boolean).join(' ') || 'a route'} (${r.file}:${r.line})`;
+    const at = (r) => `${[r.method, r.path].filter(Boolean).join(' ') || 'code that may add routes'} (${r.file}:${r.line})`;
     const causes = new Map();
     for (const r of list) {
       const [cause, by = null] = causeOf(r.why);
@@ -69,11 +71,14 @@ export function gather(findings) {
     for (const c of causes.values()) c.look = c.all.map((r, i) => [r, i]).sort(([a, i], [b, j]) => (weights.get(b) ?? 0) - (weights.get(a) ?? 0) || i - j).slice(0, 3).map(([r]) => r);
     const lines = [...causes.values()].sort((a, b) => b.routes.size - a.routes.size);
     const few = (names) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
-    const line = (c) => (c.routes.size === 1 && places === 1 ? `${at(c.all[0])}: ${c.all[0].why}` : `${c.routes.size === 1 ? '1 route' : `${c.routes.size} routes`}: ${c.by.size ? c.cause.replace('a package', few([...c.by])) : c.cause}, ${c.routes.size > 3 ? `look first at ${c.look.map(at).join(', ')}` : `at ${[...c.routes].join(', ')}`}`);
-    const all = whole.length ? `No ${framework} route in ${where} was judged by ${whole.join(', ')}: ${first.where.locations[0].file}:${first.where.locations[0].line} says the project uses ${framework}${framework === 'NestJS' ? ', and those checks do not read its routes' : ', and none that was read serves it'}.` : '';
+    const line = (c) => (c.routes.size === 1 && places === 1 ? `${at(c.all[0])}: ${c.all[0].why}` : `${c.routes.size === 1 ? '1' : c.routes.size} ${c.all.some((r) => r.method || r.path) ? 'route' : 'place'}${c.routes.size === 1 ? '' : 's'}: ${c.by.size ? c.cause.replace('a package', few([...c.by])) : c.cause}, ${c.routes.size > 3 ? `look first at ${c.look.map(at).join(', ')}` : `at ${[...c.routes].join(', ')}`}`);
+    const by = first.where.locations[0];
+    // The two that are read and the rest are not the same silence.
+    const all = !whole.length ? '' : ['Hono', 'Fastify'].includes(framework) ? `No ${framework} route was found in ${where}, so none was judged by ${whole.join(', ')}. ${by.file}:${by.line} depends on ${framework}: if that code serves requests, its routes stand somewhere this scan did not find them.`
+      : `No ${framework} route in ${where} was judged by ${whole.join(', ')}: those checks do not read ${framework}, which ${by.file}:${by.line} says the project uses.`;
     const unread = [...gaps.values()];
     const missed = unread.length ? `Of how the app is set up: ${unread[0].why} (${unread[0].file}:${unread[0].line})${unread.length > 1 ? `, and ${unread.length - 1} more like it` : ''}.` : '';
-    const parts = list.length ? `${places === 1 ? `One ${framework} route` : `${places} ${framework} routes`} in ${where} could not be judged by every check: ${lines.slice(0, 5).map(line).join('; ')}${lines.length > 5 ? `; and ${lines.length - 5} other ${lines.length === 6 ? 'reason' : 'reasons'}` : ''}${places > 1 ? '. Every route, its reason and the checks are in notJudged' : ` [${checks.join(', ')}]`}.` : '';
+    const parts = list.length ? `${[places > files && (places - files === 1 ? `${files ? 'one' : 'One'} ${framework} route` : `${places - files} ${framework} routes`), files && `${files === 1 ? `${places > files ? 'one' : 'One'} place` : `${files} places`} that may add ${places > files ? 'more' : `${framework} routes`}`].filter(Boolean).join(' and ')} in ${where} could not be judged by every check: ${lines.slice(0, 5).map(line).join('; ')}${lines.length > 5 ? `; and ${lines.length - 5} other ${lines.length === 6 ? 'reason' : 'reasons'}` : ''}${places > 1 ? '. Every route, its reason and the checks are in notJudged' : ` [${checks.join(', ')}]`}.` : '';
     const locations = list.length ? list.slice(0, 50).map((r) => ({ file: r.file, line: r.line })) : first.where.locations;
     const { strength, cwe, top10 } = first.kerckhoffs;
     out.push(finding({

@@ -530,12 +530,12 @@ for (const signup of [true, false]) {
   writeFileSync(join(l, 'rb-api', 'config.ru'), "require_relative 'app'\nrun Sinatra::Application\n");
   mkdirSync(join(l, 'go-cli', 'vendor', 'example.com', 'srv'), { recursive: true });
   writeFileSync(join(l, 'go-cli', 'vendor', 'example.com', 'srv', 'srv.go'), 'package srv\n\nimport "net/http"\n\nfunc Run() { http.ListenAndServe(":0", nil) }\n');
-  const notes = scan(l, { only: [DD] }).findings.filter((f) => f.fingerprint.includes('|not-read|')).map((f) => `${f.where.locations[0].file}:${f.where.locations[0].line} ${f.message.split(', and ')[0]}`).sort();
+  const notes = scan(l, { only: [DD] }).findings.filter((f) => f.fingerprint.includes('|not-read|')).map((f) => `${f.where.locations[0].file}:${f.where.locations[0].line} ${f.message}`).sort();
   ok('languages not read: PHP files with no composer.json and a Rack config.ru are noted where they serve; vendored Go code is not the project\'s', notes.join(' / ') === [
-    'go-api/main.go:6 Routes in Go are not read: go-api/main.go:6 imports net/http and serves it',
-    'php-site/public/index.php:1 Routes in PHP are not read: php-site/public/index.php:1 is served by PHP directly',
-    'py-api/requirements.txt:2 Routes in Python are not read: py-api/requirements.txt:2 depends on fastapi',
-    'rb-api/config.ru:1 Routes in Ruby are not read: rb-api/config.ru:1 is a Rack application',
+    'go-api/main.go:6 deny-by-default does not read routes in Go, so it did not judge whether its routes need a signed-in caller by default: go-api/main.go:6 imports net/http and serves it. Nothing here says they are safe: check them by hand.',
+    'php-site/public/index.php:1 deny-by-default does not read routes in PHP, so it did not judge whether its routes need a signed-in caller by default: php-site/public/index.php:1 is served by PHP directly. Nothing here says they are safe: check them by hand.',
+    'py-api/requirements.txt:2 deny-by-default does not read routes in Python, so it did not judge whether its routes need a signed-in caller by default: py-api/requirements.txt:2 depends on fastapi. Nothing here says they are safe: check them by hand.',
+    'rb-api/config.ru:1 deny-by-default does not read routes in Ruby, so it did not judge whether its routes need a signed-in caller by default: rb-api/config.ru:1 is a Rack application. Nothing here says they are safe: check them by hand.',
   ].join(' / '), notes.join(' / '));
   const g = copy(DD, 'outside-guarded', { twin: 'clean' });
   const h = join(g, 'admin', 'server.js');

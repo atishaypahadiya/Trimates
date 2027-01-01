@@ -156,7 +156,7 @@ function firstHolding(ctx, from, w, test) {
 
 // What a NestJS route is sent that may be what lets the caller in, on any stage of its work.
 const KEY = /^(?:[\w-]*(?:token|password|secret|signature)(?:_?header)?|credential|assertion)$/i;
-const toldKey = (key) => `it is sent ${key}, and whether a wrong one is refused was not followed`;
+const toldKey = (key) => `it reads ${key} from the request, and whether a wrong one is refused was not followed`;
 function sentKey(follow, home, route) {
   for (const { r: { handler: { from, to, req } }, ctx: { tokens } } of stagesOf(follow, home, route)) {
     for (let i = from; req && i <= to; i++) {

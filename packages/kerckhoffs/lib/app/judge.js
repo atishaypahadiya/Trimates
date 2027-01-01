@@ -979,6 +979,9 @@ export function operations(trace) {
   if (trace.operations) return trace.operations;
   const inner = new Set();
   for (const e of trace.events) if (e.type === 'call') for (let at = e.v.recv; at; at = at.recv) inner.add(at);
+  // What is done with the answer, in another file perhaps, is not where the change is.
+  const at = new Map(trace.events.filter((e) => e.type === 'call').map((e) => [e.v, e]));
+  for (const e of at.values()) { const op = !inner.has(e.v) && dataOp(e.v); const made = op && e.v.name !== op.call && chain(e.v).findLast((l) => l.name === op.call && at.has(l.v)); if (made) e.stands = at.get(made.v); }
   trace.operations = trace.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'call' && !inner.has(e.v))
     .map(({ e, i }) => { const op = dataOp(e.v); return { e, i, op: op?.call === 'save' ? { ...op, rows: [...op.rows, ...saved(trace, i, e.v)] } : flushed(trace, e.v, i) ?? op }; });
   return trace.operations;
@@ -1878,7 +1881,7 @@ export function handsOver(trace) {
   return to && all.every((e) => e.v.k === 'x') ? `it passes the request on to ${chain(to.v).slice(-2).map((l) => l.name).filter(Boolean).join('.')}(), which is not read` : null;
 }
 export const endpointOf = (r, asAll = 'POST') => ({ method: r.method === 'ALL' ? asAll : r.method, route: r.path });
-export const place = (e) => ({ file: e.file, line: e.line, ...(e.column ? { column: e.column } : {}) });
+export const place = ({ stands, ...own }) => { const e = stands ?? own; return { file: e.file, line: e.line, ...(e.column ? { column: e.column } : {}) }; };
 
 // An event every handler of the app listens to: the same few calls, reached in
 // over a thousand ways, took a check ten minutes each.
@@ -1941,7 +1944,7 @@ function notJudged(root, check, meta, says, open) {
   for (const o of open) { const key = `${o.framework}\0${projectOf(root, o.file) ?? '.'}`; if (!by.has(key)) by.set(key, []); by.get(key).push(o); }
   return [...by].map(([key, list]) => {
     const [framework, project] = key.split('\0');
-    const say = (o) => `${[o.method, o.path].filter(Boolean).join(' ') || 'a route'} (${o.file}:${o.line}): ${o.why}`;
+    const say = (o) => `${[o.method, o.path].filter(Boolean).join(' ') || 'code that may add routes'} (${o.file}:${o.line}): ${o.why}`;
     const locations = list.slice(0, 50).map((o) => ({ file: o.file, line: o.line }));
     return finding({
       specialist: 'kerckhoffs', check, severity: 'info',

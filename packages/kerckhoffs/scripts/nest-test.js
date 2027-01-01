@@ -41,7 +41,7 @@ function app(method, service, more = {}) {
 function says(label, check, want, method, service, more) {
   let got;
   try {
-    const hit = app(method, service, more).find((f) => f.check === check && (f.where.endpoints?.length || check === 'sql-concat') && !/are not read/.test(f.message));
+    const hit = app(method, service, more).find((f) => f.check === check && (f.where.endpoints?.length || check === 'sql-concat') && !/does not read routes in NestJS/.test(f.message));
     got = hit ? (hit.severity === 'info' ? 'look' : hit.severity === 'warning' ? 'error' : hit.severity) : null;
   } catch (e) { got = e.stack; }
   const ok = got === want;
@@ -125,7 +125,7 @@ says('a device put down for messages is no sign-up', 'auth-rate-limit', null, "@
 
 // Whether a check says that it did not judge the routes, or not all of them.
 function left(label, check, want, method, service = ADD, more) {
-  const got = app(method, service, more).filter((f) => f.check === check && /NestJS/.test(f.message) && f.kerckhoffs?.notJudged).map((f) => (/are not read/.test(f.message) ? 'none' : 'some'))[0] ?? null;
+  const got = app(method, service, more).filter((f) => f.check === check && /NestJS/.test(f.message) && f.kerckhoffs?.notJudged).map((f) => (/does not read routes in NestJS/.test(f.message) ? 'none' : 'some'))[0] ?? null;
   if (got !== want) failed++;
   console.log(`${got === want ? 'ok  ' : 'FAIL'} ${check}: ${label}${got === want ? '' : `\n     want ${want}, got ${got}`}`);
 }
@@ -162,8 +162,8 @@ is('ssrf', 'and not one whose address is written there', web("@Post('test') test
 
 {
   const told = (method, service = ADD, more) => { const all = app(method, service, more); const f = all.find((x) => x.check === 'unauthenticated-write' && x.where.endpoints?.length); return [f?.kerckhoffs.byHand?.why ?? null, /never ask|ask nobody/.test(all.find((x) => x.check === 'route-callers')?.message ?? '')]; };
-  is('unauthenticated-write', 'a hook that is sent a signature says so', told("@Post('hook') hook(@Headers('x-signature') signature: string, @Body() dto: NoteDto) { this.checks.hold(signature); return this.notes.add(dto); }"), ['it is sent x-signature, and whether a wrong one is refused was not followed', false]);
-  is('unauthenticated-write', 'and where the header has a name of its own', told("@Post('hook') hook(@Req() req: any, @Body() dto: NoteDto) { const signature = req.headers[SIGNATURE_HEADER]; this.checks.hold(signature); return this.notes.add(dto); }")[0], 'it is sent signature, and whether a wrong one is refused was not followed');
+  is('unauthenticated-write', 'a hook that is sent a signature says so', told("@Post('hook') hook(@Headers('x-signature') signature: string, @Body() dto: NoteDto) { this.checks.hold(signature); return this.notes.add(dto); }"), ['it reads x-signature from the request, and whether a wrong one is refused was not followed', false]);
+  is('unauthenticated-write', 'and where the header has a name of its own', told("@Post('hook') hook(@Req() req: any, @Body() dto: NoteDto) { const signature = req.headers[SIGNATURE_HEADER]; this.checks.hold(signature); return this.notes.add(dto); }")[0], 'it reads signature from the request, and whether a wrong one is refused was not followed');
   is('unauthenticated-write', 'one whose address is internal is not said to be for visitors', /calls it internal/.test(told("@Post('internal/checkout') add(@Body() dto: NoteDto) { return this.notes.add(dto); }", `signIn() {} ${ADD}`)[0] ?? ''), true);
   is('route-callers', 'an internal route is not said to sound like one for everyone', /sounds? by name/.test(app("@Post('internal/reset') reset() { return this.notes.reset(); }", 'reset() { return this.prisma.note.deleteMany({}); }').find((x) => x.check === 'route-callers')?.message ?? 'sounds by name'), false);
   const SESSION = { 'src/enter.ts': "export const enter = (req: any, email: string) => { req.session.user = { email }; };\n" };

@@ -1238,7 +1238,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares it with the signed-in caller (${access.file}:${access.line}): any user who changes the id reaches another user's ${table ?? 'record'}. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
+      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares it with the signed-in caller (${access.file}:${access.line}): if it belongs to one user, any other who changes the id reaches it. Scope the query to the caller (where id = $1 and ${column ?? 'owner_id'} = $2, with the caller's id from the session) and answer 404 when nothing matches.`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-01'],

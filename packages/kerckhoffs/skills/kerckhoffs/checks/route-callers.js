@@ -70,6 +70,7 @@ export function run(root) {
       open.length && `${count(open.length, 'route never asks', 'routes never ask')} who is calling:${listed(open)}`,
       unsure.length && `For ${count(unsure.length, 'route', 'routes')} it could not be told whether a stranger is turned away:${listed(unsure)}`,
       sounds.length && `${count(sounds.length, 'route asks nobody, and sounds', 'routes ask nobody, and sound')} by name like ${sounds.length === 1 ? 'one' : 'ones'} for everyone:${listed(sounds)}`,
+      'Routes that change nothing, spend nothing and read nothing that is stored are not in this list.',
     ].filter(Boolean).join('\n') + '\n';
     const locations = [...open, ...unsure, ...sounds].map(({ file, line }) => ({ file, line }));
     return byHand(finding({

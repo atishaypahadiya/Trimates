@@ -15,7 +15,7 @@ import { parseText } from '../lib/parse.js';
 import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
 import { Evaluator } from '../lib/app/evaluate.js';
 import { apps } from '../lib/app/index.js';
-import { adminAt, authAt, answers, limitedAt } from '../lib/app/judge.js';
+import { adminAt, authAt, answers, limitedAt, place, writes } from '../lib/app/judge.js';
 import { unsafe } from '../lib/app/send.js';
 import { scan } from '../bin/kerckhoffs.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -589,6 +589,24 @@ for (const [name, line] of [
   ok('true: a check with a way past it is named, and not said to be missing', passed.length === 1 && /the check at index\.js:\d+ answers 401/i.test(passed[0].message) && !/no check|nothing on the route/i.test(passed[0].message), JSON.stringify(passed.map((f) => f.message)));
   const bare = at('bare', { 'index.js': `${P}const app = new Hono()\napp.delete('/pots/:id', async (c) => { await db.query('DELETE FROM pots WHERE id = $1', [c.req.param('id')]); return c.json({}) })\nexport default app\n` }, ['unauthenticated-write']);
   ok('true: where there is none, that none was found is what is said', bare.length === 1 && /no check of who is calling was found before it/.test(bare[0].message), JSON.stringify(bare.map((f) => f.message)));
+
+  const people = (on, more = '') => ({ 'index.js': `import express from 'express'\nimport bcrypt from 'bcryptjs'\nimport { PrismaClient } from '@prisma/client'\nimport { needs } from './needs.js'\nconst prisma = new PrismaClient()\nconst app = express()\napp.post('/login', async (req, res) => { res.json({ ok: await bcrypt.compare(req.body.password, (await prisma.account.findUnique({ where: { email: req.body.email } })).password) }) })\napp.get('/people', ${on}async (req, res) => { res.json(await prisma.account.findMany({ select: { id: true, email: true, phone: true } })) })\napp.listen(3000)\n`, 'needs.js': "import { ask } from 'kilnkit'\nexport const needs = () => (req, res, next) => { ask(req).then((ok) => (ok ? next() : res.sendStatus(401))) }\n", 'schema.prisma': 'datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\nmodel Account {\n  id String @id @default(uuid())\n  email String\n  phone String\n  password String\n}\n', 'package.json': JSON.stringify({ type: 'module', dependencies: { express: '4.21.0', '@prisma/client': '6.0.0', bcryptjs: '2.4.3', kilnkit: '1.0.0' } }) });
+  const fronted = at('fronted', people('needs(), '), ['unauthenticated-read']);
+  ok('true: rows behind something that looks like a check are not said to go to anyone', fronted.every((f) => !/answers anyone/.test(f.message)), JSON.stringify(fronted.map((f) => f.message)));
+  const unfronted = at('unfronted', people(''), ['unauthenticated-read']);
+  ok('true: with nothing before them they are', unfronted.length === 1 && /answers anyone/.test(unfronted[0].message), JSON.stringify(unfronted.map((f) => f.message)));
+
+  const folders = { 'package.json': JSON.stringify({ private: true }), 'api/package.json': JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0' } }), 'api/index.js': "import { Hono } from 'hono'\nconst app = new Hono()\napp.get('/', (c) => c.text('x'))\nexport default app\n", 'start/package.json': JSON.stringify({ dependencies: { hono: '4.9.0' }, scripts: { start: 'node ../api/index.js' } }) };
+  const bareFolder = at('folders', folders).filter((f) => f.check === 'routes-not-judged' && /\bstart\b/.test(f.message));
+  ok('true: a folder with no code is said to have no route that was found', bareFolder.length === 1 && /^No Hono route was found in start/.test(bareFolder[0].message), JSON.stringify(bareFolder.map((f) => f.message)));
+  const two = at('two', { 'index.js': `${P}const app = new Hono()\napp.get('/', (c) => c.text('x'))\nexport default app\n`, 'broken.js': "import { Hono } from 'hono'\nconst app = new Hono(\n" }).filter((f) => f.check === 'routes-not-judged');
+  ok('true: a file that could not be read is no route', two.length === 1 && /^One place that may add Hono routes/.test(two[0].message) && !/a route \(/.test(two[0].message), JSON.stringify(two.map((f) => f.message)));
+}
+
+{
+  const r = build({ 'src/index.ts': `${H}import { PrismaClient } from '@prisma/client'\nimport { shown } from './shown'\nconst prisma = new PrismaClient()\nconst app = new Hono()\napp.post('/notes', async (c) => c.json(shown(await prisma.note.create({ data: { text: 'x' } }))))\napp.get('/log', (c) => { console.log(c.req.url); return c.text('x') })\nexport default app\n`, 'src/shown.ts': '\n\n\nexport const shown = (row) => ({ at: row.createdAt.toISOString() })\n' });
+  const [w] = writes(r.routes.find((q) => q.path === '/notes').trace);
+  ok('reader: a change is placed where it is made, not where its answer is used', same(place(w.e).file, 'src/index.ts') && place(w.e).line === 6, JSON.stringify(place(w.e)));
 }
 
 {

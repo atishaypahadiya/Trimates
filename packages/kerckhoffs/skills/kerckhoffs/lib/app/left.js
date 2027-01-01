@@ -52,6 +52,7 @@ const says = (v) => (v.args ?? []).some((a) => !!a && holdsRequest(a));
 const CLEARS = /^(?:delete|remove|rm|unlink|rmdir|truncate|reset|clear|drop|purge|wipe|flush(?:all|db)|destroy|revoke|cancel|terminate|shutdown|restart)(?:[A-Z_]|Sync$|$)/i;
 const sendsOn = (v) => { const o = settled(v.args?.[1] ?? UNDEF); const how = o.k === 'obj' ? settled(o.props.get('method') ?? UNDEF) : null; return how?.k === 'c' && /^(?:DELETE|PUT|PATCH|POST)$/i.test(how.v ?? '') && says(v) ? how.v.toUpperCase() : null; };
 const sqlOf = (a) => { const v = settled(a); return shape(v.k === 'obj' ? v.props.get('text') ?? v.props.get('sql') ?? v : v) ?? null; };
+const LOGS = /^(?:log|debug|info|warn|error|trace|fatal)$/;
 const nameOf = (v) => (v.name && !v.name.startsWith('[') ? v.name : 'a function');
 
 // hits.set(ip, { n: n + 1, at: Date.now() }): what was sent only says which one,
@@ -81,7 +82,9 @@ export function unread(e, asks) {
   if (!asks && v.recv && !v.args?.length && /^(?:text|json|clone|arrayBuffer|blob|formData)$/.test(v.name ?? '')) return null;
   if (v.missing) return `what ${nameOf(v)}() does (${e.file}:${e.line}) could not be followed: its code is not in the project`;
   const spec = specOf(v);
-  if (chosen(v)) return `${nameOf(v)}() (${e.file}:${e.line}) speaks to a server the request names`;
+  // request.log.info({ url: request.url }) keeps an address, and asks nothing of it.
+  if (LOGS.test(v.name ?? '') && chain(v).some((l) => /^(?:log|logger)$/i.test(l.name ?? ''))) return null;
+  if (chosen(v)) return /^(?:node:)?fs(?:$|\/)/.test(spec ?? '') ? `${nameOf(v)}() (${e.file}:${e.line}) is given the name of a file, and the request has a part in it` : `${nameOf(v)}() (${e.file}:${e.line}) speaks to a server the request names`;
   // fetch(USERS_API + id, { method: 'DELETE' }): what the other service does with it is out of sight.
   if (!spec && v.name === 'fetch' && !v.recv && !asks) return sendsOn(v) ? `what is changed by the ${sendsOn(v)} sent at ${e.file}:${e.line} is up to the service it goes to` : null;
   // rm('/data/uploads'), client.flushAll(): nothing of the request in it, and a change all the same.

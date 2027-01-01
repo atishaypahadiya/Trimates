@@ -167,7 +167,9 @@ export function notReadFindings(root, check, meta, says) {
   return unreadFrameworks(root).flatMap((u) => {
     const locations = [{ file: u.file, line: u.line }];
     if (u.id === 'nestjs' && JUDGES_NEST.has(check)) {
-      const { routes, left, gaps } = nestLeft(root, u.project);
+      const { routes, left: all, gaps } = nestLeft(root, u.project);
+      // A guard that asks who is calling stands before all a route does, read or not.
+      const left = check === 'unauthenticated-write' ? all.filter((r) => !r.signedIn) : all;
       if (routes && !left.length && !gaps.length) return [];
       const where = u.project === '.' ? 'this project' : u.project;
       if (routes) return finding({
@@ -183,7 +185,7 @@ export function notReadFindings(root, check, meta, says) {
       fingerprint: fingerprint(check, 'not-read', u.project, u.id),
       message: u.unseen
         ? `No ${u.name} route was found in ${u.project === '.' ? 'this project' : u.project}, and ${u.file}:${u.line} depends on ${u.package}: ${check} did not judge ${says}. If it serves requests, its code is somewhere this scan does not read.`
-        : `Routes in ${u.name} are not read: ${u.file}:${u.line} ${u.package ? `depends on ${u.package}` : u.says}, and ${check} did not judge ${says}. Nothing here says they are safe: check them by hand until Kerckhoffs reads ${u.name}.`,
+        : `${check} does not read routes in ${u.name}, so it did not judge ${says}: ${u.file}:${u.line} ${u.package ? `depends on ${u.package}` : u.says}. Nothing here says they are safe: check them by hand.`,
       floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations },
       extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework: u.name } }, u.file),
     });
