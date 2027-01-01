@@ -267,7 +267,9 @@ describe('the pass', () => {
 
   it('waits no longer than its time for an answer that never ends, and still looks for what was done', async () => {
     const h = await house({ make: (q) => ({ ...h.add(q), endless: true }) });
+    const from = Date.now();
     expect(did(await h.go({ routes: ['POST /notes'], patience: 100 }))).toEqual(['a stranger made by POST /notes']);
+    expect(Date.now() - from).toBeLessThan(5_000);
   });
 
   it('gives the fields a refusal asks for, and keeps the request of what was seen without what it carried', async () => {
