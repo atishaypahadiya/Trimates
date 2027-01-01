@@ -357,7 +357,7 @@ export function run(root) {
       if (c.credential && c.name !== null && !PREFIXED.test(c.name)) { missing.push('a __Host- (or __Secure-) name prefix'); rules.add('HDR-10'); }
       if (c.credential && !c.httpOnly) { missing.push('HttpOnly'); rules.add('HDR-11'); }
       const same = typeof c.sameSite === 'string' ? c.sameSite.toLowerCase() : null;
-      if (!same) { missing.push('SameSite'); rules.add('HDR-12'); } else if (same === 'none' && !c.secure) { missing.push('Secure, which SameSite=None needs'); rules.add('HDR-12'); }
+      if (!same) { missing.push('SameSite'); rules.add('HDR-12'); } else if (same === 'none' && !c.secure) { missing.push('Secure, which SameSite None needs'); rules.add('HDR-12'); }
       if (!missing.length) continue;
       const lone = c.credential && c.secure && c.httpOnly && !PREFIXED.test(c.name ?? '__Host-');
       const must = c.credential && !(c.secure && c.httpOnly) || lone && missing.length === 1;
@@ -369,8 +369,8 @@ export function run(root) {
       const risks = [c.credential && !c.secure && 'without Secure a browser sends it over plain HTTP too, where the network can read it', c.credential && c.name !== null && !PREFIXED.test(c.name) && 'without a __Host- prefix a sibling subdomain can set one of the same name', c.credential && !c.httpOnly && 'without HttpOnly any injected script reads it', !same && 'without SameSite some browsers send it with requests from other sites'].filter(Boolean).join('; ');
       const why = c.credential ? `${library ? `It is the cookie of ${c.lib}, which knows the user by it` : 'By its name it holds a credential, or a part of a sign-in'}: ${risks}.` : `${risks[0].toUpperCase()}${risks.slice(1)}.`;
       const named = `__Host-${c.name?.replace(/^[^A-Za-z0-9]+/, '') || 'session'}`;
-      const set = [c.credential && !c.secure && 'Secure', c.credential && !c.httpOnly && 'HttpOnly', !same && (c.credential ? 'SameSite=Lax' : 'SameSite=Lax (or Strict)')].filter(Boolean);
-      const fix = [set.length && `Set ${set.join(', ')}.`, c.credential && !PREFIXED.test(c.name ?? '__Host-') && `Name it ${named}, with Path=/ and no Domain.`, c.credential && !c.httpOnly && 'With HttpOnly no script in the browser can read it: see first that none of the project\'s own does.', c.credential && !c.secure && BEHIND.has(c.lib) && `Behind a proxy that ends HTTPS, ${c.lib} sends a Secure cookie only once the app trusts that proxy (app.set('trust proxy', 1)).`].filter(Boolean).join(' ');
+      const set = [c.credential && !c.secure && 'Secure', c.credential && !c.httpOnly && 'HttpOnly', !same && (c.credential ? 'SameSite Lax' : 'SameSite Lax (or Strict)')].filter(Boolean);
+      const fix = [set.length && `Set ${set.join(', ')}.`, c.credential && !PREFIXED.test(c.name ?? '__Host-') && `Name it ${named}, with Path / and no Domain.`, c.credential && !c.httpOnly && 'With HttpOnly no script in the browser can read it: see first that none of the project\'s own does.', c.credential && !c.secure && BEHIND.has(c.lib) && `Behind a proxy that ends HTTPS, ${c.lib} sends a Secure cookie only once the app trusts that proxy (app.set('trust proxy', 1)).`].filter(Boolean).join(' ');
       // Only what is missing: a stricter value that stands there is not to be loosened.
       const options = [!c.secure && 'secure: true', !c.httpOnly && 'httpOnly: true', !same && "sameSite: 'lax'"].filter(Boolean);
       const rename = !PREFIXED.test(c.name ?? '__Host-');

@@ -1053,7 +1053,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     };
     const [none, bare, lax, mixed] = [await visit(['sid=1; SameSite=None; Secure']), await visit(['sid=1']), await visit(['sid=1; SameSite=Lax', 'seen=1; SameSite=strict']), await visit(['sid=1; SameSite=Lax', 'theme=dark'])];
     ok('live: a route another site can reach with the cookie is found, with SameSite=None and with none', none.found === 1 && bare.found === 1, JSON.stringify([none, bare]));
-    ok('live: a cookie a browser keeps back is not sent for it, and the route is said to be skipped and why', lax.found === 0 && !lax.came.length && lax.at?.outcome === 'skipped' && /SameSite=Lax or Strict/.test(lax.at.reason), JSON.stringify(lax));
+    ok('live: a cookie a browser keeps back is not sent for it, and the route is said to be skipped and why', lax.found === 0 && !lax.came.length && lax.at?.outcome === 'skipped' && /SameSite Lax or Strict/.test(lax.at.reason), JSON.stringify(lax));
     ok('live: of several cookies only those a browser would add are sent', mixed.found === 0 && mixed.came.length > 0 && mixed.came.every((c) => c === 'theme=dark') && mixed.at?.outcome === 'not-seen', JSON.stringify(mixed));
   }
   {
@@ -1590,7 +1590,7 @@ const saysOf = (name, check, files, expected, wording = null) => {
     ['a session library whose SameSite is not set', laxly('session', "import session from 'express-session';\napp.use(session({ secret: process.env.SECRET }));\n"), false],
     ['a cookie for every subdomain', laxly('session', '', "{ sameSite: 'lax', httpOnly: true, secure: true, domain: '.app.example' }"), false],
     ['a subdomain for each customer', laxly('session', "app.use((req, res, next) => { req.tenant = req.hostname.split('.')[0]; next(); });\n"), false],
-  ]) ok(`cors-origin: a Lax cookie holds other sites back, ${what}`, /SameSite=Lax/.test(whyHeld(files)) === held, whyHeld(files));
+  ]) ok(`cors-origin: a Lax cookie holds other sites back, ${what}`, /SameSite Lax/.test(whyHeld(files)) === held, whyHeld(files));
   const branch = (test) => whole(`  const origin = ${test} ? req.headers.origin : '';\n${SENT}`, ': string[]');
   saysOf('the Origin where there is one', 'cors-origin', branch('req.headers.origin'), '');
   saysOf('the Origin where something else is so', 'cors-origin', branch('req.query.open'), 'hand src/serve.ts:4');
