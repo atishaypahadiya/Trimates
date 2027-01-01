@@ -90,7 +90,7 @@ export function githubRepo(url: string): string | undefined {
 // What a fix run made, kept in Trimates' own folder, out of every agent's reach: the branch, the commit it
 // was made at, and the repository it is in; whether a VM checked the branch as a whole, and what was
 // checked of each fix.
-type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; counted?: CountedAgain };
+type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; counted?: CountedAgain; unprobed?: true };
 // offer: what it changes for the users, in the words the person took it by.
 export type RecordedFix = { rule: string; where: string; checked: Checked; offer?: string };
 const LEFT = ['parameter', 'example', 'route', 'cap', 'unsteady', 'status', 'unreachable', 'unreached'] as const;
@@ -163,7 +163,7 @@ function fixOf(v: unknown): RecordedFix | undefined {
   const o = (c.own ?? undefined) as Partial<OwnChecks> | undefined;
   const unchecked = list(o?.unchecked).slice(0, 20);
   const own = o === undefined ? undefined : Array.isArray(o.unchecked) && unchecked.length === Math.min(20, o.unchecked.length) && Number.isInteger(o.passed) && o.passed! >= 0 && o.passed! <= 20 && (o.passed! > 0 || unchecked.length > 0 || o.none === true) ? { passed: o.passed!, unchecked, ...(o.none === true && !o.passed && !unchecked.length ? { none: true as const } : {}) } : { passed: 0, unchecked: unchecked.length ? unchecked : ["what the project's own checks said could not be read back"] };
-  return { ...(f.offer !== undefined ? { offer: f.offer } : {}), rule: f.rule, where: SHOWN.test(f.where) ? f.where : 'a place whose name Trimates could not show', checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read } : {}), ...(counted ? { counted } : {}), ...(c.besides?.length ? { besides: c.besides.map(({ route, part }) => ({ route, part })) } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}) } };
+  return { ...(f.offer !== undefined ? { offer: f.offer } : {}), rule: f.rule, where: SHOWN.test(f.where) ? f.where : 'a place whose name Trimates could not show', checked: { routes: c.routes, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read } : {}), ...(counted ? { counted } : {}), ...(c.besides?.length ? { besides: c.besides.map(({ route, part }) => ({ route, part })) } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(c.unprobed !== undefined ? { unprobed: true as const } : {}) } };
 }
 const count = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 100_000;
 function compareOf(v: unknown): RecordedCompare | undefined {

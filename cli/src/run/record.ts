@@ -198,7 +198,7 @@ function checkedOf(v: unknown): Checked | undefined {
   const again = c.counted === undefined ? undefined : countedAgainOf(c.counted);
   if (c.counted !== undefined && !again) return undefined;
   const besides = Array.isArray(c.besides) ? c.besides.filter(isBeside).map(({ route, part }) => ({ route, part })) : [];
-  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(again ? { counted: again } : {}) };
+  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(again ? { counted: again } : {}), ...(c.unprobed !== undefined ? { unprobed: true as const } : {}) };
 }
 function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {
   const c = obj(v);

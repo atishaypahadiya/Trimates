@@ -1246,7 +1246,7 @@ describe('start_run on a repository with two apps', () => {
     return { ...made, vms };
   }
 
-  it('counts in the VM of the app that holds the problem, and in no other, and again with its offer in', async () => {
+  it.each([false, true])('counts in the VM of the app that holds the problem, and in no other, and again with its offer in, where its security check finished or not (ended: %s)', async (ended) => {
     const report = structuredClone(erlangReport([{ check: 'unbounded-query', severity: 'info', file: 'apps/api/list.js', line: 1, message: 'This list has no end.' }])) as unknown as { findings: { where: object; erlang: object }[] };
     Object.assign(report.findings[0]!.where, { endpoints: [{ method: 'GET', route: '/' }] });
     Object.assign(report.findings[0]!.erlang, { byHand: true, fix: { kind: 'guided', note: 'End it.' }, offer: { note: 'GET / ends at the first 200 rows', edits: [{ file: 'apps/api/list.js', line: 1, column: 1, length: 0, replace: '/* limit 200 */ ' }] } });
@@ -1261,11 +1261,16 @@ describe('start_run on a repository with two apps', () => {
       if ('error' in out || !r.count) return out;
       const ends = r.sha !== m.head;
       const at = (rows: number) => ({ bytes: 1000 + rows * 100, statements: [{ id: ends ? 'ended' : 'all', calls: 1, rows }] });
-      return { ...out, count: JSON.stringify({ format: 'trimates-count/1', tables: { 'public.lists': { rows: 20_000 } }, routes: [{ route: 'GET /', tables: ['public.lists'], reads: [], first: at(2), few: at(ends ? 200 : 750), many: at(ends ? 200 : 2250) }] }) };
+      return { ...out, ...(ended ? { report: undefined, probeExit: 134 } : {}), count: JSON.stringify({ format: 'trimates-count/1', tables: { 'public.lists': { rows: 20_000 } }, routes: [{ route: 'GET /', tables: ['public.lists'], reads: [], first: at(2), few: at(ends ? 200 : 750), many: at(ends ? 200 : 2250) }] }) };
     };
     const { outcome } = await start(m.ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true });
     expect(new Set(counts.map(String))).toEqual(new Set(['apps/api,true', 'apps/web,false']));
     expect(outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]).toMatchObject({ proof: { state: 'proved' }, fix: { state: 'fixed', checked: { counted: { after: { few: 200, many: 200 } } } } });
+    const k = outcome.run!.parts.find((p) => p.inspector === 'kerckhoffs')!;
+    expect(k.findings.filter((f) => f.app === 'apps/web').map((f) => f.proof.state)).not.toContain('couldnt-test');
+    expect(k.findings.some((f) => f.app === 'apps/api' && f.proof.state === 'couldnt-test')).toBe(ended);
+    if (ended) expect(k.unfinished).toMatch(/^apps\/api: the app answered, but .* ran out of memory/);
+    else expect(k.unfinished).toBeUndefined();
   });
 
   it('asks once, naming each app with its start command and where it came from, then proves each in a VM of its own, the most findings first', async () => {
@@ -2762,6 +2767,134 @@ describe('start_run fixing what it proves', () => {
       expect(m.counts.slice(before).length).toBeGreaterThan(0);
       for (const c of m.counts.slice(before)) expect([c.count, c.accounts]).toEqual([m.counts[0]!.count, m.counts[0]!.accounts]);
       expect(load(outcome)).toMatchObject({ counted: { on: ['GET /'] }, fix: { state: 'fixed', checked: { counted: { after: { few: 200 } } } } });
+    });
+
+    describe('when the security check wrote no report in the VM', () => {
+      type Vm = Awaited<ReturnType<Prover['run']>>;
+      const OUT_OF_MEMORY = 'the app answered, but the security check (Kerckhoffs) ran out of memory reading the project in the VM';
+      // first and later: how the check ended in the VM before any fix, and in each after one; undefined where it finished.
+      const unread = (first: object | undefined, later: object | undefined, m = counting(ENDED), over: (out: Exclude<Vm, { error: string }>, before: boolean) => object = () => ({})) => {
+        const run = m.ctx.inspectors!.prover!.run;
+        m.ctx.inspectors!.prover!.run = async (r) => {
+          const out = await run(r);
+          const before = r.control?.mode !== 'compare';
+          const ended = before ? first : later;
+          return 'error' in out ? out : ({ ...out, ...(ended ? { report: undefined, ...ended } : {}), ...over(out, before) } as Vm);
+        };
+        return m;
+      };
+      const NONE = { probeExit: 134 };
+      const branchOf = (o: Awaited<ReturnType<typeof start>>['outcome']) => o.run!.plan.parts[0]!.branch;
+
+      it('proves by the count, offers and keeps the fix, and says security was not checked', async () => {
+        const m = unread(NONE, NONE);
+        const { outcome, forModel } = await start(m.ctx, BOTH);
+        expect(m.offered).toHaveLength(1);
+        expect(load(outcome)).toMatchObject({ severity: 'medium', proof: { state: 'proved' }, fix: { state: 'fixed', checked: { unprobed: true, counted: { after: { few: 200, many: 200 } } } } });
+        const k = outcome.run!.parts.find((p) => p.inspector === 'kerckhoffs')!;
+        expect(k.findings.length).toBeGreaterThan(0);
+        for (const f of k.findings) expect(f.proof).toMatchObject({ state: 'couldnt-test', reason: expect.stringContaining(OUT_OF_MEMORY) });
+        expect(k.unfinished).toContain(OUT_OF_MEMORY);
+        expect(m.fakes.calls()).toEqual([]);
+        expect(git(m.project, 'show', `${branchOf(outcome)!}:api/pay.js`)).toContain('limit 200');
+        expect(forModel).toContain('Not checked on the copy: security');
+        const id = outcome.run!.plan.id;
+        expect(recordIn(m.home, id).findings.find((x) => x.rule === 'unbounded-query')!.fix!.checked).toMatchObject({ unprobed: true });
+        expect(JSON.parse(readFileSync(join(m.home, '.trimates', 'runs', id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'to-check', fixes: [{ checked: { unprobed: true } }] });
+      });
+
+      it('still says security was not checked when only the VM after the fix finished it', async () => {
+        const { outcome } = await start(unread(NONE, undefined).ctx, BOTH);
+        expect(load(outcome).fix).toMatchObject({ state: 'fixed', checked: { unprobed: true } });
+      });
+
+      it('keeps no fix when the VM before it had a report and the one after it has none', async () => {
+        const m = unread(undefined, NONE);
+        const { outcome } = await start(m.ctx, BOTH);
+        expect(m.offered).toHaveLength(1);
+        expect(load(outcome)).toMatchObject({ proof: { state: 'proved' }, fix: { state: 'open' } });
+        expect(branchOf(outcome)).toBeUndefined();
+      });
+
+      it.each<[string, Parameters<typeof unread>[3] & {}]>([
+        ['it was not counted again', (_, before) => (before ? {} : { count: undefined })],
+        ['the count still grows', (_, before) => (before ? {} : { count: JSON.stringify(GROWING) })],
+        ['nothing compared the answers', (_, before) => (before ? {} : { control: undefined })],
+        ['the copy lacked what it needs', (_, before) => (before ? {} : { start: { needs: ['the database did not come up'] } })],
+      ])('takes the fix back when %s', async (_how, over) => {
+        const m = unread(NONE, NONE, counting(ENDED), over);
+        const { outcome } = await start(m.ctx, BOTH);
+        expect(m.offered).toHaveLength(1);
+        expect(load(outcome).fix).toMatchObject({ state: 'open' });
+        expect(branchOf(outcome)).toBeUndefined();
+      });
+
+      it.each([[true, 'fixed'], [false, 'open']] as const)("holds the fix against the project's own tests too (pass after it: %s)", async (passes, state) => {
+        const files = { 'package.json': JSON.stringify({ name: 'shop', scripts: { start: 'node server.js', test: 'node test.js' }, dependencies: { pg: '^8' } }) };
+        const ran = (passed: boolean) => ({ checks: [{ ran: true, passed, timedOut: false }] });
+        const { outcome } = await start(unread(NONE, NONE, counting(ENDED, ['take'], { files }), (_, before) => ran(before || passes)).ctx, BOTH);
+        const fix = load(outcome).fix!;
+        expect(fix.state).toBe(state);
+        if (fix.state === 'fixed') expect(fix.checked!.own).toMatchObject({ passed: 1 });
+        else expect(fix.reason).toContain('npm test');
+      });
+
+      it('takes the fix back when reading the code again shows something new', async () => {
+        const then = { file: 'api/pay.js', has: 'limit 200', report: erlangReport([{ ...LIST, check: 'retry-policy' }]) };
+        const { outcome } = await start(unread(NONE, NONE, counting(ENDED, ['take'], { erlang: { report: listed(1), exit: 1, then } })).ctx, BOTH);
+        expect(load(outcome).fix).toMatchObject({ state: 'open' });
+      });
+
+      it.each<[string, Parameters<typeof unread>[3] & {}]>([
+        ['it was not counted either', () => ({ count: undefined })],
+        ['the copy lacked what it needs', () => ({ start: { needs: ['the database did not come up'] } })],
+      ])('proves and offers nothing when %s', async (_how, over) => {
+        const m = unread(NONE, NONE, counting(ENDED), over);
+        const { outcome } = await start(m.ctx, BOTH);
+        expect(m.offered).toEqual([]);
+        expect(load(outcome)).toMatchObject({ look: 'by-hand', proof: { state: 'couldnt-test' } });
+        expect(branchOf(outcome)).toBeUndefined();
+      });
+
+      it('offers nothing when the copy gave no ordinary answers to hold a fix against', async () => {
+        const m = unread(NONE, NONE, counting(ENDED), () => ({ control: undefined }));
+        const { outcome } = await start(m.ctx, BOTH);
+        expect(m.offered).toEqual([]);
+        expect(load(outcome).proof).toEqual({ state: 'proved' });
+      });
+
+      it.each([
+        ['ran out of memory', { probeExit: 134 }, /ran out of memory .* Trimates' own failure/],
+        ['was killed early', { probeExit: 137, probeMs: 41_000 }, /was killed in the VM, most likely for want of memory.* Trimates' own failure/],
+        ['ran to its limit', { probeExit: 124, probeMs: 600_100 }, /did not finish in the VM within its 10 minutes.* Trimates' own failure/],
+        ['was killed after its limit', { probeExit: 137, probeMs: 610_200 }, /did not finish in the VM within its 10 minutes.* Trimates' own failure/],
+        ['ended otherwise', { probeExit: 70 }, /ended in the VM with exit 70 and wrote no report$/],
+        ['never ran', { probeExit: null }, /did not run in the VM$/],
+      ])('says how the check ended when it %s', async (_how, ended, said) => {
+        const { outcome } = await start(unread(ended, ended, counting(ENDED, ['leave'])).ctx, { inspectors: ['kerckhoffs', 'erlang'] });
+        expect(outcome.run!.parts.find((p) => p.inspector === 'kerckhoffs')!.unfinished).toMatch(said);
+        expect(load(outcome).proof).toEqual({ state: 'proved' });
+      });
+
+      it('proves everything again in a run that continues it', async () => {
+        const m = unread(NONE, NONE);
+        const stop = new AbortController();
+        m.ctx.signal = stop.signal;
+        const run = m.ctx.inspectors!.prover!.run;
+        m.ctx.inspectors!.prover!.run = async (r) => {
+          const out = await run(r);
+          if (r.control?.mode === 'compare') stop.abort();
+          return out;
+        };
+        await start(m.ctx, BOTH);
+        const before = m.vms.length;
+        m.ctx.signal = new AbortController().signal;
+        m.ctx.inspectors!.prover!.run = run;
+        answering(m.ctx, ['take']);
+        const { outcome } = await start(m.ctx, { continue: 'last' });
+        expect(m.vms[before]!.control).toMatch(/^baseline/);
+        expect(load(outcome).fix).toMatchObject({ state: 'fixed', checked: { unprobed: true } });
+      });
     });
 
     it('counts in a run that only reports, and says what it came to', async () => {

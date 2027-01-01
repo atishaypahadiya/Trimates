@@ -574,15 +574,16 @@ export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; 
 export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
 // read: the finding was made by reading and never proved; the inspector named no longer reports it, and no more is known.
 // counted: the same requests counted again with the fix in, beside what they came to before it.
+// unprobed: the security check gave nothing on the copy before any fix, so no later one tells whether the fix opened something.
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; counted?: CountedAgain };
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; counted?: CountedAgain; unprobed?: true };
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
 // boolean, which reads as a yes when what is left to check is dropped on the way.
 // part-read: a VM did and nothing is left, but it holds changes for findings nobody proved.
 export type BranchProof = 'proved' | 'part-read' | 'to-check' | 'not-reproved';
 export const BRANCH_PROOFS: readonly BranchProof[] = ['proved', 'part-read', 'to-check', 'not-reproved'];
-export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check || !!c.own?.unchecked.length || refusals(c).length > 0 || !!c.besides?.length;
+export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.unprobed || !!c.check || !!c.own?.unchecked.length || refusals(c).length > 0 || !!c.besides?.length;
 // Routes of the finding that refused the only request Trimates had for them, before the fix and after it: that they
 // still refuse it says nothing of a request they accept. A sign-in is meant to refuse its wrong password.
 const isRefusal = (status: number) => status >= 400 && status < 500;
@@ -602,7 +603,8 @@ export const besideSaid = (c: Checked | undefined): string => (c?.besides?.lengt
 export const ON_ONE = 'its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference';
 export const onOneSaid = (c: Checked | undefined): string => (c?.onOne ? ` I${ON_ONE.slice(1)}.` : '');
 export const countedAgainSaid = (c: Checked | undefined): string => (c?.counted ? ` ${againSaid(c.counted)}.` : '');
-export const stillToCheck = (c: Checked | undefined): string => `${countedAgainSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
+export const unprobedSaid = (c: Checked | undefined): string => (c?.unprobed ? ' Not checked on the copy: security.' : '');
+export const stillToCheck = (c: Checked | undefined): string => `${countedAgainSaid(c)}${unprobedSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
 export const besidesOf = (plan: Pick<Plan, 'may'>, changes: Changes | undefined): Beside[] =>
   (plan.may ?? []).filter((b) => {
     const c = changes?.[b.route];

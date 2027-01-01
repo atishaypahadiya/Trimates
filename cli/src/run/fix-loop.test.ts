@@ -660,6 +660,31 @@ describe('a finding made by reading, which nobody proved', () => {
       const r = await counted(held, { reads: (c) => [...reads(c), same] }, [TIMEOUT, same]);
       expect(r.outcomes.slice(2).map((o) => o.state)).toEqual(['open', 'open']);
     });
+    describe('with no security report from before the fixes', () => {
+      // failed: the edits do not take it out of the code, so a model would be asked next.
+      const alone = async (unprobed: boolean, failed = false) => {
+        const w = world({ 'no-timeout': ['fix', 'fix', 'fix'] }, { reads: (c) => (failed && !w.prompts.length ? [TIMEOUT] : reads(c)) });
+        const { reprove } = w.steps;
+        w.steps.byCount = () => true;
+        w.steps.reprove = async (on) => ((r) => ('error' in r ? r : { ...r, ...(unprobed ? { report: '' } : {}), counted: () => held }))(await reprove(on));
+        const r = await fixLoop([], unprobed ? '' : BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [TIMEOUT], unprobed });
+        return { w, r };
+      };
+      it('keeps what the count bears out, as one to check, and never as proved', async () => {
+        const { r } = await alone(true);
+        expect(r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { unprobed: true, counted: AGAIN } });
+        expect(r.proof).toBe('to-check');
+        const seen = await alone(false);
+        expect(seen.r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { counted: AGAIN } });
+        expect(JSON.stringify(seen.r)).not.toContain('unprobed');
+        expect(seen.r.proof).toBe('proved');
+      });
+      it('asks no model when the edits do not hold', async () => {
+        const { w, r } = await alone(true, true);
+        expect([w.prompts, r.outcomes[0]!.state]).toEqual([[], 'open']);
+        expect((await alone(false, true)).w.prompts.length).toBeGreaterThan(0);
+      });
+    });
     it('leaves what was only read beside it open', async () => {
       const r = await counted(held, { reads: (c) => [...reads(c), other] }, [TIMEOUT, other]);
       expect(r.outcomes[2]!.state).toBe('fixed');

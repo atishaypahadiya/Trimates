@@ -41,7 +41,7 @@ export type VmStart = { port?: number; status?: number; path?: string; address?:
 // addresses: what the app ships from other origins, as vmrun/guest/addresses.mjs read it, when it was asked.
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
 // appStarted: something answered. Whether that is the project's server is not known here (answered.ts).
-export type VmResult = { appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
+export type VmResult = { appStarted: boolean; probeExit: number | null; probeMs?: number; report?: string; control?: string; addresses?: string; count?: string; accounts?: string; plans?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
 
 // What the VM says of starting comes in part from the app's own log, its secrets hidden there: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -516,6 +516,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (parsed.format !== 'trimates-vmrun/1' || typeof parsed.appStarted !== 'boolean') return done({ error: 'the VM wrote a run.json Trimates does not know' });
       if (wall?.holds !== true) return done({ error: 'the VM says its wall did not hold', stage: 'wall' });
       const probeExit = Number.isInteger(parsed.probeExit) ? (parsed.probeExit as number) : null;
+      const took = (Array.isArray(parsed.phases) ? parsed.phases : []).find((p: unknown) => (p as { name?: unknown } | null)?.name === 'probe') as { ms?: unknown } | undefined;
       const report = readOut(join(r.out, 'probe.json'));
       const control = readOut(join(r.out, 'control.json'));
       const addresses = readOut(join(r.out, 'addresses.json'));
@@ -529,7 +530,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const start = past.length ? { ...told, needs: [...past, ...(told?.needs ?? []).filter((n) => !/ failed in the VM, so what it makes is missing$/.test(n))] } : told;
       const checks = r.checks?.list.length ? readCheckResults(parsed.checks, r.checks.list.length) : undefined;
       const log = typeof parsed.appLog === 'string' ? parsed.appLog.slice(-32 * 1024).split('\n').map(printable).join('\n').trim() : '';
-      done({ ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(count && count.trim() !== 'null' ? { count } : {}), ...(accounts && accounts.trim() !== 'null' ? { accounts } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(seen ? { seen } : {}) });
+      done({ ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(Number.isInteger(took?.ms) ? { probeMs: took!.ms as number } : {}), ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(count && count.trim() !== 'null' ? { count } : {}), ...(accounts && accounts.trim() !== 'null' ? { accounts } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => finish(null));
     child.on('close', finish);

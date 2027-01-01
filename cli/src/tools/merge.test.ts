@@ -280,6 +280,9 @@ describe('merge_run', () => {
       if ('error' in state) throw new Error(state.error);
       return state;
     };
+    const unprobed = await stateOf([{ ...CHECKED, checked: { ...CHECKED.checked, unprobed: true } }]);
+    expect(checkedText(unprobed)).toContain('Not checked on the copy: security.');
+    expect(checkedText(await stateOf([CHECKED]))).not.toContain('Not checked on the copy');
     const named = await stateOf([{ ...CHECKED, where: 'src/café/Straße.ts:3', checked: { ...CHECKED.checked, own } }, CHECKED]);
     expect(named.checked?.map((f) => f.where)).toEqual(['src/café/Straße.ts:3', CHECKED.where]);
     expect(named.checked?.[0]!.checked.own).toEqual(own);

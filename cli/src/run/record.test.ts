@@ -172,9 +172,9 @@ describe('a run record', () => {
     const size = { first: 2, few: 750, many: 2250 };
     const counted = { of: 'rows' as const, on: ['GET /lists'], reason: 'r', who: 'nobody', routes: [{ route: 'GET /lists', ids: ['1'], grew: ['1'], number: size, rows: size, bytes: size, tables: ['lists'] }], tables: { lists: 20_000 } };
     const again = { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } };
-    writeRecord(home, base({ findings: [{ ...f!, counted, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: again } } }] }), {});
+    writeRecord(home, base({ findings: [{ ...f!, counted, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: again, unprobed: true } } }] }), {});
     const back = (readRecord(home, 'abcdefgh') as RunRecord).findings[0]!;
-    expect([back.counted, back.fix!.checked!.counted]).toEqual([counted, again]);
+    expect([back.counted, back.fix!.checked!.counted, back.fix!.checked!.unprobed]).toEqual([counted, again, true]);
     writeRecord(half, base({ findings: [{ ...f!, counted: { ...counted, who: undefined } as never, fix: { state: 'fixed', attempts: 0, checked: { routes: ['GET /lists'], answers: [], counted: { ...again, after: undefined } as never } } }] }), {});
     const no = (readRecord(half, 'abcdefgh') as RunRecord).findings[0]!;
     expect([no.counted, no.fix?.checked]).toEqual([undefined, undefined]);
