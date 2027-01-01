@@ -13,7 +13,7 @@ import { envFileValues, exampleValues, hiding, hidingShapes, locatedValues, unch
 import { offerTexts } from '../run/offers.js';
 import { textsOf } from './ready.js';
 import { type SecretSources, secretSources, withSecretSources } from './secret-sources.js';
-import { cleanPages, type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
+import { cleanPages, type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed, type Spot } from './types.js';
 import { capital, theCheck } from '../ui/theme.js';
 import { cleanLooks } from '../run/design-looks.js';
 
@@ -339,7 +339,8 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
     const clean = cleanWith(hideAll);
     // An edit with a value in it cannot be hidden in part and still be the same edit.
     const safe = (s: string) => redact(hideAll(s), request.env) === s;
-    const findings: Finding[] = judged.findings.map(({ ready, offer, ...f }) => ({ ...f, ...(ready && textsOf(ready).every(safe) ? { ready } : {}), ...(offer && offerTexts(offer).every(safe) ? { offer } : {}), rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}), ...(f.design ? { design: { ...f.design, head: clean(f.design.head), change: clean(f.design.change), pages: f.design.pages.map(clean), ...(f.design.rest ? { rest: clean(f.design.rest) } : {}), ...(f.design.unready ? { unready: clean(f.design.unready) } : {}) } } : {}) }));
+    const cleanSpot = (s: Spot): Spot => ({ ...s, words: clean(s.words), kind: clean(s.kind), page: clean(s.page), ...(s.file ? { file: clean(s.file) } : {}), ...(s.beside ? { beside: { ...s.beside, words: clean(s.beside.words), kind: clean(s.beside.kind) } } : {}) });
+    const findings: Finding[] = judged.findings.map(({ ready, offer, ...f }) => ({ ...f, ...(ready && textsOf(ready).every(safe) ? { ready } : {}), ...(offer && offerTexts(offer).every(safe) ? { offer } : {}), rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}), ...(f.design ? { design: { ...f.design, head: clean(f.design.head), change: clean(f.design.change), pages: f.design.pages.map(clean), ...(f.design.rest ? { rest: clean(f.design.rest) } : {}), ...(f.design.unready ? { unready: clean(f.design.unready) } : {}) } } : {}), ...(f.work ? { work: { ...f.work, spots: f.work.spots.map(cleanSpot) } } : {}) }));
     return {
       ...judged,
       findings,

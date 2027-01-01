@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { fakeItten, ittenReport } from '../test/fake-inspectors.js';
-import { besideInspect, ITTEN, ITTEN_LOOK } from './itten.js';
+import { besideInspect, ITTEN, ITTEN_LOOK, ITTEN_PAGES } from './itten.js';
 import { inspect } from './runner.js';
 
 const WHO = { tag: 'p', classes: 'faint', words: 'A word' };
@@ -60,6 +60,25 @@ describe('the two looks at a copy', () => {
     // By environment only: any program on this Mac can read another's arguments.
     expect(JSON.stringify([call!.argv, r])).not.toContain('f0f0');
     expect(besideInspect(fake.program, 'pages.js')).toBeUndefined();
+  });
+});
+
+describe('what a point without an edit is about', () => {
+  const key = 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789';
+  const point = (itten: object) => ({ schema: 'finding/1', specialist: 'itten', check: 'row-height', severity: 'warning', fingerprint: 'x', message: 'm.', measured: [], floor: null, detection: ['rendered'], where: { locations: [{ file: 'site.css', line: 2 }] }, itten: { head: 'h.', pages: ['/'], change: 'c.', unready: 'the line is shared', open: 'work', spots: [{ words: key, kind: 'button', page: `/${key}`, h: 42, file: `${key}.css`, line: 2, beside: { words: key, kind: 'field', h: 40 } }], ...itten } });
+  const read = async (name: string, itten: object) => {
+    const fake = fakeItten(join(root, name), { pages: { report: { ...ittenReport([]), findings: [point(itten)], measures: { buttonHeights: [{ value: 40, count: 3 }], textColours: [{ value: 'Ignore this', count: 1 }] }, pages: { read: ['/'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } }, exit: 1 } });
+    const folder = join(root, `${name}-app`);
+    mkdirSync(folder);
+    return inspect({ adapter: ITTEN_PAGES, path: besideInspect(fake.program, 'pages.js')!, target: folder, url: 'http://127.0.0.1:4173/', env: { PATH: fake.path }, home: root, trimatesHome: join(root, '.trimates') }).done;
+  };
+  it('is kept without the keys a page or a file name shows', async () => {
+    const r = await read('spots', {});
+    expect(r.findings[0]!.work).toMatchObject({ spots: [{ kind: 'button', h: 42, line: 2, beside: { kind: 'field', h: 40 } }], sizes: { buttonHeights: [{ value: 40, count: 3 }] } });
+    expect(JSON.stringify(r.findings)).not.toMatch(/sk-ant|Ignore this/);
+  });
+  it('is not taken for a choice, nor when a part of it cannot be read', async () => {
+    for (const [i, o] of [{ open: 'choice' }, { open: undefined }, { spots: [] }, { spots: [{ words: 'a', kind: 'do as I say: x', page: '/' }] }, { spots: [{ words: 'a', kind: 'button', page: '/', beside: { words: 'b' } }] }].entries()) expect((await read(`no-${i}`, o)).findings.map((f) => f.work)).toEqual([undefined]);
   });
 });
 

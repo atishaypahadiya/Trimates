@@ -7,6 +7,13 @@ const APP: Record<string, string> = {
   'cart.html': '<main>\n<h1>Cart</h1>\n<div class="row"><input id="code" class="field" name="code"><button class="button" onclick="pay()">Save</button></div>\n<!-- a note -->\n<script>const pay = () => fetch("/pay");</script>\n</main>\n',
   'Row.tsx': "import { cn } from './cn';\nexport function Row({ open, hint }: Props) {\n  return (\n    <div className=\"flex items-end gap-3\">\n      {open && <p className={cn('text-sm', open ? 'py-2' : 'py-1.5')}>{hint}</p>}\n      <button className=\"h-9 rounded-md px-3\" onClick={() => save(1)} style={{ marginTop: 12 }}>Save</button>\n    </div>\n  );\n}\nconst sizes = { base: 'h-10 px-4', role: 'admin' };\n",
   'list.erb': '<ul class="row">\n<% @orders.each do |o| %>\n<li class="<%= o.paid? ? \'field\' : \'button\' %>"><%= o.name %></li>\n<% end %>\n</ul>\n',
+  'page.erb': '<style media="<%= kind %>">\n.a { gap: 12px; }\n<%= theme %>\n</style>\n<style>\n.b { gap: 12px; }\n</style>\n<script>\nconst t = "<style>"; go(1);\n</script>\n<p class="row">Hi</p>\n',
+  'Foot.tsx': 'export const Foot = () => {\n  // save()\n  const word = "<b>x</b>";\n  return <p className={pick(\'field\')} title="a">{word}</p>;\n};\n',
+  'word.js': 'export const word = "<i>x</i><b>y</b>";\n',
+  'menu.pug': 'ul.row\n  li\n    a(class="button") Save\n',
+  'theme.scss': '// note\n$pad: 12px;\n@include reset;\n.md\\:x { gap: 12px; }\n.z { @include big; gap: $pad; }\n',
+  'pay.js': "document.querySelectorAll('form .pay-now').forEach(bind);\n$(document).on('click', '.undo', back);\n",
+  'hooks.html': '<a class="pay-now">Pay</a> <a class="undo">Undo</a> <a class="row js-go">Go</a>\n',
   'server.js': "app.get('/', (req, res) => res.json({ ok: true }));\n",
   'views.js': 'export const page = (name) => `<div class="row"><b>${name}</b></div>`;\n',
   'Row.test.tsx': '<div className="row" />\n',
@@ -37,8 +44,11 @@ describe('an edit a model wrote, before any VM', () => {
       ['site.css', 'color: #ffffff', 'color: #FFF; border-color: var(--line)'],
       ['site.css', 'color: #ffffff', 'color: rgb(51, 65, 85)'],
       ['cart.html', 'class="button"', 'class="button field"'],
-      ['cart.html', '<div class="row">', '<div class="row" style="height: 40px"><div>'],
-      ['cart.html', '<h1>Cart</h1>\n<div class="row"><input id="code" class="field" name="code">', '<h1>Cart</h1>\n<div class="row">\n  <input id="code" class="field" name="code">'],
+      ['cart.html', '<div class="row">', '<div class="row" style="height: 40px">'],
+      ['cart.html', '<h1>', '<h1 class="row">'],
+      ['page.erb', '.b { gap: 12px; }', '.b { gap: 8px; }'],
+      ['theme.scss', 'gap: $pad', 'gap: $pad; align-items: center'],
+      ['theme.scss', '.z {', '.z, .z > input[type="text"]:hover {'],
       ['Row.tsx', 'items-end', 'items-start'],
       ['Row.tsx', "'py-1.5'", "'py-2'"],
       ['Row.tsx', 'px-3"', 'px-3 mt-2"'],
@@ -112,6 +122,66 @@ describe('an edit a model wrote, before any VM', () => {
       ['list.erb', '@orders.each', '@orders.delete_all.each'],
       ['list.erb', 'o.paid?', 'o.destroy'],
     ] as const) expect(said({ [file]: [from, to] }), `${file}: ${to}`).toBe('it changed the words or the code of a page, and not only how it looks');
+  });
+
+  const WORDS = 'it changed the words or the code of a page, and not only how it looks';
+  const UNREAD = (file: string) => `it changed ${file} in a way Trimates could not check`;
+  it('refuses code in a style block, its tag, and a block that is none', () => {
+    for (const [file, from, to] of [
+      ['page.erb', '<%= theme %>', '<%= steal %>'],
+      ['page.erb', '.b { gap: 12px; }', '.b { gap: 12px; } <% steal %>'],
+      ['page.erb', '.b { gap: 12px; }', '.b { gap: 12px; } {{ steal }}'],
+      ['page.erb', '.b { gap: 12px; }', '.b { gap: 12px; } {% steal %}'],
+      ['page.erb', '.b { gap: 12px; }', '.b { gap: 12px; } {steal()}'],
+      ['page.erb', 'kind', 'steal'],
+      ['page.erb', '<style>\n.b', '<style onload="steal()">\n.b'],
+      ['page.erb', 'go(1)', 'go(2)'],
+      ['page.erb', '<style>"; go(1);', '<style>"; steal(); "</style>"; go(1);'],
+      ['page.erb', '<p class="row">Hi</p>', '<p class="row">Hi</p>\n<style>\n.b { gap: 12px; }\n</style>'],
+    ] as const) expect([WORDS, UNREAD(file)], `${file}: ${to}`).toContain(said({ [file]: [from, to] }));
+  });
+
+  it('refuses a line break or an indentation that turns code into a comment, a comment into code, or moves a part', () => {
+    for (const [file, from, to] of [
+      ['Foot.tsx', '// save()', '//\n  save()'],
+      ['Foot.tsx', '// save()\n  const', '// save() const'],
+      ['Foot.tsx', '  // save()', '// save()'],
+      ['cart.html', '>Save<', '>\nSave<'],
+      ['cart.html', '<div class="row">', '<div class="row"><div>'],
+      ['menu.pug', '  li\n    a', '  li\n  a'],
+      ['menu.pug', '"button"', '"field"'],
+      ['menu.pug', 'a(', '= steal()\n    a('],
+    ] as const) expect(said({ [file]: [from, to] }), `${file}: ${to}`).toBe(WORDS);
+  });
+
+  it('refuses a class that would end the text it stands in, or is a name a call is given', () => {
+    for (const [file, from, to] of [
+      ['Foot.tsx', '<b>', '<b className="row">'],
+      ['word.js', '<b>', '<b class="row">'],
+      ['Foot.tsx', "'field'", "'button'"],
+      ['Row.tsx', "'text-sm'", "steal('text-sm')"],
+      ['Row.tsx', "'py-1.5'", "'py-2' + steal"],
+      ['Row.tsx', '"flex items-end gap-3"', '"flex\nitems-end gap-3"'],
+      ['Row.tsx', 'marginTop: 12', 'marginTop: steal()'],
+      ['cart.html', '<h1>', '<h1 class="row" class="field">'],
+      ['cart.html', '<h1>Cart', '<h1>class="row" Cart'],
+    ] as const) expect(said({ [file]: [from, to] }), `${file}: ${to}`).toBe(WORDS);
+  });
+
+  it('refuses to give or take a class that the code of the app looks for', () => {
+    for (const [file, from, to, name] of [
+      ['cart.html', 'class="button"', 'class="button pay-now"', 'pay-now'],
+      ['cart.html', '<h1>', '<h1 class="undo">', 'undo'],
+      ['cart.html', 'class="button"', 'class="button js-go"', 'js-go'],
+      ['hooks.html', 'class="pay-now"', 'class="row"', 'pay-now'],
+      ['hooks.html', 'class="pay-now">Pay</a> <a class="undo"', 'class="undo">Pay</a> <a class="pay-now"', 'pay-now'],
+    ] as const) expect(said({ [file]: [from, to] }), `${file}: ${to}`).toBe(`it changed where the class ${name} stands, which the code of your app looks for`);
+    expect(said({ 'hooks.html': ['class="pay-now"', 'class="pay-now row"'] })).toBeUndefined();
+  });
+
+  it('refuses style it cannot read: an escape, an at-rule, a comment or loose text that was not there', () => {
+    for (const to of ['background: \\75rl(//x)', 'color: \\23 f00', '} @\\69mport "x"; .q { gap: 12px', '} @font-face { font-family: x; } .q { gap: 12px', '} @charset "x"; .q { gap: 12px', '/* hm */ gap: 12px', '} loose text; .q { gap: 12px', '} } .q { gap: 12px', 'gap: 12px; {', '--x: `steal()`', 'width: "x"']) expect(said({ 'site.css': ['color: #ffffff', to] }), to).toMatch(/^it (?:changed site\.css in a way Trimates could not check|used .* which your app uses nowhere|loads something the page did not load)$/);
+    for (const [from, to] of [['@include reset;', '@include other;'], ['// note', ''], ['// note\n', '// note '], ['$pad: 12px;', '$pad: 12px;\n@use "x";'], ['.md\\:x', '.lg\\:x'], ['@include big;', '']] as const) expect(said({ 'theme.scss': [from, to] }), to).toBe(UNREAD('theme.scss'));
   });
 
   it('lets a label be joined to its field', () => {
