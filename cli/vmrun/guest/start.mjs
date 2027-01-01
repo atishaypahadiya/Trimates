@@ -396,9 +396,9 @@ function appEnv(recipe, added) {
 
 // Last, so nothing the project installed by name stands in for a program of the VM's.
 const APP_PATH = `PATH=/usr/local/bin:/usr/bin:/bin:/home/${APP_USER}/.global/bin`;
-function asApp(dir, env, command) {
+function asApp(dir, env, command, ms = STEP_MS) {
   const pairs = Object.entries(env).map(([k, v]) => `${k}=${v}`);
-  return sh('runuser', ['-u', APP_USER, '--', 'env', '-i', `HOME=/home/${APP_USER}`, APP_PATH, 'CI=1', 'NEXT_TELEMETRY_DISABLED=1', 'WRANGLER_SEND_METRICS=false', ...pairs, 'timeout', '--kill-after=10', String(STEP_MS / 1000 - 10), 'bash', '-c', `cd "$1" && ${command}`, 'start', dir]);
+  return sh('runuser', ['-u', APP_USER, '--', 'env', '-i', `HOME=/home/${APP_USER}`, APP_PATH, 'CI=1', 'NEXT_TELEMETRY_DISABLED=1', 'WRANGLER_SEND_METRICS=false', ...pairs, 'timeout', '--kill-after=10', String(ms / 1000 - 10), 'bash', '-c', `cd "$1" && ${command}`, 'start', dir]);
 }
 
 // A build that may fail, when it did: the app runs without what it makes, so what it does not show proves little.
@@ -713,7 +713,14 @@ export async function main(recipePath, resultPath, secretsPath) {
   }));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === '--made') {
+// The project's own command that makes an administrator, once and with the app's own settings. Its exit is all that is
+// told of it: what it prints may hold what signs in.
+const OWN_MS = 90_000;
+export const ownCommand = ({ dir, run }, env, app = asApp) => app(join('/srv/app', dir), env, `export PATH="$PWD/node_modules/.bin:$PATH" && ${run}`, OWN_MS).status ?? 124;
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === '--own') {
+  const r = JSON.parse(readFileSync(process.argv[3], 'utf8'));
+  process.stdout.write(String(ownCommand(r.accounts.admin.by, r.env)));
+} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === '--made') {
   writeFileSync(process.argv[4], JSON.stringify(madeFor(JSON.parse(readFileSync(process.argv[3], 'utf8')))), { mode: 0o600 });
 } else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv[2], process.argv[3], process.argv[4]).catch((e) => {

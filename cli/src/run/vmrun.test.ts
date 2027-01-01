@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { VM_SIZE } from '../tools/run.js';
 // @ts-expect-error: the guest's own script, plain JavaScript run by node in the VM
-import { unmadeSaid } from '../../vmrun/guest/start.mjs';
+import { ownCommand, unmadeSaid } from '../../vmrun/guest/start.mjs';
 import { SHAPE } from './env-shape.js';
 import { BUN_PINNED, NODE_PINNED } from './node-major.js';
 
@@ -54,6 +54,17 @@ describe("the proving VM's settings", () => {
     // The project's folder is written as its own user, so a link in it reaches nothing of root's.
     expect(guest).toMatch(/^project_brief\(\) \{ runuser -u "\$APP_USER" -- sh -c /m);
     expect(guest).toMatch(/\(\.accounts == null or \(\.control == null and/);
+  });
+
+  it("runs the project's own command for an administrator once, before anybody signs in, and tells only how it ended", () => {
+    const stage = read('guest/guest.sh').match(/^run_stage\(\) \{\n(?:.*\n)*?\}$/m)![0];
+    expect(stage.match(/start\.mjs --own/g)).toHaveLength(1);
+    expect(stage.indexOf('start.mjs --own')).toBeGreaterThan(stage.indexOf('wall_run'));
+    expect(stage.indexOf('start.mjs --own')).toBeLessThan(stage.indexOf('/opt/vmrun/accounts.mjs'));
+    const asked: unknown[] = [];
+    expect(ownCommand({ dir: 'api', run: 'node make.js' }, { A: '1' }, (...a: unknown[]) => (asked.push(a), { status: 3, stdout: 'a password' }))).toBe(3);
+    expect(asked).toEqual([['/srv/app/api', { A: '1' }, 'export PATH="$PWD/node_modules/.bin:$PATH" && node make.js', 90_000]]);
+    expect(ownCommand({ dir: '', run: 'x' }, {}, () => ({ status: null }))).toBe(124);
   });
 
   it('tells Kerckhoffs that it stands in a copy by a word that root alone could leave', () => {
@@ -358,8 +369,9 @@ describe("the proving VM's settings", () => {
     expect(run.indexOf('phase wall-run wall_run')).toBeLessThan(run.indexOf('phase canary canary'));
     // The app is started by start.mjs, the one place that runs systemd-run, called only here.
     expect(run.indexOf('phase canary canary')).toBeLessThan(run.indexOf('/opt/vmrun/start.mjs'));
-    // Its one other use only makes values for the build, and never reaches main, which starts the app.
-    expect(guest.match(/\/opt\/vmrun\/start\.mjs(?! --made )/g)).toHaveLength(1);
+    // Its two other uses make values for the build and run the project's own command, and never reach main, which starts the app.
+    expect(guest.match(/\/opt\/vmrun\/start\.mjs(?! --(?:made|own) )/g)).toHaveLength(1);
+    expect(read('guest/start.mjs')).toMatch(/process\.argv\[2\] === '--own'\) \{\n(?:  .*\n){2}\} else if \(.*process\.argv\[2\] === '--made'\) \{/);
     expect(read('guest/start.mjs')).toMatch(/process\.argv\[2\] === '--made'\) \{\n  writeFileSync\(process\.argv\[4\], JSON\.stringify\(madeFor\(/);
     expect(guest).not.toContain('systemd-run');
     expect(read('guest/start.mjs')).toContain("sh('systemd-run'");

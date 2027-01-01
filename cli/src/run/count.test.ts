@@ -49,7 +49,7 @@ describe('what an answer and a plan say', () => {
     for (const r of [{ status: 302, to: '/home' }, { status: 404, to: '' }, { status: 500, to: '' }, { status: 0, to: '' }]) expect(refusal(r)).not.toHaveProperty('signIn');
   });
   it('does not ask for a sign-in of somebody who is signed in', () => {
-    expect(refusal({ status: 403, to: '' }, true)).toEqual({ why: 'it turned away the person made here, who was signed in (403)' });
+    expect(refusal({ status: 403, to: '' }, true)).toEqual({ rights: true, why: 'it turned away the person made here, who was signed in (403)' });
     expect(refusal({ status: 401, to: '' }, true)).toMatchObject({ signIn: true });
   });
   it('does not take a walk along another index for finding by one, and knows when a limit ends it early', () => {
@@ -140,6 +140,7 @@ insert into halls select id, 'x' from owners;`);
     app = createServer((q, s) => {
       const parts = q.url!.slice(1).split('/');
       if (parts[0] === 'private') return void s.writeHead(401).end();
+      if (parts[0] === 'whole' && parts[1] === 'office' && q.headers.cookie !== 'sid=admin') return void s.writeHead(q.headers.cookie ? 403 : 401).end();
       const one = answers[parts[0] === 'owners' ? 'mine' : parts[0]!];
       if (!one) return void s.writeHead(404).end();
       const text = one(parts[1] ?? '');
@@ -246,5 +247,18 @@ insert into halls select id, 'x' from owners;`);
     const halls = Number(psql(url, 'select count(*) from halls'));
     expect(fill(db, tableOf(db, 'public', 'halls'), 100)).toMatchObject({ rows: halls, why: 'one of its rules lets no copy of a row in' });
     expect(psql(url, 'select count(*) from halls')).toBe(String(halls));
+  });
+
+  it('asks as an administrator only what turned an ordinary person away, and says so', async () => {
+    const ask = async (more: object) => (await count({ url: base, routes: ['GET /whole/office', 'GET /capped'], env: { DATABASE_URL: url }, mark: MARK, database: url, psql: PSQL, ...more })).routes as { why?: string; admin?: true; first?: object }[];
+    const session = { cookie: 'sid=ann' };
+    const [office, capped] = await ask({ session, chief: { cookie: 'sid=admin' } });
+    expect(office).toMatchObject({ admin: true, first: {} });
+    expect(capped).not.toHaveProperty('admin');
+    for (const chief of [undefined, { cookie: 'sid=nobody' }]) {
+      const [no] = await ask({ session, chief });
+      expect(no!.why).toBe('it turned away the person made here, who was signed in (403)');
+      expect(no).not.toHaveProperty('admin');
+    }
   });
 });

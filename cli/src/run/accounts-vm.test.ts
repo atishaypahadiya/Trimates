@@ -227,6 +227,20 @@ describe('two accounts, where the app has no plain sign-up', () => {
     expect(JSON.stringify(got.said)).not.toContain('first-password');
   });
 
+  it("are made by the administrator of the project's own command, run once, whose end is told and who is asked only for counting", async () => {
+    const { o } = await house();
+    const by = { dir: '', run: 'node make.js', said: 'node make.js' };
+    const ran = (exit: number) => accounts({ ...o, admin: { ...o.admin, by, ran: exit } });
+    const got = await ran(0);
+    expect(got.said).toMatchObject({ people: 2, way: 'admin', own: { exit: 0, in: true } });
+    expect(got.chief).toEqual({ cookie: 'sid=strimates@example.invalid' });
+    expect(got.two.map((x: { session: object }) => x.session)).not.toContainEqual(got.chief);
+    const not = await ran(1);
+    expect(not.said).toMatchObject({ people: 0, own: { exit: 1, in: false } });
+    expect(not).not.toHaveProperty('chief');
+    expect(JSON.stringify(got.live)).not.toContain('sid=');
+  });
+
   it('are the administrator alone where that one can make nobody, which is said and gives Kerckhoffs no pair', async () => {
     const { o } = await house(() => ({ status: 400, json: { errors: { department: ['is required'] } } }));
     const got = await accounts(o);

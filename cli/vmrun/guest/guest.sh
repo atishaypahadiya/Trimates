@@ -44,7 +44,7 @@ valid_recipe() {
     and (.probe | type == "array" and length > 0 and all(type == "string"))
     and (.control == null or ((.control.mode == "baseline" or .control.mode == "compare") and (.control.requests | type == "array")))
     and (.mark == null or (((.services // []) | index("postgres") != null) and (.mark | type == "string" and test("^[0-9a-f]{32}$"))))
-    and (.accounts == null or (.control == null and ((.checks // []) | length) == 0 and (.accounts | type == "object" and ([.signUp, .signIn, .asks, (.betterAuth // [])] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder)))))
+    and (.accounts == null or (.control == null and ((.checks // []) | length) == 0 and (.accounts | type == "object" and ([.signUp, .signIn, .asks, (.betterAuth // [])] | all(type == "array" and length <= 40 and all(type == "string" and test("^/[!-~]{0,200}$")))) and (.seeds | type == "array" and length <= 10 and all(type == "string" and folder)) and (.admin.by == null or ((.admin.by.dir | type == "string" and folder) and (.admin.by.run | type == "string" and test("^[ -~]{1,500}$")))))))
     and (.count == null or (.control == null and ((.checks // []) | length) == 0 and (.mark != null) and (.count.slow == null or .count.slow == true) and (.count.routes | type == "array" and length <= 60 and all(type == "string" and test("^GET /[ -~]{0,200}$")))))
     and (.plans == null or (.control == null and ((.checks // []) | length) == 0 and .count == null and .accounts == null and (.plans.plans | type == "array" and length <= 12 and all(type == "object")) and (.plans.routes | type == "array" and length <= 500 and all(type == "string" and test("^[A-Z]{3,7} /[!-~]{0,200}$")))))
     and (.mail == null or .mail == true)
@@ -793,6 +793,12 @@ run_stage() {
     local -a people=()
     if [[ $(recipe '.accounts != null') == true && -s $live.own ]]; then
       local afrom; afrom=$(now_ms)
+      # Once, as the app's user and with the app's settings, before anybody signs in. How it ended is told.
+      if [[ $(recipe '.accounts.admin.by != null') == true ]]; then
+        local own; own=$(timeout --kill-after=10 100 /usr/local/bin/node /opt/vmrun/start.mjs --own "$live.own" 2>/dev/null) || own=124
+        [[ $own =~ ^[0-9]{1,3}$ ]] || own=124
+        jq --argjson own "$own" '.accounts.admin.ran = $own' "$live.own" > "$live.x" && cat "$live.x" > "$live.own"; rm -f "$live.x"
+      fi
       as_probe 180 /opt/vmrun/accounts.mjs "$live.own" /srv/probe/accounts.json /srv/probe || echo "guest: the signing in stopped" >&2
       if [[ -s /srv/probe/live.env && -s /srv/probe/brief.json ]] && project_brief "$dir" < /srv/probe/brief.json; then
         while IFS= read -r a; do [[ $a =~ ^KERCKHOFFS_LIVE_[AB]_(NAME|PASSWORD)=[!-~]{1,200}$ ]] && people+=("$a"); done < /srv/probe/live.env
@@ -822,7 +828,7 @@ run_stage() {
     if [[ $(recipe '.count != null') == true && -s $live.own ]]; then
       echo "guest: stage count" >&2
       local nfrom; nfrom=$(now_ms)
-      as_probe 580 /opt/vmrun/count.mjs "$live.own" /srv/probe/count.json /srv/probe/session.json || echo "guest: the counting stopped" >&2
+      as_probe 580 /opt/vmrun/count.mjs "$live.own" /srv/probe/count.json /srv/probe/session.json /srv/probe/admin.json || echo "guest: the counting stopped" >&2
       jq -n --arg name count --argjson ms "$(( $(now_ms) - nfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
       if [[ -s /srv/probe/count.json ]]; then hidden_json /srv/probe/count.json "$OUT/count.json"; fi
     fi

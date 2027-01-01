@@ -840,7 +840,7 @@ describe('start_run proving on a copy', () => {
     expect(reason).toContain("To prove Kerckhoffs' findings, it copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it.");
     // GPT review of 097691c6, findings 2 and 7: the builds and what the VM itself downloads were left out.
     expect(reason).toContain("The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none.");
-    expect(reason).toContain("installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only the npm and yarn registries, then blocks everything outbound and starts the app with its start command while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. The VM is deleted when the run ends.");
+    expect(reason).toContain("installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only the npm and yarn registries, then blocks everything outbound and starts the app with its start command while Kerckhoffs probes it. Settings the app needs get made-up values, never yours. If the project has a command of its own that makes an administrator, it runs there once, with a made-up address and password. The VM is deleted when the run ends.");
     expect(reason).toContain('It saves that start command to TRIMATES.md, changing nothing else there.');
     // The start command is said once, in what it runs.
     expect(`${JSON.stringify(facts)} ${reason}`.match(/npm start/g)).toHaveLength(1);

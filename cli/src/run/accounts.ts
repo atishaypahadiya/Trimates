@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { madeUpValue } from './apps.js';
 import { MADE_UP } from './full-strength.js';
 import type { CommitFiles } from './commit-files.js';
+import { OWN_EMAIL, OWN_PASSWORD, type OwnCommand, ownCommandIn } from './own-command.js';
 
 // The two people Trimates makes in the copy (vmrun/guest/accounts.mjs): which of the app's routes to try, and what came
 // of it.
@@ -12,11 +13,12 @@ export type AccountsInput = { signUp: string[]; signIn: string[]; asks: string[]
 // also: where else what was mailed may be given, as with the sign-up itself. own: the routes of one thing by its id, for
 // somebody who is let into nothing but what they made.
 type Codes = { ask: string[]; take: string[]; also?: string[]; own?: string[] };
-export type FirstAdmin = { email: string; password: string };
+// by: the project's own command that makes them, where the app does not at its start.
+export type FirstAdmin = { email: string; password: string; by?: OwnCommand };
 // way: how they came to be. shut: how many of the routes asked wanted a sign-in. probe: whether a brief could say to
 // Kerckhoffs how to sign in. given: the tables that hold rows of the second one's, copied from others'. rights: which of
 // them is known to have rights of its own, so that what it may do says nothing of what a person may.
-export type AccountsMade = { people: number; shut: number; way?: Way; why?: string; probe: boolean; given: string[]; rights?: ('a' | 'b')[] };
+export type AccountsMade = { people: number; shut: number; way?: Way; why?: string; probe: boolean; given: string[]; rights?: ('a' | 'b')[]; own?: { exit: number; in: boolean } };
 const WAYS = ['sign-up', 'seed', 'admin', 'mail'] as const;
 type Way = (typeof WAYS)[number];
 
@@ -103,10 +105,16 @@ export function firstAdminIn(files: Files): FirstAdmin | undefined {
   return undefined;
 }
 
+const adminIn = (files: Files): FirstAdmin | undefined => {
+  const by = ownCommandIn(files);
+  const first = firstAdminIn(files);
+  return by ? { ...(first ?? { email: OWN_EMAIL, password: OWN_PASSWORD }), by } : first;
+};
+
 // Whether better-auth is set to mail a code or a link: only then is the copy given what catches mail for its sake.
 const authMailsIn = (files: Files) => codeOf(files).some((t) => /\b(?:emailOTP|magicLink)\s*\(|\brequireEmailVerification\b/.test(t) && /better-auth/.test(t));
 
-export const accountsIn = (files: Files): Pick<AccountsInput, 'betterAuth' | 'authSignUps' | 'admin'> & { authMails?: boolean } => ({ betterAuth: betterAuthAt(files), authSignUps: authSignUpsIn(files), admin: firstAdminIn(files), authMails: authMailsIn(files) });
+export const accountsIn = (files: Files): Pick<AccountsInput, 'betterAuth' | 'authSignUps' | 'admin'> & { authMails?: boolean } => ({ betterAuth: betterAuthAt(files), authSignUps: authSignUpsIn(files), admin: adminIn(files), authMails: authMailsIn(files) });
 
 // Values of Trimates' own for that administrator, in the settings of a copy. The project's own values are never used: a password in its files may open something real.
 export function withFirstAdmin<R extends { env: Record<string, string>; shapes?: Record<string, unknown> }>(recipe: R, admin: FirstAdmin | undefined): R {
@@ -116,7 +124,8 @@ export function withFirstAdmin<R extends { env: Record<string, string>; shapes?:
   const { shapes, ...rest } = recipe;
   // Else the VM would put a value of its own in place of the one that signs in.
   const kept = Object.entries(shapes ?? {}).filter(([n]) => n !== admin.email && n !== admin.password);
-  return { ...rest, env: { ...recipe.env, [admin.email]: madeUpValue(admin.email, []), [admin.password]: word }, ...(kept.length ? { shapes: Object.fromEntries(kept) } : {}) } as R;
+  const email = madeUpValue(admin.email, []);
+  return { ...rest, env: { ...recipe.env, [admin.email]: email, [admin.password]: word, ...(admin.by ? { [OWN_EMAIL]: email, [OWN_PASSWORD]: word } : {}) }, ...(kept.length ? { shapes: Object.fromEntries(kept) } : {}) } as R;
 }
 
 export function readAccounts(text: string, say: (s: string) => string): AccountsMade | undefined {
@@ -127,6 +136,7 @@ export function readAccounts(text: string, say: (s: string) => string): Accounts
     return undefined;
   }
   if (!o || typeof o !== 'object' || o.format !== 'trimates-accounts/1') return undefined;
+  const own = o.own as Record<string, unknown> | undefined;
   const count = (v: unknown, max: number) => (Number.isInteger(v) && (v as number) >= 0 ? Math.min(v as number, max) : 0);
   const people = count(o.people, 2);
   const rights = (Array.isArray(o.rights) ? o.rights : []).filter((x): x is 'a' | 'b' => x === 'a' || x === 'b').slice(0, 2);
@@ -135,6 +145,7 @@ export function readAccounts(text: string, say: (s: string) => string): Accounts
     shut: count(o.shut, 40),
     ...(people && WAYS.includes(o.way as Way) ? { way: o.way as Way } : {}),
     ...(people && rights.length ? { rights } : {}),
+    ...(own && Number.isInteger(own.exit) ? { own: { exit: own.exit as number, in: own.in === true } } : {}),
     ...(typeof o.why === 'string' ? { why: say(o.why.slice(0, 300)) } : {}),
     probe: people === 2 && o.probe === true,
     given: Array.isArray(o.given) ? o.given.slice(0, 20).flatMap((t) => (typeof t === 'string' && /^\w{1,63}$/.test(t) ? [t] : [])) : [],
@@ -144,7 +155,12 @@ export function readAccounts(text: string, say: (s: string) => string): Accounts
 // What needs someone signed in, of what Kerckhoffs' probe can see.
 export const SIGNED_IN: ReadonlySet<string> = new Set(['object-ownership', 'mass-assignment', 'client-derived-value', 'input-bounds', 'csrf']);
 
-export function accountsSaid(a: AccountsMade | undefined, rows: { rule: string; route: string; outcome: string }[]): string {
+const ownSaid = ({ exit, in: entered }: { exit: number; in: boolean }) =>
+  `The project's own command that makes an administrator was run once in the copy, with an address and a password Trimates made up: ${exit ? `it ended with exit ${exit}, and was not tried another way` : entered ? 'that administrator was asked only for counting rows, and nothing they may do is told as open to others' : 'nobody could sign in with them'}`;
+
+export const accountsSaid = (a: AccountsMade | undefined, rows: { rule: string; route: string; outcome: string }[]): string => `${whoSaid(a, rows)}${a?.own ? `. ${ownSaid(a.own)}` : ''}`;
+
+function whoSaid(a: AccountsMade | undefined, rows: { rule: string; route: string; outcome: string }[]): string {
   if (!a) return 'nobody signed in, as Trimates found no route that signs in, so what is behind a sign-in was not tried';
   if (!a.people) return a.shut ? `nobody could sign in: ${a.why ?? 'no reason was given'}. ${a.shut} of the routes asked want a sign-in, and what is behind them was not tried` : 'no route it was asked wanted a sign-in';
   const how = `${a.people === 2 ? 'two accounts' : 'one account'} ${a.way === 'seed' ? "from the project's seed" : a.way === 'mail' ? 'made in the copy, by the codes or links the app mailed them, which Trimates caught in the VM' : a.way !== 'admin' ? "made in the copy by the app's own sign-up" : a.rights?.includes('a') ? 'the app makes for its first administrator, with a password Trimates made up' : 'made in the copy by its first administrator, whose password Trimates made up'}`;

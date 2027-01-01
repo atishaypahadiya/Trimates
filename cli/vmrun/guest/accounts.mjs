@@ -472,9 +472,10 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
       }
     }
   }
-  const chief = found.length < 2 && admin && env?.[admin.email] && env[admin.password] ? { email: env[admin.email], user: env[admin.email], password: env[admin.password] } : undefined;
+  const chief = (found.length < 2 || admin?.by) && admin && !admin.ran && env?.[admin.email] && env[admin.password] ? { email: env[admin.email], user: env[admin.email], password: env[admin.password] } : undefined;
   const boss = chief && (await enter(url, signIn, chief, [], doors, went, origins));
-  if (boss?.session) {
+  const own = admin?.by ? { own: { exit: admin.ran ?? 124, in: Boolean(boss?.session) } } : {};
+  if (found.length < 2 && boss?.session) {
     const o = { session: boss.session, origins };
     for (const path of makes) {
       went.add(`POST ${path}`);
@@ -505,7 +506,7 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
     for (const g of each) g.rank ||= runs(g.p.email);
     if (each.length > found.length) [found, way] = [each, 'seed'];
   }
-  if (!found.length) return { said: { ...out, why }, entered: [...went] };
+  if (!found.length) return { said: { ...out, why, ...own }, entered: [...went] };
   if (at !== undefined) await sleep(rest);
   const last = found.at(-1);
   if (database && mark && found.length === 2) {
@@ -519,8 +520,9 @@ export async function accounts({ url, dir, signUp = [], signIn = [], seeds = [],
   // What the one who runs the place may do is no hole, so such a pair is not given to the probe.
   const live = found.length === 2 && !rights.length && found[0].live && found[1].live ? found[1].live : undefined;
   return {
-    said: { ...out, way, people: found.length, ...(rights.length ? { rights } : {}), probe: Boolean(live) },
+    said: { ...out, ...own, way, people: found.length, ...(rights.length ? { rights } : {}), probe: Boolean(live) },
     session: last.session,
+    ...(admin?.by && boss?.session ? { chief: boss.session } : {}),
     entered: [...went],
     two: found.map(({ p, session }) => ({ p, session })),
     ...(way !== 'seed' && another ? { join: another } : {}),
@@ -540,6 +542,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const got = await accounts({ url: r.url, dir: '/srv/app', ...r.accounts, env: r.env, origins: originsIn(r.url, r.env), ...(r.mail ? { box: mailbox() } : {}), ...(r.mark ? { database: PG_URL, mark: r.mark } : {}) });
     if (got.session) keep('session.json', JSON.stringify(got.session));
+    if (got.chief) keep('admin.json', JSON.stringify(got.chief));
     if (got.live && Object.values(got.env).every((v) => /^[\x21-\x7e]{1,200}$/.test(v))) {
       // The project's own brief stays what it is; only how to sign in to this copy is Trimates'.
       let brief = { brief: 1 };

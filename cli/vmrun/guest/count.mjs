@@ -161,7 +161,7 @@ function get(base, path, headers = {}) {
 // else: most often that it is for people with more rights.
 export function refusal({ status, to }, signedIn = false) {
   if (status >= 200 && status < 300) return undefined;
-  if (status === 403 && signedIn) return { why: 'it turned away the person made here, who was signed in (403)' };
+  if (status === 403 && signedIn) return { rights: true, why: 'it turned away the person made here, who was signed in (403)' };
   if (status === 401 || status === 403 || (status >= 300 && status < 400 && /(?:log|sign)[-_]?in|auth/i.test(to))) return { signIn: true, why: `it asks for a sign-in (${status})` };
   return { why: status ? `it answered ${status}` : 'it did not answer' };
 }
@@ -281,8 +281,11 @@ export async function hold(db, tables, base, path, { headers, ms = HELD_MS } = {
   }
 }
 
-export async function count({ url: base, routes, env = {}, mark, database, psql, session, slow = false }) {
-  const headers = { ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) };
+export async function count({ url: base, routes, env = {}, mark, database, psql, session, chief, slow = false }) {
+  const headersOf = (s) => ({ ...(s?.cookie ? { cookie: s.cookie } : {}), ...(s?.bearer ? { authorization: `Bearer ${s.bearer}` } : {}) });
+  const own = headersOf(session);
+  // What turned an ordinary person away is asked as somebody with admin rights, and told as that.
+  const headersFor = (one) => (one.admin ? headersOf(chief) : own);
   const until = Date.now() + BUDGET_MS;
   const db = claim({ url: database, env, mark, psql });
   const all = allTables(db);
@@ -298,7 +301,13 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
     if (!tries.length) { one.why = 'no row in the copy says what its id could be'; continue; }
     let best;
     for (const at of tries) {
-      const c = await cost(db, base, at, headers);
+      let c = await cost(db, base, at, headersFor(one));
+      if (c.rights && chief && !best) {
+        one.admin = true;
+        c = await cost(db, base, at, headersFor(one));
+        if (!c.asked) delete one.admin;
+      }
+      delete c.rights;
       if (!c.asked) { if (!best) Object.assign(one, c); if (c.signIn && !session) break; continue; }
       const total = c.asked.reduce((n, s) => n + s.rows, 0);
       if (!best || total > best.total) best = { at, c, total };
@@ -334,7 +343,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
     grow(upTo);
     for (const { one, at } of open) {
       if (one.why || Date.now() > until) { one.why ??= 'the time for it ran out'; continue; }
-      const c = await cost(db, base, at, headers);
+      const c = await cost(db, base, at, headersFor(one));
       if (!c.asked) { one.why = `with ${upTo.toLocaleString('en-US')} rows ${c.why}`; continue; }
       one[size] = numbers(c);
       gave.set(one, new Map(c.asked.map((s) => [s.id, Math.round(s.rows / s.calls)])));
@@ -342,7 +351,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
   }
   for (const { one, at } of open) {
     if (Date.now() > until) break;
-    const a = await get(base, at, { ...headers, 'accept-encoding': 'gzip, br' });
+    const a = await get(base, at, { ...headersFor(one), 'accept-encoding': 'gzip, br' });
     if (!refusal(a)) one.sent = { bytes: a.bytes, text: /^(?:text\/|application\/(?:json|javascript|xml))/.test(a.type), packed: a.encoded };
   }
   if (Date.now() < until) {
@@ -359,23 +368,25 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
   const first = open.find(({ one }) => one.tables.length && one.tables.every((t) => reads.get(t)));
   if (slow && first) {
     try {
-      held = { route: first.one.route, seconds: HELD_MS / 1000, ...(await hold(db, first.one.tables.map((t) => reads.get(t)), base, first.at, { headers })) };
+      held = { route: first.one.route, seconds: HELD_MS / 1000, ...(await hold(db, first.one.tables.map((t) => reads.get(t)), base, first.at, { headers: headersFor(first.one) })) };
     } catch {}
   }
   return { format: 'trimates-count/1', tables, routes: out, ...(held ? { held } : {}) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , live, out, signedIn] = process.argv;
+  const [, , live, out, signedIn, asAdmin] = process.argv;
   const { PG_URL } = await import('./start.mjs');
   const r = JSON.parse(readFileSync(live, 'utf8'));
   let result;
-  let session;
+  const held = (f) => {
+    try {
+      return JSON.parse(readFileSync(f, 'utf8'));
+    } catch {}
+  };
+  const [session, chief] = [held(signedIn), held(asAdmin)];
   try {
-    session = JSON.parse(readFileSync(signedIn, 'utf8'));
-  } catch {}
-  try {
-    result = await count({ url: r.url, routes: r.count.routes, env: r.env, mark: r.mark, database: PG_URL, session, slow: r.count.slow === true });
+    result = await count({ url: r.url, routes: r.count.routes, env: r.env, mark: r.mark, database: PG_URL, session, chief, slow: r.count.slow === true });
   } catch (error) {
     result = { format: 'trimates-count/1', why: error instanceof NotOurs ? `nothing was filled: ${error.message}` : 'the counting stopped', tables: {}, routes: [] };
     process.stderr.write(`count: ${error.message}\n`);
