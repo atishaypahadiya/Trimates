@@ -18,6 +18,7 @@ import { collect } from './collect.js';
 import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, bad, EXIT } from './usage.js';
 
 const SMALL = 24, EDGE = 3, MOST = 2000;
+const brief = (t) => { const s = (t || '').replace(/\s+/g, ' ').trim(); return s.length > 60 ? `${s.slice(0, 59)}…` : s; };
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 
@@ -86,7 +87,7 @@ export async function looks(url, { paths = [], src = null, only = null, quiet = 
     let seen = [];
     report = await app(urls, { src, only, quiet, send, held: () => {}, more, keep: (pages) => { seen = pages.filter((p) => p.facts).map((p) => ({ page: p.asked, width: p.width, landed: p.path, status: p.status, ...p.more })); } });
     if (report.status === 'refused') return { ...report, looks: [] };
-    got.push({ seen, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, pages: f.itten.pages })) });
+    got.push({ seen, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, ...(f.places?.length <= MOST ? { places: f.places.map(brief), stays: f.stays.map(brief) } : {}), pages: f.itten.pages })) });
   }
   return { ...report, findings: [], looks: got };
 }

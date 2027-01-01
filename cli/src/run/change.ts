@@ -1,4 +1,5 @@
 import { type Finding, MUST, type ReadyEdit, type Shown } from '../inspectors/types.js';
+import { mendsPart } from './design-looks.js';
 
 // One change of a run: the findings one commit mends, and what is said of them to whoever makes it and reads it.
 
@@ -34,11 +35,12 @@ export function readyOf(findings: Finding[]): ReadyEdit[] | undefined {
   return edits.size ? [...edits.values()] : undefined;
 }
 
+export const PART_SUBJECT = 'Mend part of ';
 export function commitMessage(...findings: Finding[]): string {
   const rules = [...new Set(findings.map((f) => f.rule))];
   const more = new Set(findings.map(placeOf)).size - 1;
   const named = rules.length > 1 ? `${rules.slice(0, 3).join(', ')}${rules.length > 3 ? ` and ${rules.length - 3} more` : ''}` : rules[0];
-  return `Fix ${named} ${placeOf(findings[0]!)}${more > 0 ? ` and ${more} more ${more === 1 ? 'place' : 'places'}` : ''}`;
+  return `${findings.some(mendsPart) ? PART_SUBJECT : 'Fix '}${named} ${placeOf(findings[0]!)}${more > 0 ? ` and ${more} more ${more === 1 ? 'place' : 'places'}` : ''}`;
 }
 
 // Said by its subject too, so that the branch and the pull request tell an offer from a fix.

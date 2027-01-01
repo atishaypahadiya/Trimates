@@ -458,7 +458,7 @@ export function recordedFindings(parts: PartResult[], trail: (f: ProvedFinding) 
           const fix: RecordFix | undefined = f.fix && {
             state: f.fix.state,
             attempts: f.fix.state === 'open' ? f.fix.attempts : 0,
-            ...(f.fix.state === 'open' ? { reason: f.fix.reason } : f.fix.checked ? { checked: f.fix.checked } : {}),
+            ...(f.fix.state === 'open' ? { reason: f.fix.reason, ...(f.fix.part ? { checked: f.fix.part } : {}) } : f.fix.checked ? { checked: f.fix.checked } : {}),
             ...(t.reasons?.length ? { reasons: t.reasons } : {}),
             ...(t.commit ? { commit: t.commit } : {}),
             ...(t.patch ? { patch: t.patch } : {}),

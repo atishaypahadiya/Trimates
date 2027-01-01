@@ -19,8 +19,9 @@ export type SeenPage = {
   rows: { a: Who; b: Who; by: number }[];
   lines: { who: Who; chars: number }[];
 };
-// found: the findings about the whole app, each with what causes it.
-export type Look = { seen: SeenPage[]; found: { check: string; cause: string; file?: string; head: string; pages: string[] }[] };
+// found: the findings about the whole app, each with what causes it. places: the words of each place one is on, and stays:
+// of those its ready edit leaves, where its check can say them.
+export type Look = { seen: SeenPage[]; found: { check: string; cause: string; file?: string; head: string; pages: string[]; places?: string[]; stays?: string[] }[] };
 export type Looks = readonly [Look, Look];
 
 // Every string in it, as the pages and the code wrote them. The same words come many times, and hiding is slow.
@@ -154,10 +155,33 @@ export function compareLooks(before: Looks, after: Looks): LooksCompared {
   return out;
 }
 
+// An edit that leaves some of its point, or only offers to mend it: known from the finding, before anything is measured.
+export const mendsPart = (f: Pick<Finding, 'design'>): boolean => Boolean(f.design?.rest || f.design?.offered);
+
+const counted = (list: string[]) => list.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map<string, number>());
+// Whether every place such an edit is for is gone. What is on the pages with it in must be among what it leaves, so that
+// a place whose words changed is taken for one that is still there. undefined: the looks do not say the places.
+function partOf(had: [Look['found'][number], Look['found'][number]][], rule: string, before: Looks, after: Looks): 'gone' | 'there' | 'unseen' | undefined {
+  const known = had.filter((pair) => pair.every((f) => f.places && f.stays));
+  if (!known.length || known.length < had.length) return undefined;
+  if (known.some((pair) => pair.some((f) => f.places!.length <= f.stays!.length))) return 'unseen';
+  const [one, two] = ([0, 1] as const).map((i) => counted(known.flatMap((pair) => pair[i].stays!)));
+  const all = after.every((l) => {
+    const found = l.found.filter((f) => f.check === rule);
+    if (found.some((f) => !f.places)) return false;
+    if (before[0].seen.some((p) => !l.seen.some((q) => q.page === p.page && q.width === p.width))) return false;
+    return [...counted(found.flatMap((f) => f.places!))].every(([words, n]) => n <= Math.min(one!.get(words) ?? 0, two!.get(words) ?? 0));
+  });
+  return all ? 'gone' : 'there';
+}
+
 // Whether what an edit was made for is gone. Fewer places is not gone, and what the copy never showed cannot be told.
-export function pointOf(finding: Pick<Finding, 'rule' | 'cause'>, before: Looks, after: Looks): 'gone' | 'there' | 'unseen' {
+export function pointOf(finding: Pick<Finding, 'rule' | 'cause' | 'design'>, before: Looks, after: Looks): 'gone' | 'there' | 'unseen' {
   const [one, two] = before.map((l) => l.found.filter((f) => f.check === finding.rule && (!finding.cause || !f.file || f.file === finding.cause.file)));
-  const had = one!.flatMap((f) => two!.filter((g) => g.cause === f.cause).map((g) => ({ cause: f.cause, pages: new Set([...f.pages, ...g.pages]) })));
+  const pairs = one!.flatMap((f) => two!.filter((g) => g.cause === f.cause).map((g): [typeof f, typeof g] => [f, g]));
+  const had = pairs.map(([f, g]) => ({ cause: f.cause, pages: new Set([...f.pages, ...g.pages]) }));
   if (!had.length) return 'unseen';
+  const part = mendsPart(finding) ? partOf(pairs, finding.rule, before, after) : undefined;
+  if (part) return part;
   return after.some((l) => l.found.some((f) => f.check === finding.rule && had.some((h) => h.cause === f.cause && f.pages.some((p) => h.pages.has(p))))) ? 'there' : 'gone';
 }

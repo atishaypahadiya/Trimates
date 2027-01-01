@@ -138,11 +138,12 @@ function together(results) {
 const named = (t) => `"${(t ?? '').replace(/["…]/g, '').trim().slice(0, 28)}"`;
 const listOf = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs.join(''));
 const sayRest = (left) => [...new Set(left.map((x) => x.why))].map((why) => { const words = [...new Set(left.filter((x) => x.why === why).map((x) => named(x.text)))]; return `${listOf(words.slice(0, 2))}${words.length > 2 ? ` and ${words.length - 2} more` : ''}: ${why}`; }).join('; ');
-// The edits of those that have one, and of the rest, by name, why not. items: { text, result }.
+// The edits of those that have one, and of the rest, by name, why not. items: { text, result }. stays: the words of each
+// place the edits leave as it is, here and wherever edits are made.
 function apart(items) {
   const left = items.filter((x) => !x.result.edit).map((x) => ({ text: x.text, why: x.result.none ?? 'the line could not be read' }));
   const made = left.length < items.length ? together(items.filter((x) => x.result.edit).map((x) => x.result)) : null;
-  if (made?.edits) return { ...made, ...(left.length ? { rest: sayRest(left) } : {}) };
+  if (made?.edits) return { ...made, ...(left.length ? { rest: sayRest(left), stays: left.map((x) => x.text) } : {}) };
   return made ?? none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
 }
 
@@ -250,7 +251,7 @@ export function joins({ code }, loose, ids) {
     put(replaceAt(f, (name ?? { end: f.at + 1 + f.tag.length }).end, 0, ` id="${id}"`));
   }
   const all = [...edits.values()];
-  return all.length ? { edits: all, ...(left.length ? { rest: sayRest(left) } : {}) } : none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
+  return all.length ? { edits: all, ...(left.length ? { rest: sayRest(left), stays: left.map((x) => x.text) } : {}) } : none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
 }
 
 // ----------------------------------------- outlined buttons as high as the rest
@@ -458,7 +459,7 @@ export function colours({ code, causeOf }, lot, { faint, fine, every }, settled)
     if (!lots.has(from.key)) lots.set(from.key, { ...from, texts: [] });
     lots.get(from.key).texts.push({ t, role: from.role, ground: from.ground });
   }
-  const edits = [], offers = [], notes = [], turned = [];
+  const edits = [], offers = [], notes = [], turned = [], offered = [];
   for (const [k, one] of lots) {
     const here = one.texts.filter(({ t }) => mine.has(t));
     if (!here.length) continue;
@@ -481,8 +482,9 @@ export function colours({ code, causeOf }, lot, { faint, fine, every }, settled)
     if (one.role === 'ground') turned.push({ cause, texts: here.map(({ t }) => t) });
     if (!told.length) { edits.push(...got.edits); continue; }
     offers.push(...got.edits);
+    offered.push(...here.map(({ t }) => t.text));
     notes.push({ name: cause.name ?? 'it', told: told.join(', and it ') });
   }
   if (!edits.length && !offers.length) return none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
-  return { turned, ...(edits.length ? { edits } : {}), ...(offers.length ? { offer: offers, note: notes.map((x) => `${notes.length > 1 ? x.name : 'it'} ${x.told}`).join('; ') } : {}), ...(left.length ? { rest: sayRest(left) } : {}) };
+  return { turned, ...(edits.length ? { edits } : {}), ...(offers.length ? { offer: offers, note: notes.map((x) => `${notes.length > 1 ? x.name : 'it'} ${x.told}`).join('; ') } : {}), ...(left.length ? { rest: sayRest(left) } : {}), stays: [...left.map((x) => x.text), ...offered] };
 }

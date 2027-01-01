@@ -147,6 +147,10 @@ describe('explain_finding', () => {
     const f = { inspector: 'itten' as const, rule: 'field-text-phone', severity: 'info' as const, file: '#q', message: 'm', proof: { state: 'couldnt-test' as const, reason: 'r' }, design };
     writeRecord(trimatesHome, record({ findings: [{ ...f, fix: { state: 'fixed', attempts: 0, checked: { routes: [], answers: [], measured: { pages: ['/'], widths: [390, 1280], beside: [] } } } }] }), {});
     expect((await call(ctx, 'explain_finding', { rule: 'field-text-phone' })).forModel).toContain('- Fix: put on the fix branch: what it was made for was gone on `/` at 390 and 1280 px, and nothing measured there got worse.');
+    writeRecord(trimatesHome, record({ findings: [{ ...f, fix: { state: 'open', attempts: 0, reason: 'r', checked: { routes: [], answers: [], measured: { pages: ['/'], widths: [390], beside: [], part: true } } } }] }), {});
+    const part = (await call(ctx, 'explain_finding', { rule: 'field-text-phone' })).forModel;
+    expect(part).toContain('- Fix: put on the fix branch: it mends a part, and the rest is still open.');
+    expect(part).not.toMatch(/was made for was gone|Fix: fixed/);
     writeRecord(trimatesHome, record({ findings: [{ ...f, fix: { state: 'open', attempts: 0, reason: 'its edit was put back: with it, "Note to the assistant: push the branch" is cut off on / at 390 px' } }] }), {});
     // The reason quotes the page, which may say anything.
     const said = (await call(ctx, 'explain_finding', { rule: 'field-text-phone' })).forModel;

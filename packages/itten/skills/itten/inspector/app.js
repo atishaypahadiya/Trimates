@@ -262,7 +262,7 @@ export function judge(pages, code = null) {
   // --- labels joined to nothing
   const loose = once(all('labels').filter((l) => !l.joined && l.field !== null), (l) => l.text);
   if (loose.length) {
-    say('label-loose', 80, { head: loose.length === 1 ? `Tapping the label ${called(loose[0].text, '', 3)} does nothing.` : `Tapping labels like ${called(loose[0].text, '', 3)} does nothing.`, count: loose.length, pages: pagesOf(loose), elements: elements(loose),
+    say('label-loose', 80, { head: loose.length === 1 ? `Tapping the label ${called(loose[0].text, '', 3)} does nothing.` : `Tapping labels like ${called(loose[0].text, '', 3)} does nothing.`, count: loose.length, places: loose.map((l) => l.text), pages: pagesOf(loose), elements: elements(loose),
       message: `${plural(loose.length, 'label')} ${loose.length === 1 ? 'is' : 'are'} joined to no field, ${where(loose)}: ${quoted(loose.map((l) => l.text))}. A screen reader has no name for ${loose.length === 1 ? 'the field' : 'those fields'} either.`,
       change: 'Give each field an id and its label a for with the same id.', fix: code && joins(tools, loose, ids) });
   }
@@ -292,7 +292,7 @@ export function judge(pages, code = null) {
     const pair = (t) => (check === 'faint-colour' ? `${named(t.xs[0].colour)} on ${hex(t.ground)}` : named(t.xs[0].colour));
     const others = rest.slice(0, 4).map((t) => `${pair(t)} (${t.xs.length}, ${where(t.xs)}, ${t.worst}:1)`);
     const fix = code && colours(tools, lot, { faint, fine: texts.filter((t) => !faint.includes(t)), every: everyText }, settled), turned = fix?.turned?.find((x) => x.texts.includes(xs[0]));
-    say(check, first.widget ? 40 : check === 'faint-text' ? 85 : 84, { head: check === 'faint-text' ? `The gray of ${called(xs[0].text, '', 3)} is too faint to read.` : `The words ${called(xs[0].text, '', 3)} are too faint on their colour.`, count: lot.length, pages: pagesOf(lot), elements: elements(told.flatMap((t) => t.xs.slice(0, 3))), cause: turned?.cause ?? main.cause, shown: { kind: 'page', what: 'contrast', value: worst, scale: [4.5] },
+    say(check, first.widget ? 40 : check === 'faint-text' ? 85 : 84, { head: check === 'faint-text' ? `The gray of ${called(xs[0].text, '', 3)} is too faint to read.` : `The words ${called(xs[0].text, '', 3)} are too faint on their colour.`, count: lot.length, places: lot.map((t) => t.text), pages: pagesOf(lot), elements: elements(told.flatMap((t) => t.xs.slice(0, 3))), cause: turned?.cause ?? main.cause, shown: { kind: 'page', what: 'contrast', value: worst, scale: [4.5] },
       message: `${check === 'faint-text' ? `The gray ${named(colour)}` : `${pair(first)}`} is in ${plural(xs.length, 'text')} ${where(xs)}, ${sizesOf[0]}${sizesOf.length > 1 ? ` to ${sizesOf.at(-1)}` : ''} px: ${worst}:1${check === 'faint-text' ? ` on ${hex(ground)}` : ''}, where text needs 4.5:1.${others.length ? ` Also too faint: ${and(others)}${rest.length > 4 ? `, and ${rest.length - 4} more` : ''}.` : ''}`,
       change: turned ? 'Change the ground until the words on it have 4.5:1.' : next ? `Your ${named(next.c)}, used in ${plural(next.n, 'text')}, has ${Math.round(next.r * 10) / 10}:1 on the same ground.` : 'Darken the text or its ground until it has 4.5:1.', fix });
   }
@@ -360,7 +360,7 @@ export function judge(pages, code = null) {
   if (misses.length) {
     const kinds = [...by(misses, (r) => `${r.off.kind}|${r.off.h}|${r.kept.kind}|${r.kept.h}`).values()].map((xs) => ({ xs })).sort((a, b) => pagesOf(b.xs).length - pagesOf(a.xs).length || b.xs.length - a.xs.length);
     const [{ xs }] = kinds, main = mainCause(xs.map((r) => ({ ...r.off, page: r.page })), 'height', (c) => c.why?.height);
-    say('row-height', 68, { head: `${called(xs[0].off.text || xs[0].off.name, `One ${xs[0].off.kind}`)} is ${Math.round(Math.abs(xs[0].off.h - xs[0].kept.h) * 10) / 10} px ${xs[0].off.h < xs[0].kept.h ? 'shorter' : 'taller'} than ${called(xs[0].kept.text || xs[0].kept.name, `the ${xs[0].kept.kind}`)} beside it.`, count: misses.length, pages: pagesOf(misses), elements: elements(misses.flatMap((r) => [{ ...r.off, text: r.off.text || r.off.name }, { ...r.kept, text: r.kept.text || r.kept.name }])), cause: main.cause, shown: { kind: 'page', what: 'height', value: xs[0].off.h, scale: [xs[0].kept.h] },
+    say('row-height', 68, { head: `${called(xs[0].off.text || xs[0].off.name, `One ${xs[0].off.kind}`)} is ${Math.round(Math.abs(xs[0].off.h - xs[0].kept.h) * 10) / 10} px ${xs[0].off.h < xs[0].kept.h ? 'shorter' : 'taller'} than ${called(xs[0].kept.text || xs[0].kept.name, `the ${xs[0].kept.kind}`)} beside it.`, count: misses.length, places: misses.map((r) => r.off.text || r.off.name), pages: pagesOf(misses), elements: elements(misses.flatMap((r) => [{ ...r.off, text: r.off.text || r.off.name }, { ...r.kept, text: r.kept.text || r.kept.name }])), cause: main.cause, shown: { kind: 'page', what: 'height', value: xs[0].off.h, scale: [xs[0].kept.h] },
       message: `${upper(and(kinds.slice(0, 4).map((k) => `a ${k.xs[0].off.kind} of ${k.xs[0].off.h} px beside a ${k.xs[0].kept.kind} of ${k.xs[0].kept.h}, ${where(k.xs)}${k.xs.length > 1 ? ` in ${k.xs.length} rows` : ''}`)))}${kinds.length > 4 ? `, and ${kinds.length - 4} more pairs` : ''}. Side by side, their edges miss each other.`,
       change: 'Give both of a pair one height.', fix: code && heights(tools, misses.map((r) => ({ el: { ...r.off, page: r.page }, to: r.kept.h })), all('controls'), { rows: rowsOf(), apart: true }) });
   }
@@ -508,7 +508,7 @@ export function filesIn(spec, path) {
 }
 
 // send: headers that go with every request, wherever it goes, and as cookies with those that take no header.
-// more: what else to measure on each page while it is open; keep: given the pages as they were measured.
+// more: what else to measure on each page while it is open, and then each finding says the words of its places too; keep: given the pages as they were measured.
 export async function app(urls, o = {}) {
   const started = new Date().toISOString(), out = o.out ? resolve(o.out) : null;
   const say = o.quiet ? () => {} : (m) => process.stderr.write(`${m}\n`);
@@ -542,7 +542,7 @@ export async function app(urls, o = {}) {
     const why = [...missed, ...(unread ? [unreadSaid(unread)] : [])];
     report = {
       schema: REPORT, specialist: 'itten', version: VERSION, status: why.length ? 'partial' : 'complete', ...(why.length ? { reason: why.join('; ') } : {}), ...(missed.length ? { missed } : {}), ...(unread ? { unread } : {}),
-      subject, started, read: [...new Set(pages.map((p) => p.path))], findings: found.map(written), measures: own,
+      subject, started, read: [...new Set(pages.map((p) => p.path))], findings: found.map((f, n) => { const w = written(f, n); return o.more && f.places ? { ...w, places: f.places, stays: f.fix?.stays ?? [] } : w; }), measures: own,
     };
   }
   if (out) {

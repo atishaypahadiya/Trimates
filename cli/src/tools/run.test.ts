@@ -20,6 +20,7 @@ import { branchProofOf } from './run.js';
 import { type Decision, type PermissionRequest, SessionRules } from './permissions.js';
 import type { OfferAnswer, OfferRequest, Prover, ToolContext } from './types.js';
 import { lingers } from '../ui/jobs.js';
+import { reportLines } from '../ui/report.js';
 
 const dirs: string[] = [];
 const temp = (name: string) => {
@@ -2481,6 +2482,26 @@ describe('start_run fixing what it proves', () => {
     };
     const go = (ctx: ToolContext) => start(ctx, { inspectors: ['kerckhoffs', 'itten'], fix: true, url: 'http://localhost:5173/' });
     const designOf = (o: Awaited<ReturnType<typeof go>>['outcome']) => o.run!.parts[1]!.findings.map((f) => [f.rule, f.fix?.state, f.fix?.state === 'open' ? f.fix.reason : f.fix?.checked?.measured]);
+
+    it('keeps an edit that mends a part, and tells the point as still open everywhere', async () => {
+      const PART = finding('field-text-phone', 1, { fix: { kind: 'auto', edits: [edit(1, 21, 4, '16px')] }, rest: '"Code": the size is forced' });
+      const before = looksAt(['field-text-phone']);
+      const named = (places: string[], stays?: string[]) => ({ ...before, looks: before.looks.map((l) => ({ ...l, found: l.found.map((f) => ({ ...f, places, ...(stays ? { stays } : {}) })) })) });
+      const made = designSetup([PART], { report: named(['Email', 'Code'], ['Code']), then: { file: 'site.css', has: '16px', report: named(['Code']) } });
+      const { outcome, forModel } = await go(made.ctx);
+      const [f] = outcome.run!.parts[1]!.findings;
+      expect(f!.fix).toMatchObject({ state: 'open', attempts: 0, part: { measured: { pages: ['/', '/orders'], widths: [390, 1280], part: true } } });
+      expect(git(made.project, 'show', `${made.branch()}:site.css`)).toBe(SITE.replace('14px', '16px').trimEnd());
+      expect(git(made.project, 'log', '--format=%s', '-1', made.branch())).toBe('Mend part of field-text-phone in site.css:1');
+      expect(forModel).toContain('- field-text-phone at site.css:1: put on the branch: it mends a part, and the rest is still open.');
+      const kept = (name: string) => JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, name), 'utf8'));
+      expect(kept('branch.json').fixes[1]).toMatchObject({ rule: 'field-text-phone', checked: { measured: { part: true } } });
+      const shown = reportLines(outcome.run!, 110, true).map((l) => l.map((s) => s.text).join('')).join('\n');
+      expect(shown).toMatch(/Itten[^\n]* · 1 still open/);
+      expect(shown.replace(/\s+/g, ' ')).toContain('its edit stayed and mends a part: the places it is for were mended, and the rest is still open.');
+      expect(shown.replace(/\s+/g, ' ')).toContain('Left without an edit: "Code": the size is forced.');
+      expect(shown).toContain('Measured in a VM');
+    });
 
     it('puts them on the fix branch after the code fixes, measured beside the pages without them, each in a commit of its own', async () => {
       const made = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } });

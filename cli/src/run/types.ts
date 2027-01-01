@@ -17,7 +17,8 @@ export type Phase = (typeof FIX_PHASES)[number];
 export type ProofState = { state: 'proved'; dev?: true; unset?: true; turned?: string } | { state: 'not-reproducible'; reason?: string } | { state: 'couldnt-test'; reason: string };
 
 // What a fix run did with a proved finding: fixed, as a fresh VM saw, or still open after its attempts.
-export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; attempts: number; reason: string };
+// part: a design edit that stayed and mends only some of it, so the finding is counted and told as open.
+export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; attempts: number; reason: string; part?: Checked };
 
 // seen: the routes the live probe saw a static finding on, when its own live findings proved it.
 // app: the folder of the app the finding is in, from the top of the repository, set only when a run proved more

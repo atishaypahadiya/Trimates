@@ -575,19 +575,22 @@ export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
 // measured: a design edit's, the pages and widths it was measured on and what changed there beside it.
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
 export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; measured?: MeasuredOn };
-export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[] };
+// part: the edit is for some of its point only. It is kept here so that no text made from it can leave that out.
+export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[]; part?: true };
 // As a record kept it, or nothing: read in part it would call more measured, or less changed, than was.
 export function measuredOf(v: unknown): MeasuredOn | undefined {
   const m = (v ?? {}) as Partial<MeasuredOn>;
   const words = (x: unknown, most: number): x is string[] => Array.isArray(x) && x.length <= most && x.every((s) => typeof s === 'string' && /^[^\p{C}\p{Zl}\p{Zp}]{1,600}$/u.test(s));
   if (!words(m.pages, 20) || !m.pages.length || !words(m.beside, 41)) return undefined;
   if (!Array.isArray(m.widths) || !m.widths.length || m.widths.length > 10 || !m.widths.every((w) => Number.isInteger(w) && w > 0 && w < 10_000)) return undefined;
-  return { pages: m.pages, widths: m.widths, beside: m.beside };
+  if (m.part !== undefined && m.part !== true) return undefined;
+  return { pages: m.pages, widths: m.widths, beside: m.beside, ...(m.part ? { part: true } : {}) };
 }
 // Without the pages' own words, which may say anything: those stand only in the report.
 export function measuredSaid(m: MeasuredOn): string {
   const n = m.beside.length;
-  return `what it was made for was gone on ${plainly(m.pages)} at ${inWords(m.widths)} px, and nothing measured there got worse.${n ? ` ${n === 1 ? 'One other thing' : `${n} other things`} changed there, and the run's report names ${n === 1 ? 'it' : 'them'}.` : ''}`;
+  const what = m.part ? 'it mends a part, and the rest is still open. The places its edit is for were mended' : 'what it was made for was gone';
+  return `${what} on ${plainly(m.pages)} at ${inWords(m.widths)} px, and nothing measured there got worse.${n ? ` ${n === 1 ? 'One other thing' : `${n} other things`} changed there, and the run's report names ${n === 1 ? 'it' : 'them'}.` : ''}`;
 }
 const inWords = (list: (string | number)[]) => (list.length < 2 ? String(list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 // A path is the app's own writing too: in a commit or a pull request it could be a link, an image or a name to notify.

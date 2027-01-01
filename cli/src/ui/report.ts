@@ -116,7 +116,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
   if (section === 'To review' && f.design) return expanded ? undefined : designSaid(f, false).join(' ');
   if (f.design && f.fix) {
     const edit = expanded ? '' : ` ${designSaid(f, false).join(' ')}`;
-    if (f.fix.state === 'open') return FROM_THE_STOP.test(f.fix.reason) ? 'not checked: the run was stopped' : `${printable(f.fix.reason)}.${edit}`;
+    if (f.fix.state === 'open') return FROM_THE_STOP.test(f.fix.reason) ? 'not checked: the run was stopped' : `${printable(f.fix.reason)}.${edit}${f.fix.part ? ownSaid(f.fix.part.own, expanded) : ''}`;
     const own = f.fix.checked?.own;
     return `${edit}${own?.passed ? ` The project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it.` : ''}${ownSaid(own, expanded)}`.trim() || undefined;
   }
@@ -446,7 +446,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
   }
   if (part.unproved && !report.stopped) out.push(...whyLines(part.unproved, width));
   // What was measured is one set for all that stayed, so it is said once.
-  const on = part.findings.flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked?.measured ? [f.fix.checked.measured] : []))[0];
+  const on = part.findings.flatMap((f) => ((c) => (c?.measured ? [c.measured] : []))(f.fix?.state === 'fixed' ? f.fix.checked : f.fix?.part))[0];
   const shownBeside = on && (expanded ? on.beside : on.beside.slice(0, 3));
   const measured = on && `Measured in a VM with the design fixes that stayed: ${printable(measuredAt(on))}.${shownBeside!.length ? ` What also changed there: ${shownBeside!.map((b) => printable(b)).join('; ')}${on.beside.length > shownBeside!.length ? `; and ${on.beside.length - shownBeside!.length} more` : ''}.` : ''}`;
   const not = part.inspector === 'itten' ? notPutIn(part.findings, report.plan?.fix === true) : undefined;

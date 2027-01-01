@@ -29,6 +29,7 @@ describe('one change per cause', () => {
     const cause = { file: 'tokens.css', line: 4 };
     expect(commitMessage(f())).toBe('Fix no-timeout in api/pay.js:1');
     expect(commitMessage(f({ cause }), f({ file: 'b', cause }))).toBe('Fix no-timeout in tokens.css:4');
+    expect(commitMessage(f({ design: { head: 'h', change: 'c', pages: [], rest: 'why' } }))).toBe('Mend part of no-timeout in api/pay.js:1');
     expect(commitMessage(f(), f({ rule: 'nosniff', file: 'GET /', line: undefined }))).toBe('Fix no-timeout, nosniff in api/pay.js:1 and 1 more place');
   });
 });

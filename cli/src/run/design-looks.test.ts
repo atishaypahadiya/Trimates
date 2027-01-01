@@ -153,3 +153,28 @@ describe('a page that means harm', () => {
     expect(a.seen[0]!.lines[0]!.who.words).toBe('found whole');
   });
 });
+
+describe('an edit that mends a part', () => {
+  const finding = { rule: 'faint-text', cause: { file: 'a.css', line: 1 }, design: { head: 'h', change: 'c', pages: [], rest: '"Draft": why' } };
+  const at = (places?: string[], stays?: string[], cause = 'rule|.x') => look({}, places ? [{ check: 'faint-text', cause, file: 'a.css', head: 'Faint.', pages: ['/'], places, ...(stays ? { stays } : {}) }] : []);
+  const before = twice(at(['Save', 'Draft', 'Draft'], ['Draft']));
+
+  it('has done its part when only places it left are still there, in every look', () => {
+    expect(pointOf(finding, before, twice(at(['Draft'])))).toBe('gone');
+    expect(pointOf(finding, before, twice(at()))).toBe('gone');
+    // Another place of the same words is one it was for.
+    expect(pointOf(finding, before, twice(at(['Draft', 'Draft'])))).toBe('there');
+    expect(pointOf(finding, before, [at(['Draft']), at(['Save'])])).toBe('there');
+    expect(pointOf(finding, before, twice(at(['Save', 'Draft'], [], 'class|other')))).toBe('there');
+    expect(pointOf(finding, before, twice({ seen: [], found: [] }))).toBe('there');
+  });
+
+  it('is not said to have when the looks do not name the places', () => {
+    expect(pointOf(finding, before, twice(look({}, [{ check: 'faint-text', cause: 'rule|.x', file: 'a.css', head: 'F', pages: ['/'] }])))).toBe('there');
+    expect(pointOf(finding, twice(at(['Draft'], ['Draft'])), twice(at()))).toBe('unseen');
+  });
+
+  it('is never asked of one that is for the whole point', () => {
+    expect(pointOf({ rule: 'faint-text', cause: finding.cause }, before, twice(at(['Draft'])))).toBe('there');
+  });
+});

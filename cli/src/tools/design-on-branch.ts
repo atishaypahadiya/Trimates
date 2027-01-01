@@ -4,7 +4,7 @@ import { changesOf, commitMessage, readyOf } from '../run/change.js';
 import { commitFiles } from '../run/commit-files.js';
 import { type Baselines, type BranchProof, type Checked, compareControl, comparedSet, type Left, type ComparedSummary, leftToCheck, readChanges, routeChanges, summaryOf } from '../run/control.js';
 import { designLoop, type DesignChange, type Measured } from '../run/design-fix.js';
-import type { Looks } from '../run/design-looks.js';
+import { type Looks, mendsPart } from '../run/design-looks.js';
 import { TOKEN } from '../run/look-door.js';
 import { probeRows } from '../run/live-proof.js';
 import { judgeChecks } from '../run/project-checks.js';
@@ -18,6 +18,8 @@ import type { ToolContext } from './types.js';
 // The pages' own words are in them, so each is made one line that a record can keep.
 const MOST_BESIDE = 40;
 const besideKept = (told: string[]) => [...told.slice(0, MOST_BESIDE).map((t) => t.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '?').slice(0, 600)), ...(told.length > MOST_BESIDE ? [`${told.length - MOST_BESIDE} more`] : [])];
+
+export const PART_SAID = 'its edit stayed and mends a part: the places it is for were mended, and the rest is still open';
 
 // Time for the browser to start and stop, beyond what Itten may take.
 const LOOK_MORE_S = 30;
@@ -124,7 +126,8 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   const checked: Checked = { routes: [], answers: [], ...(held?.own ? { own: held.own } : {}), measured: { pages: r.pages, widths: r.widths, beside: besideKept(r.told) } };
   for (const c of changes) {
     const out = r.outcomes.get(c)!;
-    for (const f of c.findings) fixes.set(f, out.kept ? { state: 'fixed', checked } : { state: 'open', attempts: 0, reason: `its edit was put back: ${out.reason}` });
+    const part = { ...checked, measured: { ...checked.measured!, part: true as const } };
+    for (const f of c.findings) fixes.set(f, out.kept ? (mendsPart(f) ? { state: 'open', attempts: 0, reason: PART_SAID, part } : { state: 'fixed', checked }) : { state: 'open', attempts: 0, reason: `its edit was put back: ${out.reason}` });
   }
   return { fixes, rounds: r.rounds, ...(r.head ? { head: r.head, ...(compared && held && !held.unsure && !held.broken.size ? { compared: summaryOf(compared) } : {}), proof: !held || held.unsure ? 'not-reproved' : leftToCheck(checked) ? 'to-check' : 'proved' } : {}) };
 }

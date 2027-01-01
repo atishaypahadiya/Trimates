@@ -552,7 +552,9 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
 // offer: what it changes for the users, when it was an offer the person took.
 export type FixRecord = { rule: string; where: string; checked: Checked; offer?: string };
 
-const designRecords = (p: PartResult | undefined): FixRecord[] => (p?.findings ?? []).flatMap((f) => (f.fix?.state === 'fixed' && f.fix.checked?.measured ? [{ rule: f.rule, where: f.cause ? `${f.cause.file}:${f.cause.line}` : f.file, checked: f.fix.checked }] : []));
+const putIn = (f: ProvedFinding): Checked | undefined => (f.fix?.state === 'fixed' ? f.fix.checked : f.fix?.part);
+const designRecords = (p: PartResult | undefined): FixRecord[] =>
+  (p?.findings ?? []).flatMap((f) => ((checked) => (checked?.measured ? [{ rule: f.rule, where: f.cause ? `${f.cause.file}:${f.cause.line}` : f.file, checked }] : []))(putIn(f)));
 
 // What tells an inspector what to report: a change to it can hide a problem and mend none.
 const STEERS = new Set(['erlang.config.json', 'kerckhoffs.config.json', 'kerckhoffs.brief.json', 'itten.system.json', 'itten.config.json']);
@@ -599,7 +601,7 @@ async function crossCheck(runnable: Part[], results: Map<Inspector, PartResult>,
       }
     }
   }
-  if (runnable.some((p) => p.inspector === 'itten') && !results.get('itten')?.findings.some((f) => f.fix?.state === 'fixed')) out.push("Design (Itten): the fixes couldn't be tested: the page is served from the user's folder, not from the fix branch.");
+  if (runnable.some((p) => p.inspector === 'itten') && !results.get('itten')?.findings.some((f) => f.fix?.state === 'fixed' || putIn(f))) out.push("Design (Itten): the fixes couldn't be tested: the page is served from the user's folder, not from the fix branch.");
   return out;
 }
 
@@ -612,8 +614,9 @@ const BRANCH_SAID: Record<BranchProof, string> = {
 
 // What a page did with an edit in is told in the page's words, so the model hears only that the report says it.
 function designFixSaid(f: ProvedFinding): string {
-  if (f.fix?.state !== 'fixed') return 'not on the branch; the report says why.';
-  const { measured, own } = f.fix.checked ?? {};
+  const checked = f.fix?.state === 'fixed' ? (f.fix.checked ?? { routes: [], answers: [] }) : f.fix?.part;
+  if (!checked) return 'not on the branch; the report says why.';
+  const { measured, own } = checked;
   return `put on the branch${measured ? `: ${measuredSaid(measured)}` : '.'}${ownChecksSaid(own)}`;
 }
 
@@ -634,7 +637,7 @@ function fixesForModel(fixing: Fixing, by: { model: boolean; edits: boolean }, d
       ...tried.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' ? `fixed${f.fix!.checked ? `: Trimates ran the check on ${f.fix!.checked.routes.join(', ')} again and no longer saw it${f.fix!.checked.answers.length ? `, and ${f.fix!.checked.answers.map((a) => `${a.route} still answers ${a.status}${a.signIn ? ' to a sign-in with a wrong password' : ''}`).join(', ')} as before` : ''}${f.fix!.checked.check ? `.${checkSaid(f.fix!.checked.check)} Tell the user this fix is not proved until they check these` : ''}${refusedSaid(f.fix!.checked) ? `.${refusedSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.besides?.length ? `.${besideSaid(f.fix!.checked)} Tell the user this fix is not proved until they check it` : ''}${f.fix!.checked.own ? `.${ownChecksSaid(f.fix!.checked.own)}${f.fix!.checked.own.unchecked.length ? ' Tell the user this fix is not proved until those checks pass' : ''}` : ''}` : ''}` : openSaid(f)}`),
       ...read.map((f) => `- ${f.rule} at ${f.file}${f.line ? `:${f.line}` : ''}: ${f.fix!.state === 'fixed' && f.fix!.checked?.read ? readFixSaid(f.fix!.checked) : openSaid(f)}`),
       ...design.map((f) => `- ${f.rule} at ${f.cause ? `${f.cause.file}:${f.cause.line}` : f.file}: ${designFixSaid(f)}`),
-      ...(all.some((f) => f.fix!.state === 'fixed') && compared ? [comparedText(compared), `Only those requests were checked. ${ownChecksAll(all.filter((f) => f.fix!.state === 'fixed').map((f) => (f.fix!.state === 'fixed' ? f.fix!.checked?.own : undefined)))} Say so.`] : []),
+      ...(all.some((f) => f.fix!.state === 'fixed' || putIn(f)) && compared ? [comparedText(compared), `Only those requests were checked. ${ownChecksAll(all.filter((f) => f.fix!.state === 'fixed' || putIn(f)).map((f) => putIn(f)?.own))} Say so.`] : []),
       ...(patched ? [`The attempts that did not hold are kept as patches in ${tidy(fixing.patches, ctx.home)}.`] : []),
       ...notes,
       ...checks,

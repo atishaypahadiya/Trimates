@@ -198,7 +198,7 @@ function designLines(d: NonNullable<RecordFinding['design']>, whole: boolean): s
 function designFix(f: RecordFinding): string[] {
   const not = notPutIn([f], false);
   const m = f.fix?.checked?.measured;
-  const became = !f.fix ? [] : f.fix.state === 'open' ? ['- Fix: not on the branch; the report says why.'] : [`- Fix: put on the fix branch${m ? `: ${measuredSaid(m)}` : ', and what was measured of it could not be read back.'}${ownChecksSaid(f.fix.checked?.own)}`];
+  const became = !f.fix ? [] : f.fix.state === 'open' && !m?.part ? ['- Fix: not on the branch; the report says why.'] : [`- Fix: put on the fix branch${m ? `: ${measuredSaid(m)}` : ', and what was measured of it could not be read back.'}${ownChecksSaid(f.fix.checked?.own)}`];
   return [...became, ...(not ? [`- ${not}`] : [])];
 }
 

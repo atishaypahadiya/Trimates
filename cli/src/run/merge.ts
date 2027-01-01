@@ -217,7 +217,7 @@ export function checkedText(state: Pick<BranchState, 'proof' | 'checked' | 'comp
     if (read.length) lines.push('Trimates found these problems by reading the code and has not seen them happen. What was checked after the change:');
     for (const f of read) lines.push(`- ${f.rule} at ${f.where}: ${READ_AGAIN_SAID}.${stillToCheck(f.checked)}`);
     const designed = state.checked.flatMap((f) => (f.checked.measured ? [{ ...f, measured: f.checked.measured }] : []));
-    if (designed.length) lines.push('These design fixes were measured in a VM, beside the same pages without them:');
+    if (designed.length) lines.push('These design edits were measured in a VM, beside the same pages without them:');
     for (const f of designed) lines.push(`- ${f.rule} at ${f.where}: ${measuredSaid(f.measured)}${stillToCheck(f.checked)}`);
     const offers = state.checked.filter((f) => f.offer !== undefined);
     if (offers.length) lines.push("These change what the app's users get, and each was offered and taken on its own:");

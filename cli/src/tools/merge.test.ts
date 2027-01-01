@@ -35,7 +35,7 @@ const plainEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filt
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd, env: plainEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const BRANCH = 'trimates/kerckhoffs/abc123';
 
-type Setup = { offers?: number; locks?: boolean; answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
+type Setup = { offers?: number; parts?: number; locks?: boolean; answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
 const GITHUB = 'https://github.com/pat/shop.git';
 const REAL_GIT = execFileSync('which', ['git']).toString().trim();
 
@@ -61,6 +61,7 @@ function setup(s: Setup = {}) {
   git(project, 'add', '-A');
   git(project, 'commit', '-q', '-am', 'Fix csp-missing in server.js:2');
   for (let i = 0; i < (s.offers ?? 0); i++) git(project, 'commit', '-q', '--allow-empty', '-m', `Take the offer for unbounded-query in api/list.js:${i + 1}`);
+  for (let i = 0; i < (s.parts ?? 0); i++) git(project, 'commit', '-q', '--allow-empty', '-m', `Mend part of label-loose in site.css:${i + 1}`);
   if (s.locks) {
     writeFileSync(join(project, 'AGENTS.md'), 'x\n');
     git(project, 'add', '-A');
@@ -130,6 +131,13 @@ describe('merge_run', () => {
     const { argv } = ghCalls()[0]!;
     expect(argv[argv.indexOf('--title') + 1]).toBe(title);
     expect(argv.at(-1)).toContain(`These change what the app's users get, and each was offered and taken on its own:\n- unbounded-query at api/list.js:1: "A list shows at most 200 rows."`);
+  });
+
+  it('names an edit that mends a part apart from the fixes in the title', async () => {
+    const { ctx, ghCalls } = setup({ parts: 1, offers: 1 });
+    await merge(ctx, { branch: BRANCH });
+    const { argv } = ghCalls()[0]!;
+    expect(argv[argv.indexOf('--title') + 1]).toBe('Fix 1 finding and mend part of 1 more and take 1 offer');
   });
 
   it('opens a pull request by default: asks once, pushes the recorded commit to the address shown with hooks off, and opens it with gh on that repository', async () => {

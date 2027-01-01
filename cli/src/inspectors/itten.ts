@@ -173,7 +173,7 @@ const isPage = (v: unknown): v is SeenPage => {
 const isLook = (v: unknown): v is Look => {
   const l = obj(v);
   return Array.isArray(l.seen) && l.seen.every(isPage)
-    && all(l.found, (f) => text(f.check, 100) && text(f.cause, 10_000) && (f.file === undefined || text(f.file)) && text(f.head) && Array.isArray(f.pages) && f.pages.every((p) => text(p, 2000)));
+    && all(l.found, (f) => text(f.check, 100) && text(f.cause, 10_000) && (f.file === undefined || text(f.file)) && text(f.head) && Array.isArray(f.pages) && f.pages.every((p) => text(p, 2000)) && [f.places, f.stays].every((w) => w === undefined || (Array.isArray(w) && w.length <= LOOK_MOST && w.every((x) => text(x, 60)))));
 };
 
 // One part that is not what it writes, and none of it is taken: half a measurement would call an edit harmless.
