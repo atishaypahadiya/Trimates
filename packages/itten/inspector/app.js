@@ -25,6 +25,8 @@ const NEAR = 2;
 // Up to here a size used seldom is taken for the one beside it.
 const STEP = 4;
 const IOS_ZOOMS_UNDER = 16;
+// Of one finding, more than any one edit is read against.
+const SPOTS = 60;
 
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('x') ? 'es' : 's'}`;
 const and = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs.join(''));
@@ -237,6 +239,12 @@ export function judge(pages, code = null) {
   };
   // A few of the words on it, so a head stays one short sentence. Without words, what it is.
   const called = (text, or, n = 2) => { const w = (text || '').replace(/["…]/g, '').trim().split(/\s+/).filter(Boolean); return w.length ? `"${w.slice(0, n).join(' ').slice(0, 28)}${w.length > n || w.join(' ').length > 28 ? '…' : ''}"` : or; };
+  // The elements an open point is about, for whoever writes its edit: what each is, what it measures and the one line that
+  // surely writes it. The words are the page's, so they are apart from everything else.
+  const spot = (x, beside = null) => {
+    const at = code ? certain(code, code.classes(x.classes ?? '', null, x.page), x, x.page) : null, size = x.font ?? x.size;
+    return { words: x.text || x.name || '', kind: x.kind ?? x.tag ?? 'element', page: x.page, ...(x.h ? { h: x.h } : {}), ...(size ? { size } : {}), ...(at ? { file: at.file, line: at.line } : {}), ...(beside ? { beside: { words: beside.text || beside.name || '', kind: beside.kind, h: beside.h } } : {}) };
+  };
   const elements = (xs) => uniq(xs, (x) => x.page + x.sel).slice(0, 8).map((x) => ({ sel: x.sel, label: `${x.tag ?? 'element'}${x.classes ? '.' + x.classes.split(' ')[0] : ''}`, ...(x.text ? { text: x.text } : {}) }));
 
   // --- a link of the app that answers data
@@ -246,7 +254,7 @@ export function judge(pages, code = null) {
     if (!from.length) continue;
     say('raw-answer', 100, { head: `The link ${called(from[0].text, 'in your menu')} opens raw data, not a page.`, severity: 'error', count: 1, pages: pagesOf(from), key: p.path, elements: [], at: p.path,
       message: `The address ${short(p.path)} answers with raw JSON${p.status >= 400 ? ` and status ${p.status}` : ''}. A person who follows it, or reloads that page, sees code on a white page.`,
-      change: `Let ${short(p.path)} answer with the page.`, fix: code && { none: 'which page belongs there is the server\'s to say' } });
+      change: `Let ${short(p.path)} answer with the page.`, fix: code && { none: 'which page belongs there is the server\'s to say', open: 'choice' } });
   }
 
   // --- fields the phone zooms into
@@ -256,7 +264,7 @@ export function judge(pages, code = null) {
     const m = mainCause(small, 'font-size', (c) => c.why?.font), got = [...by(small, (c) => c.font)].sort((a, b) => b[1].length - a[1].length);
     say('field-text-phone', 90, { head: `Tapping ${small.length === fields.length ? 'any field' : `a field like ${called(small[0].name, 'the first')}`} on an iPhone zooms the page in.`, count: small.length, pages: pagesOf(small), elements: elements(small), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: got[0][0], scale: [IOS_ZOOMS_UNDER] },
       message: `${small.length === fields.length ? `All ${plural(fields.length, 'field')}` : `${small.length} of ${plural(fields.length, 'field')}`} on the phone ${small.length === 1 ? 'has' : 'have'} text of ${and(got.map(([v]) => `${v}`))} px, ${where(small)}. An iPhone does it for every field under 16 px.`,
-      change: 'Set the text of fields to 16 px on touch screens.', fix: code && fieldText(code, small, IOS_ZOOMS_UNDER, classIn) });
+      change: 'Set the text of fields to 16 px on touch screens.', spots: small.map((c) => spot(c)), fix: code && fieldText(code, small, IOS_ZOOMS_UNDER, classIn) });
   }
 
   // --- labels joined to nothing
@@ -264,7 +272,7 @@ export function judge(pages, code = null) {
   if (loose.length) {
     say('label-loose', 80, { head: loose.length === 1 ? `Tapping the label ${called(loose[0].text, '', 3)} does nothing.` : `Tapping labels like ${called(loose[0].text, '', 3)} does nothing.`, count: loose.length, places: loose.map((l) => l.text), pages: pagesOf(loose), elements: elements(loose),
       message: `${plural(loose.length, 'label')} ${loose.length === 1 ? 'is' : 'are'} joined to no field, ${where(loose)}: ${quoted(loose.map((l) => l.text))}. A screen reader has no name for ${loose.length === 1 ? 'the field' : 'those fields'} either.`,
-      change: 'Give each field an id and its label a for with the same id.', fix: code && joins(tools, loose, ids) });
+      change: 'Give each field an id and its label a for with the same id.', spots: loose.map((l) => spot(l)), fix: code && joins(tools, loose, ids) });
   }
 
   // --- a control inside a control
@@ -273,7 +281,7 @@ export function judge(pages, code = null) {
     const kinds = by(nested, (n) => `a ${n.inner === 'a' ? 'link' : n.inner} inside a ${n.outer === 'a' ? 'link' : n.outer}`), [kind] = [...kinds].sort((a, b) => b[1].length - a[1].length)[0];
     say('nested-control', 60, { head: `${called(nested[0].text, 'One control')} is one control inside another.`, count: nested.length, pages: pagesOf(nested), elements: elements(nested),
       message: `${upper(kind)}, ${plural(nested.length, 'time')} ${where(nested)}: ${quoted(nested.map((n) => n.text))}. The Tab key stops twice for one action, and a screen reader reads two controls.`,
-      change: 'Keep the outer one and give it the look of the inner one.', fix: code && { none: 'which of the two stays is a choice' } });
+      change: 'Keep the outer one and give it the look of the inner one.', fix: code && { none: 'which of the two stays is a choice', open: 'choice' } });
   }
 
   // --- faint text: every gray in one line, the most used first; words on a colour, or in one, in another
@@ -311,7 +319,7 @@ export function judge(pages, code = null) {
     const gaps = [...new Set(ordered.flatMap((p) => p.hs.filter(([h]) => h > p.bare).map(([h]) => Math.round((h - p.bare) * 10) / 10)))];
     say('button-border', 62, { head: `Your outlined buttons stand ${gaps.length === 1 ? `${gaps[0]} px` : 'a little'} taller than the rest.`, count: high.length, pages: pagesOf(plain.filter((c) => high.some((h) => one(h) === one(c)))), elements: elements(high), cause: m.cause, shown: { kind: 'page', what: 'height', value: ordered[0].hs.at(-1)[0], scale: [ordered[0].hs[0][0]] },
       message: `Buttons with an outline are higher than the same buttons without one: ${and(ordered.map((p) => p.hs.map(([h]) => h).sort((x, y) => x - y).join(' and ')))} px. Their padding is the same and the outline comes on top, so ${plural(ordered.length, 'size')} ${ordered.length === 1 ? 'shows' : 'show'} as ${ordered.reduce((n, p) => n + p.hs.length, 0)}. For example ${quoted(low.map((c) => c.text), 1)} beside ${quoted(high.map((c) => c.text), 1)}.`,
-      change: 'Give the buttons without an outline a transparent one of the same width.', fix: code && (gaps.length === 1 ? outlines(tools, low, high, gaps[0] / 2) : { none: 'their outlines are not of one width' }) });
+      change: 'Give the buttons without an outline a transparent one of the same width.', spots: high.map((c) => spot(c)), fix: code && (gaps.length === 1 ? outlines(tools, low, high, gaps[0] / 2) : { none: 'their outlines are not of one width', open: 'work' }) });
   }
   const rowsOf = (width) => pages.filter((p) => p.facts && (!width || p.width === width)).flatMap((p) => p.facts.rows.map((r) => ({ page: p.path, a: p.facts.controls[r.a], b: p.facts.controls[r.b] })));
   const measured = sizes(buttons.map((c) => ({ size: same(c.h), c })));
@@ -331,7 +339,7 @@ export function judge(pages, code = null) {
     const xs = strayed.flatMap((g) => g.items), m = mainCause(xs, 'height', (c) => c.why?.height), raw = sizes(buttons.map((c) => ({ size: c.h }))), top = measured[0];
     say('button-height', 61, { head: `Your buttons come in ${plural(raw.length, 'height')}, mostly ${top.value} px.`, count: xs.length, pages: pagesOf(plain.filter((c) => xs.some((x) => one(x) === one(c)))), elements: elements(xs), cause: m.cause, shown: { kind: 'page', what: 'height', value: strayed[0].value, scale: measured.filter((g) => !g.stray).map((g) => g.value).sort((a, b) => a - b) },
       message: `Your buttons are ${listed(raw)} px high; ${top.value} is the one you use most. ${upper(plural(lone, 'stray'))}: ${and(strayed.map((g) => `${and(own(g).map(([h, cs]) => `${h} ${quoted(cs.map((c) => c.text || c.name), 2)}`))}, next to your ${g.stray}`))}.`,
-      change: `Bring ${lone === 1 ? 'it' : 'them'} to ${and([...new Set(strayed.map((g) => g.stray))].map(String))} px.`, fix: code && heights(tools, strayed.flatMap((g) => g.items.map((el) => ({ el, to: Math.round((el.h + g.stray - g.value) * 10) / 10 }))), all('controls', DESK), { rows: rowsOf(DESK) }) });
+      change: `Bring ${lone === 1 ? 'it' : 'them'} to ${and([...new Set(strayed.map((g) => g.stray))].map(String))} px.`, spots: xs.map((c) => spot(c)), fix: code && heights(tools, strayed.flatMap((g) => g.items.map((el) => ({ el, to: Math.round((el.h + g.stray - g.value) * 10) / 10 }))), all('controls', DESK), { rows: rowsOf(DESK) }) });
   }
 
   // --- the same words, another size on another page
@@ -345,7 +353,7 @@ export function judge(pages, code = null) {
     const xs = twins.flatMap((t) => t.hs.slice(1).flatMap(([, ps]) => ps.map((p) => p.c)));
     say('button-twins', 50, { head: `${called(twins[0].text)} is not the same size on every page.`, count: twins.length, pages: pagesOf(twins.flatMap((t) => t.hs.flatMap(([, ps]) => ps))), elements: elements(xs), cause: mainCause(xs, 'height', (c) => c.why?.height).cause, shown: { kind: 'page', what: 'height', value: twins[0].hs[1][0], scale: [twins[0].hs[0][0]] },
       message: `The same button has another size on another page: ${and(twins.slice(0, 3).map((t) => `"${t.text}" is ${and(t.hs.map(([h, ps]) => `${h} px on ${short(ps[0].page)}`))}`))}.`,
-      change: 'Use one size for one action.', fix: code && { none: 'which of its sizes is the right one is a choice' } });
+      change: 'Use one size for one action.', fix: code && { none: 'which of its sizes is the right one is a choice', open: 'choice' } });
   }
 
   // --- two controls in one row that miss each other by a hair
@@ -362,16 +370,16 @@ export function judge(pages, code = null) {
     const [{ xs }] = kinds, main = mainCause(xs.map((r) => ({ ...r.off, page: r.page })), 'height', (c) => c.why?.height);
     say('row-height', 68, { head: `${called(xs[0].off.text || xs[0].off.name, `One ${xs[0].off.kind}`)} is ${Math.round(Math.abs(xs[0].off.h - xs[0].kept.h) * 10) / 10} px ${xs[0].off.h < xs[0].kept.h ? 'shorter' : 'taller'} than ${called(xs[0].kept.text || xs[0].kept.name, `the ${xs[0].kept.kind}`)} beside it.`, count: misses.length, places: misses.map((r) => r.off.text || r.off.name), pages: pagesOf(misses), elements: elements(misses.flatMap((r) => [{ ...r.off, text: r.off.text || r.off.name }, { ...r.kept, text: r.kept.text || r.kept.name }])), cause: main.cause, shown: { kind: 'page', what: 'height', value: xs[0].off.h, scale: [xs[0].kept.h] },
       message: `${upper(and(kinds.slice(0, 4).map((k) => `a ${k.xs[0].off.kind} of ${k.xs[0].off.h} px beside a ${k.xs[0].kept.kind} of ${k.xs[0].kept.h}, ${where(k.xs)}${k.xs.length > 1 ? ` in ${k.xs.length} rows` : ''}`)))}${kinds.length > 4 ? `, and ${kinds.length - 4} more pairs` : ''}. Side by side, their edges miss each other.`,
-      change: 'Give both of a pair one height.', fix: code && heights(tools, misses.map((r) => ({ el: { ...r.off, page: r.page }, to: r.kept.h })), all('controls'), { rows: rowsOf(), apart: true }) });
+      change: 'Give both of a pair one height.', spots: misses.map((r) => spot({ ...r.off, page: r.page }, r.kept)), fix: code && heights(tools, misses.map((r) => ({ el: { ...r.off, page: r.page }, to: r.kept.h })), all('controls'), { rows: rowsOf(), apart: true }) });
   }
 
   // --- two fields in one row, one lower than the other
-  const steps = uniq(pages.filter((p) => p.facts).flatMap((p) => p.facts.offsets.map((o) => ({ ...o, page: p.path, width: p.width, names: [o.a, o.b].map((i) => p.facts.controls[i].name) }))).filter((o) => o.by > NEAR), (o) => o.page + o.names.join('|'));
+  const steps = uniq(pages.filter((p) => p.facts).flatMap((p) => p.facts.offsets.map((o) => ({ ...o, facts: p.facts, page: p.path, width: p.width, names: [o.a, o.b].map((i) => p.facts.controls[i].name) }))).filter((o) => o.by > NEAR), (o) => o.page + o.names.join('|'));
   if (steps.length) {
     const m = mainCause(steps, 'align-items', (o) => o.why);
     say('row-offset', 70, { head: `${called(steps[0].names[0], 'One field')} and ${called(steps[0].names[1], 'the next')} share a row but not a line.`, count: steps.length, pages: pagesOf(steps), elements: elements(steps), cause: m.cause,
       message: `Two fields side by side stand ${and([...new Set(steps.map((o) => o.by))].slice(0, 3).map(String))} px apart in height, in ${plural(steps.length, 'row')} ${where(steps)}: ${quoted(steps[0].names, 2)}. What stands above or under one of them pushes it off the line.`,
-      change: /end|center/.test(steps[0].align) ? 'Line the row up at the top, and let the hint hang under its field.' : 'Give both the same number of lines above the field.', fix: code && level(tools, steps, all('offsets')) });
+      change: /end|center/.test(steps[0].align) ? 'Line the row up at the top, and let the hint hang under its field.' : 'Give both the same number of lines above the field.', spots: steps.map((o) => { const [a, b] = [o.a, o.b].map((i) => o.facts.controls[i]); return { ...spot({ ...a, page: o.page }, b), by: o.by }; }), fix: code && level(tools, steps, all('offsets')) });
   }
 
   // --- wide buttons: words at the edge here, in the middle there
@@ -381,7 +389,7 @@ export function judge(pages, code = null) {
     const m = mainCause(edge, 'justify-content', () => null);
     say('button-words', 66, { head: edge.length === 1 ? `The wide button ${called(edge[0].text)} does not centre its words.` : `Some wide buttons, like ${called(edge[0].text)}, do not centre their words.`, count: edge.length, pages: pagesOf(edge), elements: elements(edge), cause: m.cause?.file ? m.cause : undefined,
       message: `${plural(edge.length, 'wide button')} ${edge.length === 1 ? 'has its' : 'have their'} words at the left edge, ${where(edge)}: ${quoted(edge.map((c) => c.text))}. ${plural(middle.length, 'other')} ${middle.length === 1 ? 'centres its' : 'centre theirs'}, as ${quoted(middle.map((c) => c.text), 1)} on ${short(middle[0].page)}.`,
-      change: 'Centre the words where the button itself is made, so every page has it.', fix: code && centred(tools, edge, middle, all('controls')) });
+      change: 'Centre the words where the button itself is made, so every page has it.', spots: edge.map((c) => spot(c)), fix: code && centred(tools, edge, middle, all('controls')) });
   }
 
   // --- checkboxes in the browser's blue
@@ -406,7 +414,7 @@ export function judge(pages, code = null) {
     const held = code?.classes(cls), at = wraps ?? (held && certain(code, held, { ...under[0], text: '' }, under[0].page));
     say('head-wrap', 64, { head: `${called(under[0].text, 'One button')} drops under its title; elsewhere it stands beside.`, count: under.length, pages: pagesOf(under), elements: elements(under), cause: at ? { kind: 'class', name: cls, ...at } : undefined, key: cls,
       message: `The same card head puts its button at the right ${plural(level.length, 'time')} and lets it fall under the text ${plural(under.length, 'time')}: ${quoted(under.map((h) => h.text), 2)} under ${quoted(under.map((h) => h.title), 2)}, ${where(under)}. A longer text pushes the button down.`,
-      change: 'Let the text wrap in the room that is left, and keep the button from wrapping.', fix: code && headRow(tools, cls, xs) });
+      change: 'Let the text wrap in the room that is left, and keep the button from wrapping.', spots: under.map((h) => spot({ ...h, kind: 'button' })), fix: code && headRow(tools, cls, xs) });
   }
 
   // --- the field that narrows a list, wider on some pages
@@ -416,7 +424,7 @@ export function judge(pages, code = null) {
     const off = widths.slice(1).flatMap(([, xs]) => xs), cause = causeOf(code, off[0].cap.why, 'max-width', off[0].cap.classes, off[0].page, off[0].cap);
     say('filter-width', 48, { head: `Your search field is ${off[0].cap.w > widths[0][0] ? 'wider' : 'narrower'} on ${short(off[0].page)} than elsewhere.`, count: off.length, pages: pagesOf(off), elements: elements(off), cause, shown: { kind: 'page', what: 'width', value: off[0].cap.w, scale: [widths[0][0]] },
       message: `The search field over a list is ${widths[0][0]} px wide on ${plural(widths[0][1].length, 'page')} and ${and(widths.slice(1).map(([w, xs]) => `${w} px on ${shortly(pagesOf(xs))}`))}.`,
-      change: `Make it ${widths[0][0]} px there too.`, fix: code && widthEdits(tools, off, widths[0][1]) });
+      change: `Make it ${widths[0][0]} px there too.`, spots: off.map((c) => spot(c)), fix: code && widthEdits(tools, off, widths[0][1]) });
   }
 
   // --- one label in another style
@@ -428,7 +436,7 @@ export function judge(pages, code = null) {
       const m = mainCause(off.map((l) => ({ ...l, ...l.worded })), 'font-size', (l) => l.why), told = (l) => `${l.size} px ${l.family}${l.caps ? ' in capitals' : ''}`;
       say('label-style', 46, { head: `The label ${called(off[0].text)} does not look like your others.`, count: off.length, pages: pagesOf(off), elements: elements(off), cause: m.cause, shown: { kind: 'page', what: 'font-size', value: off[0].size, scale: [own.size] },
         message: `${plural(off.length, 'field label')} ${off.length === 1 ? 'is' : 'are'} out of your style, ${where(off)}: ${quoted(off.map((l) => l.text))} in ${told(off[0])}, while ${styles[0].length} others are ${told(own)}.`,
-        change: 'Use the label the other fields use.', fix: code && labelEdits(tools, off, styles[0]) });
+        change: 'Use the label the other fields use.', spots: off.map((l) => spot({ ...l, kind: 'label' })), fix: code && labelEdits(tools, off, styles[0]) });
     }
   }
 
@@ -436,13 +444,13 @@ export function judge(pages, code = null) {
   const inset = uniq(all('tables', DESK).filter((t) => !t.box && t.by > NEAR && t.by <= 32), (t) => t.page + t.heading);
   if (inset.length) say('table-inset', 42, { head: `The table under ${called(inset[0].heading)} starts ${inset[0].by} px off its heading.`, count: inset.length, pages: pagesOf(inset), elements: elements(inset),
     message: `The words of a table begin ${and([...new Set(inset.map((t) => t.by))].map(String))} px further in than the heading over it, ${where(inset)}: ${quoted(inset.map((t) => t.heading))}. No box is drawn round the table, so the edge looks missed.`,
-    change: 'Take the left padding off the first column.', fix: code && { none: 'the padding may be there for the tables that have a box or a lit row' } });
+    change: 'Take the left padding off the first column.', fix: code && { none: 'the padding may be there for the tables that have a box or a lit row', open: 'choice' } });
 
   // --- fields nobody can see the edge of
   const outlined = uniq(all('controls').filter((c) => c.edge && c.kind !== 'button'), (c) => c.page + c.sel), dim = outlined.filter((c) => c.edge < 1.5);
   if (dim.length) say('field-outline', 38, { severity: 'info', head: `The edge of ${called(dim[0].name, 'a field')} is hardly visible.`, count: dim.length, pages: pagesOf(dim), elements: elements(dim),
     message: `The edge of ${plural(dim.length, 'field')} has ${Math.min(...dim.map((c) => c.edge))}:1 against the page, ${where(dim)}, where 3:1 is asked for. An empty field is hard to find.`,
-    change: 'Darken the outline of fields.', fix: code && { none: 'how strong the line should be is a choice' } });
+    change: 'Darken the outline of fields.', fix: code && { none: 'how strong the line should be is a choice', open: 'choice' } });
 
   found.sort((a, b) => b.rank - a.rank || b.count - a.count || a.check.localeCompare(b.check));
   const table = (xs) => sizes(xs).map(({ value, count, house, stray }) => ({ value, count, ...(house ? { house } : {}), ...(stray ? { near: stray } : {}) }));
@@ -474,7 +482,7 @@ function written(f, n) {
     seen: { light: `${PHONE}, ${DESK}` }, first: 'app', title: TITLES[check], rule: 'The app\'s own measures', crops: [], head, pages, change,
     ...(cause ? { cause: Object.fromEntries(['kind', 'name', 'file', 'line', 'places', 'share', 'others'].filter((k) => cause[k] !== undefined).map((k) => [k, cause[k]])) } : {}),
     ...(shown ? { shown } : {}), ...(n >= MOST ? { below: true } : {}),
-    ...(fix?.edits ? { fix: { kind: 'auto', edits: fix.edits } } : {}), ...(fix?.offer ? { offer: { edits: fix.offer, note: fix.note } } : {}), ...(fix?.rest ? { rest: fix.rest } : {}), ...(fix?.none ? { unready: fix.none } : {}),
+    ...(fix?.edits ? { fix: { kind: 'auto', edits: fix.edits } } : {}), ...(fix?.offer ? { offer: { edits: fix.offer, note: fix.note } } : {}), ...(fix?.rest ? { rest: fix.rest } : {}), ...(fix?.none ? { unready: fix.none, open: fix.open, ...(fix.open === 'work' && f.spots?.length ? { spots: f.spots.slice(0, SPOTS) } : {}) } : {}),
   }, at ?? pages[0]);
   if (cause?.file) out.where = { locations: [{ file: cause.file, line: cause.line }], ...out.where };
   return out;

@@ -3,7 +3,8 @@
 // a number a rule asks for. Each maker returns { edits }, { offer, note } when
 // the change would reach what was fine, or { none: why }. One that judges its
 // causes apart can return edits and an offer together, and { rest } for what
-// neither settles.
+// neither settles. Beside a reason stands who can go on from it: `work` is left
+// where layout or structure holds an edit back, a `choice` is the owner's.
 
 import { extname } from 'node:path';
 import { positionOf } from './edits.js';
@@ -12,7 +13,8 @@ import { attr, classesOf } from './markup.js';
 const SHEET = new Set(['.css', '.scss', '.less', '.pcss', '.postcss']);
 const FIELD_TAGS = ['input', 'select', 'textarea'];
 
-const none = (why) => ({ none: why });
+const none = (why, open = 'work') => ({ none: why, open });
+const choice = (why) => none(why, 'choice');
 const replaceAt = ({ file, text }, at, length, replace) => ({ file, ...positionOf(text, at), length, replace });
 const escaped = (cls) => cls.replace(/^\d/, (d) => `\\3${d} `).replace(/[^\w\s\\-]/g, (c) => (c > '\x7f' ? c : `\\${c}`));
 
@@ -182,7 +184,7 @@ function dress(l) {
 }
 function dressed({ code }, off, kept) {
   const looks = new Set(kept.map((l) => [...dress(l)].map(([k, { c }]) => `${k} ${c}`).sort().join('|')));
-  if (looks.size !== 1 || !dress(kept[0]).has('size')) return none('your labels have no one style to give it');
+  if (looks.size !== 1 || !dress(kept[0]).has('size')) return choice('your labels have no one style to give it');
   const want = dress(kept[0]);
   const results = off.flatMap((l) => {
     const field = l.facts?.controls[l.field];
@@ -277,11 +279,11 @@ export function centred({ code }, edge, middle, all) {
   if (written(code, at) > 1) return none(manyTimes(written(code, at)));
   const { spot } = at, has = (c, t) => c.classes.split(' ').includes(t);
   if (!spot.tokens.some((t) => /^(inline-)?flex$/.test(t)) || !middle.some((c) => has(c, 'justify-center'))) return none('nothing of yours centres words by one name');
-  if (spot.tokens.some((t) => /^justify-/.test(t))) return none('the button places its words itself');
+  if (spot.tokens.some((t) => /^justify-/.test(t))) return choice('the button places its words itself');
   // The component's name, to see whether a place that uses it asks for words elsewhere than the middle.
   const name = [...spot.text.slice(0, spot.at).matchAll(/\b(?:function|const|let|class)\s+([A-Z]\w*)/g)].at(-1)?.[1];
   const other = /\bjustify-(start|end|between|around|evenly)\b/;
-  if (all.some((c) => other.test(c.classes) && spot.tokens.every((t) => has(c, t))) || (name && code.all.some((f) => [...f.text.matchAll(new RegExp(`<${name}\\b[^<]*`, 'g'))].some(([tag]) => other.test(tag))))) return none('some of these buttons keep their words elsewhere on purpose');
+  if (all.some((c) => other.test(c.classes) && spot.tokens.every((t) => has(c, t))) || (name && code.all.some((f) => [...f.text.matchAll(new RegExp(`<${name}\\b[^<]*`, 'g'))].some(([tag]) => other.test(tag))))) return choice('some of these buttons keep their words elsewhere on purpose');
   const after = spot.tokens.find((t) => /^items-/.test(t)) ?? spot.tokens.find((t) => /^(inline-)?flex$/.test(t));
   return together([{ edit: tokenEdit(spot, after, `${after} justify-center`) }]);
 }
@@ -485,6 +487,7 @@ export function colours({ code, causeOf }, lot, { faint, fine, every }, settled)
     offered.push(...here.map(({ t }) => t.text));
     notes.push({ name: cause.name ?? 'it', told: told.join(', and it ') });
   }
-  if (!edits.length && !offers.length) return none(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
+  // Which other of its colours a text gets is a matter of taste.
+  if (!edits.length && !offers.length) return choice(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
   return { turned, ...(edits.length ? { edits } : {}), ...(offers.length ? { offer: offers, note: notes.map((x) => `${notes.length > 1 ? x.name : 'it'} ${x.told}`).join('; ') } : {}), ...(left.length ? { rest: sayRest(left) } : {}), stays: [...left.map((x) => x.text), ...offered] };
 }

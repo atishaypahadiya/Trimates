@@ -160,4 +160,15 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `offer.note` | string | yes |  |  |
 | `rest` | string |  |  | On a finding about a whole app, beside fix or offer: what of it they do not settle, by name, and why. |
 | `unready` | string |  |  | On a finding about a whole app: why it brings no edit, in one clause. |
+| `open` | "work" or "choice" |  |  | Beside unready: whether layout or structure holds the edit back (work), or the owner has to choose (choice). |
+| `spots` | array of object |  | maxItems 60 | Beside open, when it is work: the elements the finding is about, each with what it measures and the one line that surely writes it. |
+| `spots[].words` | string | yes |  |  |
+| `spots[].kind` | string | yes |  |  |
+| `spots[].page` | string | yes |  |  |
+| `spots[].h` | number |  |  |  |
+| `spots[].size` | number |  |  |  |
+| `spots[].by` | number |  |  |  |
+| `spots[].file` | string |  |  |  |
+| `spots[].line` | integer |  |  |  |
+| `spots[].beside` | object |  |  |  |
 | `broken` | array |  |  |  |

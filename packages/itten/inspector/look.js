@@ -55,7 +55,31 @@ function inPage(sels) {
     const full = rows.length > 1 ? rows.slice(0, -1) : rows;
     lines.push({ who: who(b), chars: Math.round(full.reduce((t, l) => t + l.chars, 0) / full.length) });
   }
-  return { known, lines, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+  // Every text a reader can see, by its own words, and how it is set: an edit may not settle a point by hiding what it is about.
+  const faint = new Map(), hides = new Map();
+  const through = (el) => { if (!el) return 1; if (!faint.has(el)) faint.set(el, parseFloat(getComputedStyle(el).opacity) * through(el.parentElement)); return faint.get(el); };
+  const hider = (el) => { if (!hides.has(el)) { const s = getComputedStyle(el); hides.set(el, { x: /hidden|clip/.test(s.overflowX), y: /hidden|clip/.test(s.overflowY), gone: /^inset\((?:[5-9]\d|100)(?:\.\d+)?%/.test(s.clipPath) || (s.position === 'absolute' && /^rect\((?:0|1)px,? (?:0|1)px,? (?:0|1)px/.test(s.clip)) }); } return hides.get(el); };
+  const shown = (el, q) => {
+    let { left, top, right, bottom } = q;
+    for (let a = el; a && a !== document.documentElement; a = a.parentElement) {
+      const h = hider(a);
+      if (h.gone) return false;
+      if (a === document.body || !(h.x || h.y)) continue;
+      const r = a.getBoundingClientRect();
+      if (h.x) { left = Math.max(left, r.left); right = Math.min(right, r.right); }
+      if (h.y) { top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom); }
+    }
+    return right - left > 2 && bottom - top > 2 && right + scrollX > 0 && bottom + scrollY > 0;
+  };
+  const texts = [];
+  for (const nodes of blocks.values()) for (const n of nodes) {
+    if (!/[\p{L}\p{N}]/u.test(n.data)) continue;
+    const el = n.parentElement, s = getComputedStyle(el);
+    range.selectNodeContents(n);
+    if (through(el) <= 0.02 || /(?:, 0|\/ 0)\)$/.test(s.webkitTextFillColor) && s.backgroundClip !== 'text' || ![...range.getClientRects()].some((q) => shown(el, q))) continue;
+    texts.push({ who: { ...who(el), words: say(n.data) }, look: `${s.color}|${s.fontSize}|${s.fontFamily.slice(0, 80)}` });
+  }
+  return { known, lines, texts, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
 }
 
 async function more(page, facts) {
@@ -65,18 +89,19 @@ async function more(page, facts) {
   const edges = facts.controls.filter((c) => c.edge && c.edge < EDGE).map((c) => ({ check: 'edge', sel: c.sel, by: r2(EDGE - c.edge) }));
   const small = facts.controls.filter((c) => Math.min(c.w, c.h) < SMALL).map((c) => ({ check: 'small', sel: c.sel, by: r1(SMALL - Math.min(c.w, c.h)) }));
   const all = [...marked, ...faint, ...edges, ...small];
-  const { known, lines, sideways } = await page.evaluate(inPage, [...new Set([...all, ...facts.controls].map((x) => x.sel))]);
+  const { known, lines, texts, sideways } = await page.evaluate(inPage, [...new Set([...all, ...facts.controls].map((x) => x.sel))]);
   const named = (list) => list.filter((x) => known[x.sel]);
   const measured = {
     faults: [...(sideways > 0.5 ? [{ check: 'scroll', who: { tag: 'html', classes: '', words: '' }, by: r1(sideways) }] : []), ...named(all).map(({ check, sel, by }) => ({ check, who: known[sel].who, by }))],
-    controls: named(facts.controls).map((c) => ({ who: known[c.sel].who, w: c.w, h: c.h, focus: known[c.sel].focus })),
+    controls: named(facts.controls).map((c) => ({ who: known[c.sel].who, w: c.w, h: c.h, focus: known[c.sel].focus, boxed: c.boxed, look: `${c.fill.join()}|${c.font}|${Math.round(c.h)}` })),
     rows: facts.rows.map((r) => [facts.controls[r.a], facts.controls[r.b]]).filter((ab) => named(ab).length === 2).map(([a, b]) => ({ a: known[a.sel].who, b: known[b.sel].who, by: r1(Math.abs(a.h - b.h)) })),
     lines,
   };
   // Measured in part, a page with more faults than these could call an edit harmless.
   const over = Object.entries(measured).find(([, list]) => list.length > MOST);
   if (over) throw new Error(`it has more than ${MOST} ${over[0]}`);
-  return measured;
+  // Without them only an edit that has to be held against them is not judged on this page.
+  return { ...measured, ...(texts.length <= MOST ? { texts } : {}) };
 }
 
 export async function looks(url, { paths = [], src = null, only = null, quiet = false, send = null } = {}) {
@@ -87,7 +112,7 @@ export async function looks(url, { paths = [], src = null, only = null, quiet = 
     let seen = [];
     report = await app(urls, { src, only, quiet, send, held: () => {}, more, keep: (pages) => { seen = pages.filter((p) => p.facts).map((p) => ({ page: p.asked, width: p.width, landed: p.path, status: p.status, ...p.more })); } });
     if (report.status === 'refused') return { ...report, looks: [] };
-    got.push({ seen, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, ...(f.places?.length <= MOST ? { places: f.places.map(brief), stays: f.stays.map(brief) } : {}), pages: f.itten.pages })) });
+    got.push({ seen, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, ...(f.places?.length <= MOST ? { places: f.places.map(brief), stays: f.stays.map(brief) } : {}), ...(f.itten.spots ? { own: f.itten.spots.flatMap((x) => [x.words, x.beside?.words ?? '']).filter(Boolean).map(brief) } : {}), pages: f.itten.pages })) });
   }
   return { ...report, findings: [], looks: got };
 }

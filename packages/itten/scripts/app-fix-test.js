@@ -35,14 +35,14 @@ const FIXED = [
   ['app', 'label-style', '[for=s3]', ['settings.html:20'], true],
   ['app', 'faint-text', '.faint, .fainter, .out', ['style.css:35', 'style.css:2', 'style.css:9'], false],
 ];
-// Findings that must bring no edit, or only an offer, and what the reason must say.
+// Findings that must bring no edit, or only an offer, and what the reason must say and who can go on from it.
 const HELD = [
   ['app-ready', 'faint-text', 'offer', /^it sets 3 places, and 1 of them is not/],
-  ['app', 'faint-colour', 'reason', /not set in a line of your own/],
-  ['app', 'button-border', 'reason', /padding of their own/],
-  ['app', 'button-words', 'reason', /by one name/],
-  ['app', 'nested-control', 'reason', /choice/],
-  ['app', 'filter-width', 'reason', /style attribute/],
+  ['app', 'faint-colour', 'reason', /not set in a line of your own/, 'choice'],
+  ['app', 'button-border', 'reason', /padding of their own/, 'work'],
+  ['app', 'button-words', 'reason', /by one name/, 'work'],
+  ['app', 'nested-control', 'reason', /choice/, 'choice'],
+  ['app', 'filter-width', 'reason', /style attribute/, 'work'],
 ];
 
 const pagesOf = (dir) => ['', 'lists/'].flatMap((d) => { try { return readdirSync(join(dir, d)).filter((f) => f.endsWith('.html') && f !== 'admin.html').map((f) => d + f); } catch { return []; } });
@@ -94,6 +94,8 @@ export async function run({ only = [] } = {}) {
     for (const name of new Set([...FIXED, ...HELD].map(([n]) => n))) { const r = await read(join(ROOT, 'fixtures', name), name); first[name] = r.report; was[name] = r.boxes; }
     for (const [name, { findings }] of Object.entries(first)) for (const f of findings) {
       if (!(f.itten.fix || f.itten.offer) === !f.itten.unready) fails.push(`${name}: ${f.check} says neither what to edit nor why not`);
+      if (f.itten.unready ? !['work', 'choice'].includes(f.itten.open) : f.itten.open || f.itten.spots) fails.push(`${name}: ${f.check} does not say whether it is work or a choice: ${f.itten.open}`);
+      if (f.itten.open === 'work' && !f.itten.spots?.every((s) => s.kind && s.page && typeof s.words === 'string')) fails.push(`${name}: ${f.check} does not say what it is about: ${JSON.stringify(f.itten.spots)}`);
       if (f.itten.fix && !FIXED.some(([n, c]) => n === name && c === f.check)) fails.push(`${name}: nothing tries the edit of ${f.check}`);
     }
     for (const [name, check, ...want] of HELD) {
@@ -102,6 +104,7 @@ export async function run({ only = [] } = {}) {
       const { fix, offer, unready } = f?.itten ?? {};
       if (!f) fails.push(`${name}: ${check} is not told`);
       else if (fix || !words.test(kind === 'offer' ? offer?.note : unready)) fails.push(`${name}: ${check} brings ${JSON.stringify({ fix, offer, unready })}, not ${kind === 'offer' ? 'an offer' : 'a reason'} like ${words}`);
+      else if (want[2] && f.itten.open !== want[2]) fails.push(`${name}: ${check} is ${f.itten.open}, not ${want[2]}`);
     }
     for (const [name, check, named, lines, slides] of FIXED) {
       if (only.length && !only.includes(check)) continue;

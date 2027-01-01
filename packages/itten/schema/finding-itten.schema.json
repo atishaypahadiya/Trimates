@@ -447,6 +447,30 @@
       "minLength": 1,
       "description": "On a finding about a whole app: why it brings no edit, in one clause."
     },
+    "open": {
+      "enum": ["work", "choice"],
+      "description": "Beside unready: whether layout or structure holds the edit back (work), or the owner has to choose (choice)."
+    },
+    "spots": {
+      "type": "array",
+      "maxItems": 60,
+      "description": "Beside open, when it is work: the elements the finding is about, each with what it measures and the one line that surely writes it.",
+      "items": {
+        "type": "object",
+        "required": ["words", "kind", "page"],
+        "properties": {
+          "words": { "type": "string" },
+          "kind": { "type": "string" },
+          "page": { "type": "string" },
+          "h": { "type": "number" },
+          "size": { "type": "number" },
+          "by": { "type": "number" },
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "beside": { "type": "object" }
+        }
+      }
+    },
     "broken": {
       "type": "array"
     }
