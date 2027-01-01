@@ -115,6 +115,7 @@ const HELD_BACK = {
 // Supabase's SSR client).
 // A file without the imports whose names it never uses: a package that is only taken in reads no cookie.
 const used = (text) => text.replace(/^[ \t]*import\s+([\w$]+)\s+from\s+['"][^'"\n]+['"];?|(?<=;[ \t]*)import\s+([\w$]+)\s+from\s+['"][^'"\n]+['"];?/gm, (whole, a, b, at) => (new RegExp(`(?<![\\w$])${(a ?? b).replace(/\$/g, '\\$')}(?![\\w$])`).test(text.slice(0, at) + text.slice(at + whole.length)) ? whole : ''));
+const COOKIE_MADE = /\bres(?:ponse)?\.cookie\s*\(|\bcookieSession\s*\(|\bsession\s*\(\s*\{|\bset_?[cC]ookie\s*\(|\bcookies(?:\(\))?\.set\s*\(/;
 const COOKIE_AUTH = /\bcookies\s*\(\s*\)|\.cookies\.(?:get|set|has)\s*\(|['"`](?:next-auth|@auth\/[\w-]+|@clerk\/nextjs[\w/-]*|@supabase\/ssr)['"`]|\breq\.cookies\b|\breq\.session\b|headers\.cookie\b|['"`]cookie['"`]|express-session|cookie-session|cookieSession|iron-session|getIronSession|\bres\.cookie\s*\(|['"`]set-cookie['"`]/i;
 const GUARD_NAME = /csrf|xsrf|csurf|lusca|sameOrigin|sameSite|checkOrigin|verifyOrigin|originCheck|fetchSite|secFetch/i;
 const GUARD_TEXT = /sec-fetch-site|x-csrf-token|x-xsrf-token|csrf|\bheaders\.origin\b|\[['"`]origin['"`]\]|\.get\(\s*['"`]origin['"`]\s*\)/i;
@@ -490,7 +491,7 @@ export function run(root) {
     const named = cookie && { lax: 'Lax', strict: 'Strict' }[cookie.site.replace('says ', '')];
     const tries = `A page on another site can try to send ${them} a request, ${forms ? 'with a form, or ' : ''}with a script where the app's CORS settings let it`;
     const sent = ['none', 'absent'].includes(cookie?.site) ? `${cookie.mixed ? 'The code sets the cookie in more than one place, and one of them sets it' : 'The cookie is set'} ${cookie.site === 'none' ? 'with SameSite=None' : 'without SameSite'} (${at}), so ${forms ? `a form on another site can send ${them} a request` : `a script on another site can send ${them} a request, where the app's CORS settings let it,`} with the cookie along${cookie.site === 'none' ? '' : ', in the browsers that do not take a missing one for Lax'}${cookie.mixed ? ', for whoever got theirs there' : ''}.`
-      : !named ? `${tries}, and whether the browser adds the cookie turns on the cookie's SameSite.`
+      : !named ? `${tries}, and whether the browser adds the cookie turns on the cookie's SameSite.${cookiePlace(file)}`
       : cookie.site.startsWith('says') ? `Every SameSite the code sets is ${named} (${at}), and a browser does not add such a cookie to a form on another site. That the cookie that knows the user is one of them was not settled.`
       : `The cookie is SameSite=${named} (${at}), so a browser does not add it to a form on another site, and still does on another subdomain of this one.`;
     const refusedBy = open.map((r) => [r, r.trace ? refusedBefore(r.trace, firstWrite(r.trace), [403, 415]) : r.ctx && refusedIn(follow, r.ctx, [r.handler.from, r.handler.to], [403, 415])]);
@@ -509,13 +510,24 @@ export function run(root) {
     if (!cookie) keepReason(said, PLAIN.csrf);
     findings.push(held ? leftToPerson(said, held) : said);
   };
+  // Where to look for the SameSite that was not seen.
+  const cookiePlace = (file) => {
+    const at = cookieProjects.get(projectOf(root, file) ?? '.');
+    return at ? ` ${at.made ? 'A cookie is set' : 'The code works with a cookie'} at ${at.file}:${at.line}: see what SameSite it is given there${at.made ? '' : ', or where it is set'}.` : '';
+  };
   const files = jsFiles(root);
   // Which projects authenticate by cookie.
-  const cookieProjects = new Set();
+  const cookieProjects = new Map();
   // Server actions per project, for the allowedOrigins check.
   const actions = new Map();
   for (const file of files) perFile(gaps, file, () => {
-    if (COOKIE_AUTH.test(used(decode(readFileSync(join(root, file)))))) cookieProjects.add(projectOf(root, file) ?? '.');
+    const text = decode(readFileSync(join(root, file)));
+    if (!COOKIE_AUTH.test(used(text))) return;
+    const proj = projectOf(root, file) ?? '.';
+    const lines = text.split('\n');
+    const line = [COOKIE_MADE, COOKIE_AUTH].map((re) => lines.findIndex((l) => re.test(l) && !/^\s*(?:\/\/|\*|import\b)/.test(l))).map((n, k) => (n < 0 ? null : { file, line: n + 1, made: k === 0 }));
+    const best = /(?:^|\/)(?:tests?|__tests__|e2e|spec)\/|\.(?:test|spec)\./.test(file) ? null : line[0] ?? line[1];
+    if (!cookieProjects.get(proj)?.made && (best?.made || !cookieProjects.get(proj))) cookieProjects.set(proj, best ?? cookieProjects.get(proj) ?? null);
   });
   for (const file of files) perFile(gaps, file, () => {
     if (!cookieProjects.has(projectOf(root, file) ?? '.')) return;

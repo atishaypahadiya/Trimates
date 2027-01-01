@@ -35,6 +35,7 @@ import { join } from 'node:path';
 import { walk } from '../lib/env.js';
 import { OUTPUT_DIRS, projectOf } from '../lib/refs.js';
 import { tokenize, isName, isPunct, closing, parts } from '../lib/js.js';
+import { expressionEnd } from '../lib/follow.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -156,6 +157,15 @@ function parseSetCookie(text) {
 }
 
 const get = (opts, ...keys) => { for (const k of keys) if (opts.has(k)) return opts.get(k).value; return undefined; };
+// secure: NODE_ENV === 'production' is Secure there and nowhere else: what it hangs on, in the call itself or in the one object of its file that says it.
+function secureWhere(tokens, text, at) {
+  const said = (a, b) => { for (let k = a; k < b; k++) if (isName(tokens[k], 'secure') && isPunct(tokens[k + 1], ':')) { const e = expressionEnd(tokens, k + 2); return /^(?:true|false)$/.test(text.slice(tokens[k + 2].start, tokens[e].end)) ? null : text.slice(tokens[k + 2].start, tokens[e].end); } return undefined; };
+  const open = tokens.findIndex((t, k) => k >= at && k < at + 6 && isPunct(t, '('));
+  const here = open < 0 ? undefined : said(open, closing(tokens, open));
+  if (here !== undefined) return here;
+  const all = tokens.flatMap((t, k) => (isName(t, 'secure') && isPunct(tokens[k + 1], ':') ? [k] : []));
+  return all.length === 1 ? said(all[0], all[0] + 1) : null;
+}
 const on = (v) => v !== undefined && v !== false && v !== 'false';
 
 // register(cookie, { parseOptions: { httpOnly: true, secure: true } }): what
@@ -176,6 +186,11 @@ function fastifyDefaults(tokens, text) {
 }
 const RESPONSE = /^(?:res|response|reply|resp|ctx|c)$/;
 
+// A browser drops a __Host- cookie that is not Secure, and nobody could sign in there.
+function hangs(f, where) {
+  if (where) f.kerckhoffs.fix.note += ' A browser drops a cookie of that name where it is not Secure: keep the old name wherever the condition does not hold, as on a plain http address in development.';
+  return f;
+}
 // The cookies the file sets: [{ at, name, lib, secure, httpOnly, sameSite, credential, unreadable }].
 function cookiesIn(tokens, text, base = null, file = '', read = () => null) {
   const consts = constsOf(tokens);
@@ -381,8 +396,10 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: c.credential ? [options.length && `Set { ${options.join(', ')} }.`, rename && "Rename the cookie with the __Host- prefix (path: '/', no Domain attribute), reading it under the new name everywhere. Signed-in users sign in again once."].filter(Boolean).join(' ') || 'Set what is missing where the cookie is set.' : "Add sameSite: 'lax' (or 'strict'); use 'none' only for a cookie a cross-site request needs, and then with secure: true." },
         }, file),
       });
+      const cond = lone && secureWhere(tokens, text, c.at)?.replace(/\s+/g, ' ').replaceAll('`', "'");
+      const where = cond && cond.length <= 80 ? cond : cond ? 'a setting says so' : null;
       const sign = unsure ? 'its options are built where they were not read, and they may set all of this' : c.sign ?? (isAside(file) ? ASIDE : null);
-      findings.push(sign ? aside(f, sign) : lone && missing.length === 1 ? byHand(f, 'it is Secure, HttpOnly and has a SameSite, and the name matters only where a sibling subdomain is not trusted') : keepReason(f, PLAIN[c.credential ? 'cookie-flags' : 'cookie-flags/other']));
+      findings.push(sign ? aside(f, sign) : lone && missing.length === 1 ? byHand(hangs(f, where), `it is Secure${where ? ` where \`${where}\` holds` : ''}, HttpOnly and has a SameSite, and the name matters only where a sibling subdomain is not trusted`) : keepReason(f, PLAIN[c.credential ? 'cookie-flags' : 'cookie-flags/other']));
     }
   });
   return { findings, run: { cookies, notes }, incomplete: gaps };
