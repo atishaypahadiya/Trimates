@@ -7,6 +7,7 @@ import { inspect, reportText } from './inspectors/runner.js';
 import type { Judge } from './run/held.js';
 import { LOCK_FILE, readLock, type ReadLock } from './run/lock.js';
 import { partResult } from './run/proof.js';
+import { onlyTold } from './run/unread.js';
 import { capital, type Inspector, tradeNamed } from './ui/theme.js';
 
 type Asked = { folder: string; env: NodeJS.ProcessEnv; home: string; trimatesHome: string; bundled?: string };
@@ -32,21 +33,25 @@ export async function checkLocks(o: Asked): Promise<LocksChecked> {
       const at = found.find((f) => f.id === adapter.id);
       let judge: Judge | undefined;
       const part = at?.status === 'found' ? partResult(adapter.id as ReadLock['by'], await inspect({ adapter, path: at.path!, target: o.folder, env: o.env, home: o.home, trimatesHome: o.trimatesHome, onReport: (j) => void (judge = j) }).done) : undefined;
-      const lost = part ? (part.couldntTest ?? (part.partial && `Trimates read only part of the code: ${part.partial}`)) : notReady(adapter, at);
+      const lost = part ? part.couldntTest : notReady(adapter, at);
+      const told = new Set<string>();
       const broken: string[] = [];
       const unsure: string[] = [];
       for (const l of mine) {
         const held = judge?.(l);
         const file = reportText(l.file, o.env);
-        const why = away(o.folder, l) ?? lost ?? (held?.state === 'holds' ? undefined : held?.state === 'unsure' ? held.why : 'the check gave no report');
+        const known = part?.partial !== undefined && onlyTold(part.notRead, l.unread ?? []);
+        const short = part?.partial && !known ? `Trimates read only part of the code: ${part.partial}` : undefined;
+        const why = away(o.folder, l) ?? lost ?? short ?? (held?.state === 'holds' ? undefined : held?.state === 'unsure' ? held.why : 'the check gave no report');
         // Seen in a part of the code, it is there, whatever else was left unread.
         if (held?.state === 'broken') broken.push(`  ${l.check} is back in ${file}${held.line ? `, line ${held.line}` : ''}`);
         else if (why) unsure.push(`  ${l.check} in ${file}: ${why}`);
+        else if (known) for (const u of part.notRead ?? []) told.add(u.why);
       }
       const n = (count: number, one: string, more: string) => (count ? [`${count} ${count === 1 ? one : more}`] : []);
       const holds = mine.length - broken.length - unsure.length;
       const said = [...n(holds, 'lock holds', 'locks hold'), ...n(broken.length, 'lock is broken', 'locks are broken'), ...(unsure.length ? [`Trimates could not tell of ${unsure.length}`] : [])].join(', ');
-      return { lines: [`${label}: ${said}.`, ...broken, ...unsure], broken: broken.length, unsure: unsure.length };
+      return { lines: [`${label}: ${said}.`, ...broken, ...unsure, ...[...told].map((w) => `  not read, as when the lock was written: ${w}`)], broken: broken.length, unsure: unsure.length };
     }),
   );
   return {

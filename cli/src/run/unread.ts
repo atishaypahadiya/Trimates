@@ -27,6 +27,12 @@ export function unreadBars(u: Unreads | undefined, by: Inspector, commits: boole
   return undefined;
 }
 
+// What a lock says its own tool left out, in words. By the rule above that is never a place, which would go out of date.
+export const unreadWords = (u: Unreads | undefined, by: Inspector): string[] => [...new Set((u?.now ?? []).filter((x) => x.by === by).map((x) => x.why))].sort();
+
+// Whether all that is left out now has no place, and the lock told of it when it was written.
+export const onlyTold = (now: Unread[] | undefined, told: string[]): boolean => now !== undefined && now.every((x) => !x.files.length && !BY_THE_MACHINE.test(x.why) && told.includes(x.why));
+
 const MAX_LINES = 10;
 const MAX_LINE = 300;
 export function unreadLines(list: Unread[]): string[] {
