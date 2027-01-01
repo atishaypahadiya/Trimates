@@ -1,17 +1,21 @@
 import { ITTEN_LOOK, LOOK_SECONDS } from '../inspectors/itten.js';
-import { type InspectorResult, type Located } from '../inspectors/types.js';
+import { type Finding, type InspectorResult, type Located } from '../inspectors/types.js';
 import { changesOf, commitMessage, readyOf } from '../run/change.js';
 import { commitFiles } from '../run/commit-files.js';
-import { type Baselines, type BranchProof, type Checked, compareControl, comparedSet, type Left, type ComparedSummary, leftToCheck, readChanges, routeChanges, summaryOf } from '../run/control.js';
-import { designLoop, type DesignChange, type Measured } from '../run/design-fix.js';
+import { type Baselines, type BranchProof, type Checked, compareControl, comparedSet, type Left, type ComparedSummary, leftToCheck, readChanges, routeChanges, summaryOf, writerOf, writtenSaid } from '../run/control.js';
+import { refusedEdit } from '../run/design-edit.js';
+import { designLoop, type DesignChange, type Measured, MODEL_TRIES, type Wrote } from '../run/design-fix.js';
 import { type Looks, mendsPart } from '../run/design-looks.js';
+import { designPrompt } from '../run/design-prompt.js';
+import { DECLINES } from '../run/fix-loop.js';
 import { TOKEN } from '../run/look-door.js';
 import { probeRows } from '../run/live-proof.js';
 import { judgeChecks } from '../run/project-checks.js';
 import { applyReady } from '../run/ready.js';
 import type { FixState, ProvedFinding, RunWorktree } from '../run/types.js';
-import { commitRunWorktree, discardInRunWorktree, headOfRunWorktree, rebuildRunWorktree } from '../run/worktree.js';
+import { changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, rebuildRunWorktree } from '../run/worktree.js';
 import type { OnPages } from './app-pages.js';
+import { askFixer, type Fixer } from './ask-fixer.js';
 import { checksOf, type Proving, shownAsOnMac, startedApp, tryCopy } from './on-copy.js';
 import type { ToolContext } from './types.js';
 
@@ -27,6 +31,8 @@ const LOOK_MORE_S = 30;
 export type DesignToPut = {
   // The findings with ready edits, and the pages of the running app they were found on.
   findings: ProvedFinding[];
+  // Those without an edit that a model can write one for, the most visible first, and who is asked.
+  open?: { findings: ProvedFinding[]; fixing: Fixer; project: string };
   pages: string[];
   script: string;
   look: (on: OnPages, signal: AbortSignal) => Promise<InspectorResult>;
@@ -40,11 +46,12 @@ export type DesignToPut = {
   control?: { baselines: Baselines; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>> };
   hide: (s: string) => string;
 };
-export type DesignPutIn = { fixes: Map<ProvedFinding, FixState>; head?: string; proof?: BranchProof; compared?: ComparedSummary; rounds: number };
+export type DesignPutIn = { fixes: Map<ProvedFinding, FixState>; head?: string; proof?: BranchProof; compared?: ComparedSummary; rounds: number; by: { model: boolean; edits: boolean } };
 
 export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<DesignPutIn> {
   const { proving, wt, folder, rel } = o;
   const opts = { home: ctx.home, signal: ctx.signal };
+  const top = rel ? `${rel}/` : '';
   const changes: (DesignChange & { findings: ProvedFinding[] })[] = changesOf(o.findings).map((at) => {
     const findings = at.map((i) => o.findings[i]!);
     return { name: findings[0]!.rule, findings };
@@ -65,7 +72,6 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
       at: async (door, signal) => {
         proving.step?.(before ? 'measuring the pages with the design fixes' : 'measuring the pages without the design fixes');
         const at = await headOfRunWorktree(wt, opts);
-        const top = rel ? `${rel}/` : '';
         const files = 'error' in at ? [] : (commitFiles(wt.path, at.head)?.files ?? []).flatMap((f) => (f.startsWith(top) ? [f.slice(top.length)] : []));
         const r = await o.look({ adapter: ITTEN_LOOK, path: o.script, url: door.url, send: { name: TOKEN, value: door.token }, folder, also: o.pages, files }, signal);
         looks = r.looks;
@@ -98,6 +104,41 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
     return { looks, tree: copy.tree, ...(broke ? { broke } : {}) };
   };
 
+  const commits = new Map<DesignChange, string>();
+  const write = async (found: Finding, retry?: string): Promise<Wrote> => {
+    const { fixing, project } = o.open!;
+    const failed = (reason: string, more: Partial<Extract<Wrote, { reason: string }>> = {}): Wrote => ({ reason, retry: 'it ended before an edit was written', ...more });
+    const stand = await headOfRunWorktree(wt, opts);
+    if ('error' in stand) return failed(stand.error, { last: true });
+    const was = commitFiles(wt.path, stand.head);
+    if (!was) return failed('git could not give the code of the branch', { last: true });
+    const files = was.files.filter((f) => f.startsWith(top));
+    was.load(files.filter((f) => /\.(?:css|scss|less|html|[cm]?[jt]sx?|vue|svelte|astro|ejs|hbs|erb|pug|json|ya?ml)$/i.test(f)));
+    // Trimates' own file tools name a file from the checkout's top, a coding agent from the folder it runs in.
+    const prompt = designPrompt({ finding: found, files: files.map((f) => f.slice(top.length)), read: (f) => was.read(top + f), clean: o.hide, prefix: fixing.agent === 'own' ? top : '', ...(retry ? { retry } : {}) });
+    proving.step?.(`${fixing.name} writes an edit for ${found.rule}`);
+    const ran = await askFixer({ fixing, checkout: wt.path, folder, project, hideText: o.hide, prompt, doing: `fixing ${found.rule}${retry === undefined ? '' : `, try ${MODEL_TRIES}`}` }, ctx);
+    const back = async (w: Wrote): Promise<Wrote> => {
+      const clean = await discardInRunWorktree(wt, opts);
+      return 'error' in clean ? failed(clean.error, { stop: true }) : w;
+    };
+    if ('error' in ran) return back(failed(ran.error, 'stop' in ran && ran.stop ? { stop: true } : 'refused' in ran && ran.refused ? { last: true } : {}));
+    const made = await commitRunWorktree(wt, wt.head, `${commitMessage(found)}\n\n${writtenSaid(writerOf(fixing.name))}`, opts);
+    if ('unchanged' in made) {
+      const said = 'said' in ran ? ran.said : undefined;
+      return back(said && DECLINES.test(said) ? failed(`it would not: "${said}"`, { last: true }) : failed('it changed nothing', { retry: 'it changed no file' }));
+    }
+    if ('error' in made) return back(failed(made.error, { retry: 'it changed a file that may not change', wrote: true }));
+    const changed = await changedSince(wt, stand.head, opts);
+    const now = commitFiles(wt.path, made.commit);
+    if ('error' in changed || !now) return failed('git could not say what it changed', { last: true });
+    const no = refusedEdit({ changed: changed.files, files, was: was.read, now: now.read, sizes: found.work!.sizes, rule: found.rule });
+    if (no) return { ...no, wrote: true };
+    const change: DesignChange = { name: found.rule, findings: [found] };
+    commits.set(change, made.commit);
+    return { change };
+  };
+
   // Read before the first edit is in, since an edit may change what the project's checks are.
   if (control) proving.checks ??= checksOf(proving, wt, rel);
   const r = await designLoop(changes, {
@@ -106,6 +147,15 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
       if ('error' in made) return made;
       const refused = new Map<DesignChange, string>();
       for (const c of list) {
+        const commit = commits.get(c);
+        if (commit) {
+          const at = await headOfRunWorktree(wt, opts);
+          if ('error' in at) return at;
+          const picked = await rebuildRunWorktree(wt, at.head, [commit], opts);
+          if ('error' in picked) return picked;
+          if (picked.dropped.length) refused.set(c, 'it does not fit the code with the other fixes');
+          continue;
+        }
         const put = applyReady(folder, readyOf(c.findings) ?? []);
         const done = 'refused' in put ? { error: put.refused } : await commitRunWorktree(wt, wt.head, commitMessage(...c.findings), opts);
         if ('commit' in done) continue;
@@ -117,7 +167,8 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
       return 'error' in at ? at : { ...at, refused };
     },
     measure,
-  }, ctx.signal);
+    ...(o.open ? { write } : {}),
+  }, ctx.signal, o.open?.findings);
   proving.step?.(undefined);
 
   const fixes = new Map<ProvedFinding, FixState>();
@@ -129,5 +180,13 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
     const part = { ...checked, measured: { ...checked.measured!, part: true as const } };
     for (const f of c.findings) fixes.set(f, out.kept ? (mendsPart(f) ? { state: 'open', attempts: 0, reason: PART_SAID, part } : { state: 'fixed', checked }) : { state: 'open', attempts: 0, reason: `its edit was put back: ${out.reason}` });
   }
-  return { fixes, rounds: r.rounds, ...(r.head ? { head: r.head, ...(compared && held && !held.unsure && !held.broken.size ? { compared: summaryOf(compared) } : {}), proof: !held || held.unsure ? 'not-reproved' : leftToCheck(checked) ? 'to-check' : 'proved' } : {}) };
+  const name = o.open && o.open.fixing.name;
+  for (const f of o.open?.findings ?? []) {
+    const out = r.points.get(f)!;
+    if (out.kept) fixes.set(f, { state: 'fixed', checked: out.settled ? checked : { ...checked, measured: { ...checked.measured!, by: writerOf(name!) } } });
+    else fixes.set(f, { state: 'open', attempts: out.tries, reason: !out.tries ? out.reason : !out.wrote ? `${name} wrote no edit for it: ${out.reason}` : out.tries > 1 ? `${name} tried twice, and its last edit was put back: ${out.reason}` : `${name}'s edit was put back: ${out.reason}` });
+  }
+  const model = [...r.points.values()].some((p) => p.kept && !p.settled);
+  const edits = [...r.outcomes.values()].some((p) => p.kept);
+  return { fixes, by: { model, edits }, rounds: r.rounds, ...(r.head ? { head: r.head, ...(compared && held && !held.unsure && !held.broken.size ? { compared: summaryOf(compared) } : {}), proof: !held || held.unsure ? 'not-reproved' : leftToCheck(checked) ? 'to-check' : 'proved' } : {}) };
 }

@@ -157,7 +157,7 @@ function policyLines(brief: PolicyBrief): string[] {
 }
 
 // A model that declines says so first. One that says it found nothing to change is asked again, as before.
-const DECLINES = /^\W*(?:(?:i['’]?m |i am )?(?:very |so )?sorry\b|(?:i|we) (?:can['’]?t|cannot|can not|won['’]?t|will not|am unable|must decline|decline)\b|i['’]?m (?:unable|not able)\b)/i;
+export const DECLINES = /^\W*(?:(?:i['’]?m |i am )?(?:very |so )?sorry\b|(?:i|we) (?:can['’]?t|cannot|can not|won['’]?t|will not|am unable|must decline|decline)\b|i['’]?m (?:unable|not able)\b)/i;
 
 // also: the other findings the same change mends. by: the inspector that found it by reading, with no proof. known: the
 // routes the commit's own code shows; what was seen on any other is left out, since its name could be anyone's words.

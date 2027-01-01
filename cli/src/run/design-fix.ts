@@ -24,9 +24,9 @@ export type DesignSteps = {
 };
 // reason is for the person, and can quote a page; retry is for the model, in Trimates' words alone. last: asking for this one
 // again cannot go otherwise; stop: nor can asking for any.
-export type Wrote = { change: DesignChange } | { reason: string; retry: string; last?: true; stop?: true };
-// settled: no edit of its own was needed. tries: how often the model was asked.
-export type PointOutcome = { kept: true; settled?: true } | { kept: false; tries: number; reason: string };
+export type Wrote = { change: DesignChange } | { reason: string; retry: string; wrote?: true; last?: true; stop?: true };
+// settled: no edit of its own was needed. tries: how often the model was asked. wrote: its last try was an edit, that went back.
+export type PointOutcome = { kept: true; settled?: true } | { kept: false; tries: number; wrote?: true; reason: string };
 export type DesignOutcome = { kept: true } | { kept: false; reason: string };
 // told: what changed beside the edits that stayed, and is no fault.
 export type DesignResult = { outcomes: Map<DesignChange, DesignOutcome>; head?: string; pages: string[]; widths: number[]; told: string[]; rounds: number; points: Map<Finding, PointOutcome> };
@@ -123,18 +123,18 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
       untried(asked, `the run's checkout could not be made ready: ${'error' in clear ? clear.error : 'an edit that held no longer fits'}`);
       break;
     }
-    const not = (reason: string, retry?: string) => {
-      points.set(f, { kept: false, tries: n, reason });
+    const not = (reason: string, retry?: string, wrote = true) => {
+      points.set(f, { kept: false, tries: n, ...(wrote ? { wrote: true as const } : {}), reason });
       if (retry === undefined) retries.delete(f);
       else retries.set(f, retry);
     };
     const wrote = await steps.write!(f, retries.get(f));
     if (signal?.aborted) {
-      not(STOPPED);
+      not(STOPPED, undefined, false);
       break;
     }
     if (!('change' in wrote)) {
-      not(wrote.reason, wrote.last || wrote.stop ? undefined : wrote.retry);
+      not(wrote.reason, wrote.last || wrote.stop ? undefined : wrote.retry, wrote.wrote === true);
       if (!wrote.stop) continue;
       untried(asked, wrote.reason);
       break;
@@ -176,7 +176,7 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
   const same = kept && !('error' in last) && last.tree === kept.tree;
   if (kept && !same) back(kept.changes, `it held, and could not be put on the branch again${'error' in last ? `: ${last.error}` : ''}`);
   if (!kept || !same) {
-    for (const [f, o] of points) if (o.kept) points.set(f, { kept: false, tries: 1, reason: 'it held, and could not be put on the branch again' });
+    for (const [f, o] of points) if (o.kept) points.set(f, { kept: false, tries: 1, wrote: true, reason: 'it held, and could not be put on the branch again' });
     return { outcomes, points, pages: [], widths: [], told: [], rounds };
   }
   for (const c of kept.changes) outcomes.set(c, { kept: true });

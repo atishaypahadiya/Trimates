@@ -189,10 +189,10 @@ function stateOf(rec: RunRecord): string {
 
 const linesOf = (text: string) => (text.trim() ? text.replace(/\n$/, '').split('\n').map(shown) : []);
 // The person is shown the edits; the model hears where they stand, since none is for a model to put in.
-function designLines(d: NonNullable<RecordFinding['design']>, whole: boolean): string[] {
+function designLines(d: NonNullable<RecordFinding['design']>, whole: boolean, tried: boolean): string[] {
   const edits = (list: ToldEdit[]) => [`${list.map((e) => `${e.file}:${e.line}`).join(', ')}${whole ? '' : ' (the user sees the edit itself)'}.`, ...(whole ? list.flatMap((e) => [...linesOf(e.from).map((l) => `  - ${l}`), ...linesOf(e.to).map((l) => `  + ${l}`)]) : [])];
   const under = (lead: string, list: ToldEdit[] | undefined) => (list ? (([at, ...rest]) => [`${lead}${at}`, ...rest])(edits(list)) : []);
-  return [`- What to change: ${d.change}`, ...under('- Its edit is for ', d.edits), ...under(`- The user's choice, since ${d.choice}: an edit for `, d.offered), ...(d.rest ? [`- Left without an edit: ${d.rest}.`] : []), ...(d.unready ? [`- No edit is ready: ${d.unready}.`] : [])];
+  return [`- What to change: ${d.change}`, ...under('- Its edit is for ', d.edits), ...under(`- The user's choice, since ${d.choice}: an edit for `, d.offered), ...(d.rest ? [`- Left without an edit: ${d.rest}.`] : []), ...(d.unready && !tried ? [`- No edit is ready: ${d.unready}.`] : [])];
 }
 // The reason quotes the pages, whose words the model never hears (designFixSaid in run.ts).
 function designFix(f: RecordFinding): string[] {
@@ -214,7 +214,7 @@ function explained(rec: RunRecord, f: RecordFinding, moved: boolean, whole = fal
         : `couldn't test: ${f.proof.reason} (as the run recorded it).`;
   const fix = f.fix;
   const fixLines = f.design
-    ? [...designLines(f.design, whole), ...designFix(f)]
+    ? [...designLines(f.design, whole, f.fix?.state === 'fixed' || Boolean(f.fix?.attempts)), ...designFix(f)]
     : !fix
     ? [f.proof.state !== 'proved' ? (f.inspector === 'erlang' ? '- Fix: not tried: what is only found by reading is tried when Trimates has its own edits for it and the app runs in the VM.' : '- Fix: not tried: only what the VM proves is sent to be fixed.') : rec.fix ? `- Fix: not tried${rec.state === 'finished' ? '' : ' yet'}.` : '- Fix: none was asked for; this was a report-only run.']
     : fix.state === 'fixed'

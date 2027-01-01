@@ -16,6 +16,8 @@ The report has one note with every route whose code never asks who is calling, s
 
 `/run fix` now tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse. A fix that is your choice is never put in.
 
+For a design point without a ready edit, `/run fix` asks your coding agent for one, and keeps it by the same measuring. It may use only the colours and sizes your app uses, and it gets no picture.
+
 ### Starting an app
 
 An app that uses MongoDB now gets one in the VM, downloaded from MongoDB's own server and named in the question first.

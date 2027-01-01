@@ -3,7 +3,7 @@ import { PAGES_MOST } from '../inspectors/itten.js';
 import type { PagesRead, Severity, ToldEdit } from '../inspectors/types.js';
 import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { notPutIn } from '../run/design.js';
-import { type ComparedSummary, leftToCheck, type Left, besideSaid, measuredAt, ON_ONE, refusedSaid, routesSaid, unsafeSaid } from '../run/control.js';
+import { type ComparedSummary, leftToCheck, type Left, besideSaid, measuredAt, ON_ONE, refusedSaid, routesSaid, unsafeSaid, writtenSaid } from '../run/control.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -91,6 +91,7 @@ function editsSaid(edits: ToldEdit[], expanded: boolean): string {
 // What a design finding asks for, each part a paragraph of its own once opened: nothing of it goes in by itself.
 function designSaid(f: ProvedFinding, expanded: boolean): string[] {
   const { change, edits: ready, choice, offered, rest, unready } = f.design!;
+  const tried = f.fix?.state === 'fixed' || Boolean(f.fix?.attempts);
   const lines = (edits: ToldEdit[]) => (expanded ? edits.flatMap((e) => [...linesOf(e.from).map((l) => `- ${l}`), ...linesOf(e.to).map((l) => `+ ${l}`)]) : []);
   const until = (s: string) => `${printable(s)}${/[.!?]$/.test(s) ? '' : '.'}`;
   return [
@@ -98,7 +99,7 @@ function designSaid(f: ProvedFinding, expanded: boolean): string[] {
     ...(ready ? [editsSaid(ready, expanded), ...lines(ready)] : []),
     ...(offered ? [`Your choice, since ${until(choice ?? '')} ${editsSaid(offered, expanded)}`, ...lines(offered)] : []),
     ...(rest ? [`Left without an edit: ${until(rest)}`] : []),
-    ...(unready ? [`No edit is ready: ${until(unready)}`] : []),
+    ...(unready && !tried ? [`No edit is ready: ${until(unready)}`] : []),
   ];
 }
 
@@ -118,7 +119,8 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     const edit = expanded ? '' : ` ${designSaid(f, false).join(' ')}`;
     if (f.fix.state === 'open') return FROM_THE_STOP.test(f.fix.reason) ? 'not checked: the run was stopped' : `${printable(f.fix.reason)}.${edit}${f.fix.part ? ownSaid(f.fix.part.own, expanded) : ''}`;
     const own = f.fix.checked?.own;
-    return `${edit}${own?.passed ? ` The project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it.` : ''}${ownSaid(own, expanded)}`.trim() || undefined;
+    const by = f.fix.checked?.measured?.by;
+    return `${by ? ` ${printable(writtenSaid(by))}` : ''}${edit}${own?.passed ? ` The project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it.` : ''}${ownSaid(own, expanded)}`.trim() || undefined;
   }
   const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `Trimates found it by reading the code and no longer finds it there; the app answers as before${f.fix.checked.onOne ? `; ${ON_ONE}` : ''}` : undefined;
   if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}`;

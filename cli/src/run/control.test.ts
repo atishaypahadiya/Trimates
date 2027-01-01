@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Baselines, checkedOf, checkSaid, leftToCheck, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, stillToCheck, WRONG_SIGN_IN } from './control.js';
+import { type Baselines, checkedOf, checkSaid, leftToCheck, compareControl, type ControlInput, comparedSet, doubtedHosts, judgeControl, planFor, provingControl, readBaselines, readChanges, readFileCounts, routeChanges, stillToCheck, WRONG_SIGN_IN, measuredOf, measuredSaid, writerOf, writtenSaid } from './control.js';
 
 const CONTROL = new URL('../../vmrun/guest/control.mjs', import.meta.url).pathname;
 const run = promisify(execFile);
@@ -626,5 +626,17 @@ describe('what a fix may alter besides', () => {
     expect(checked).toEqual({ routes: ['GET /me'], answers: [], besides: may });
     expect(leftToCheck(checked)).toBe(true);
     expect(stillToCheck(checked)).toContain('As it was meant to, it also changed the cookies (one it set before is no longer set) of GET /me: check that before you merge.');
+  });
+});
+
+describe('who wrote a design edit', () => {
+  const on = { pages: ['/'], widths: [390], beside: [] };
+  it('is said by name, and read back from a record only when it is no more than a name', () => {
+    expect(writtenSaid('Ada')).toBe('Written by Ada, kept because the page measured better.');
+    expect(measuredSaid({ ...on, by: 'Ada' })).toContain(writtenSaid('Ada'));
+    expect(measuredSaid(on)).not.toContain('Written by');
+    expect(measuredOf({ ...on, by: 'Ada 5.5 (high)' })).toEqual({ ...on, by: 'Ada 5.5 (high)' });
+    for (const by of ['@ada', 'a\nb', '[x](http://x.example)', '', 7, 'a'.repeat(61)]) expect(measuredOf({ ...on, by }), String(by)).toBeUndefined();
+    expect(writerOf('@ada')).toBe('the model of this run');
   });
 });

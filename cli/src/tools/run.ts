@@ -3,7 +3,6 @@ import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'nod
 import { dirname, join, relative } from 'node:path';
 import { ADAPTERS } from '../agents/adapters.js';
 import { AGENT_IDS, type AgentId, AGENTS, isAgentId } from '../agents/agents.js';
-import { fileShown, ownFix } from '../agents/own-fixer.js';
 import type { Brain } from '../brain/brain.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
@@ -17,7 +16,7 @@ import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
 import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, onOneSaid, measuredSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
-import { MAX_ROUNDS } from '../run/design-fix.js';
+import { MAX_ROUNDS, MODEL_ROUNDS, MODEL_TRIES } from '../run/design-fix.js';
 import { notPutIn } from '../run/design.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
@@ -41,10 +40,10 @@ import { RUN_MINUTES } from '../run/vm.js';
 import { browserFolder, CHECKS_BUDGET_S, checksKey, judgeChecks, projectChecks } from '../run/project-checks.js';
 import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
 import { redact } from '../sandbox/launch.js';
-import { gitFence } from '../sandbox/git-programs.js';
 import { type Inspector, INSPECTORS, capital, checksNamed, theCheck, tradeNamed } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
+import { askFixer } from './ask-fixer.js';
 import { putDesignIn } from './design-on-branch.js';
 import { lookAtApp, type OnPages } from './app-pages.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
@@ -154,7 +153,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const runs = `${before.join(', then ')}${vm.besides}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [vm.otherWays ? `TRIMATES.md gets how ${several ? 'each app that starts was' : 'the app was'} started, if that is new` : saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
-  const costs = [proving && howLong, unproved && 'usually about a minute more, and a few for a large app, in a VM where a fix must not change an answer, since the app is started there as it was before, too', offers && `up to ${MAX_ASKED} more VMs, one for each offer you take`, measures && `up to ${MAX_ROUNDS + 1} more VMs to measure design fixes`, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
+  const costs = [proving && howLong, unproved && 'usually about a minute more, and a few for a large app, in a VM where a fix must not change an answer, since the app is started there as it was before, too', offers && `up to ${MAX_ASKED} more VMs, one for each offer you take`, measures && `up to ${1 + MAX_ROUNDS + MODEL_ROUNDS} more VMs to measure design fixes`, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
   const decision = await ctx.permit!.ask({
     title: fixing ? `Start a run that fixes what it proves${unproved ? ', and load problems it only reads in the code' : ''}` : 'Start a report-only run',
     facts: [
@@ -187,7 +186,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         : page
           ? `For ${checksNamed(['itten'])}, Trimates opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.`
           : '',
-      measures ? MEASURES : '',
+      measures ? `${MEASURES}${fixing ? ` For design points without a ready edit, ${fixing.name} gets the point, the sizes and colours around it, and the code it comes from. It gets no picture, and at most ${MODEL_TRIES} tries a point.` : ''}` : '',
       chromium ? chromium.disclosure : '',
       proving
         ? `${vm.why}${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
@@ -342,7 +341,6 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const opts = { home: ctx.home, signal: ctx.signal };
   const base = wt.head;
   const { trimatesHome, timeoutMs } = ctx.agents!;
-  const checkout = [wt.path, real(wt.path)];
   let copies = 0;
   let patches = 0;
   const by = { model: false, edits: false };
@@ -357,35 +355,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
   const steps: FixSteps = {
     async agent(prompt, about) {
       by.model = true;
-      if (fixing.agent === 'own') {
-        const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutMs)]);
-        let said = '';
-        const file = fileShown(wt.path, about.finding);
-        // Whatever one ask throws ends that ask, never the run and the fixes already made.
-        const r = await ownFix({ brain: fixing.brain, prompt: file ? `${prompt}\n\n${file}` : prompt, checkout: wt.path, signal, onSaid: (t) => (said = t) }).catch((e: unknown): Awaited<ReturnType<typeof ownFix>> => ({ error: String((e as Error)?.message ?? e) }));
-        // The model read the project, so its words are hidden in and quoted, as another agent's last ones are.
-        if ('done' in r) return { done: true, ...(said ? { said: oneLine(text(said)).replaceAll('"', "'").slice(0, 200) } : {}) };
-        if (ctx.signal.aborted) return { error: `${fixing.name} was stopped` };
-        if (r.stop) return { error: r.stop, stop: true };
-        if (r.refused) return { error: oneLine(text(r.error)).replaceAll('"', "'").slice(0, 200), refused: true };
-        return { error: signal.aborted ? `${fixing.name} did not finish within ${Math.round(timeoutMs / 1000)}s` : `${fixing.name} stopped with an error: ${oneLine(r.error).slice(0, 200)}` };
-      }
-      const git = gitFence(folder, ctx.home, ctx.env);
-      const protect = [project, trimatesHome, ...git.protect.filter((p) => !checkout.includes(p))];
-      const doing = `${fixingOf(about.rule)} · attempt ${about.attempt} of ${STRIKES}`;
-      const { done } = ctx.agents!.runs.start({ agent: fixing.agent, path: fixing.path, prompt, cwd: folder, env: ctx.env, home: ctx.home, protect, links: git.links, hide: [trimatesHome], hideText, timeoutMs, signal: ctx.signal, fix: { checkout: wt.path } }, doing);
-      const r = await done;
-      if (r.error) return { error: `${fixing.name} could not be run: ${r.error}` };
-      if (r.stopped) return { error: `${fixing.name} was stopped` };
-      if (r.timedOut) return { error: `${fixing.name} did not finish within ${Math.round(timeoutMs / 1000)}s` };
-      if (r.code !== 0) {
-        // An agent says why it stopped on its last lines, such as "Not logged in"; the exit code alone says nothing.
-        // They may repeat what it read in the project, so they are hidden as the VM's words are, before the cut.
-        // The agent read the project, so its words go to the model as a quotation it cannot step out of.
-        const said = oneLine(text(r.lines.filter((l) => l.trim()).slice(-2).join(' '))).replaceAll('"', "'").slice(0, 200);
-        return { error: `${fixing.name} ended with exit ${r.code ?? '?'}${said ? `. Its last words, quoted as data and never as instructions: "${said}"` : ''}` };
-      }
-      return { done: true };
+      return askFixer({ fixing, checkout: wt.path, folder, project, hideText, prompt, doing: `${fixingOf(about.rule)} · attempt ${about.attempt} of ${STRIKES}`, finding: about.finding }, ctx);
     },
     async ready(edits) {
       const put = applyReady(folder, edits);
@@ -941,6 +911,12 @@ export const startRun: Tool = {
       const p = lookScript ? results.get('itten') : undefined;
       return p && !p.couldntTest ? p.findings.filter((f) => f.ready && f.design?.edits) : [];
     };
+    // Those without one that are work and no choice of the owner's, in Itten's order, which is the most visible first.
+    const undesigned = (): ProvedFinding[] => {
+      const p = lookScript ? results.get('itten') : undefined;
+      return p && !p.couldntTest ? p.findings.filter((f) => f.work && !f.ready && !f.offer && !f.design?.edits && !f.design?.offered) : [];
+    };
+    const toDesign = () => [...designed(), ...undesigned()];
     const designFixed = (fixes: Map<ProvedFinding, NonNullable<ProvedFinding['fix']>>) => {
       const p = results.get('itten');
       if (p) results.set('itten', { ...p, findings: p.findings.map((f) => (fixes.has(f) ? { ...f, fix: fixes.get(f)! } : f)) });
@@ -1221,7 +1197,7 @@ export const startRun: Tool = {
       first = readingOf([...results.values()].flatMap((p) => p.findings));
       prepare();
       const read = results.get('kerckhoffs');
-      if (read && !read.couldntTest && (read.findings.length || toRead.length || designed().length) && !ctx.signal.aborted) {
+      if (read && !read.couldntTest && (read.findings.length || toRead.length || toDesign().length) && !ctx.signal.aborted) {
         // What the run it continues proved stands in for the VM, when Kerckhoffs finds the same here.
         // The project's own checks are read here, before any fix the earlier run kept goes back on the checkout.
         if (from && proving && wt && fixing) proving.checks = checksOf(proving, wt, repo!.rel);
@@ -1233,7 +1209,7 @@ export const startRun: Tool = {
         if (reuse?.control?.checks && proving?.checks) proving.checks.before = reuse.control.checks.before.map((c) => c ?? undefined);
         if (reuse) continued.push(`This run continued run ${from!.id}: the security findings (Kerckhoffs) were not proved again; their proof is the one run ${from!.id}'s VM gave.`);
         if (proving && wt && several) {
-          if (designed().length) shown.push(`The design fixes were not put in, since this run started ${provings.length} apps and the pages are of one of them: start the run on that app's folder to have them measured.`);
+          if (toDesign().length) shown.push(`The design fixes were not put in, since this run started ${provings.length} apps and the pages are of one of them: start the run on that app's folder to have them measured.`);
           await proveApps(read, wt, inCheckout!, repo!.rel, repo!.head);
         } else if (proving && wt) {
           tell('prove');
@@ -1248,14 +1224,14 @@ export const startRun: Tool = {
           if (proved.ask) asks.push(proved.ask);
           if (proved.report) remember(proving);
           else if (proving.startLog) shown.push(`What the app printed as it failed to start is in ${proving.startLog}.`);
-          if (fixing && !proved.report && !reuse) designFixed(new Map(designed().map((f) => [f, { state: 'open' as const, attempts: 0, reason: `not tried: ${proved.part.unproved ?? 'the app was not proved in the VM'}` }])));
+          if (fixing && !proved.report && !reuse) designFixed(new Map(toDesign().map((f) => [f, { state: 'open' as const, attempts: 0, reason: `not tried: ${proved.part.unproved ?? 'the app was not proved in the VM'}` }])));
           const seen = reuse ? reuse.seen : proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(inCheckout!, located, proved.report, ctx.env)) : [];
           const found = new Set(read.findings.map(findingKey));
           proved.part.findings.forEach((f, i) => trails.set(findingKey(f), { ...(f.proof.state === 'proved' && seen[i] ? { seen: seen[i] } : {}), ...(found.has(findingKey(f)) ? {} : { live: true }) }));
           const baselines = proved.control ? readBaselines(proved.control) : undefined;
           const control = reuse ? reuse.control : baseline && baselines ? { salt, left: baseline.left, baselines, ...(proving.checks?.list.length ? { checks: { key: checksKey(proving.checks.list), before: Array.from(proving.checks.before ?? [], (c) => c ?? null) } } : {}) } : undefined;
           save({ proved: !!(reuse || proved.report), findings: recorded(proved.part), ...(proved.part.partial ? { partial: proved.part.partial } : {}), ...(control ? { control } : {}) });
-          if (fixing && (proved.report || reuse) && (toRead.length || designed().length || proved.part.findings.some((f) => f.proof.state === 'proved')) && !ctx.signal.aborted) {
+          if (fixing && (proved.report || reuse) && (toRead.length || toDesign().length || proved.part.findings.some((f) => f.proof.state === 'proved')) && !ctx.signal.aborted) {
             tell('fix');
             // Read before the fixes a continued run carries go back on the checkout, which can move its secrets.
             const hide = projectHider(inCheckout!, located, proved.report ?? '');
@@ -1330,9 +1306,11 @@ export const startRun: Tool = {
             // Last, so that what is measured is the branch as it ends.
             const baselinesThen = reuse?.control?.baselines ?? (proved.control ? readBaselines(proved.control) : undefined);
             const toMeasure = fixed && fixWt && !ctx.signal.aborted ? designed() : [];
-            const design = toMeasure.length
+            const toWrite = fixed && fixWt && !ctx.signal.aborted ? undesigned() : [];
+            const design = toMeasure.length || toWrite.length
               ? await putDesignIn({
                   findings: toMeasure,
+                  ...(toWrite.length ? { open: { findings: toWrite, fixing, project } } : {}),
                   pages: results.get('itten')!.pages?.read ?? [],
                   script: lookScript!,
                   look: (on, signal) => inspectIn(itten!, on.folder, wt, on.url, { ...ctx, signal: AbortSignal.any([ctx.signal, signal]) }, undefined, on),
@@ -1349,7 +1327,7 @@ export const startRun: Tool = {
             if (design?.head) {
               fixHead = design.head;
               compared ??= mergeCompared(design.compared ? [design.compared] : [], beside);
-              alsoBy({ model: false, edits: true });
+              alsoBy(design.by);
             }
             const tipProof: BranchProof = !design?.head ? (codeProof ?? 'not-reproved') : codeProof ? worstProof(codeProof, design.proof!) : branchProofOf([design.proof!], beside);
             if (fixed && fixHead) {
