@@ -52,7 +52,10 @@ export function apps(root) {
 
 // Files are read as strangers write them: an error of the reader's own is a
 // project it did not judge, said once for each file, never an empty one.
+// How often a project was followed since the start: it takes most of a run's time and memory.
+export let followings = 0;
 function whole(root) {
+  followings++;
   rest(false);
   startOver();
   try { const all = read(root); rest(true); return all; } catch (e) {

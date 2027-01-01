@@ -54,6 +54,7 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 
 ### Fixed
 
+- With `--live` or `--live-db`, a Hono or Fastify project is followed once, for the probe and the report. It was followed twice, and a large one ran out of time or memory.
 - In a Next.js route, a function handed `await request.json()` or `await params` is followed. Such a call was not read as one.
 
 ### Exit codes on existing projects
