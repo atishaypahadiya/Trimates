@@ -5,6 +5,7 @@ import { commitFiles } from '../run/commit-files.js';
 import { type Baselines, type BranchProof, type Checked, compareControl, comparedSet, type Left, type ComparedSummary, leftToCheck, readChanges, routeChanges, summaryOf } from '../run/control.js';
 import { designLoop, type DesignChange, type Measured } from '../run/design-fix.js';
 import type { Looks } from '../run/design-looks.js';
+import { TOKEN } from '../run/look-door.js';
 import { probeRows } from '../run/live-proof.js';
 import { judgeChecks } from '../run/project-checks.js';
 import { applyReady } from '../run/ready.js';
@@ -64,7 +65,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
         const at = await headOfRunWorktree(wt, opts);
         const top = rel ? `${rel}/` : '';
         const files = 'error' in at ? [] : (commitFiles(wt.path, at.head)?.files ?? []).flatMap((f) => (f.startsWith(top) ? [f.slice(top.length)] : []));
-        const r = await o.look({ adapter: ITTEN_LOOK, path: o.script, url: door.url, folder, also: o.pages, files }, signal);
+        const r = await o.look({ adapter: ITTEN_LOOK, path: o.script, url: door.url, send: { name: TOKEN, value: door.token }, folder, also: o.pages, files }, signal);
         looks = r.looks;
         why = r.error;
       },

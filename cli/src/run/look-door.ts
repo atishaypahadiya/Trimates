@@ -12,7 +12,8 @@ import { Duplex } from 'node:stream';
 
 // A program whose standard input and output are one connection to the app.
 export type Way = { program: string; args: string[]; env: Record<string, string> };
-// token: what every request to the port must carry in the header TOKEN. Any page open in the person's own browser can ask this
+// token: what every request to the port must carry in the header TOKEN, or in a cookie of
+// that name where the browser takes no header. Any page open in the person's own browser can ask this
 // address too, with their cookies for it, so only the hidden browser is given it.
 export type Door = { port: number; url: string; token: string };
 export const TOKEN = 'x-trimates-door';
@@ -135,6 +136,8 @@ const takenOnIpv6 = (port: number) =>
     s.on('connect', () => say(true)).on('timeout', () => say(true)).on('error', () => say(false));
   });
 
+const cookies = (req: IncomingMessage) => (req.headers.cookie ?? '').split(';').map((c) => c.trim()).filter(Boolean);
+
 const refuse = (res: ServerResponse, status: number) => void res.writeHead(status, { connection: 'close', 'content-length': '0' }).end();
 
 // Opens the port for as long as use runs, and closes it however that ends. It is closed at once when the run is stopped.
@@ -159,7 +162,9 @@ export async function withDoor<T>(ways: Way[], signal: AbortSignal, use: (door: 
   const pass = (req: IncomingMessage, res: ServerResponse, again = false) => {
     const agent = agents.get(req.socket);
     if (!agent) return void res.destroy();
-    const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !HOP.has(k) && k !== TOKEN));
+    const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !HOP.has(k) && k !== TOKEN && k !== 'cookie'));
+    const cookie = cookies(req).filter((c) => !c.startsWith(`${TOKEN}=`)).join('; ');
+    if (cookie) headers.cookie = cookie;
     let out: ReturnType<typeof request> | undefined;
     guarded(res, () => out, () => {
       out = request({ agent, method: req.method!, path: req.url!, headers, host: '127.0.0.1' }, guarded(res, () => out, (from: IncomingMessage) => {
@@ -191,7 +196,7 @@ export async function withDoor<T>(ways: Way[], signal: AbortSignal, use: (door: 
     })();
   };
   const server = createServer({ maxHeaderSize: 32 * 1024 }, (req, res) => {
-    if (!known(req.headers[TOKEN])) return refuse(res, 403);
+    if (!known(req.headers[TOKEN]) && !cookies(req).some((c) => c.startsWith(`${TOKEN}=`) && known(c.slice(TOKEN.length + 1)))) return refuse(res, 403);
     if (!REACHES.test(req.method ?? '')) return refuse(res, 405);
     // Another name for this address is a page elsewhere that had the browser come here.
     if (!req.url?.startsWith('/') || req.headers.host !== `127.0.0.1:${port}` || req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) return refuse(res, 400);

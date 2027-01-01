@@ -246,6 +246,7 @@ function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, show
       path: on?.path ?? part.path!,
       target: folder,
       ...(part.page ? { url: on?.url ?? part.page.url } : {}),
+      ...(on?.send ? { send: on.send } : {}),
       ...(on?.also?.length ? { also: on.also } : {}),
       ...(on?.files ? { files: on.files } : {}),
       ...(wt && (!part.page || inside(folder, real(wt.path))) ? { worktree: { path: wt.path, gitDir: wt.gitDir, commonDir: wt.commonDir } } : {}),

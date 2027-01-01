@@ -31,6 +31,8 @@ export type InspectRequest = {
   target: string;
   // The page, for an inspector of pages.
   url?: string;
+  // A header to send with every request for the page, whose value is hidden wherever it is said.
+  send?: { name: string; value: string };
   // Paths the code names, for an inspector that reads several pages.
   also?: readonly string[];
   // The only files of target it may read for the code, from its top, for an inspector that is given them.
@@ -263,7 +265,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
   // credentials has every env file's values hidden, and, once it has ended, the value at each place its
   // findings give: its lines are held until then (cli/CONTRACT.md).
   const examples = adapter.readsEnvExamples ? exampleValues(target) : undefined;
-  const known = [...(examples && 'values' in examples ? examples.values : []), ...(adapter.readsSecrets ? envFileValues(target) : [])];
+  const known = [...(examples && 'values' in examples ? examples.values : []), ...(adapter.readsSecrets ? envFileValues(target) : []), ...(request.send ? [request.send.value] : [])];
   const hold = adapter.readsSecrets;
   // Values first, while each is still whole, then what is left of a key's shape.
   const withShapes = (hide: (s: string) => string) => (hold ? (s: string) => hidingShapes(hide(s)) : hide);
@@ -273,7 +275,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
   const files = request.files && join(outDir, 'files.json');
   if (files) writeFileSync(files, JSON.stringify(request.files), { mode: 0o600 });
   const code = ownCode(request.path, adapter.binary);
-  const env = { ...agentEnv(request.env), ...adapter.envFor?.(outDir) };
+  const env = { ...agentEnv(request.env), ...adapter.envFor?.(outDir, request.send) };
   // A script is read by node, not started: node is the one program that is.
   const own = [start[0]!];
   const programs = adapter.programs?.({ env: request.env, home, code });

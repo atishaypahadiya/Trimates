@@ -22,7 +22,7 @@ function fileIn(folder: string, file: string): string | undefined {
   }
 }
 
-export type OnPages = { adapter: InspectorAdapter; path: string; url: string; folder: string; also?: readonly string[]; files?: readonly string[] };
+export type OnPages = { adapter: InspectorAdapter; path: string; url: string; send?: { name: string; value: string }; folder: string; also?: readonly string[]; files?: readonly string[] };
 export type PagesToRead = {
   close: { adapter: InspectorAdapter; path: string };
   script: string;

@@ -2493,6 +2493,7 @@ describe('start_run fixing what it proves', () => {
       // One VM without the edit and one with it, both with the code fix in, and the pages of the person's own app opened by neither.
       expect(made.looked).toHaveLength(2);
       expect(made.vms.slice(-2).map((v) => v.server.includes('Content-Security-Policy'))).toEqual([true, true]);
+      expect(made.i!.lookCalls().map((c) => c.env.ITTEN_SEND)).toEqual(Array(2).fill(`x-trimates-door: ${'f'.repeat(64)}`));
       expect(made.i!.lookCalls().map((c) => [c.argv[0], c.argv.slice(c.argv.indexOf('--also')), c.cwd === made.project])).toEqual(Array.from({ length: 2 }, () => ['http://127.0.0.1:4173/', ['--also', '/', '--also', '/orders'], false]));
       expect(JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'proved', fixes: [{ rule: 'csp-missing' }, { rule: 'field-text-phone', where: 'site.css:1', checked: { measured: { widths: [390, 1280] } } }] });
     });

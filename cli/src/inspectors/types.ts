@@ -187,7 +187,8 @@ export type InspectorAdapter = {
   // The folders whose programs one that starts others may start, as a browser's; left out, it may start any.
   programs?(input: { env: NodeJS.ProcessEnv; home: string; code: string }): string[];
   // Variables that send what it would write outside its report into scratch, the run's own folder.
-  envFor?(scratch: string): Record<string, string>;
+  // send: a header to send with every request for a page.
+  envFor?(scratch: string, send?: { name: string; value: string }): Record<string, string>;
   // How long a run may take, where the shared limit is too short for it.
   timeoutMs?: number;
   // What a run leaves unchecked by design, for the model to pass on.

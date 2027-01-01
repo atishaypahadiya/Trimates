@@ -82,6 +82,7 @@ export const LOOK_SECONDS = 600;
 export const ITTEN_LOOK: InspectorAdapter = {
   ...ITTEN,
   entry: 'inspector/look.js',
+  envFor: (scratch, send) => ({ ...ITTEN.envFor!(scratch), ...(send ? { ITTEN_SEND: `${send.name}: ${send.value}` } : {}) }),
   timeoutMs: LOOK_SECONDS * 1000,
   args: ({ out, target, url, also, files }) => [url ?? '', '--out', dirname(out), ...(files ? ['--src', target, '--files', files] : []), ...(also ?? []).flatMap((p) => ['--also', p])],
   parse: parseLook,

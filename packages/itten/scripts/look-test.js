@@ -22,19 +22,24 @@ const CSS = (field) => `body { font: 16px/1.5 sans-serif; margin: 16px; backgrou
 const PROSE = 'Each event is sent to the endpoints you choose, in the order it came, and is tried again for a day when one of them does not answer.';
 const html = (body) => `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>Events</title><link rel="stylesheet" href="/site.css"></head><body><main>${body}</main></body></html>`;
 const pagesAt = (worse) => ({
+  '/downloads': html('<p>Words</p><a id="a" href="/file" download>a</a><script>a.click()</script>'),
   '/': html(`<label for="q">Find</label> <input id="q" class="field"><div class="bar"><button>Save</button><button class="${worse ? 'tall' : ''}">Language</button><button ${worse ? 'tabindex="-1"' : ''}>Cancel</button></div>
     <p class="${worse ? 'faint' : ''}">A word about it</p><p class="text">${PROSE}</p>`),
   '/more': html(worse ? '<p class="cut">Invoices of the year</p><button class="tiny">x</button><div class="wide">A long way</div>' : '<p>Invoices of the year</p><button class="fine">x</button>'),
 });
 
-function app(worse) {
-  const wrote = [], on = pagesAt(worse);
+function app(worse, strict = false) {
+  const wrote = [], sent = [], on = pagesAt(worse);
   const server = createServer((req, res) => {
+    const known = req.headers['x-known'] === 'abc' || /(?:^|; )x-known=abc(?:;|$)/.test(req.headers.cookie ?? '');
+    sent.push(known);
+    if (strict && !known) return res.writeHead(403).end();
+    if (req.url === '/file') return res.writeHead(200, { 'content-disposition': 'attachment; filename=a' }).end('x'.repeat(1000));
     if (req.method !== 'GET') wrote.push(req.method);
     if (req.url === '/site.css') return res.writeHead(200, { 'content-type': 'text/css' }).end(CSS(worse ? 16 : 14));
     res.writeHead(on[req.url] ? 200 : 404, { 'content-type': 'text/html' }).end(on[req.url] ?? html('<p>None</p>'));
   });
-  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ wrote, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ wrote, sent, url: `http://127.0.0.1:${server.address().port}/`, close: () => server.close() })));
 }
 
 export async function run() {
@@ -64,9 +69,31 @@ export async function run() {
 
     const out = join(dir, 'out');
     // The server answers from this process, so it must not wait here.
-    await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../inspector/look.js', import.meta.url)), servers[0].url, '--out', out, '--also', '/more']);
+    await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../inspector/look.js', import.meta.url)), servers[0].url, '--out', out, '--also', '/more'], { env: { ...process.env, ITTEN_SEND: 'x-known: abc' } });
+    is('the one from the environment too', servers[0].sent.slice(-4), [true, true, true, true]);
     const report = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
     is('the report', [report.status, report.findings, report.looks.length, [...new Set(report.looks[0].seen.map((p) => p.page))]], ['complete', [], 2, ['/more']]);
+    // The browser fetches a style sheet again by itself, to say where a rule is written, and no header of a page goes with that.
+    const shut = await app(false, true);
+    servers.push(shut);
+    writeFileSync(join(dir, 'site.css'), CSS(14));
+    const known = await looks(shut.url, { paths: ['/'], src: dir, only: ['site.css'], quiet: true, send: { 'x-known': 'abc' } });
+    is('what it was given goes with every request', [...new Set(shut.sent)], [true]);
+    is('and the cause is found as without it', found(known), [['rule|.field', 'site.css', ['/']], ['rule|.field', 'site.css', ['/']]]);
+
+    const { chromium } = await import('playwright');
+    const launch = chromium.launch, saved = [];
+    chromium.launch = async function (...a) {
+      const browser = await launch.apply(this, a), { newContext } = browser;
+      browser.newContext = async function (...b) {
+        const ctx = await newContext.apply(this, b);
+        ctx.on('page', (p) => p.on('download', (d) => saved.push(d.failure())));
+        return ctx;
+      };
+      return browser;
+    };
+    try { await looks(servers[0].url, { paths: ['/downloads'], quiet: true }); } finally { chromium.launch = launch; }
+    is('a file the page sends is not kept', [saved.length > 0, [...new Set((await Promise.all(saved)).map(Boolean))]], [true, [true]]);
   } finally {
     for (const s of servers) s.close();
     rmSync(dir, { recursive: true, force: true });

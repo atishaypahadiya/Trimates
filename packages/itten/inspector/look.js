@@ -8,6 +8,8 @@
 // Usage: node inspector/look.js <url> --out <dir> [--src <project folder> [--files <list>]] [--also <path>]...
 // Reads the paths given with --also, or the page at <url> when there are none.
 // Writes report.json (report/1, without findings), with `looks`.
+// ITTEN_SEND="name: value" goes with every request, for a server that asks for it: as a header, and as a cookie where the
+// browser takes no header. It is kept out of the arguments, which every program on the computer can read.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -72,13 +74,13 @@ async function more(page, facts) {
   };
 }
 
-export async function looks(url, { paths = [], src = null, only = null, quiet = false } = {}) {
+export async function looks(url, { paths = [], src = null, only = null, quiet = false, send = null } = {}) {
   const urls = paths.length ? paths.map((p) => new URL(p, url).href) : [url];
   const got = [];
   let report;
   for (let n = 0; n < 2; n++) {
     let seen = [];
-    report = await app(urls, { src, only, quiet, held: () => {}, more, keep: (pages) => { seen = pages.filter((p) => p.facts).map((p) => ({ page: p.asked, width: p.width, landed: p.path, status: p.status, ...p.more })); } });
+    report = await app(urls, { src, only, quiet, send, held: () => {}, more, keep: (pages) => { seen = pages.filter((p) => p.facts).map((p) => ({ page: p.asked, width: p.width, landed: p.path, status: p.status, ...p.more })); } });
     if (report.status === 'refused') return { ...report, looks: [] };
     got.push({ seen, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, pages: f.itten.pages })) });
   }
@@ -100,7 +102,9 @@ if (startedAsCommand(import.meta.url)) {
   outputPath(CLI, '--out', out);
   if (args.src) inputFolder(CLI, '--src', args.src);
   mkdirSync(out, { recursive: true });
-  const report = await looks(url, { paths: args.also, src: args.src, only: filesIn(CLI, args.files) }).catch((e) => { console.error(failureText(CLI, e)); process.exit(EXIT.internal); });
+  const given = /^([a-z0-9-]{1,60}): ([\x21-\x7e]{1,500})$/.exec(process.env.ITTEN_SEND ?? '');
+  delete process.env.ITTEN_SEND;
+  const report = await looks(url, { paths: args.also, src: args.src, only: filesIn(CLI, args.files), send: given && { [given[1]]: given[2] } }).catch((e) => { console.error(failureText(CLI, e)); process.exit(EXIT.internal); });
   writeFileSync(join(out, 'report.json'), JSON.stringify(report) + '\n');
   if (report.status === 'refused') { console.error(`Nothing was measured: ${report.reason}.`); process.exit(EXIT.blocked); }
   console.log(`${new Set(report.looks[0].seen.map((p) => p.page)).size} pages measured twice. Report: ${join(out, 'report.json')}`);

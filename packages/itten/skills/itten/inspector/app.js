@@ -145,10 +145,12 @@ async function shade(page, facts) {
   }
 }
 
-async function readPage(browser, url, width, held, more) {
+async function readPage(browser, url, width, { held, more, send }) {
   const phone = width < PHONE_WIDTH;
-  const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width, height: phone ? 844 : 900 }, colorScheme: 'light', ...(phone ? { isMobile: true, hasTouch: true } : {}) });
+  const ctx = await browser.newContext({ ...NO_WORKER, viewport: { width, height: phone ? 844 : 900 }, colorScheme: 'light', acceptDownloads: false, ...(send ? { extraHTTPHeaders: send } : {}), ...(phone ? { isMobile: true, hasTouch: true } : {}) });
   try {
+    // The browser fetches a style sheet again for the tools that read it, and sends only its cookies then.
+    if (send) await ctx.addCookies(Object.entries(send).map(([name, value]) => ({ name, value, url, httpOnly: true, sameSite: 'Strict' })));
     if (held) await readOnly(ctx, held);
     const page = await ctx.newPage();
     let answer = null;
@@ -505,6 +507,7 @@ export function filesIn(spec, path) {
   return list;
 }
 
+// send: headers that go with every request, wherever it goes, and as cookies with those that take no header.
 // more: what else to measure on each page while it is open; keep: given the pages as they were measured.
 export async function app(urls, o = {}) {
   const started = new Date().toISOString(), out = o.out ? resolve(o.out) : null;
@@ -518,7 +521,7 @@ export async function app(urls, o = {}) {
       for (const width of [PHONE, DESK]) {
         const shown = pathOf(url);
         try {
-          const p = await readPage(browser, url, width, o.held, o.more);
+          const p = await readPage(browser, url, width, o);
           p.asked = shown;
           if (!p.raw && p.status >= 400) { missed.push(`${shown} answered ${p.status}`); break; }
           if (pages.some((q) => q.path === p.path && q.width === width)) { missed.push(`${shown} opened ${p.path}, which was read already`); break; }

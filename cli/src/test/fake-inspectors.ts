@@ -49,7 +49,7 @@ if (args[0] === '--version') {
 if (plan.ignoreTerm) process.on('SIGTERM', () => {});
 const out = plan.outFolder ? args[args.indexOf('--out') + 1] + '/report.json' : args[args.indexOf('--out') + 1];
 const call = { argv: args, ...(args.includes('--files') ? { files: JSON.parse(fs.readFileSync(args[args.indexOf('--files') + 1], 'utf8')) } : {}), argv1: process.argv[1], cwd: process.cwd(), pid: process.pid, out,
-  env: { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, OPENAI_API_KEY: process.env.OPENAI_API_KEY, TRIMATES_HOME: process.env.TRIMATES_HOME, NO_COLOR: process.env.NO_COLOR, ITTEN_TIMINGS: process.env.ITTEN_TIMINGS, ITTEN_LOCK_DIR: process.env.ITTEN_LOCK_DIR } };
+  env: { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, OPENAI_API_KEY: process.env.OPENAI_API_KEY, TRIMATES_HOME: process.env.TRIMATES_HOME, NO_COLOR: process.env.NO_COLOR, ITTEN_TIMINGS: process.env.ITTEN_TIMINGS, ITTEN_SEND: process.env.ITTEN_SEND, ITTEN_LOCK_DIR: process.env.ITTEN_LOCK_DIR } };
 if (plan.child) {
   try {
     const c = require('node:child_process').spawn(plan.childProgram ?? '/bin/sleep', ['60'], { stdio: 'ignore' });

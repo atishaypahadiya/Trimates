@@ -160,6 +160,10 @@ describe('who may come in', () => {
         for (const wrong of ['', 'x', door.token.slice(1), `${door.token.slice(0, -1)}!`]) expect(await ask(door.port, { headers: { [TOKEN]: wrong, cookie: 'session=theirs', origin: 'https://evil.example' } })).toEqual({ status: 403, body: '' });
         expect(app.asked).toEqual([]);
         expect(await ask(door.port)).toMatchObject({ status: 200 });
+        // What the browser asks for by itself carries its cookies and no header; the app's own cookies go on to it.
+        expect(await ask(door.port, { headers: { [TOKEN]: '', cookie: `${TOKEN}=${door.token}x; a=1` } })).toMatchObject({ status: 403 });
+        expect(await ask(door.port, { headers: { [TOKEN]: '', cookie: `a=1; ${TOKEN}=${door.token}; b=2` } })).toMatchObject({ status: 200 });
+        expect(JSON.parse(heads.at(-1)!).cookie).toBe('a=1; b=2');
       });
     expect(tokens.map((t) => Buffer.from(t, 'hex').length)).toEqual([32, 32]);
     expect(tokens[0]).not.toBe(tokens[1]);
