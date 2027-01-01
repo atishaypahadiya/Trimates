@@ -112,14 +112,15 @@ function requestIds(tokens, from, to, req) {
 }
 
 // Whether the handler names the caller's id: req.user.id, session.user.id,
-// user.sub, a userId, or auth.uid() in a string.
-function namesCaller(tokens, from, to, req) {
+// user.sub, a userId, or auth.uid() in a string. sent: a name that holds
+// what the request was sent, which is whom it asks for.
+function namesCaller(tokens, from, to, req, sent = () => false) {
   const all = flat(tokens, from, to);
   for (let i = 0; i < all.length; i++) {
     const t = all[i];
     if ((t.type === 'str' || t.type === 'tpl') && /auth\.uid\(\)/.test(t.value)) return t;
     if (t.type !== 'name' || isPunct(all[i - 1], '.')) continue;
-    if (/^(?:userId|ownerId|callerId|uid|currentUserId|sessionUserId)$/.test(t.value)) return t;
+    if (/^(?:userId|ownerId|callerId|uid|currentUserId|sessionUserId)$/.test(t.value) && !sent(t.value)) return t;
     const [chain] = dottedFrom(all, i);
     if (!chain) continue;
     const rest = chain[0] === req ? chain.slice(1) : chain;
@@ -1321,8 +1322,10 @@ export function run(root) {
       const isId = (t, k, all) => (access.id.includes('.') ? isName(t, req) && access.id === [t.value, all[k + 2]?.value, all[k + 4]?.value].join('.') : isName(t, access.id) && !isPunct(all[k - 1], '.'));
       const asked = settledFor(follow, ctx, from, change, isId);
       quiet.sign(asked === 'yes', 'something that is handed the id and the caller is asked first, and that it refuses the wrong one was not followed to the end');
-      const caller = namesCaller(tokens, from, to, req);
+      const caller = namesCaller(tokens, from, to, req, (name) => ids.has(name));
+      const person = caller ? null : namesCaller(tokens, from, to, req);
       quiet.sign(caller, 'the handler names who is calling, and whether the record is held to them was not followed: see whether that value is compared with the owner of the record', { file: ctx.file, line: caller?.line });
+      quiet.sign(person, `\`${person?.value}\` is the id of the person asked for, and not of whoever is calling: see who may ask for another person`, { file: ctx.file, line: person?.line });
       // As for a handler of Express in another file: the service it hands the
       // caller to, or a role it asks for, most often settles whose record it is.
       if (r.kind === 'nest' && asks.has(`${r.method} ${r.path}`)) { untold.push({ r, file }); said.add(`${r.method} ${r.path}`); continue; }
