@@ -31,6 +31,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
+import { onlyTests, UNDER_TEST } from '../lib/only-tests.js';
 import { unloaded } from '../lib/loaded.js';
 
 export const CHECK = 'jwt-unverified';
@@ -229,6 +230,7 @@ export function run(root) {
   const gaps = [];
   let judged = 0;
   const neverLoaded = unloaded(root);
+  const tested = onlyTests(root);
   const push = (file, kind, n, locations, message, note, doubt = null, sign = null) => {
     const f = finding({
     specialist: 'kerckhoffs',
@@ -273,18 +275,24 @@ export function run(root) {
     const ds = decodes(tokens);
     if (!ds.length) return;
     const handles = routesIn(file, text, tokens).routes.length > 0 || /\b(?:req|request)\.headers\b|\w\.req\.header\(|\bheaders\.get\(\s*['"`]authorization/i.test(text);
-    const client = tokens[0]?.type === 'str' && tokens[0].value === 'use client' || !handles ? 'the file looks like code of the page, which has the token of its own visitor, and whether a server uses it too was not followed' : null;
+    const ofPage = tokens[0]?.type === 'str' && tokens[0].value === 'use client' || /\.[jt]sx$/.test(file) || tokens.some((t, k) => isName(t, ['window', 'document', ...STORES]) && isPunct(tokens[k + 1], '.') || isName(t, 'from') && /^(?:react|vue|svelte|pinia|zustand)$/.test(tokens[k + 1]?.value ?? ''));
+    const client = handles && !(tokens[0]?.type === 'str' && tokens[0].value === 'use client') ? null
+      : ofPage ? 'the file looks like code of the page, which has the token of its own visitor, and whether a server uses it too was not followed'
+      : 'no request was seen to bring this token, and where it comes from was not followed';
     for (const d of ds) {
       judged++;
       const safe = harmless(tokens, d.at);
       if (safe && proved({ check: CHECK, file, line: d.line }, safe, { file, line: d.line })) continue;
-      const sign = test ?? client
+      const runner = tested(file);
+      if (runner && proved({ check: CHECK, file, line: d.line }, UNDER_TEST, runner)) continue;
+      const sign = test
         ?? (d.token && vs.some((v) => v.token === d.token) ? 'a token of the same name is verified in this file, and whether that is this one, and comes first, was not followed' : null)
-        ?? (d.token && isOwn(tokens, d.at, d.token) ? "it seems to come from this device's own storage or from the answer to a request of its own, and not from a caller" : null);
+        ?? (d.token && isOwn(tokens, d.at, d.token) ? "it seems to come from this device's own storage or from the answer to a request of its own, and not from a caller" : null)
+        ?? client;
       counts.decode = (counts.decode ?? 0) + 1;
       const locations = [{ file, line: d.line, column: d.column }];
       push(file, 'decode', counts.decode, locations,
-        `${file}:${d.line} reads a token's claims with ${d.kind}, which never checks the signature: the claims (the user id, the role) are whatever the client wrote, and anyone can sign in as anyone. Verify the token first, against your key and with an allow-list of algorithms (jwt.verify(token, key, { algorithms: ['HS256'] }), or jose's jwtVerify), and read the claims from what it returns.`,
+        `${file}:${d.line} reads a token's claims with ${d.kind}, which never checks the signature${sign ? '. Where nothing else has checked it, the claims (the user id, the role) are whatever the sender wrote, and code that trusts them lets anyone sign in as anyone. There, verify' : ': the claims (the user id, the role) are whatever the client wrote, and anyone can sign in as anyone. Verify'} the token first, against your key and with an allow-list of algorithms (jwt.verify(token, key, { algorithms: ['HS256'] }), or jose's jwtVerify), and read the claims from what it returns.`,
         'Replace the decode with a verify against the key from your configuration, with an allow-list of algorithms that excludes none, and read the claims from the verified result. Expired and not-yet-valid tokens are then refused too.', null, sign);
     }
   });
