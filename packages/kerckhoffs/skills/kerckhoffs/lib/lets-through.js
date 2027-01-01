@@ -41,5 +41,5 @@ export function letsThrough(root, file, line) {
     const look = (n) => { if (n !== fn && isFn(n) && n.params.some((p) => bare(p)?.name === next.name)) return; if (n.type === 'CallExpression' && bare(n.callee)?.name === next.name && !n.arguments.length) on.push(n.loc.start.line); for (const c of children(n)) look(c); };
     look(fn);
   }
-  return { cond: cond && cond.length <= 80 && !cond.includes('`') && !MAY_BE_KEY.test(cond) ? cond : null, on: [...new Set(on)].sort((a, b) => a - b) };
+  return { cond: cond && cond.length <= 120 && !cond.includes('`') && !MAY_BE_KEY.test(cond) ? cond : null, on: [...new Set(on)].sort((a, b) => a - b) };
 }

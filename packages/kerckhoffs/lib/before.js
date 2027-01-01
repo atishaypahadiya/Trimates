@@ -9,7 +9,7 @@ import { callsIn, follower } from './follow.js';
 import { expressRoutes } from './handlers.js';
 import { LIMIT_NAME } from './limits.js';
 import { authMiddleware, jsFiles, readJs, routesIn } from './routes.js';
-import { refusals } from './app/judge.js';
+import { refusals, refusedAt } from './app/judge.js';
 import { apps } from './app/index.js';
 import { nestOf } from './nest.js';
 import { currentScan } from './scope.js';
@@ -173,6 +173,25 @@ const said = (g) => `${g.name ? `${g.guard || g.own ? g.name : g.name.replace(/^
 const ASIDE = ' This is not counted as a problem:';
 const NO_LIMIT = / This is not counted as a problem: all that the app runs before it was read and holds no limit,.*$/;
 const MAY_STAND = 'a check of who is calling may stand in front in a way this reader does not follow';
+// One router in two apps, and only one of them asks who is calling: which of the two is open is the thing to look at.
+function inTwoApps(root, f) {
+  const ends = f.where.endpoints ?? [];
+  if (!f.kerckhoffs?.byHand || f.detection.includes('live') || ends.length !== 1 || !(WHO.has(f.check) || f.check === 'csrf') || f.check === 'route-callers') return;
+  const files = new Set((f.where.locations ?? []).map((p) => p.file));
+  const all = apps(root).routes.filter((r) => r.path === ends[0].route && (r.method === ends[0].method || r.method === 'ALL') && r.trace);
+  const r = all.find((q) => files.has(q.file)) ?? (all.length === 1 ? all[0] : null);
+  if (!r?.also?.length) return;
+  const each = [...new Map([r, ...r.also].filter((q) => q.core?.file).map((q) => [`${q.core.file}:${q.core.line}`, refusedAt(q.trace)])).entries()];
+  const open = each.find(([, at]) => !at);
+  const shut = each.find(([, at]) => at);
+  if (!open || !shut) return;
+  const i = f.message.indexOf(ASIDE);
+  const text = ` The route hangs in more than one app: in the one at ${shut[0]} ${shut[1]}, and in the one at ${open[0]} nothing was seen to refuse a request. See what stands in front of that one.`;
+  f.message = i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`;
+  const { fix } = f.kerckhoffs;
+  if (/^unauthenticated-/.test(f.check) && fix?.note && /(?:^|: )Authenticate first/.test(fix.note)) fix.note = `See who can send a request to the app at ${open[0]}. Where a stranger can, put the same check there that the app at ${shut[0]} has. Where none can, change nothing.`;
+  return true;
+}
 const REFUSES = /([^\s(]+\.\w+):(\d+)\)? (?:can answer|answers) 40[13]\b/;
 const ASKS = { csrf: 'see whether that asks where the request comes from', 'client-derived-value': 'see whether that asks who may choose the value' };
 function whatItTurnsOn(root, f) {
@@ -183,14 +202,14 @@ function whatItTurnsOn(root, f) {
   if (!it || !it.cond && !it.on.length) return;
   const where = it.on.length ? `it lets a request on at ${it.on.length > 3 ? `line ${it.on[0]} and ${it.on.length - 1} other places` : it.on.map((l) => `line ${l}`).join(' and ')}` : null;
   const text = ` At ${m[1]}:${m[2]} a request is refused ${it.cond ? `where \`${it.cond}\`${where ? `, and ${where}` : ''}` : `, and ${where}`}: ${ASKS[f.check] ?? 'see that no stranger gets past that'}.`.replace('refused ,', 'refused,');
-  f.message = i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`;
+  f.message = (i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`).replace(' See that nobody gets to the change without it.', '');
   // A check is there: to ask for another would send its reader the wrong way.
   const { fix } = f.kerckhoffs;
   if (/^unauthenticated-/.test(f.check) && fix?.note && /(?:^|: )Authenticate first/.test(fix.note)) fix.note = `Look at ${m[1]}:${m[2]}${it.on.length ? ` and at ${it.on.length > 3 ? 'every line there that lets a request on' : it.on.map((l) => `line ${l}`).join(' and ')}` : ''}. Where a stranger gets past, close that way in the check itself. Where none does, change nothing.`;
 }
 export function nameGuards(root, findings) {
   forgetRead();
-  for (const f of findings) whatItTurnsOn(root, f);
+  for (const f of findings) if (!inTwoApps(root, f)) whatItTurnsOn(root, f);
   for (const f of findings) {
     const kind = WHO.has(f.check) ? 'who' : HOW_OFTEN.has(f.check) ? 'often' : null;
     const ends = f.where.endpoints ?? [];

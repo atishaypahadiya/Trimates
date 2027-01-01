@@ -165,5 +165,13 @@ is('a check with a way round it is reported still, and the line of that way is n
 const keyed = turns("  if (c.env.STRICT && !(await same(c.req.header('X-Key'), 'mooring-7741-lantern'))) return c.json({}, 401);\n  await next();");
 is('a key written in the condition is never quoted', !/7741/.test(keyed) && /lets a request on at line 5/.test(keyed), keyed);
 
+// One router, two apps, and a check in front of one of them alone.
+const twin = (second) => ({ 'quays.ts': "import { Hono } from 'hono';\nimport { db } from './db.js';\nexport const quays = new Hono();\nquays.delete('/quays/:id', async (c) => { await db.query('delete from quays where id = $1', [c.req.param('id')]); return c.json({}); });\n", 'main.ts': "import { Hono } from 'hono';\nimport { quays } from './quays';\nimport { same } from './gone';\nexport const main = new Hono();\nmain.use('*', async (c, next) => {\n  if (!(await same(c.req.header('X-Key')))) return c.json({}, 401);\n  await next();\n});\nmain.route('/', quays);\nexport default main;\n", 'side.ts': `import { Hono } from 'hono';\nimport { same } from './gone';\nimport { quays } from './quays';\nconst side = new Hono();\n${second}side.route('/', quays);\nexport const ask = (req) => side.fetch(req);\n` });
+const both = (second) => reported({ hono: '4.6.0' }, twin(second), 'unauthenticated-write', '/quays/:id')[0];
+const lone = both('');
+is('of two apps with the same route, the one with no check is named', /in the one at main\.ts:4 main\.ts:6 answers 401, and in the one at side\.ts:4 nothing was seen to refuse/.test(lone?.message) && /the app at side\.ts:4/.test(lone?.kerckhoffs.fix.note), `${lone?.message} ${lone?.kerckhoffs.fix.note}`);
+const kept = both("side.use('*', async (c, next) => { if (!(await same(c.req.header('X-Key')))) return c.json({}, 401); await next(); });\n");
+is('where both have a check, nothing is said of two apps', !/more than one app/.test(kept?.message ?? ''), kept?.message);
+
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }
 console.log('before-test: all passed');
