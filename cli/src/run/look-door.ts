@@ -137,7 +137,8 @@ const answers = (host: string, port: number) =>
     s.on('connect', () => say(true)).on('timeout', () => say(false)).on('error', () => say(false));
   });
 const takenElsewhere = async (port: number) => {
-  const own = Object.entries(networkInterfaces()).flatMap(([name, list]) => (list ?? []).map((a) => (a.family === 'IPv6' && a.scopeid ? `${a.address}%${name}` : a.address)));
+// Those that hold only with the name of their interface are left out: no page can name one, and on a tunnel none answers.
+  const own = Object.values(networkInterfaces()).flatMap((list) => (list ?? []).flatMap((a) => (a.family === 'IPv6' && a.scopeid ? [] : [a.address])));
   return (await Promise.all([...new Set(['::1', ...own])].filter((a) => a !== '127.0.0.1').map((a) => answers(a, port)))).includes(true);
 };
 
