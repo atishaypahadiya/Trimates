@@ -47,7 +47,7 @@ import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { bodyIn } from '../lib/body.js';
 import { byHand } from '../lib/by-hand.js';
 import { callsIn, follower } from '../lib/follow.js';
-import { NOT_BUILT, behind, boundTo, guessable, sentNoSecret, limitedFirst, limits, notBuilt, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
+import { NOT_BUILT, behind, boundTo, guessable, sentNoSecret, limitedFirst, limits, notBuilt, opensSession, provedByProgram, restrictedTo, sendsRequests } from '../lib/guards.js';
 import { Quiet } from '../lib/quiet.js';
 import { stagesOf } from '../lib/nest-handlers.js';
 import { adminFor, eachFrom, everyPlace, limitFor, limitIn, bestOf, programFor } from '../lib/proofs.js';
@@ -93,6 +93,19 @@ export const REASONS = {
   }, (r, e) => e.type !== 'call' || !(e.v.args ?? []).some((a) => find(a, (w) => /ratelimit|rate-limit|rate-limiter/i.test(specOf(w) ?? '')))),
 };
 const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|sign-?up|register(?!\/(?:notifications?|devices?|push|webhooks?)(?:\/|$))|forgot-?password|reset-?password|password-?reset|password\/(?:reset|forgot)|otp|one-time-code|magic-?link|verify-?(?:code|otp|email)|2fa|mfa|totp|token|refresh|sessions?)(?:\/|$)/i;
+// A chat, a payment and an import have sessions too, and a feed is refreshed:
+// these words speak of a sign-in only at the end of a path, after nothing that
+// names another thing, and where what is sent or kept says the same.
+const ALSO_OTHER = /(?:^|\/)(?:token|refresh|sessions?)(?=\/|$)/gi;
+const ABOUT_ACCOUNTS = /^(?:api|v\d+|\w*auth\w*|users?|accounts?|customers?|members?|admin|identity|jwt|sso|me|app|mobile|web|public|rest|oidc|connect|sessions?|tokens?|:\w+)$/i;
+function otherSession(path, signs) {
+  if (AUTH_PATH.test(path.replace(ALSO_OTHER, ''))) return false;
+  const parts = path.split('/').filter(Boolean);
+  return !/^(?:token|refresh|sessions?)$/i.test(parts.at(-1) ?? '') || !parts.slice(0, -1).every((p) => ABOUT_ACCOUNTS.test(p)) || !signs();
+}
+// A new password for the record its path names: whoever sends it guesses nothing.
+const setsAnothers = (path, body) => /\/:\w*id\/(?:re)?set-?password\/?$/i.test(path) && !body.wholes.size && !body.through.size
+  && body.fields.size + body.direct.length > 0 && [...body.fields.values(), ...body.direct].every((f) => !/pin$|otp|code|answer|token|key|old|current|mail|phone|user/i.test(f.field));
 // What a mount is called says what a route is for only where the route has no
 // word of its own: POST / under /login signs in, /setup under /mfa does not.
 const saysFor = (r) => (/[^/:*]/.test((r.within ?? '').replace(/[:*][^/]*/g, '')) ? r.within : r.path);
@@ -1095,6 +1108,8 @@ export function run(root, { only = null } = {}) {
       if (isAuth) {
         quiet.sign(MANAGED.test(body), 'it calls a managed auth service, whose own limits apply, and what they are is not in the code');
         const sent = bodyIn(tokens, from, to, r.handler.req);
+        const says = saysFor(r);
+        if (r.kind !== 'action' && (setsAnothers(says, sent) || otherSession(says, () => !sentNoSecret(sent) || opensSession(follow.reach(ctx, [from, to]))))) continue;
         const takes = guessable(ctx, r, sent);
         if (quiet.proof(takes === 'nothing', 'it takes nothing that a script could try', { file, line: tokens[from].line })) continue;
         const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted && !first ? COUNTED_LATE : takes === 'long' ? 'all it is sent is a token or a key that is made by a program, which nobody guesses where it is long and random, and how long it is was not read' : quiet.seen;

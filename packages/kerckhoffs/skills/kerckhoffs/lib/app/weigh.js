@@ -62,6 +62,8 @@ function unreached(f) {
   return framework && !hasOthers(scan, projectOf(scan.root, file) ?? '.') ? framework : null;
 }
 
+const placeless = (f) => { const scan = currentScan(); const at = f.where.locations?.[0]; const ends = f.where.endpoints; return !!scan && !!at && !!ends?.length && apps(scan.root).routes.some((r) => r.unplaced && r.file === at.file && r.path === ends[0].route); };
+
 // What the code of a Hono or Fastify app settles: measured apart, so lib/turned-down.js leaves it.
 const settled = new WeakSet();
 export const isSettled = (f) => settled.has(f);
@@ -70,6 +72,7 @@ export const isSettled = (f) => settled.has(f);
 // doubt: what this one finding is unsure of, in a check that is sure enough;
 // false where the code settles it in a check that otherwise is not.
 export function weigh(framework, f, doubt = null) {
+  if (framework && placeless(f)) f.message += ' The code that mounts its router was not reached, so there may be more in front of this address.';
   const stray = framework ? null : unreached(f);
   if (!framework && !stray) return f;
   const why = stray ? UNREACHED : doubt === false ? null : doubt ?? UNSURE[f.check];

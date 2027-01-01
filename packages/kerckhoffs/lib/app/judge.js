@@ -11,6 +11,7 @@ import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
 import { describe } from '../isolate.js';
 import { apps, tooLarge } from './index.js';
+import { NoRoom } from '../room.js';
 import { walked, cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
 import { carries, idsMade, isTeam, ofSql, rights, surely } from './authority.js';
 import { PAYMENTS, specOf, verifies, HARMLESS } from './known.js';
@@ -1901,11 +1902,13 @@ function weightOf(r) {
 
 // Checks that turn on what runs before a route.
 const OF_THE_FRONT = new Set(['unauthenticated-write', 'deny-by-default', 'csrf', 'object-ownership', 'auth-rate-limit', 'limiter-unmounted', 'costly-unlimited', 'client-derived-value', 'flow-order']);
+const NO_MEMORY = 'there was no memory left to judge it';
 export function judgeApps(root, check, meta, says, judge, more = null, reasons = null) {
   const found = apps(root);
   if (!found.used.length) return [];
   found.judged = true;
   const open = found.unread.map((u) => ({ ...u }));
+  let full = false;
   for (const r of found.routes) { const quiet = []; let said = false; for (const each of [r, ...(r.also ?? [])]) {
     const whys = new Set();
     if (each.trace.spent) whys.add(each.trace.spent);
@@ -1914,15 +1917,18 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     const before = cut.times;
     const unknown = (why) => whys.add(why);
     const on = reasons?.on(each, unknown);
-    const many = accesses(each.trace).length;
-    if (r.unplaced && OF_THE_FRONT.has(check)) whys.add(`its router is mounted by code in ${r.unplaced} that was not reached, so its full address and what runs before it are not known`);
+    let many = 0;
+    if (!full) try { many = accesses(each.trace).length; } catch (e) { if (!(e instanceof NoRoom)) throw e; full = true; }
+    // Asked again for each route, whether there is room takes longer than the judging.
+    if (full) whys.add(NO_MEMORY);
+    else if (r.unplaced && OF_THE_FRONT.has(check)) whys.add(`its router is mounted by code in ${r.unplaced} that was not reached, so its full address and what runs before it are not known`);
     else if (many > TOO_MANY) whys.add(`it reads or changes records in ${many.toLocaleString('en')} ways, one code path after another, and those were not gone through`);
-    else try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); whys.add(`an error stopped its judging (${describe(e)})`); }
+    else try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); full = e instanceof NoRoom; whys.add(full ? NO_MEMORY : `an error stopped its judging (${describe(e)})`); }
     if (cut.times > before) apps(root).ev.short.add(tooLarge(r));
     if (hit || whys.size) said = true;
     if (hit) { whys.clear(); break; }
     if (on) quiet.push(...on.kept);
-    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: weightOf(each) });
+    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: full ? 0 : weightOf(each) });
   }
   // Silent on every app it is mounted in, or not at all.
   if (!said) for (const k of quiet) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k }); }

@@ -427,6 +427,10 @@ which routes are not read.
 - **Rule ids in the source:** `AUZ-02`.
 - **Severity values in the source:** `error`.
 
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `A_FEW` | `5` |  |
+
 ### Header comment
 
 ```text

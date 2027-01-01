@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fenceProfile } from '../sandbox/fence.js';
 import { erlangReport, type FakeInspectorPlan, fakeErlang, fakeInspector, fakeItten, ittenReport, NO_BUNDLE } from '../test/fake-inspectors.js';
-import { ERLANG, parseErlang } from './erlang.js';
+import type { Judge } from '../run/held.js';
+import { ERLANG, ERLANG_CHECKS, parseErlang } from './erlang.js';
 import { ITTEN } from './itten.js';
 import { KERCKHOFFS } from './kerckhoffs.js';
 import { detectInspectors } from './index.js';
@@ -304,5 +305,78 @@ describe("the fence's one exception to the env block, for Erlang alone", () => {
     // Each line of the file, said back whole, is hidden whole.
     expect(r.raw).toEqual(['[hidden]', '[hidden]', '[hidden]', '[hidden]', '[hidden]']);
     for (const secret of v.all) expect(JSON.stringify(r)).not.toContain(secret);
+  });
+});
+
+describe('a source file closed only for the word secret in its path', () => {
+  const CHECK_FILES = join(import.meta.dirname, '../../../packages/erlang/checks');
+  const PROGRAM = "import { db } from './db';\nexport const rotate = (id) => db.query('select 1', [id]);\nexport const API_TOKEN = 'zq81mfk20slw93hf7';\n";
+  function project() {
+    const s = service();
+    mkdirSync(join(s.project, 'src', 'secrets'));
+    writeFileSync(join(s.project, 'src', 'secrets', 'rotate.js'), PROGRAM);
+    writeFileSync(join(s.project, 'src', 'secret-values.ts'), "export const SECRETS = { house: 'blue-Door-7' };\n");
+    writeFileSync(join(s.project, 'src', 'dressed-secret.ts'), `${['-----BEGIN', 'PRIVATE KEY-----'].join(' ')}\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASC\n`);
+    writeFileSync(join(s.project, 'secrets.json'), '{"house":"red-Door-8"}\n');
+    return s;
+  }
+  const OPEN = ['src/secrets/rotate.js', 'src/secret-values.ts'];
+  const SHUT = ['src/dressed-secret.ts', 'secrets.json', '.env'];
+
+  const run = (s: ReturnType<typeof project>, fake: ReturnType<typeof fakeErlang>, more = {}) =>
+    inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome, ...more }).done;
+
+  // Of the run that may read them only a finding comes back, so what it could read is asked by one.
+  const says = (file: string) => ({ file, report: erlangReport([{ check: 'no-timeout', severity: 'warning', file, line: 2, message: 'it holds @@' }], { status: 'partial', reason: 'not read: @@' }) });
+
+  it('is read by Erlang, and a key under its ending, a list of values in JSON and .env are not', async () => {
+    const s = project();
+    for (const file of [...OPEN, ...SHUT]) {
+      const r = await run(s, fakeErlang(temp('e'), { ifRead: says(file), report: erlangReport([]) }));
+      expect(r.findings.map((f) => f.file), file).toEqual(OPEN.includes(file) ? [file] : []);
+    }
+  });
+
+  it('gives nothing back that the run which read it printed, reported or streamed', async () => {
+    const s = project();
+    const out: string[] = [];
+    const more = { onLine: (l: string) => out.push(l), onReport: (j: Judge) => out.push(JSON.stringify(j({ check: 'no-timeout', file: OPEN[0]! }))) };
+    for (const file of OPEN) out.push(JSON.stringify(await run(s, fakeErlang(temp('e'), { printFrom: OPEN, ifRead: says(file), report: erlangReport([]) }), more)));
+    expect(out.join('\n')).toContain('own words are left out');
+    for (const v of ['blue-Door', 'zq81mfk20']) expect(out.join('\n')).not.toContain(v);
+  });
+
+  it('is known by every check Erlang has, so none it finds there is left out', () => {
+    const all = readdirSync(CHECK_FILES).filter((x) => x.endsWith('.js')).map((x) => readFileSync(join(CHECK_FILES, x), 'utf8'));
+    const names = all.flatMap((t) => [...t.matchAll(/^export const CHECKS? = (.+);$/gm)].flatMap((m) => [...m[1]!.matchAll(/'([a-z-]+)'/g)].map((n) => n[1]!)));
+    expect([...new Set(names)].sort()).toEqual([...ERLANG_CHECKS].sort());
+  });
+
+  it('is judged for a lock by the run that read it', async () => {
+    const s = project();
+    let judge: Judge | undefined;
+    await run(s, fakeErlang(temp('e'), { ifRead: { ...says(OPEN[0]!), report: erlangReport([{ check: 'no-timeout', severity: 'warning', file: OPEN[0]!, line: 2, message: '' }]) }, report: erlangReport([]) }), { onReport: (j: Judge) => void (judge = j) });
+    expect(judge!({ check: 'no-timeout', file: OPEN[0]! })).toEqual({ state: 'broken', line: 2 });
+  });
+
+  it('is stopped for good when it is stopped as the first run ends', async () => {
+    const s = project();
+    const fake = fakeErlang(temp('e'), { lines: ['done'], report: erlangReport([]) });
+    const i: { stop: () => void; done: Promise<unknown> } = inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path }, home: s.home, trimatesHome: s.trimatesHome, onLine: () => i.stop() });
+    expect(await i.done).toMatchObject({ status: 'error', ended: 'stopped' });
+    expect(fake.calls()).toHaveLength(1);
+  });
+
+  it('is not looked for where there is none, and a run that is stopped stays stopped', async () => {
+    const s = service();
+    const once = fakeErlang(temp('e'), { report: erlangReport([]) });
+    await run(s, once);
+    expect(once.calls()).toHaveLength(1);
+    const both = project();
+    const slow = fakeErlang(temp('e'), { report: erlangReport([]), delayMs: 400 });
+    const i = inspect({ adapter: ERLANG, path: slow.program, target: both.project, env: { PATH: slow.path }, home: both.home, trimatesHome: both.trimatesHome });
+    while (slow.calls().length < 2) await new Promise((done) => setTimeout(done, 20));
+    i.stop();
+    expect(await i.done).toMatchObject({ status: 'error', findings: [], error: 'The check was stopped before it finished.' });
   });
 });

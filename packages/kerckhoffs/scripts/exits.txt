@@ -305,7 +305,7 @@ rate-limits.js	subject	bare(value.replace(/^\w+\./, '')) === bare(column)
 rate-limits.js	subject	row.k !== 'obj'
 rate-limits.js	subject	!r.handler
 rate-limits.js	subject	!r.kind && sendsRequests(follow, home, r.call)
-rate-limits.js	?	r.kind !== 'action' && (setsAnothers(says, sent) || otherSession(says, () => !sentNoSecret(sent) || opensSession(follow.reach(ctx, [from, to]))))
+rate-limits.js	subject	r.kind !== 'action' && (setsAnothers(says, sent) || otherSession(says, () => !sentNoSecret(sent) || opensSession(follow.reach(ctx, [from, to]))))
 rate-limits.js	elsewhere	isAuth
 rate-limits.js	subject	!c
 rate-limits.js	subject	!c.arg

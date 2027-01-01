@@ -562,6 +562,41 @@ for (const [name, line] of [
   ok('notes: a reason has its count, and first the routes that change or read what the request names', most?.routes === 5 && same(most.first.map((r) => r.path), ['/e/:id', '/c', '/b/:id']) && /look first at DELETE \/e\/:id/.test(asked.message), JSON.stringify([most, asked?.message]));
 }
 
+{
+  // What is said of a route is what was found of it.
+  const at = (name, files, only) => {
+    for (const [f, text] of Object.entries({ 'package.json': JSON.stringify({ type: 'module', dependencies: { hono: '4.9.0', pg: '8.13.0', kilnkit: '1.0.0' } }), ...files })) { mkdirSync(dirname(join(DIR, name, f)), { recursive: true }); writeFileSync(join(DIR, name, f), text); }
+    return scan(join(DIR, name), { only }).findings;
+  };
+  const P = "import { Hono } from 'hono'\nimport { Pool } from 'pg'\nexport const db = new Pool()\n";
+  const router = `${P}export const pots = new Hono()\npots.delete('/pots/:id', async (c) => { await db.query('DELETE FROM pots WHERE id = $1', [c.req.param('id')]); return c.json({}) })\n`;
+  const plug = (body) => `import { Hono } from 'hono'\nimport { pots } from './pots.js'\n${body}`;
+  const unreached = at('unreached', { 'src/pots.js': router, 'src/plugin.js': plug("export class Kiln {\n  open(api) { const app = api.app; app.use('*', api.guard); app.route('/kiln', pots) }\n}\n") }, ['unauthenticated-write']);
+  ok('true: a router mounted by code that was not reached is not called open', unreached.length === 1 && !!unreached[0].kerckhoffs.notJudged && /src\/plugin\.js that was not reached/.test(JSON.stringify(unreached[0])), JSON.stringify(unreached.map((f) => f.message)));
+  const mounted = at('mounted', { 'src/pots.js': router, 'src/plugin.js': plug("const app = new Hono()\napp.route('/kiln', pots)\nexport default app\n") }, ['unauthenticated-write']);
+  ok('true: the same router where its mount is read is', mounted.length === 1 && !mounted[0].kerckhoffs.notJudged && /\/kiln\/pots/.test(mounted[0].message), JSON.stringify(mounted.map((f) => f.message)));
+
+  const who = "const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [c.req.header('authorization') ?? '']); if (!rows[0]) return c.json({ error: 'No' }, 401)";
+  const keeps = "await db.query('INSERT INTO pots (name, owner) VALUES ($1, $2)', [(await c.req.json()).name, rows[0].user_id]); return c.json({}, 201)";
+  const first = (name, before) => at(name, { 'index.js': `${P}const app = new Hono()\napp.post('/pots', async (c) => { ${before}; ${who}; ${keeps} })\nexport default app\n` }, ['unauthenticated-write']);
+  const cleared = first('cleared', "await db.query('DELETE FROM sessions WHERE expires_at < now()')");
+  ok('true: rows that ran out, cleared before the check, are not an open write', !cleared.length, JSON.stringify(cleared.map((f) => f.message)));
+  const chosen = first('chosen', "await db.query('DELETE FROM sessions WHERE id = $1', [c.req.query('id')])");
+  ok('true: a row the caller names, deleted before the check, is', chosen.length === 1, JSON.stringify(chosen.map((f) => f.message)));
+
+  const past = (p) => `app.post('${p}', async (c) => { const { rows } = await db.query('SELECT user_id FROM sessions WHERE token = $1', [c.req.header('authorization') ?? '']); if (!rows[0]) { if (c.req.header('x-kiln') !== '1') return c.json({ error: 'No' }, 401) }; await db.query('INSERT INTO pots (name) VALUES ($1)', [(await c.req.json()).name]); return c.json({}, 201) })`;
+  const passed = at('passed', { 'index.js': `${P}const app = new Hono()\n${past('/pots')}\nexport default app\n` }, ['unauthenticated-write']);
+  ok('true: a check with a way past it is named, and not said to be missing', passed.length === 1 && /the check at index\.js:\d+ answers 401/i.test(passed[0].message) && !/no check|nothing on the route/i.test(passed[0].message), JSON.stringify(passed.map((f) => f.message)));
+  const bare = at('bare', { 'index.js': `${P}const app = new Hono()\napp.delete('/pots/:id', async (c) => { await db.query('DELETE FROM pots WHERE id = $1', [c.req.param('id')]); return c.json({}) })\nexport default app\n` }, ['unauthenticated-write']);
+  ok('true: where there is none, that none was found is what is said', bare.length === 1 && /no check of who is calling was found before it/.test(bare[0].message), JSON.stringify(bare.map((f) => f.message)));
+}
+
+{
+  const r = build({ 'src/index.ts': `${H}import { HTTPException } from 'hono/http-exception'\nconst app = new Hono()\nconst need = (c) => {\n  const t = c.req.header('authorization')\n  if (!t) {\n    throw new HTTPException(401)\n  }\n  return t\n}\napp.get('/', (c) => { need(c); return c.text('x') })\nexport default app\n` });
+  const lines = r.routes[0].trace.events.filter((e) => e.type === 'throw').map((e) => e.line);
+  ok('reader: a throw on one branch is at its own line', same([...new Set(lines)], [7]), JSON.stringify(lines));
+}
+
 rmSync(DIR, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);
