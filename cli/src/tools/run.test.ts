@@ -2589,6 +2589,34 @@ describe('start_run fixing what it proves', () => {
     expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', rec.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'part-read', fixes: [{ rule: 'csp-missing' }, { rule: 'unbounded-query', offer: 'a list ends at a number of rows' }] });
   });
 
+  it.each([['compresses', true], ['ends a list', false]])('asks what the page weighs before and after an offer that %s: %s', async (_what, compresses) => {
+    const report = structuredClone(compresses ? erlangReport([{ ...QUERY, check: 'oversized-payload', message: 'The app sends its files uncompressed.' }]) : erlangReport([QUERY])) as unknown as { findings: { erlang: object }[] };
+    if (compresses) Object.assign(report.findings[0]!.erlang, { payload: 'uncompressed' });
+    const { ctx, home } = fixSetup(CSP_FIX, { erlang: { ...OFFERS, report } });
+    answering(ctx, ['take']);
+    const asks: unknown[] = [];
+    const run = ctx.inspectors!.prover!.run;
+    ctx.inspectors!.prover!.run = async (r) => {
+      const out = await run(r);
+      asks.push(r.control?.sizes);
+      // The third copy is the one with the offer in it.
+      const sizes = [{ file: '0123456789abcdef', bytes: asks.length === 3 ? 204_000 : 680_123, packed: asks.length === 3 }];
+      return 'error' in out || !out.control || !r.control?.sizes ? out : { ...out, control: JSON.stringify({ ...JSON.parse(out.control), sizes }) };
+    };
+    const { outcome, forModel } = await start(ctx, BOTH);
+    const asked = compresses ? true : undefined;
+    expect(asks).toEqual([asked, asked, asked]);
+    const sizes = { files: 1, before: 680_123, after: 204_000 };
+    const fix = { state: 'fixed', checked: { read: 'erlang' } };
+    const rec = recordIn(home, outcome.run!.plan.id);
+    for (const f of [outcome.run!.parts[1]!.findings[0]!, rec.findings.find((x) => x.inspector === 'erlang')!]) {
+      expect(f).toMatchObject({ fix });
+      expect(f.fix?.state === 'fixed' && f.fix.checked?.sizes).toEqual(compresses ? sizes : undefined);
+    }
+    expect(rec.control?.sizes?.[0]?.bytes).toBe(compresses ? 680_123 : undefined);
+    expect(forModel.includes('680,123 bytes before the change and 204,000 after it')).toBe(compresses);
+  });
+
   const OUT: [string, (made: ReturnType<typeof fixSetup>) => void, string][] = [
     ['left', ({ ctx }) => void answering(ctx, ['leave']), 'left'],
     ['left with all the rest', ({ ctx }) => void answering(ctx, ['leave-rest']), 'left'],

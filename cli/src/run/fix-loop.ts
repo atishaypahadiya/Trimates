@@ -6,6 +6,7 @@ import { type Beside, besidesOf, type BranchProof, type Checked, type Compared, 
 import { answerOther, askedOnOne, seenOnOne } from './unasked.js';
 import { type Reproof, reproveLive, type SeenLive } from './live-proof.js';
 import type { AgainSaid } from './count-again.js';
+import { type Sizes, uncompressed } from './sizes.js';
 import type { Load, Use, UseKind } from './page-loads.js';
 import { unreadBars, unreadLines, type Unreads } from './unread.js';
 
@@ -43,8 +44,8 @@ export type FixSteps = {
   // own: the project's own checks after the fix, as judgeChecks found them against the same before it.
   // onOne: routes to ask of the code before every fix too, on the same database.
   // counted: of a finding that rows proved, what they say with the changes for mended in; nothing of any other. lost: why a
-  // fix that an earlier count kept no longer holds.
-  reprove(onOne: string[]): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string; counted?: (f: Finding, mended: Finding[]) => AgainSaid | undefined; lost?: string } | { error: string }>;
+  // fix that an earlier count kept no longer holds. sizes: of the start page's files, before any fix and with these.
+  reprove(onOne: string[]): Promise<{ report: string; exit: number | null; tree: string; control?: string; own?: { broken?: string; passed: number; unchecked: string[]; none?: true }; text?: (s: string) => string; counted?: (f: Finding, mended: Finding[]) => AgainSaid | undefined; lost?: string; sizes?: Sizes } | { error: string }>;
   // Whether rows proved this one: its fix is held against the count, and the reading shows only what else a change brings.
   byCount?(f: Finding): boolean;
   tell(phase: 'fix' | 'reprove'): void;
@@ -437,9 +438,10 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       const { read: _, ...checked } = p.checked;
       return { ...p, checked: { ...checked, routes: said.on, counted: said.counted } };
     };
+    const weighed = (p: Reproof & { retry?: string }, i: number): typeof p => (p.state === 'fixed' && again.sizes && uncompressed(reading[i]!) ? { ...p, checked: { ...p.checked, sizes: again.sizes } } : p);
     const altered = offer ? besidesOf(offer, changes) : [];
     const marked = (p: Reproof): Reproof => (unprobed && p.state === 'fixed' ? { ...p, checked: { ...p.checked, unprobed: readAt?.reading.partial === undefined || 'read-in-part' } } : p);
-    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map(countedToo).map(marked).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
+    const tried = 'error' in live ? live : [...live, ...(await readProofs()).map(answered).map(countedToo).map(weighed).map(marked).map((p): typeof p => (altered.length && p.state === 'fixed' ? { ...p, checked: { ...p.checked, besides: altered } } : p))];
     const judged = 'error' in tried || lost < 0 ? tried : tried.map((): Reproof => ({ state: 'broken', reason: `with it, the fix for ${offer!.standing[lost]!.finding.rule} no longer held: ${(stood[lost] as { reason: string }).reason}` }));
     const proofs = 'error' in judged || !own && again.lost === undefined ? judged : judged.map((p): Reproof => (p.state !== 'fixed' ? p : again.lost !== undefined ? { state: 'broken', reason: again.lost } : !own ? p : own.broken ? { state: 'broken', reason: own.broken } : { state: 'fixed', checked: { ...p.checked, own: { passed: own.passed, unchecked: own.unchecked, ...(own.none ? { none: true as const } : {}) } } }));
     const routes = compared ? routeChanges(compared, changes, may) : { broken: [], unsure: [{ route: 'GET /', reason: 'nothing recorded how the routes answered before the fix, so Trimates could not tell whether the app still works' }] };

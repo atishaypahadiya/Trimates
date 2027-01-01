@@ -109,6 +109,7 @@
     "src/run/second-look.test.ts",
     "src/run/setting-files.test.ts",
     "src/run/shipped.test.ts",
+    "src/run/sizes.test.ts",
     "src/run/start-guest.test.ts",
     "src/run/start-logs.test.ts",
     "src/run/started-app.test.ts",

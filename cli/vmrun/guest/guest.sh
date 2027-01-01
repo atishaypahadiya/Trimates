@@ -862,6 +862,10 @@ run_stage() {
     if [[ $control_mode == baseline && -s /srv/probe/control.json ]]; then
       as_probe 300 /opt/vmrun/control.mjs more "$live" /srv/probe/report.json /srv/probe/control.json || echo "guest: the control's second pass stopped" >&2
     fi
+    # Two sizes for the report, before a change that compresses and after it.
+    if [[ $(recipe '.control.sizes == true') == true && -s /srv/probe/control.json ]]; then
+      as_probe 90 /opt/vmrun/control.mjs sizes "$live" /srv/probe/control.json || echo "guest: the weighing of the page's files stopped" >&2
+    fi
     if [[ -s /srv/probe/control.json ]]; then cp /srv/probe/control.json "$OUT/control.json"; carried_said; fi
     # After all that judges the running app, since it fills the tables. The project's own checks run on them filled, as
     # they do in every VM of a run that counts.

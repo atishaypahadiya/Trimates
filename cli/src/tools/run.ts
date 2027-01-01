@@ -18,8 +18,9 @@ import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { accountsFor, accountsIn, readAccounts } from '../run/accounts.js';
 import { countable, judgeCount, readCount, routesToAsk, waitsForQueries } from '../run/count.js';
 import { countAgain, countedSaid, type CountProof, countProof, whoIn } from '../run/count-again.js';
+import { sizesBetween, sizesSaid, uncompressed, weighedIn } from '../run/sizes.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
-import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, notReadSaid, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, stillToCheck, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
+import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, type ControlInput, comparedSet, type ComparedSummary, type Left, notReadSaid, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, stillToCheck, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
 import { NOT_PUT_IN } from '../run/design.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
@@ -414,7 +415,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     },
     async reprove(onOne) {
       // Hidden first with the values read before any fix, since a fix can move the lines the reports point at.
-      const made = await tryCopy(proving, wt, folder, rel, trying ? `offer-${trying.n}` : `reproof-${++copies}`, ctx, located, compareControl(compared, baselines!, control.salt, [...testable, ...standing].flatMap((x) => x.plan.owned)), hideText, undefined, { sha: base, routes: onOne.filter((r) => compared.targets.includes(r)) }, besides.counting);
+      const made = await tryCopy(proving, wt, folder, rel, trying ? `offer-${trying.n}` : `reproof-${++copies}`, ctx, located, { ...compareControl(compared, baselines!, control.salt, [...testable, ...standing].flatMap((x) => x.plan.owned)), ...(weighedIn(control.baselines) ? { sizes: true as const } : {}) }, hideText, undefined, { sha: base, routes: onOne.filter((r) => compared.targets.includes(r)) }, besides.counting);
       // A report missing now is no matter only where there was none to hold it against.
       const copy = control.unprobed && 'error' in made && made.rest ? made.rest : made;
       if ('error' in copy) return copy;
@@ -432,7 +433,8 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       const [counts, who] = [copy.count ? readCount(copy.count, shown) : undefined, whoIn(copy.accounts ? readAccounts(copy.accounts, shown) : undefined)];
       const counted = (f: ProvedFinding, mended: Finding[]) => f.counted && countAgain(f, f.counted, [...new Set([...besides.stood, ...mended.filter((m) => (m as ProvedFinding).counted)])], besides.all, counts, who);
       const undone = besides.stood.flatMap((f) => ((said) => (said && said.state !== 'fixed' ? [`with it, the fix for ${f.rule} no longer held: ${said.reason}`] : []))(counted(f, trying?.offered.findings ?? [])))[0];
-      return { ...(undone ? { lost: undone } : {}), counted: (f: Finding, mended: Finding[]) => counted(f as ProvedFinding, mended), report: copy.report, exit: copy.exit, tree: copy.tree, ...(copy.control ? { control: copy.control } : {}), ...(own ? { own } : {}), text: (s: string) => after(hideText(s)) };
+      const sizes = sizesBetween(weighedIn(control.baselines), weighedIn(copy.control));
+      return { ...(sizes ? { sizes } : {}), ...(undone ? { lost: undone } : {}), counted: (f: Finding, mended: Finding[]) => counted(f as ProvedFinding, mended), report: copy.report, exit: copy.exit, tree: copy.tree, ...(copy.control ? { control: copy.control } : {}), ...(own ? { own } : {}), text: (s: string) => after(hideText(s)) };
     },
     byCount: (f) => (f as ProvedFinding).counted !== undefined,
     tell: onFix,
@@ -626,7 +628,7 @@ function fixesForModel(fixing: Fixing, by: { model: boolean; edits: boolean }, d
   const read = done.find((p) => p.inspector === 'erlang')?.findings.filter((f) => f.fix) ?? [];
   if (!tried.length && !read.length) return ["Nothing was fixed: the VM proved none of the security findings (Kerckhoffs), so the coding agent was not asked to fix any. Nothing in the user's folder changed."];
   const openSaid = (f: ProvedFinding) => (f.fix?.state !== 'open' ? '' : f.fix.attempts ? `still open after ${f.fix.attempts} ${f.fix.attempts === 1 ? 'attempt' : 'attempts'}: ${f.fix.reason}` : `still open: ${f.fix.reason}`);
-  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${notReadSaid(c)}${onOneSaid(c)}${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
+  const readFixSaid = (c: Checked) => `fixed, found by reading and not proved: ${READ_AGAIN_SAID}.${sizesSaid(c.sizes)}${notReadSaid(c)}${onOneSaid(c)}${c.own ? ownChecksSaid(c.own) : ''}${checkSaid(c.check)}${c.own?.unchecked.length || c.check ? ' Tell the user to check that before they merge' : ''}`;
   const all = [...tried, ...read];
   return [
     [
@@ -939,6 +941,8 @@ export const startRun: Tool = {
       const all = erlang && !erlang.couldntTest ? erlang.findings.filter(countable) : [];
       return p && provings.length > 1 ? (shareOut(all, provings, repo!.rel, skipped).groups.get(p.app!.dir) ?? []) : all;
     };
+    // A change that compresses is told with the sizes before it and after it.
+    const weighing = (input: ControlInput): ControlInput => (results.get('erlang')?.findings.some((f) => uncompressed(f) && !f.notRun && (f.ready || f.offer)) ? { ...input, sizes: true } : input);
     const countingOn = (p: Proving): Counting | undefined => {
       const mine = countables(p);
       // What can be mended first: the list is cut at a number of routes, and the counting at its time.
@@ -1106,7 +1110,7 @@ export const startRun: Tool = {
         if (ctx.signal.aborted) break;
         const part = { ...read, findings: groups.get(p.app!.dir)! };
         const baseline = fixing ? provingControl(part.findings, [...routes, ...pagesFor(p, folder, rel)], examples, salt) : undefined;
-        const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline?.input, countingOn(p));
+        const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline && weighing(baseline.input), countingOn(p));
         provedByCount(p, proved);
         // From here on each finding says whose it is, so no other app's of the same rule and place is taken for it.
         proved.part = { ...proved.part, findings: proved.part.findings.map((f) => ({ ...guided(f), app: p.app!.dir })) };
@@ -1264,7 +1268,7 @@ export const startRun: Tool = {
           const salt = reuse?.control?.salt ?? newSalt();
           const examples = examplesFor(inCheckout!, routes);
           const baseline = fixing && !reuse ? provingControl(read.findings, [...routes, ...pagesFor(proving, inCheckout!, repo!.rel)], examples, salt) : undefined;
-          const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline?.input, countingOn(proving));
+          const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline && weighing(baseline.input), countingOn(proving));
           if (reuse) countedAs(countables(proving).flatMap((f) => ((was) => (was ? [[f, was] as [ProvedFinding, CountProof]] : []))(from!.findings.find((r) => r.inspector === 'erlang' && findingKey(r) === findingKey(f))?.counted)));
           else provedByCount(proving, proved);
           // A continued run keeps the earlier baseline, which recorded no addresses Trimates can read again.
@@ -1278,7 +1282,7 @@ export const startRun: Tool = {
           const found = new Set(read.findings.map(findingKey));
           proved.part.findings.forEach((f, i) => trails.set(findingKey(f), { ...(f.proof.state === 'proved' && seen[i] ? { seen: seen[i] } : {}), ...(found.has(findingKey(f)) ? {} : { live: true }) }));
           const baselines = proved.control ? readBaselines(proved.control) : undefined;
-          const control = reuse ? reuse.control : baseline && baselines ? { salt, left: baseline.left, baselines, ...(proving.checks?.list.length ? { checks: { key: checksKey(proving.checks.list), before: Array.from(proving.checks.before ?? [], (c) => c ?? null) } } : {}) } : undefined;
+          const control = reuse ? reuse.control : baseline && baselines ? { salt, left: baseline.left, baselines, ...(proving.checks?.list.length ? { checks: { key: checksKey(proving.checks.list), before: Array.from(proving.checks.before ?? [], (c) => c ?? null) } } : {}), ...(weighedIn(proved.control) ? { sizes: weighedIn(proved.control)! } : {}) } : undefined;
           save({ proved: !!(reuse || proved.report), findings: recorded(proved.part), ...(proved.part.partial ? { partial: proved.part.partial } : {}), ...(control ? { control } : {}) });
           if (fixing && worthFixing(reuse ? { report: 'reused' } : proved, toRead, proved.part) && !ctx.signal.aborted) {
             tell('fix');
@@ -1319,7 +1323,7 @@ export const startRun: Tool = {
             }
             const open = { ...proved.part, findings: proved.part.findings.filter((f) => !carried.includes(f)) };
             const attempt = (at: RunWorktree, part: PartResult, reading: ProvedFinding[], partSeen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void, trying?: Trying) =>
-              fixOnCopy(part, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines }), left: reuse.control.left, salt, examples, brief: brief!, hide } : { ...(proved.unprobed ? { unprobed: proved.unprobed } : {}), ...(proved.control ? { baselines: proved.control } : {}), ...(proved.lacking ? { lacking: proved.lacking } : {}), left: baseline!.left, salt, examples, brief: brief!, hide }, proving, fixing, at, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, besidesFor(proving, reading, wt, inCheckout!, repo!.head), partSeen, settled, trying);
+              fixOnCopy(part, located, proved.report ?? '', reuse?.control ? { baselines: JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: reuse.control.baselines, ...(reuse.control.sizes ? { sizes: reuse.control.sizes } : {}) }), left: reuse.control.left, salt, examples, brief: brief!, hide } : { ...(proved.unprobed ? { unprobed: proved.unprobed } : {}), ...(proved.control ? { baselines: proved.control } : {}), ...(proved.lacking ? { lacking: proved.lacking } : {}), left: baseline!.left, salt, examples, brief: brief!, hide }, proving, fixing, at, inCheckout!, repo!.rel, project, () => tell('fix'), ctx, besidesFor(proving, reading, wt, inCheckout!, repo!.head), partSeen, settled, trying);
             const fixed = fixWt
               ? await attempt(fixWt, open, toRead, reuse ? open.findings.map((f) => reuse.seen[proved.part.findings.indexOf(f)]) : undefined, (so) => {
                   // Kept as it goes, so a run that ends here without finishing still carries what held.

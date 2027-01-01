@@ -9,6 +9,7 @@ import { type CheckResult, MAX_CHECKS } from './project-checks.js';
 import { MAX_SAID } from './offers.js';
 import { noLongerInDoubt, type SeenLive } from './live-proof.js';
 import { countedAgainOf, type CountProof, countProofOf } from './count-again.js';
+import { sizesOf, type Weighed, weighedOf } from './sizes.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
 // What Trimates keeps of a run in ~/.trimates/runs/<id>/record.json, so a stopped or crashed run can be
@@ -55,7 +56,7 @@ export type RunRecord = {
   partial?: string;
   findings: RecordFinding[];
   // checks: how the project's own checks ran before any fix, and which they were, by a digest of the list.
-  control?: { salt: string; left: Left[]; baselines: Baselines; checks?: { key: string; before: (CheckResult | null)[] } };
+  control?: { salt: string; left: Left[]; baselines: Baselines; checks?: { key: string; before: (CheckResult | null)[] }; sizes?: Weighed[] };
   chain?: string[];
   changes?: RecordChange[];
   fixHead?: string;
@@ -198,7 +199,7 @@ function checkedOf(v: unknown): Checked | undefined {
   const again = c.counted === undefined ? undefined : countedAgainOf(c.counted);
   if (c.counted !== undefined && !again) return undefined;
   const besides = Array.isArray(c.besides) ? c.besides.filter(isBeside).map(({ route, part }) => ({ route, part })) : [];
-  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(again ? { counted: again } : {}), ...(c.unprobed !== undefined ? { unprobed: unprobedOf(c.unprobed)! } : {}), ...(c.notRead !== undefined ? { notRead: notReadOf(words(c.notRead, 10)) } : {}) };
+  return { routes: list, answers, ...(check ? { check } : {}), ...(own ? { own } : {}), ...(c.read ? { read: c.read as Inspector } : {}), ...(besides.length ? { besides } : {}), ...(c.onOne !== undefined ? { onOne: true as const } : {}), ...(again ? { counted: again } : {}), ...(c.unprobed !== undefined ? { unprobed: unprobedOf(c.unprobed)! } : {}), ...(c.notRead !== undefined ? { notRead: notReadOf(words(c.notRead, 10)) } : {}), ...(sizesOf(c.sizes) ? { sizes: sizesOf(c.sizes)! } : {}) };
 }
 function checksBefore(v: unknown): { key: string; before: (CheckResult | null)[] } | undefined {
   const c = obj(v);
@@ -328,7 +329,7 @@ export function readRecord(home: string, id: string): RunRecord | { error: strin
   const c = obj(r.control);
   const baselines = readBaselines(JSON.stringify({ format: 'trimates-control/1', mode: 'baseline', answers: c.baselines }));
   const left = Array.isArray(c.left) ? c.left.filter((l): l is Left => LEFT.includes(l as Left)) : undefined;
-  const control = typeof c.salt === 'string' && SALT.test(c.salt) && baselines && left ? { salt: c.salt, left, baselines, ...(checksBefore(c.checks) ? { checks: checksBefore(c.checks)! } : {}) } : undefined;
+  const control = typeof c.salt === 'string' && SALT.test(c.salt) && baselines && left ? { salt: c.salt, left, baselines, ...(checksBefore(c.checks) ? { checks: checksBefore(c.checks)! } : {}), ...(weighedOf(c.sizes) ? { sizes: weighedOf(c.sizes)! } : {}) } : undefined;
   const changes = Array.isArray(r.changes) ? r.changes.slice(0, MAX_FINDINGS).flatMap((x) => changeOf(x) ?? []) : undefined;
   const chain = Array.isArray(r.chain) && r.chain.every((x) => typeof x === 'string' && COMMIT.test(x)) ? (r.chain as string[]).slice(0, 100) : undefined;
   return {
