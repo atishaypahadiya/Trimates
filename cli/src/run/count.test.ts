@@ -259,7 +259,7 @@ insert into halls select id, 'x' from owners;`);
     expect(kept[0]!.routes).toMatchObject([{ route: 'GET /capped', why: 'the time for it ran out' }]);
     // One that hangs says nothing of the next.
     expect((await count({ ...ask, routes: ['GET /hangs/1', 'GET /summed'] })).routes[1].why).toBeUndefined();
-    expect((await count({ ...ask, budget: 0, routes: ['GET /capped'] })).routes[0].why).toBe('the time for it ran out');
+    expect((await count({ ...ask, budget: -1, routes: ['GET /capped'] })).routes[0].why).toBe('the time for it ran out');
   });
 
   it('asks as an administrator only what turned an ordinary person away, and says so', async () => {
