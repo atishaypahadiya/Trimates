@@ -222,6 +222,10 @@ const filled = (body) => ({ 'package.json': '{"name":"a","type":"module","depend
 const fails = (label, files, re, not = null) => { const text = reported({ hono: '4.6.0' }, files, 'error-detail')[0]?.message ?? 'nothing'; is(`error-detail: says ${label}`, re.test(text) && !not?.test(text), text); };
 fails('what the function catches itself, and what still throws out of it', filled('    try {\n      await db.insert(list);\n    } catch (e) { console.error(e); }\n    return await db.all();'), /fill\(\) is at src\/store\.ts:3, and catches what goes wrong in lines 4 to 6 itself; outside of that it waits for all\(\) at line 7\)/);
 fails('that a catch throws on', filled('    try { await db.insert(list); } catch (e) { await db.note(e); throw e; }'), /itself; outside of that it waits for note\(\) at line 4, throws at line 4\)/);
+fails('a promise that is handed back out of the try, which its catch never sees', filled('    try { return db.insert(list); } catch (e) { console.error(e); }'), /outside of that it hands back insert\(\) without waiting for it at line 4/, /no wait and no throw/);
+fails('a promise handed back by a condition', filled('    try { return list ? db.insert(list) : null; } catch (e) { console.error(e); }'), /hands back insert\(\) without waiting/, /no wait and no throw/);
+fails('a call outside of the try that nobody waits for', filled('    const rows = parse(list);\n    try { await db.insert(rows); } catch (e) { console.error(e); }'), /outside of that it calls parse\(\) at line 4/, /no wait and no throw/);
+fails('a loop that waits outside of the try', filled('    for await (const x of list) {\n      try { await db.insert(x); } catch (e) { console.error(e); }\n    }'), /waits for something at line 4/, /no wait and no throw/);
 fails('only the place of a function that catches nothing', filled('    return db.insert(list);'), /\(fill\(\) is at src\/store\.ts:3\)/, /itself/);
 
 if (failed) { console.error(`before-test: ${failed} failed`); process.exit(1); }

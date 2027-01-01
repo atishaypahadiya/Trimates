@@ -40,7 +40,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { leftOpen, openParts, quoted } from '../lib/open-part.js';
 import { proved } from '../lib/quiet.js';
-import { conditionsAt, piecesOf } from '../lib/lets-through.js';
+import { conditionsAt, HIDDEN, piecesOf } from '../lib/lets-through.js';
 import { CHANGED, Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { keepReason, settle } from '../lib/reasons.js';
@@ -318,8 +318,8 @@ const ABOUT = { away: /origin|host|protocol|startsWith|includes|has\(/, link: /p
 function asksOf(flow, kind, at, deep = true) {
   if (!ABOUT[kind]) return '';
   const { asks, calls } = conditionsAt(flow.root, at.file, at.line);
-  const asked = asks.filter((c) => ABOUT[kind].test(c.said)).slice(0, 3);
-  if (asked.length) return ` and asks ${asked.map((c) => `\`${c.said}\` (line ${c.line})`).join(', ')}`;
+  const asked = asks.filter((c) => ABOUT[kind].test(c.about ?? c.said)).slice(0, 3);
+  if (asked.length) return ` and asks ${asked.map((c) => (c.hidden ? `something at line ${c.line} (${HIDDEN})` : `\`${c.said}\` (line ${c.line})`)).join(', ')}`;
   // One step further, where the function hands the address on to another one.
   if (deep) for (const n of calls) { const to = writtenWhere(flow, at.file, n); const more = to && asksOf(flow, kind, to, false); if (more) return `, which calls ${n}() at ${to.file}:${to.line}, and that one${more.replace(/^ and/, '')}`; }
   return '';

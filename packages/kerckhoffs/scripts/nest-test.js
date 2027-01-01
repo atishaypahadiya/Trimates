@@ -135,6 +135,10 @@ const told = (label, wanted, not, method, more = {}) => {
 };
 const BY = "@Throttle({ default: { getTracker: ({ user }) => { return user.id; }, limit: MOST, ttl: LONG } })";
 told('the numbers of the route and whom it counts by', /@Throttle at line \d+ gives the route `limit: MOST` and `ttl: LONG`, counted by `user\.id`\)/, /not seen to read/, `${BY} @UseGuards(ThrottlerGuard) ${AT}`);
+const began = Date.now();
+told('the numbers beside a very long tracker, at once', /gives the route `limit: MOST`/, /counted by/, `@Throttle({ default: { getTracker: (q) => { return ${'a'.repeat(60000)}${' '.repeat(60000)}+ 1; }, limit: MOST, ttl: LONG } }) @UseGuards(ThrottlerGuard) ${AT}`);
+n++;
+if (Date.now() - began > 10_000) { failed++; console.log(`FAIL  a long tracker is read in no time  (${Date.now() - began} ms)`); }
 told('nothing of numbers where the route has none', /ThrottlerGuard/, /@Throttle at/, `@UseGuards(ThrottlerGuard) ${AT}`);
 told('what can turn the limit off', /; skipIf at src\/app\.module\.ts:\d+ can turn it off/, null, `${BY} @UseGuards(ThrottlerGuard) ${AT}`, { 'src/app.module.ts': SET['src/app.module.ts'].replace('ThrottlerModule.forRoot([', 'ThrottlerModule.forRoot({ skipIf: () => OFF, throttlers: [').replace(/(limit: Number\(process\.env\.LIMIT\) \})\]\)/, '$1] })') });
 says('one held to less than the rest', 'auth-rate-limit', null, `@Throttle({ default: { limit: 5, ttl: minutes(1) } }) @UseGuards(ThrottlerGuard) ${AT}`, LOGIN);

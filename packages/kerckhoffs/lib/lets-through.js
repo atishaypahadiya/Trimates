@@ -9,7 +9,10 @@ import { SPOOFABLE } from './limits.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class)Method$/.test(n.type);
 // A key written out in the code would stand in the condition that compares with it.
-const MAY_BE_KEY = /(['"`])(?=[^'"`]{12,}\1|[^'"`]*\d[^'"`]*\1)[^'"`]+\1/;
+const LITERAL = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/g;
+// A quote left over means that the pairs were not read right.
+const mayBeKey = (text) => /['"`]/.test(text.replace(LITERAL, '')) || (text.match(LITERAL) ?? []).some((q) => q.length >= 14 || /\d/.test(q));
+export const HIDDEN = "a part of the line isn't shown, because it looks like a key";
 
 const programs = new Map();
 function read(root, file) {
@@ -51,12 +54,15 @@ export function letsThrough(root, file, line) {
     look(fn, []);
   }
   const ways = [...on.values()].sort((a, b) => a.line - b.line);
-  return { cond, on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, fields: test ? fieldsOf(fn, test, at) : null, set: test ? setBy(it, test) : null, ends: !at || endsThere(at, way) };
+  return { cond, hidden: !!test && !cond && keyIn(it.text, test), on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, fields: test ? fieldsOf(fn, test, at) : null, set: test ? setBy(it, test) : null, ends: !at || endsThere(at, way) };
 }
 
 // Where a function of this name stands, what it catches itself and what can still throw out of it, as a clause
 // of a sentence. Empty where two could be meant.
 const nameOf = (n) => { const c = bare(n.callee); return c.type === 'Identifier' ? c.name : /MemberExpression$/.test(c.type) && !c.computed ? c.property.name : null; };
+const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
+const QUIET = /^(?:log|error|warn|info|debug)$/;
+const handedBack = (n) => { const q = bare(n); return q.type === 'ConditionalExpression' ? [...handedBack(q.consequent), ...handedBack(q.alternate)] : q.type === 'LogicalExpression' ? [...handedBack(q.left), ...handedBack(q.right)] : q.type === 'SequenceExpression' ? handedBack(q.expressions.at(-1)) : isCall(q) ? [q] : []; };
 export function holdsOwn(root, files, name) {
   const found = [];
   for (const file of files) {
@@ -78,37 +84,81 @@ export function holdsOwn(root, files, name) {
   const look = (n, held) => {
     if (n !== fn && isFn(n)) return;
     if (n.type === 'TryStatement' && n.handler) { caught.push(n); look(n.block, true); look(n.handler, held); if (n.finalizer) look(n.finalizer, held); return; }
-    if (!held && n.type === 'ThrowStatement') past.push(`throws at line ${n.loc.start.line}`);
-    if (!held && n.type === 'AwaitExpression') past.push(`waits for ${bare(n.argument).type === 'CallExpression' && nameOf(bare(n.argument)) ? `${nameOf(bare(n.argument))}()` : 'something'} at line ${n.loc.start.line}`);
+    const line = n.loc.start.line;
+    if (!held && n.type === 'ThrowStatement') past.push(`throws at line ${line}`);
+    if (!held && n.type === 'ForOfStatement' && n.await) past.push(`waits for something at line ${line}`);
+    if (!held && n.type === 'AwaitExpression') {
+      const of = bare(n.argument);
+      const name = isCall(of) ? nameOf(of) : null;
+      past.push(`waits for ${name ? `${name}()` : 'something'} at line ${line}`);
+      for (const c of isCall(of) ? children(of) : [of]) look(c, held);
+      return;
+    }
+    // A catch never sees what goes wrong in a promise that is handed back without a wait.
+    if (n.type === 'ReturnStatement' && n.argument && held) for (const c of handedBack(n.argument)) past.push(`hands back ${nameOf(c) ?? 'a call'}() without waiting for it at line ${c.loc.start.line}`);
+    if (!held && (isCall(n) || n.type === 'NewExpression') && !(nameOf(n) && QUIET.test(nameOf(n)))) past.push(`calls ${nameOf(n) ?? 'something'}${nameOf(n) ? '()' : ''} at line ${line}`);
     for (const c of children(n)) look(c, held);
   };
   look(fn, false);
   const at = `${name}() is at ${file}:${fn.loc.start.line}`;
   if (!caught.length) return ` (${at})`;
   const lines = caught.slice(0, 3).map(({ block: { loc } }) => (loc.start.line === loc.end.line ? `line ${loc.start.line}` : `lines ${loc.start.line} to ${loc.end.line}`)).join(' and ');
-  return ` (${at}, and catches what goes wrong in ${lines} itself${past.length ? `; outside of that it ${past.slice(0, 3).join(', ')}${past.length > 3 ? ` and ${past.length - 3} more` : ''}` : ', with no wait and no throw outside of that'})`;
+  return ` (${at}, and catches what goes wrong in ${lines} itself${past.length ? `; outside of that it ${past.slice(0, 3).join(', ')}${past.length > 3 ? ` and ${past.length - 3} more` : ''}` : ', with no call, no wait and no throw outside of that'})`;
 }
-// The pieces that a function puts into markup, and which of them go through none of the functions named as an
-// escape. null where it makes no markup.
+// The pieces that a function puts into the markup it gives back, and which of them go through none of the
+// functions named as an escape. What it gives back is followed from its return through the names of its own;
+// whatever was not followed counts as a piece that goes through none.
 export function piecesOf(fn, text, escapes) {
   let all = 0;
   const loose = [];
-  const piece = (n) => {
+  const seen = new Set();
+  const open = (q) => { all++; loose.push({ said: short(text, q) ?? 'a longer piece', line: q.loc.start.line }); };
+  const walk = (n, see) => { see(n); for (const c of children(n)) walk(c, see); };
+  const returned = (f) => { if (f.body.type !== 'BlockStatement') return [f.body]; const out = []; const look = (n) => { if (n !== f && isFn(n)) return; if (n.type === 'ReturnStatement' && n.argument) out.push(n.argument); for (const c of children(n)) look(c); }; look(f.body); return out; };
+  const ofName = (q) => {
+    if (seen.has(q.name)) return;
+    seen.add(q.name);
+    const put = [];
+    let list = false;
+    let made = 0;
+    let uses = 0;
+    let known = 0;
+    const own = (n) => n?.type === 'Identifier' && n.name === q.name;
+    walk(fn, (n) => {
+      if (own(n)) uses++;
+      if (n.type === 'VariableDeclarator' && own(n.id)) { made++; known++; if (n.init) { put.push(n.init); list ||= bare(n.init).type === 'ArrayExpression'; } }
+      if (n.type === 'AssignmentExpression' && own(n.left)) { known++; put.push(n.right); }
+      if (isCall(n) && own(bare(n.callee).object)) { const name = nameOf(n); if (/^(?:push|unshift)$/.test(name ?? '')) { known++; put.push(...n.arguments); } else if (name === 'join') known++; }
+      if (n.type === 'ReturnStatement' && n.argument && own(bare(n.argument))) known++;
+    });
+    // A list can be filled by whoever else it is handed to.
+    if (!made || list && uses > known) return open(q);
+    put.forEach((n) => piece(n, q.name));
+  };
+  const piece = (n, self = null) => {
     const q = bare(n);
-    if (/Literal$/.test(q.type) && q.type !== 'TemplateLiteral') return;
-    if (q.type === 'TemplateLiteral') return q.expressions.forEach(piece);
-    if (q.type === 'ConditionalExpression') { piece(q.consequent); piece(q.alternate); return; }
-    if (q.type === 'LogicalExpression') { if (q.operator !== '&&') piece(q.left); piece(q.right); return; }
-    if (q.type === 'BinaryExpression' && q.operator === '+') { piece(q.left); piece(q.right); return; }
-    all++;
-    if (!(q.type === 'CallExpression' && escapes.test(nameOf(q) ?? ''))) loose.push({ said: short(text, q) ?? 'a longer piece', line: q.loc.start.line });
+    if (q.type === 'TemplateLiteral') return q.expressions.forEach((e) => piece(e, self));
+    if (/Literal$/.test(q.type)) return;
+    if (q.type === 'ConditionalExpression') { piece(q.consequent, self); piece(q.alternate, self); return; }
+    if (q.type === 'LogicalExpression') { if (q.operator !== '&&') piece(q.left, self); piece(q.right, self); return; }
+    if (q.type === 'BinaryExpression' && q.operator === '+') { piece(q.left, self); piece(q.right, self); return; }
+    if (q.type === 'ArrayExpression') { q.elements.filter(Boolean).forEach((e) => piece(e, self)); return; }
+    if (q.type === 'Identifier') { if (q.name !== self) ofName(q); return; }
+    if (isCall(q)) {
+      const name = nameOf(q) ?? '';
+      if (escapes.test(name)) { all++; return; }
+      const on = bare(bare(q.callee).object ?? q.callee);
+      if (name === 'join' && q.arguments.every((a) => a.type === 'StringLiteral')) {
+        if (isCall(on) && nameOf(on) === 'map' && isFn(on.arguments[0] ?? {})) { returned(on.arguments[0]).forEach((e) => piece(e)); return; }
+        if (/^(?:Identifier|ArrayExpression)$/.test(on.type)) { piece(on, self); return; }
+      }
+    }
+    open(q);
   };
-  const look = (n) => {
-    if (n.type === 'AssignmentExpression' && n.operator === '+=') piece(n.right);
-    else if (n.type === 'TemplateLiteral' && n.quasis.some((q) => q.value.raw.includes('<'))) piece(n);
-    else for (const c of children(n)) look(c);
-  };
-  look(fn);
+  const back = returned(fn);
+  const markup = /<[a-z/]/i.test(text.slice(fn.start, fn.end));
+  if (!back.length || !markup) return null;
+  back.forEach((n) => piece(n));
   return all ? { all, loose } : null;
 }
 // The conditions in the function that starts at a line, in the order they stand, and the functions it calls.
@@ -121,13 +171,14 @@ export function conditionsAt(root, file, line) {
   const calls = new Set();
   const look = (n) => {
     if (n.type === 'CallExpression' && n.callee.type === 'Identifier') calls.add(n.callee.name);
-    if (/^(?:IfStatement|ConditionalExpression)$/.test(n.type)) { const said = short(it.text, n.test); if (said) out.push({ said, line: n.test.loc.start.line }); }
+    if (/^(?:IfStatement|ConditionalExpression)$/.test(n.type)) { const said = short(it.text, n.test); if (said || keyIn(it.text, n.test)) out.push({ said: said ?? '', hidden: !said, about: it.text.slice(n.test.start, n.test.end), line: n.test.loc.start.line }); }
     for (const c of children(n)) look(c);
   };
   if (fn) look(fn);
   return { asks: out, calls: [...calls] };
 }
-const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !MAY_BE_KEY.test(said) ? said : null; };
+const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !mayBeKey(said) ? said : null; };
+const keyIn = (text, n) => mayBeKey(text.slice(n.start, n.end));
 const LEAVES = /^(?:Return|Throw)Statement$/;
 const leaves = (n) => LEAVES.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
 // What answers at once, whatever it is asked. Anything else that nobody waits for may be a promise, which always holds.
@@ -202,7 +253,7 @@ function setBy(it, test) {
   const whole = from && it.text.slice(from.start, from.end).replace(/\s+/g, ' ');
   // The name of a header is no key, however long it is.
   const header = whole?.length <= 120 ? /header\w*(?:\.get)?[([]\s*['"]([a-z-]+)['"]\s*[)\]]/i.exec(whole)?.[1] ?? null : null;
-  const filled = from && (header && !MAY_BE_KEY.test(whole.replace(header, '')) ? whole : short(it.text, from));
+  const filled = from && (header && !mayBeKey(whole.replace(header, '')) ? whole : short(it.text, from));
   let others = 0;
   const count = (n) => { if (n.type === 'CallExpression' && n !== asked && bare(n.callee).type === 'MemberExpression' && bare(bare(n.callee).object).name === name) others++; for (const c of children(n)) count(c); };
   count(it.program);

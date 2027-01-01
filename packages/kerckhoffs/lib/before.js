@@ -13,7 +13,7 @@ import { refusals, refusedAt } from './app/judge.js';
 import { apps } from './app/index.js';
 import { nestOf } from './nest.js';
 import { currentScan } from './scope.js';
-import { forgetRead, holdsOwn, letsThrough } from './lets-through.js';
+import { forgetRead, HIDDEN, holdsOwn, letsThrough } from './lets-through.js';
 
 const AWAY = [401, 403, 429];
 const HARMLESS = new Set(['cors', 'helmet', 'logger', 'secureHeaders', 'prettyJSON', 'compress', 'etag', 'timing', 'requestId']);
@@ -166,7 +166,9 @@ function throttleOf(follow, r, g) {
   };
   const [limit, ttl] = ['limit', 'ttl'].map((k) => { const v = value(k); return v && shown(v); });
   if (!limit || !ttl) return '';
-  const by = /(?:\breturn\s+|=>\s*)([\w$.?!]+)\s*;?\s*\}?\s*$/.exec(value('getTracker') ?? '')?.[1];
+  // Somebody else's code: a long one is not searched.
+  const tracker = (value('getTracker') ?? '').trim();
+  const by = tracker.length <= 300 ? /(?:\breturn|=>) ?([\w$.?!]+) ?;? ?\}?$/.exec(tracker.replace(/\s+/g, ' '))?.[1] : null;
   const made = g.name === 'ThrottlerGuard' || (r.classes?.get(g.name) ?? []).some(({ ctx, range: [a] }) => isName(ctx.tokens[a - 1], 'ThrottlerGuard') || ctx.tokens.slice(Math.max(0, a - 8), a).some((t, i, l) => isName(t, 'extends') && isName(l[i + 1], 'ThrottlerGuard')));
   const off = jsFiles(follow.root).flatMap((f) => { const q = readJs(follow.root, f, []); const k = q?.tokens.some((t) => isName(t, 'ThrottlerModule')) ? q.tokens.findIndex((t, i) => isName(t, 'skipIf') && (isPunct(q.tokens[i + 1], ':') || isPunct(q.tokens[i + 1], '('))) : -1; return k < 0 ? [] : [`${f}:${q.tokens[k].line}`]; })[0];
   return ` (@Throttle at line ${tokens[at[0]].line} gives the route \`limit: ${limit}\` and \`ttl: ${ttl}\`${by ? `, counted by \`${by}\`` : ''}${made ? '' : `, and ${g.name} was not seen to read that`}${off ? `; skipIf at ${off} can turn it off` : ''})`;
@@ -286,10 +288,10 @@ function whatItTurnsOn(root, f) {
   const i = f.message.indexOf(ASIDE);
   const m = REFUSES.exec(i < 0 ? f.message : f.message.slice(0, i));
   const it = m && letsThrough(root, m[1], Number(m[2]));
-  if (!it || !it.cond && !it.on.length) return;
+  if (!it || !it.cond && !it.on.length && !it.hidden) return;
   const where = it.on.length ? `it lets a request on at ${it.on.length > 3 ? `line ${it.on[0]} and ${it.on.length - 1} other places` : it.on.map((l) => `line ${l}`).join(' and ')}` : null;
   const placed = it.cond && it.ways.some((w) => w.after) ? pastIt(it, ASKS[f.check]) : null;
-  const text = placed ? ` At ${m[1]}:${m[2]} a request is refused where \`${it.cond}\`, and ${placed.says}.` : ` At ${m[1]}:${m[2]} a request is refused ${it.cond ? `where \`${it.cond}\`${where ? `, and ${where}` : ''}` : `, and ${where}`}: ${ASKS[f.check] ?? 'see that no stranger gets past that'}.`.replace('refused ,', 'refused,');
+  const text = placed ? ` At ${m[1]}:${m[2]} a request is refused where \`${it.cond}\`, and ${placed.says}.` : ` At ${m[1]}:${m[2]} a request is refused ${it.cond ? `where \`${it.cond}\`${where ? `, and ${where}` : ''}` : `, and ${where}`}: ${ASKS[f.check] ?? 'see that no stranger gets past that'}.`.replace('refused ,', 'refused,').replace('refused, and null', 'refused').concat(it.hidden ? ` Of what it asks there, ${HIDDEN}.` : '');
   f.message = (i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`).replace(' See that nobody gets to the change without it.', '');
   if (placed) f.message = f.message.replace(', and whether it keeps every stranger from the change was not settled', '').replace('the check that stands before it was not judged', placed.open);
   // A check is there: to ask for another would send its reader the wrong way.
@@ -344,6 +346,7 @@ export function nameGuards(root, findings) {
       const g429 = kind === 'often' ? fresh.find((g) => g.answers.includes(429)) : null;
       const where = g429 && (g429.limit ?? g429.at ?? (g429.own ? g429 : null));
       const turnsOn = where ? letsThrough(root, where.file, where.line) : null;
+      if (turnsOn?.hidden) put(` Of what is asked at ${where.file}:${where.line}, ${HIDDEN}.`);
       if (turnsOn?.cond) {
         const { set } = turnsOn;
         const open = [!turnsOn.ends && 'it does not leave there, so what comes after it runs all the same', set?.alone && `nothing else in that file is called on \`${set.name}\`: see that a wrong try is added to it`, set?.header && `a client can write ${set.header} itself, and each new value has a fresh allowance where no proxy writes over it`].filter(Boolean);
