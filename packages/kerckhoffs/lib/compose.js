@@ -47,14 +47,15 @@ function variables(node, file, notes) {
   return out.filter((v) => VARIABLE.test(v.name));
 }
 
-// Whether a service opens a port to other machines: true for a port mapped on
-// every address, false for none, or one on this machine alone.
+// The line on which a service opens a port to other machines: a port mapped on
+// every address. 0 for none, or for one on this machine alone.
 function published(service) {
-  if (str(get(service, 'network_mode')?.value) === 'host') return true;
+  if (str(get(service, 'network_mode')?.value) === 'host') return get(service, 'network_mode').line ?? service.line;
   const ports = get(service, 'ports')?.value;
-  if (ports?.kind !== 'seq') return false;
+  if (ports?.kind !== 'seq') return 0;
   const LOOPBACK = /^(?:127\.|localhost$|\[?::1\]?)/;
-  return ports.items.some((p) => (p.kind === 'map' ? !LOOPBACK.test(str(get(p, 'host_ip')?.value) ?? '') : !LOOPBACK.test(str(p) ?? '')));
+  const open = ports.items.find((p) => (p.kind === 'map' ? !LOOPBACK.test(str(get(p, 'host_ip')?.value) ?? '') : !LOOPBACK.test(str(p) ?? '')));
+  return open ? open.line ?? service.line : 0;
 }
 
 // A path the compose file names, as a root-relative path, or null when it

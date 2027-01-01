@@ -21,10 +21,9 @@
 //     warning: the name is the evidence, not the value. ${VAR} is Compose
 //     filling the value in, not a value. A Resend variable's re_ value is a
 //     key (lib/keys.js, classifyNamed).
-//     Nothing is written by an address with no password in it. Left to a
-//     person: words that say they are fake or to be filled in; a password of words on a
-//     container that opens no port to other machines, or in a compose file
-//     for development, a local database's, and an environment file of tests.
+//     Nothing is written by an address with no password in it, or by the path
+//     of a file. Since the name alone is the evidence, a person decides, and
+//     is told what the file shows: words or not, and which port is open.
 //   - in a Hono or Fastify app: a text in the code that a token is checked
 //     with (hono/jwt, @fastify/jwt, jsonwebtoken, jose), error. A public key
 //     is none.
@@ -50,6 +49,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { secretToken } from './secret-public-prefix.js';
 import { hiding, databaseUrl, doubtOfKey, holdsNoPassword, inTests, isHere, MADE_UP, readable, saysFake } from '../lib/made-up.js';
 import { byHand } from '../lib/by-hand.js';
+import { keepReason } from '../lib/reasons.js';
 import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -76,22 +76,52 @@ const headOf = (text) => { const lines = text.split('\n'); const end = lines.fin
 const TEST_ENV = /(?:^|\/)\.env\.(?:tests?|testing|ci|e2e)(?:\.|$)/i;
 const passwordOf = (value) => databaseUrl(value)?.password ?? value;
 
-// Why the value of a compose variable is not known to guard anything: only for one made of words.
-function doubtInCompose(file, text, v, token) {
-  if (!readable(passwordOf(v.value))) return null;
+const lower = (text) => text[0].toLowerCase() + text.slice(1);
+const UNSEEN = 'whether this file is ever used on a server was not seen';
+const WORDS = 'the value is made of plain words, as a default for a developer\'s own machine is';
+
+// Whether enough speaks against the value of a compose variable to leave it to a person: only for one made of words.
+function weakInCompose(file, text, v, token) {
+  if (!readable(passwordOf(v.value))) return false;
   const url = databaseUrl(v.value);
-  if (url && v.services.some((s) => s.name.toLowerCase() === url.host)) return 'it is the password of a container in this file, which other machines reach only if that container opens a port, and whether this file is ever used on a server was not seen';
-  if (FOR_DEV.test(file) || SAYS_DEV.test(headOf(text))) return 'the value is made of words in a file that says it is for development, and whether it is ever used on a server was not seen';
-  if (v.svc.environment.some((e) => e.name === 'NODE_ENV' && /^dev/i.test(e.value ?? '')) || /local|(?:^|[^a-z])dev(?:elop\w*|pass\w*|secret|only)?(?:[^a-z]|$)/i.test(v.value)) return 'the value is made of words for a service that runs in development, and whether it is ever used on a server was not seen';
-  if (/PASS/.test(token) && !v.svc.published) return 'the value is made of words, and the service opens no port to other machines, so only what runs beside it can use it';
-  return null;
+  return !!url && v.services.some((s) => s.name.toLowerCase() === url.host) || FOR_DEV.test(file) || SAYS_DEV.test(headOf(text))
+    || v.svc.environment.some((e) => e.name === 'NODE_ENV' && /^dev/i.test(e.value ?? '')) || /local|(?:^|[^a-z])dev(?:elop\w*|pass\w*|secret|only)?(?:[^a-z]|$)/i.test(v.value)
+    || /PASS/.test(token) && !v.svc.published;
+}
+function weakInEnv(file, value) {
+  const url = databaseUrl(value);
+  return TEST_ENV.test(file) || inTests(file) || !!url && isHere(url.host) && readable(url.password);
+}
+
+// What was seen and not seen of the value of a compose variable.
+function doubtInCompose(file, text, v) {
+  const url = databaseUrl(v.value);
+  const of = url && v.services.find((s) => s.name.toLowerCase() === url.host);
+  const svc = of || v.svc;
+  const reach = svc.published ? `${of ? `${svc.name}, the service it opens,` : 'its service'} opens a port to other machines at ${file}:${svc.published}` : `${of ? `${svc.name}, the service it opens,` : 'its service'} opens no port to other machines in this file`;
+  const words = readable(passwordOf(v.value));
+  if (FOR_DEV.test(file) || SAYS_DEV.test(headOf(text))) return `the file says it is for development or tests, ${reach}, and ${UNSEEN}`;
+  return words ? `${WORDS}; ${reach}, and ${UNSEEN}` : `what the value opens was not seen; ${reach}, and ${UNSEEN}`;
 }
 function doubtInEnv(file, value) {
   if (TEST_ENV.test(file) || inTests(file)) return 'it is in an environment file for tests, and whether anything outside them takes the same value was not seen';
   const url = databaseUrl(value);
-  if (url && isHere(url.host) && readable(url.password)) return 'it is the password, made of words, of a database on the same machine or container network, and whether this file is ever used on a server was not seen';
+  if (url && isHere(url.host) && readable(url.password)) return `it is the password, made of words, of a database on the same machine or container network, and ${UNSEEN}`;
+  if (FOR_DEV.test(file)) return `the file is by its name for development, and ${UNSEEN}`;
+  return readable(passwordOf(value)) ? `${WORDS}, and ${UNSEEN}` : `what the value opens was not seen, and ${UNSEEN}`;
+}
+
+// Why a text in the form of a key is not known to be one in use, by the file it stands in.
+function doubtByFile(file) {
+  if (/(?:^|\/)(?:\.gitleaks\.toml|\.gitleaksignore|\.secrets\.baseline|\.?trufflehog[^/]*|\.gitguardian\.ya?ml)$/i.test(file)) return 'it stands in the settings of a program that looks for secrets, where the texts that it should pass over are listed';
+  if (TEST_ENV.test(file)) return 'it is in an environment file for tests, and whether anything outside them takes the same value was not seen';
+  if (/(?:^|\/)supabase\/config\.toml$/.test(file)) return 'this file sets up the Supabase that runs on a developer\'s own machine, and whether its values are sent to a hosted project too was not seen';
+  if (/(?:^|[/._-])(?:seeds?|demo)(?=[/._-])/i.test(file)) return 'by its name the file holds data to try the app with, and whether the value was ever issued was not seen';
   return null;
 }
+
+const MADE_UP_PLACE = /(?:^|\/)(?:tests?|__tests__|spec|examples?|samples?|docs?|fixtures?|mocks?|seeds?|e2e|scripts?)\/|\.(?:test|spec)\.[a-z]+$|\.mdx?$/i;
+const OFTEN = 'it stands in a test, an example, a script or a document, where such a text is often made up, and whether it was ever issued was not seen';
 
 export function run(root) {
   const findings = [];
@@ -149,7 +179,7 @@ export function run(root) {
     const lineAt = (i) => { let n = 0; let at = 0; while (n < lines.length && at + lines[n].length + 1 <= i) { at += lines[n].length + 1; n++; } return { line: n + 1, column: i - at + 1 }; };
     const compose = composed.has(file);
     const env = isEnvFile(basename(file)) || envNamed.has(file);
-    const vars = env ? parse(text) : compose ? composed.get(file).map((v) => ({ ...v, value: written(v.value, { dialect: 'compose' }) })).filter((v) => v.value !== null) : [];
+    const vars = env ? parse(text) : compose ? composed.get(file).map((v) => ({ ...v, filled: /\$\{\w+:?-/.test(v.value ?? ''), value: written(v.value, { dialect: 'compose' }) })).filter((v) => v.value !== null) : [];
     // A compose file stays committed: its fix is Compose's own way in.
     const keepOut = (name) => (compose
       ? `write ${name ? `${name}: \${${name}}` : 'the value as ${NAME}'} in the compose file, which Compose fills in from the shell or from an .env file that .gitignore covers, or make it a secret (a top-level secrets: entry, named under the service's secrets:)`
@@ -169,7 +199,9 @@ export function run(root) {
       if (k.key.public) continue;
       if (k.key.test && TESTY.test(file)) continue;
       keyLines.add(at.line);
-      const doubt = doubtOfKey(k.key, k.value, file);
+      const byFile = local ? null : doubtByFile(file);
+      const doubt = doubtOfKey(k.key, k.value, file) ?? (byFile ? { why: byFile } : null);
+      const often = !doubt && MADE_UP_PLACE.test(file);
       const tag = variable ?? `${k.key.issuer}-${k.key.kind}`;
       counts[tag] = (counts[tag] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
@@ -182,6 +214,8 @@ export function run(root) {
         fingerprint: fingerprint(CHECK, file, tag, String(counts[tag])),
         message: local
           ? `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. ${localFix}`
+          : doubt || often
+          ? `${file}:${at.line} holds a text in the form of ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. If it was ever a real one, anyone who can read the repository ${misuse(k.key)}, and it stays in history after the file changes. Then ${lower(rotation(k.key))}, and keep the new one out of the repository: ${keepOut(variable)}.`
           : `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository ${misuse(k.key)}, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: ${keepOut(variable)}.`,
         floor: 'security',
         detection: [env ? 'config' : 'static'],
@@ -198,7 +232,7 @@ export function run(root) {
           fix: { kind: 'guided', locations: [...locations, ...copies], note: local ? localFix : `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers), ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
         }, file),
       }, { forbidden: hiding(k.value, file, variable) });
-      findings.push(doubt?.safe ? aside(said, doubt.safe) : doubt?.why && !local ? byHand(said, doubt.why) : said);
+      findings.push(doubt?.safe ? aside(said, doubt.safe) : doubt?.why && !local ? byHand(said, doubt.why) : keepReason(said, often ? OFTEN : null));
     }
     if (!(env || compose) || EXAMPLE.test(file)) return;
     const names = {};
@@ -215,10 +249,15 @@ export function run(root) {
         if (secretToken(v.name, 'x')) proved({ check: CHECK, file, line: v.line }, 'nothing is written there, or only what another variable fills in', { file, line: v.line });
         continue;
       }
+      if (/(?:DIR|PATH|FILE|FOLDER)$/.test(v.name) && /^(?:\.{0,2}\/)[\w./-]*$/.test(v.value ?? '') && secretToken(v.name, 'x')) {
+        proved({ check: CHECK, file, line: v.line }, 'the value is the path of a file or a folder, and not what is in it', { file, line: v.line });
+        continue;
+      }
       const token = secretToken(v.name, v.value);
       if (!token && secretToken(v.name, 'x')) proved({ check: CHECK, file, line: v.line }, 'the value is a yes or a no, or one its issuer documents as no secret', { file, line: v.line });
       if (!token || holdsNoPassword(v.value) && proved({ check: CHECK, file, line: v.line }, 'the address has no password in it', { file, line: v.line })) continue;
-      const why = local ? null : compose ? doubtInCompose(file, text, v, token) : doubtInEnv(file, v.value);
+      const why = local ? null : compose ? doubtInCompose(file, text, v) : doubtInEnv(file, v.value);
+      const weak = compose ? weakInCompose(file, text, v, token) : weakInEnv(file, v.value);
       names[v.name] = (names[v.name] ?? 0) + 1;
       const locations = [{ file, line: v.line }];
       const said = finding({
@@ -226,7 +265,7 @@ export function run(root) {
         check: CHECK,
         severity: local ? 'info' : 'warning',
         fingerprint: fingerprint(CHECK, file, v.name, ...(names[v.name] > 1 ? [String(names[v.name])] : [])),
-        message: `${file}:${v.line} sets ${v.name}, a name that says ${/^[A-Z_]+$/.test(token) ? token.replace(/_/g, ' ').toLowerCase() : token}, to a value, and the file is ${state}. Kerckhoffs does not recognise the value as a key, so only the name says it is secret. ${local ? localFix : `If it is, rotate it and move it out of the repository: ${compose ? keepOut(v.name) : `read it from the environment, add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}, and commit only an example file with empty values`}.`}`,
+        message: `${file}:${v.line} sets ${v.name}, a name that says ${/^[A-Z_]+$/.test(token) ? token.replace(/_/g, ' ').toLowerCase() : token}, to ${v.filled ? 'a value that is used where nothing else is given' : 'a value'}, and the file is ${state}. ${databaseUrl(v.value)?.password ? 'The value is the address of a database, with a password in it.' : 'The value is in no form of a key that Kerckhoffs knows, so only the name says it is secret.'} ${local ? localFix : `If it opens anything that matters, rotate it and move it out of the repository: ${compose ? keepOut(v.name) : `read it from the environment, add the file to .gitignore${isTracked ? ' and untrack it (git rm --cached)' : ''}, and commit only an example file with empty values`}.`}`,
         floor: 'security',
         detection: ['config'],
         rules: ['SEC-04'],
@@ -241,7 +280,7 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: local ? localFix : compose ? `If the value is a real secret, rotate it; then ${keepOut(v.name)}.` : 'If the value is a real secret, rotate it; then keep it in the environment the app runs in, add the file to .gitignore, and commit only an example file with empty values.' },
         }, file),
       }, { forbidden: hiding(v.value, file, v.name) });
-      findings.push(PLACEHOLDER.test(v.value) ? aside(said, FILLER) : saysFake(v.value) ? aside(said, MADE_UP) : why ? byHand(said, why) : said);
+      findings.push(PLACEHOLDER.test(v.value) && !/^(?:password|secret|test|example)$/i.test(v.value) ? aside(said, FILLER) : saysFake(v.value) ? aside(said, MADE_UP) : why && weak ? byHand(said, why) : keepReason(said, why));
     }
   });
   // A token of a Hono or Fastify app held against a text in the code: whoever
