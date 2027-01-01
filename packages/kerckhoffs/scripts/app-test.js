@@ -576,6 +576,17 @@ for (const [name, line] of [
   const mounted = at('mounted', { 'src/pots.js': router, 'src/plugin.js': plug("const app = new Hono()\napp.route('/kiln', pots)\nexport default app\n") }, ['unauthenticated-write']);
   ok('true: the same router where its mount is read is', mounted.length === 1 && !mounted[0].kerckhoffs.notJudged && /\/kiln\/pots/.test(mounted[0].message), JSON.stringify(mounted.map((f) => f.message)));
 
+  // The list stands in one of two answers, and the other was sent away above.
+  const walks = (turn) => `${P}const who = async (c) => { const key = c.req.header('x-key'); if (key !== process.env.DESK_KEY) return { ok: false }; return { ok: true, marks: [] } }
+const desk = async (c, next) => { const got = await who(c); ${turn}for (const mark of got.marks) c.header('x-mark', mark); await next() }
+const app = new Hono()
+app.use('/desk/*', desk)
+app.delete('/desk/:id', async (c) => { await db.query('DELETE FROM grants WHERE id = $1', [c.req.param('id')]); return c.json({}) })
+app.delete('/shelf/:id', async (c) => { await db.query('DELETE FROM grants WHERE id = $1', [c.req.param('id')]); return c.json({}) })
+export default app\n`;
+  const reached = (files) => { at('walks', files, ['deny-by-default']); return apps(join(DIR, 'walks')).routes.map((r) => `${r.path} ${r.trace.events.some((e) => e.own && e.type === 'respond')} ${[...r.trace.gates.keys()].length}`).join(', '); };
+  const walkedOn = reached({ 'index.js': walks('if (!got.ok) return c.json({}, 401); ') });
+  ok('a loop in a guard over what only its good answer holds does not end the reading', walkedOn === '/desk/:id true 1, /shelf/:id true 0', walkedOn);
   // A check that stands there is named, where it could not be judged.
   const swap = (look) => `${P}const app = new Hono()\napp.delete('/keys/:id', async (c) => { const sent = await c.req.json(); ${look}await db.query('DELETE FROM grants WHERE id = $1', [c.req.param('id')]); return c.json({}) })\nexport default app\n`;
   const looked = at('looked', { 'index.js': swap("const { rows } = await db.query('SELECT id FROM partners WHERE name = $1 AND seal = $2', [sent.name, sent.seal]); if (!rows[0]) return c.json({}, 404); ") }, ['unauthenticated-write']);

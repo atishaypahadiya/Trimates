@@ -872,7 +872,11 @@ export class Evaluator {
     // for (const [i, line] of body.lines.entries())
     if (v.name === 'entries' && v.recv?.src?.in === 'body' && v.recv.src.path.length) return Object.assign(arr([x({ name: 'index' }), this.element(v.recv)]), { pair: true });
     if (v.k === 'map') { const all = [...(v.pairs ?? []).map((p) => (v.set ? p.items[0] : p)), ...[...v.map].map(([k, w]) => (v.set ? ofKey(k) : arr([ofKey(k), w]))), ...(v.of ? [this.element(v.of)] : [])]; return all.length ? any(all.map((i) => ({ v: i, facts: NONE }))) : x({ name: '[]', deps: v.of ? [v.of] : [] }); }
-    if (v.k === 'any') return any(v.alts.map((a) => ({ v: this.element(a.v), facts: a.facts })));
+    if (v.k === 'any') {
+      // Nothing goes through null or undefined: whoever gets to the body came with one of the others.
+      const some = v.alts.filter((a) => a.v.k !== 'c' || a.v.v !== null && a.v.v !== undefined);
+      return any((some.length ? some : v.alts).map((a) => ({ v: this.element(a.v), facts: a.facts })));
+    }
     if (v.list?.k) return any([{ v: this.element(v.list), facts: v.holding ?? NONE }]);
     // body.contacts.slice(0, 500), gone through: a list and not a text.
     if (v.name === 'slice' && v.pure && v.recv?.src) return this.element(v.recv);
