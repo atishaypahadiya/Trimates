@@ -189,7 +189,7 @@ is('where a check stands, the advice is to look at it and not to add one', /^Loo
 const holed = turns("  if (c.req.header('X-Preview')) return await next();\n  if (!(await same(c.req.header('X-Key'), c.env.KEY))) return c.json({}, 401);\n  await next();");
 is('a check with a way round it is reported still, and the line of that way is named', /changes data/.test(holed) && /comes after that\. It also lets a request on at line 4, where `c\.req\.header\('X-Preview'\)`, without that question/.test(holed), holed);
 const only = turns("  const userId = given(c.env.PROPS);\n  if (!userId) return c.json({}, 401);\n  await next();");
-is('where the only way on comes after the refusal, what is left is where its name is filled', /where `!userId`, and the only way on \(line 6\) comes after that\. `userId` is filled at line 4: see that a stranger cannot fill it\./.test(only) && /was not followed to its start/.test(only) && !/was not settled/.test(only), only);
+is('where the only way on comes after the refusal, what is left is where its name is filled', /where `!userId`, and the only way on \(line 6\) comes after that\. `userId` is `given\(c\.env\.PROPS\)` \(line 4\): see that a stranger cannot fill it\./.test(only) && /whether a stranger can fill `userId` was not judged/.test(only) && !/was not settled/.test(only), only);
 for (const [what, guard] of [
   ['answers and does not leave', "  const userId = given(c.env.PROPS);\n  if (!userId) { c.json({}, 401); }\n  await next();"],
   ['asks a promise that nobody waits for', "  const userId = given(c.env.PROPS);\n  const check = async (id) => id === c.env.KEY;\n  if (!check(userId)) return c.json({}, 401);\n  await next();"],

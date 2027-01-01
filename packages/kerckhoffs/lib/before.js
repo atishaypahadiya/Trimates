@@ -13,7 +13,7 @@ import { refusals, refusedAt } from './app/judge.js';
 import { apps } from './app/index.js';
 import { nestOf } from './nest.js';
 import { currentScan } from './scope.js';
-import { forgetRead, HIDDEN, holdsOwn, letsThrough } from './lets-through.js';
+import { comesFrom, forgetRead, HIDDEN, holdsOwn, letsThrough } from './lets-through.js';
 
 const AWAY = [401, 403, 429];
 const HARMLESS = new Set(['cors', 'helmet', 'logger', 'secureHeaders', 'prettyJSON', 'compress', 'etag', 'timing', 'requestId']);
@@ -276,12 +276,12 @@ const ASKS = { csrf: 'see whether that asks where the request comes from', 'clie
 const lines = (ways) => `${ways.length > 1 ? 'lines' : 'line'} ${ways.map((w) => w.line).join(' and ').replace(/ and (?=.* and )/g, ', ')}`;
 // The ways on that come after the refusal are held by it, and what is left to look at is the others, or where the
 // name it turns on is filled.
-function pastIt({ ways, from }, asks) {
+function pastIt({ ways, from }, asks, source = '') {
   const held = ways.filter((w) => w.after);
   const past = ways.filter((w) => !w.after);
   const first = `${past.length ? `what goes on at ${lines(held)} comes` : ways.length > 1 ? `every way on (${lines(held)}) comes` : `the only way on (${lines(held)}) comes`} after that`;
   if (past.length) return { says: `${first}. It also lets a request on at ${past.slice(0, 3).map((w) => `line ${w.line}${w.where ? `, where ${w.where}` : ''}`).join(', and at ')}${past.length > 3 ? ` and ${past.length - 3} other places` : ''}, without that question: ${asks ?? 'see that no stranger gets there'}`, open: 'who gets on without that question was not judged' };
-  return { says: `${first}${from ? `. \`${from.name}\` is filled at line ${from.line}` : ''}: ${asks ?? (from ? 'see that a stranger cannot fill it' : 'see that a stranger cannot pass that')}`, open: from ? `where \`${from.name}\` comes from was not followed to its start` : 'what a request has to have to pass it was not judged' };
+  return { says: `${first}${from ? source ? `.${source.slice(0, -1)}` : `. \`${from.name}\` is filled at line ${from.line}` : ''}: ${asks ?? (from ? 'see that a stranger cannot fill it' : 'see that a stranger cannot pass that')}`, open: from ? source ? `whether a stranger can fill \`${from.name}\` was not judged` : `where \`${from.name}\` comes from was not followed to its start` : 'what a request has to have to pass it was not judged' };
 }
 function whatItTurnsOn(root, f) {
   if (!f.kerckhoffs?.byHand || f.detection.includes('live') || !(WHO.has(f.check) || f.check === 'csrf') || f.check === 'route-callers') return;
@@ -290,7 +290,7 @@ function whatItTurnsOn(root, f) {
   const it = m && letsThrough(root, m[1], Number(m[2]));
   if (!it || !it.cond && !it.on.length && !it.hidden) return;
   const where = it.on.length ? `it lets a request on at ${it.on.length > 3 ? `line ${it.on[0]} and ${it.on.length - 1} other places` : it.on.map((l) => `line ${l}`).join(' and ')}` : null;
-  const placed = it.cond && it.ways.some((w) => w.after) ? pastIt(it, ASKS[f.check]) : null;
+  const placed = it.cond && it.ways.some((w) => w.after) ? pastIt(it, ASKS[f.check], it.from ? comesFrom(root, m[1], Number(m[2]), it.from.name) : '') : null;
   const text = placed ? ` At ${m[1]}:${m[2]} a request is refused where \`${it.cond}\`, and ${placed.says}.` : ` At ${m[1]}:${m[2]} a request is refused ${it.cond ? `where \`${it.cond}\`${where ? `, and ${where}` : ''}` : `, and ${where}`}: ${ASKS[f.check] ?? 'see that no stranger gets past that'}.`.replace('refused ,', 'refused,').replace('refused, and null', 'refused').concat(it.hidden ? ` Of what it asks there, ${HIDDEN}.` : '');
   f.message = (i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`).replace(' See that nobody gets to the change without it.', '');
   if (placed) f.message = f.message.replace(', and whether it keeps every stranger from the change was not settled', '').replace('the check that stands before it was not judged', placed.open);

@@ -9,7 +9,7 @@
 // Usage: node scripts/unit-test.js      exit 0 only when everything passes
 
 import { alike } from '../lib/alike.js';
-import { conditionsAt, switchedBy } from '../lib/lets-through.js';
+import { comesFrom, conditionsAt, holdsOwn, switchedBy } from '../lib/lets-through.js';
 import { holdsOrigin } from '../lib/origin-pattern.js';
 import { readFileSync, readdirSync, mkdirSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -4637,6 +4637,31 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ].entries()) {
     const names = files.map((text, k) => { writeFileSync(join(dir, `s${i}-${k}.ts`), text); return `s${i}-${k}.ts`; });
     said(label, switchedBy(dir, names, 'inner').map((x) => `${x.line} ${x.said}${x.is ? ` <${x.is[1]}>` : ''}`).join('; '), want);
+  }
+  for (const [i, [label, body, want]] of [
+    ['where a name comes from is followed through its consts', 'const props = propsOf(c.executionCtx);\nconst who = props.id;', ' `who` is `props.id` (line 3), and `props` is `propsOf(c.executionCtx)` (line 2).'],
+    ['one that the request brings is said to be', "const who = c.req.header('x-who');", " `who` is `c.req.header('x-who')` (line 2), which the request itself brings."],
+    ['the same behind a name', 'const all = req.headers;\nconst who = all.id;', ' `who` is `all.id` (line 3), and `all` is `req.headers` (line 2), which the request itself brings.'],
+    ['one that is looked up with what the request brings is not said to be brought', 'const who = await sessionOf(req.headers.cookie);', ' `who` is `sessionOf(req.headers.cookie)` (line 2).'],
+    ['nor is one that is asked about beside it', "const who = c.req.header('x-who') && known(id);", " `who` is `c.req.header('x-who') && known(id)` (line 2)."],
+    ['what the function that gives it gives back is said', 'const who = ownerOf(c);', ' `who` is `ownerOf(c)` (line 2); ownerOf() at near.ts:1 gives back `c.executionCtx.props`.'],
+    ['one that is written twice is not said', "let who = own();\nwho = c.req.query('who');", ''],
+    ['one that looks like a key is not shown', "const who = same('k9Lm2QxTr7Vw4Zp1');", ''],
+    ['the query that fills it is said', "const sql = 'select owner from boats where id = $1';\nconst who = await db.query(sql, [id]);", ' `who` is `db.query(sql, [id])` (line 3), and `sql` is `select owner from boats where id = $1`.'],
+  ].entries()) {
+    writeFileSync(join(dir, 'near.ts'), 'export function ownerOf(c) { return c.executionCtx.props; }\n');
+    writeFileSync(join(dir, `f${i}.ts`), `import { ownerOf } from './near.js';export async function f(c, req, id) {\n${body}\n}\n`);
+    said(label, comesFrom(dir, `f${i}.ts`, 1 + body.split('\n').length, 'who'), want);
+  }
+  for (const [i, [label, body, all]] of [
+    ['a helper that catches everything itself is said to', "try { await db.put(x); } catch (e) { console.error('no', e); }", true],
+    ['one that throws on is not', 'try { await db.put(x); } catch (e) { throw e; }', false],
+    ['one that asks the database again in its catch is not', 'try { await db.put(x); } catch (e) { await db.log(e); }', false],
+    ['one with a call before its try is not', 'open(x);\ntry { await db.put(x); } catch (e) {}', false],
+    ['one that hands a promise back unwaited is not', 'try { return db.put(x); } catch (e) {}', false],
+  ].entries()) {
+    writeFileSync(join(dir, `h${i}.ts`), `export async function take${i}(x) {\ntry { one(x); } catch {}\nawait keep(x);\n}\nasync function keep(x) {\n${body}\n}\n`);
+    said(label, String(/waits for keep\(\) at line 3, which catches all that goes wrong in it itself \(line 5\)/.test(holdsOwn(dir, [`h${i}.ts`], `take${i}`))), String(all));
   }
 }
 

@@ -1,7 +1,7 @@
 // What a check that was seen to refuse turns on, and where it lets a request on: the two places
 // that settle whether it holds. Said, never judged.
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { decode } from './isolate.js';
 import { parseText } from './parse.js';
 import { bare, children } from './flow.js';
@@ -62,6 +62,85 @@ export function letsThrough(root, file, line) {
 const nameOf = (n) => { const c = bare(n.callee); return c.type === 'Identifier' ? c.name : /MemberExpression$/.test(c.type) && !c.computed ? c.property.name : null; };
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
 const QUIET = /^(?:log|error|warn|info|debug)$/;
+// The one function of this name in a file, where it is written there once.
+function onlyHere(program, name) {
+  const found = [];
+  const look = (n) => { const key = n.key ?? n.id; const fn = isFn(n) ? n : isFn(n.init ?? n.value ?? {}) ? n.init ?? n.value : null; if (fn && key?.name === name) found.push(fn); for (const c of children(n)) look(c); };
+  look(program);
+  const fns = [...new Set(found)];
+  return fns.length === 1 ? fns[0] : null;
+}
+// Whether the whole of a function stands in one try, and nothing in its catch can go wrong but a line in the log.
+function catchesAll(fn) {
+  const body = fn?.body?.type === 'BlockStatement' ? fn.body.body : [];
+  if (!fn?.async || fn.generator || fn.params.some((p) => p.type !== 'Identifier') || body.length !== 1 || body[0].type !== 'TryStatement' || !body[0].handler || body[0].finalizer) return false;
+  let loose = false;
+  const inTry = (n) => { if (isFn(n)) return; if (n.type === 'ReturnStatement' && n.argument && handedBack(n.argument).length) loose = true; for (const c of children(n)) inTry(c); };
+  const inCatch = (n) => { if (/^(?:Throw|Await|New|Yield)/.test(n.type) || isCall(n) && !(QUIET.test(nameOf(n) ?? '') && bare(bare(n.callee).object ?? {})?.name === 'console')) loose = true; for (const c of children(n)) inCatch(c); };
+  inTry(body[0].block);
+  inCatch(body[0].handler.body);
+  return !loose;
+}
+// Where the value of a name comes from, step by step through the consts of its function, as a sentence. Empty where it
+// is written more than once or its line may hold a key.
+// A value that is only asked for with something of the request, as a session is, is not what the request brings.
+const BROUGHT = /^(?:req|request|ctx\.req|c\.req)\??\.(?:headers?|query|param|params|body|json|cookies?|formData|parseBody)\b/;
+const WITH = ['', '.ts', '.tsx', '.js', '.mjs', '/index.ts', '/index.js'];
+// What a function that is imported from beside this file gives back, where it gives back one thing.
+function givesBack(root, file, program, name) {
+  let from = null;
+  for (const n of program.body ?? []) if (n.type === 'ImportDeclaration' && /^\.\.?\//.test(n.source.value)) for (const s of n.specifiers) if (s.type === 'ImportSpecifier' && s.local.name === name && s.imported.name === name) from = n.source.value;
+  const base = from && join(dirname(file), from);
+  const at = from ? [base, base.replace(/\.[cm]?js$/, '')].flatMap((b) => WITH.map((e) => b + e)).find((f) => !f.startsWith('..') && /\.[cm]?[jt]sx?$/.test(f) && read(root, f)) : file;
+  const it = at && read(root, at);
+  const fn = it && onlyHere(it.program, name);
+  if (!fn) return '';
+  const backs = [];
+  const look = (n) => { if (n !== fn && isFn(n)) return; if (n.type === 'ReturnStatement') backs.push(n.argument); for (const c of children(n)) look(c); };
+  look(fn);
+  const back = fn.body.type !== 'BlockStatement' ? fn.body : backs.length === 1 ? backs[0] : null;
+  const said = back && short(it.text, back);
+  return said ? `; ${name}() at ${at}:${fn.loc.start.line} gives back \`${said}\`` : `; ${name}() is at ${at}:${fn.loc.start.line}`;
+}
+export function comesFrom(root, file, line, name, left = 3) {
+  const it = read(root, file);
+  let fn = null;
+  const find = (n) => { if (isFn(n) && n.loc.start.line <= line && line <= n.loc.end.line) fn = n; for (const c of children(n)) find(c); };
+  if (it) find(it.program);
+  const steps = [];
+  let brought = false;
+  let gives = '';
+  for (let at = name; fn && at && left--;) {
+    const made = [];
+    const look = (n) => {
+      if (n.type === 'VariableDeclarator' && n.init) for (const key of n.id.type === 'Identifier' ? [n.id.name] : n.id.type === 'ObjectPattern' ? n.id.properties.map((p) => bare(p.value)?.name) : []) if (key === at) made.push(n);
+      if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === at) made.push(n, n);
+      for (const c of children(n)) look(c);
+    };
+    look(fn);
+    if (made.length !== 1 || made[0].loc.start.line > line) break;
+    const q = bare(made[0].init);
+    const said = short(it.text, q);
+    if (!said) break;
+    steps.push(`\`${at}\` is ${made[0].id.type === 'Identifier' ? '' : 'taken out of '}\`${said}\` (line ${q.loc.start.line})`);
+    brought = BROUGHT.test(said) && (/MemberExpression$/.test(q.type) || isCall(q));
+    const call = bare(q.type === 'AwaitExpression' ? q.argument : q);
+    // The text of a query that stands in a name of its own.
+    for (const a of isCall(call) ? call.arguments : []) if (a.type === 'Identifier') {
+      const made = [];
+      const see = (n) => { if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.id.name === a.name && n.init) made.push(n.init); if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === a.name) made.push(null); for (const c of children(n)) see(c); };
+      see(fn);
+      const text = made.length === 1 && made[0] && bare(made[0]).type === 'StringLiteral' ? made[0].value : null;
+      if (text && /^\s*select\b/i.test(text) && text.length <= 120 && !/['"`]/.test(text)) steps.push(`\`${a.name}\` is \`${text.trim()}\``);
+    }
+    let root_ = call;
+    while (/MemberExpression$/.test(root_.type)) root_ = bare(root_.object);
+    at = root_.type === 'Identifier' ? root_.name : null;
+    if (isCall(call) && bare(call.callee).type === 'Identifier') { gives = givesBack(root, file, it.program, bare(call.callee).name); break; }
+  }
+  if (!steps.length) return '';
+  return ` ${steps.join(', and ')}${brought ? ', which the request itself brings' : gives}.`;
+}
 const handedBack = (n) => { const q = bare(n); return q.type === 'ConditionalExpression' ? [...handedBack(q.consequent), ...handedBack(q.alternate)] : q.type === 'LogicalExpression' ? [...handedBack(q.left), ...handedBack(q.right)] : q.type === 'SequenceExpression' ? handedBack(q.expressions.at(-1)) : isCall(q) ? [q] : []; };
 export function holdsOwn(root, files, name) {
   const found = [];
@@ -90,7 +169,8 @@ export function holdsOwn(root, files, name) {
     if (!held && n.type === 'AwaitExpression') {
       const of = bare(n.argument);
       const name = isCall(of) ? nameOf(of) : null;
-      past.push(`waits for ${name ? `${name}()` : 'something'} at line ${line}`);
+      const inner = isCall(of) && bare(of.callee).type === 'Identifier' ? onlyHere(read(root, file).program, name) : null;
+      past.push(`waits for ${name ? `${name}()` : 'something'} at line ${line}${catchesAll(inner) ? `, which catches all that goes wrong in it itself (line ${inner.loc.start.line})` : ''}`);
       for (const c of isCall(of) ? children(of) : [of]) look(c, held);
       return;
     }

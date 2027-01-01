@@ -533,7 +533,7 @@ export function run(root) {
       top10: ['A01:2025'],
       fix: { kind: 'guided', locations, note: "Parse the URL (new URL), refuse anything but https:, check the hostname against an allow-list, resolve it (dns.promises.lookup) and refuse private, loopback, link-local and metadata addresses, and fetch with redirect: 'manual' (axios: maxRedirects: 0). Fetching by the resolved address, or an agent that filters addresses (request-filtering-agent), closes the gap between the check and the request." },
     }, r.file),
-  }), held ? 'the host is looked at first, and what each of those hosts may redirect to was not seen' : own?.held ? 'private addresses are refused where it connects, and when that is turned off was not followed' : 'whether the host is held to some of your own, in a way this reader does not follow, was not seen'));
+  }), held ? 'the host is looked at first, and what each of those hosts may redirect to was not seen' : own?.held ? `private addresses are refused where it connects${own.held.off.length ? ', unless a switch turns that off' : ''}` : 'whether the host is held to some of your own, in a way this reader does not follow, was not seen'));
   if (own?.held) {
     const f = findings.at(-1);
     f.message += leftOpen(root, r.file ?? r.handler?.file ?? file, own);

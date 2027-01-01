@@ -21,6 +21,7 @@
 // agent, ssrf-req-filter) set up elsewhere: name it in the handler, or
 // the route is reported.
 
+import { HIDDEN, switchedBy } from '../lib/lets-through.js';
 import { notReadFindings, untoldFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn } from '../lib/routes.js';
 import { closing, parts, isName, isPunct, flat } from '../lib/js.js';
@@ -441,10 +442,19 @@ function askedAt({ v }, facts) {
 const looksItself = ({ options }) => { for (const o of options) { const v = o.props?.get('lookup'); const fn = v && settled(v); if (fn?.k === 'fn') return { file: fn.mod?.file ?? fn.file, line: fn.node?.loc?.start.line, held: readLookup(fn) }; } return null; };
 const OWN_LOOKUP = 'the address it connects to chosen by a function of its own (lookup), which was not followed';
 const ownLookup = ({ file, line, held }) => (held ? `its address asked about in its own lookup (${file}:${line})` : file && line ? OWN_LOOKUP.replace('(lookup), which was not followed', `(lookup, ${file}:${line}), where it was not followed whether private addresses are refused`) : OWN_LOOKUP);
+// Who sets the switch, in the code that is no test.
+function switchSaid(root, name, route) {
+  // The places that share the most of their path with the route are the ones it most likely runs with.
+  const near = ({ file }) => { const [a, b] = [file, route].map((p) => p.split('/')); const i = a.findIndex((d, k) => d !== b[k]); return i < 0 ? a.length : i; };
+  const all = switchedBy(root, jsFiles(root), name).sort((a, b) => near(b) - near(a));
+  if (!all.length) return ', and no line outside of the tests was found that sets it: see that none does.';
+  const one = ({ file, line, said, hidden, is }) => `${file}:${line}${said ? ` by \`${said}\`` : hidden ? ` (${HIDDEN})` : ''}${is ? `, where \`${is[0]}\` is \`${is[1]}\`` : ''}`;
+  return `. It is set at ${all.slice(0, 4).map(one).join('; ')}${all.length > 4 ? `; and at ${all.length - 4} more places` : ''}: see that ${all.length === 1 ? 'this does not turn it on' : 'none of these turns it on'} where the app runs for others.`;
+}
 // What is left to look at where the lookup was read to its end.
-function leftOpen({ file, line, held: { by, line: at, file: inFile, off, bareHost } }) {
+function leftOpen(root, route, { file, line, held: { by, line: at, file: inFile, off, bareHost } }) {
   const names = [...new Map(off.map((o) => [o.name, o])).values()];
-  const turns = names.length ? ` \`${names[0].name}\` (line ${names[0].line}) turns that off: see that nothing but a test sets it.` : ' Nothing that turns it off was seen in it.';
+  const turns = names.length ? ` \`${names[0].name}\` (line ${names[0].line}) turns that off${switchSaid(root, names[0].name, route)}` : ' Nothing that turns it off was seen in it.';
   const host = bareHost ? ` A host that is an address already, which Node does not ask a lookup about, is asked about at line ${bareHost}.` : ` Node does not ask it about a host that is an address already, as in http://127.0.0.1, and no check of such a host was found in ${inFile}: ask ${by}() about the host as well, before the request is sent.`;
   return ` Its own lookup (${file}:${line}) refuses each address that ${by}() (${inFile}:${at}) knows as private.${host}${turns}`;
 }
@@ -523,10 +533,10 @@ export function run(root) {
       top10: ['A01:2025'],
       fix: { kind: 'guided', locations, note: "Parse the URL (new URL), refuse anything but https:, check the hostname against an allow-list, resolve it (dns.promises.lookup) and refuse private, loopback, link-local and metadata addresses, and fetch with redirect: 'manual' (axios: maxRedirects: 0). Fetching by the resolved address, or an agent that filters addresses (request-filtering-agent), closes the gap between the check and the request." },
     }, r.file),
-  }), held ? 'the host is looked at first, and what each of those hosts may redirect to was not seen' : own?.held ? 'private addresses are refused where it connects, and when that is turned off was not followed' : 'whether the host is held to some of your own, in a way this reader does not follow, was not seen'));
+  }), held ? 'the host is looked at first, and what each of those hosts may redirect to was not seen' : own?.held ? `private addresses are refused where it connects${own.held.off.length ? ', unless a switch turns that off' : ''}` : 'whether the host is held to some of your own, in a way this reader does not follow, was not seen'));
   if (own?.held) {
     const f = findings.at(-1);
-    f.message += leftOpen(own);
+    f.message += leftOpen(root, r.file ?? r.handler?.file ?? file, own);
     f.kerckhoffs.fix.note = `${own.held.bareHost ? '' : `Ask ${own.held.by}() about the host before the request is sent, for one that is an address already. `}${own.held.off.length ? `Leave \`${own.held.off[0].name}\` off wherever the app runs for others. ` : ''}Where a redirect is followed, send the next request through the same function.`;
   } else if (r.framework) findings.at(-1).message += held ? ' If one of them can be made to redirect to an address on the private network it is a problem: turn redirects off, or look at each address it is sent on to.' : ' If a caller can name any host there it is a problem: the server then asks addresses on the private network, or the cloud metadata service, for them. Hold the host to a list, and turn redirects off.';
   };
