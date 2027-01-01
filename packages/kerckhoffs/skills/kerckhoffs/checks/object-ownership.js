@@ -1265,6 +1265,7 @@ export function run(root) {
         },
       }, r.file),
     })));
+    bars.set(findings.at(-1), barOf(r));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
