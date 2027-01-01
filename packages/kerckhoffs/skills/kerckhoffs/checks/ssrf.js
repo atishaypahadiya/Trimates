@@ -436,14 +436,17 @@ const REASONS = quiet(CHECK, {
 }, (r, e) => e.type === 'kept' || oneServer(e), { asks: true });
 
 // this.http.get(dto.url): a request sent through something of the app's own or a client it is handed.
-const FETCHER = /fetch|http|axios|request|client/i;
+const FETCHER = /fetch|http|axios/i;
 const NO_FETCHER = /exception|error|status|adapter/i;
 function fetchesThrough({ tokens }, from, to, req, names) {
   return callsIn(tokens, from, to).some((c) => {
     const owner = c.chain.slice(0, -1).filter(Boolean).at(-1) ?? '';
     if (!/^(?:fetch|get|post|put|patch|head|request)$/.test(c.name) || c.name !== 'fetch' && !FETCHER.test(owner) || NO_FETCHER.test(owner)) return false;
     const [arg] = parts(tokens, ...c.args);
-    return !!arg && !fixedHost(tokens, arg) && tainted(tokens, arg[0], arg[1], req, names);
+    if (!arg || fixedHost(tokens, arg)) return false;
+    // The address itself is theirs, and not a word of it: dto.url, { url: dto.url }.
+    const url = isPunct(tokens[arg[0]], '{') ? parts(tokens, arg[0], closing(tokens, arg[0])).find(([a, b]) => isName(tokens[a], ['url', 'uri', 'href']) && isPunct(tokens[a + 1], ':') && a + 2 <= b)?.map((k, n) => (n ? k : k + 2)) : arg;
+    return !!url && tokens[url[0]].type === 'name' && (isName(tokens[url[0]], req) || names.has?.(tokens[url[0]].value)) && tainted(tokens, url[0], url[1], req, names);
   });
 }
 

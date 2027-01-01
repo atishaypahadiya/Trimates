@@ -161,6 +161,14 @@ is('ssrf', 'and not one whose address is written there', web("@Post('test') test
 }
 
 {
+  const told = (method, service = ADD, more) => { const all = app(method, service, more); const f = all.find((x) => x.check === 'unauthenticated-write' && x.where.endpoints?.length); return [f?.kerckhoffs.byHand?.why ?? null, /never ask|ask nobody/.test(all.find((x) => x.check === 'route-callers')?.message ?? '')]; };
+  is('unauthenticated-write', 'a hook that is sent a signature says so', told("@Post('hook') hook(@Headers('x-signature') signature: string, @Body() dto: NoteDto) { this.checks.hold(signature); return this.notes.add(dto); }"), ['it is sent x-signature, and whether a wrong one is refused was not followed', false]);
+  const FLAG = { 'src/odd.guard.ts': "import { CanActivate, Injectable, NotFoundException } from '@nestjs/common';\n@Injectable()\nexport class OddGuard implements CanActivate { canActivate() { if (process.env.SETUP !== 'on') throw new NotFoundException(); return true; } }\n" };
+  is('unauthenticated-write', 'a guard that is not about the caller is named', /OddGuard/.test(told('@UseGuards(OddGuard) @Post() add(@Body() dto: NoteDto) { return this.notes.add(dto); }', ADD, FLAG)[0] ?? ''), true);
+  is('ssrf', 'an address of its own with a word from the caller is not theirs', web("@Post('test') test(@Body() dto: { id: string }) { return this.web.fetch(`${this.base}/x/${dto.id}`); }"), 0);
+}
+
+{
   const LOGIN = "@Post('login') async login(@Body() dto: { token: string }) { const who = await this.checks.enter(dto.token); return this.notes.add(who); }";
   const all = app(LOGIN, ADD);
   const f = all.find((x) => x.check === 'unauthenticated-write');

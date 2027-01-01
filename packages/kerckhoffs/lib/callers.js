@@ -12,6 +12,7 @@ import { asksWho, before, behind, boundTo, byCookie, callerKnown, layersBefore, 
 import { authMiddleware, guardAt, insideCallerIf, middlewareOf } from './routes.js';
 import { handlerOf, isFn } from './rows.js';
 import { layerProves, nextOnlyAfter, strangersStopped } from './proofs.js';
+import { stagesOf } from './nest-handlers.js';
 import { closedBy } from '../checks/unauthenticated-read.js';
 
 const WRITES = /^(?:insert\w*|update\w*|upsert\w*|delete(?:One|Many|From)?|remove|destroy|create(?:Many\w*)?|save|bulkWrite|bulkCreate|findOneAnd\w+|findByIdAnd\w+|set|add|put|increment)$/;
@@ -153,10 +154,26 @@ function firstHolding(ctx, from, w, test) {
   return { file: ctx.file, line: ctx.tokens[last].line };
 }
 
-const KEY = /^(?:\w*(?:token|password|secret|signature)|credential|assertion)$/i;
-function sentKey({ tokens }, from, to, req) {
-  for (let i = from; i <= to; i++) if (tokens[i].type === 'name' && KEY.test(tokens[i].value) && dot(tokens[i - 1]) && req && tokens.slice(Math.max(from, i - 6), i).some((t) => isName(t, req))) return tokens[i].value;
+// What a NestJS route is sent that may be what lets the caller in, on any stage of its work.
+const KEY = /^(?:[\w-]*(?:token|password|secret|signature)|credential|assertion)$/i;
+const toldKey = (key) => `it is sent ${key}, and whether a wrong one is refused was not followed`;
+function sentKey(follow, home, route) {
+  for (const { r: { handler: { from, to, req } }, ctx: { tokens } } of stagesOf(follow, home, route)) {
+    for (let i = from; req && i <= to; i++) {
+      const t = tokens[i];
+      if (!['name', 'str'].includes(t.type) || !KEY.test(t.value) || !dot(tokens[i - 1]) && !isPunct(tokens[i - 1], '[')) continue;
+      if (tokens.slice(Math.max(from, i - 8), i).some((x) => isName(x, req))) return t.value;
+    }
+  }
   return null;
+}
+
+// Why a NestJS route that seems to ask nobody may turn some away after all, or null.
+export function mayTurnAway(follow, home, route) {
+  const guard = route.guard?.marks.find((m) => /Guard$/.test(m) && !/throttl|limit/i.test(m));
+  if (guard) return `${guard} runs before it, and whom it lets through was not followed`;
+  const key = sentKey(follow, home, route);
+  return key ? toldKey(key) : null;
 }
 
 // The first thing tokens a..b do with a store, past asking who is calling.
@@ -303,8 +320,8 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   if (seen) return answer({ says: 'checked', seen });
   if (guard) return answer(guard);
   // Something it is sent may be what lets the caller in, and the refusal another's to throw.
-  const key = r.kind === 'nest' && closed === null ? sentKey(own, from, to, r.handler.req) : null;
-  if (key) return answer({ says: 'unsure', why: `it is sent ${/^[aeiou]/i.test(key) ? 'an' : 'a'} ${key}, and whether a wrong one is refused was not followed` });
+  const may = r.kind === 'nest' && closed === null ? mayTurnAway(follow, ctx, r) : null;
+  if (may) return answer({ says: 'unsure', why: may });
   if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : answer({ says: 'open' });
   return answer({ says: 'unsure', why: closed || (named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'something turns callers away before it, and where was not found') });
 }
