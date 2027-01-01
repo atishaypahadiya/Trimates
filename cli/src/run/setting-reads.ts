@@ -168,7 +168,10 @@ function readByName(files: Files): boolean {
 // word written right there, looked for in a list written there, a switch with written cases, true or false as such, or
 // a written default before one of these. Two copies that answer the same say so of every value only then, so anything
 // else is not known: an export, a call it is handed to, a name in place of the word.
-export function wordsAsked(files: Files, name: string): Set<string> | undefined {
+// truth: whether it is there; missing: whether it is set at all.
+export type Asks = { words: Set<string>; truth: boolean; missing: boolean };
+export function wordsAsked(files: Files, name: string): Set<string> | undefined { return asksOf(files, name)?.words; }
+export function asksOf(files: Files, name: string): Asks | undefined {
   if (!/^\w+$/.test(name)) return undefined;
   const { all, unread } = mentionsOf(files, name);
   if (unread || !all.length || namedElsewhere(files, name) || !readByName(files)) return undefined;
@@ -189,5 +192,5 @@ export function wordsAsked(files: Files, name: string): Set<string> | undefined 
   for (const l of found.locals) if (!readsOfLocal(files, l, found)) return undefined;
   if (!reads || bare.some((b) => !found.locals.some((l) => l.file === b.file && l.name === b.name))) return undefined;
   // An empty text is there and yet false, which neither another word nor none at all is.
-  return found.truth && found.missing ? undefined : found.words;
+  return found.truth && found.missing ? undefined : found;
 }

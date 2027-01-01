@@ -16,7 +16,7 @@ import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
 import { probeRows, proveLive, seenLive, type Strangers, strangersAt } from '../run/live-proof.js';
-import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
+import { askAgain, askedTogether, mostAgain, mostTogether, otherKinds, otherWay } from '../run/ask-again.js';
 import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf, MADE_UP } from '../run/full-strength.js';
 import { freeIn } from '../run/unnamed.js';
 import { maybeUnset } from '../run/set-at-all.js';
@@ -76,9 +76,10 @@ export type ProvingApp = { dir: string; key: string; from: string; guess: boolea
 // its report's places are. browser: the folder whose own Playwright downloads Chromium into the VM for those checks,
 // which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
 // turns: the settings whose other value the copy may be started with once more, by name, as the question says.
+// together: the values for when many of them are in doubt, and all are changed at once.
 // changed: what a model changed to get the copy running, so that what it does not show is not ruled out.
 // answered: what answered on the copy, once something did. notUp: why nothing did, as the person was told it.
-export type Proving = { changed?: string; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
+export type Proving = { changed?: string; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; together?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
 type TryModel = { name: string; brain: Brain };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
@@ -532,10 +533,10 @@ export function heldOf(copy: Exclude<Copy, { error: string }>, proving: Proving,
   return heldBack(ours, doubts, production, developed(startOf(proving)), freeIn(files, new Set(copy.unnamed)));
 }
 // The settings a copy may be asked again with, and their other values, told before the person agrees to the run.
-export function turnsOf(proving: Proving, files: CommitFiles, dir: string): Record<string, (string | null)[]> {
+export function turnsOf(proving: Proving, files: CommitFiles, dir: string, way: typeof otherWay = otherWay): Record<string, (string | null)[]> {
   const { ours, doubts, given, production } = doubtsAbout(proving, files, dir);
   const ways = doubts.flatMap((d): [string, (string | null)[]][] => {
-    const w = onTheWay(ours, d.name, []) ? otherWay(ours, d.name, given.find((g) => g.name === d.name)?.value) : undefined;
+    const w = onTheWay(ours, d.name, []) ? way(ours, d.name, given.find((g) => g.name === d.name)?.value) : undefined;
     return w ? [[d.name, w]] : [];
   });
   // A command that sets the mode itself would set it again.
@@ -562,18 +563,23 @@ type Again = { proving: Proving; wt: RunWorktree; folder: string; rel: string; c
 async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exclude<Copy, { error: string }>, held: Held, o: Again): Promise<ProvedFinding[]> {
   const { proving, ctx } = o;
   const recipe = proving.recipe;
-  if (!recipe || !proving.turns || !held.names) return judged;
+  if (!recipe || !(proving.turns || proving.together) || !held.names) return judged;
   // What the VM gave in place of a value would be given again. A mode the app did not start with is not tried again.
-  const ways = new Map(Object.entries(proving.turns).filter(([n]) => !copy.added?.includes(n) && !(n === 'NODE_ENV' && proving.unset)));
+  const able = (of: Proving['turns']) => new Map(Object.entries(of ?? {}).filter(([n]) => !copy.added?.includes(n) && !(n === 'NODE_ENV' && proving.unset)));
+  const ways = able(proving.turns);
+  const together = able(proving.together);
   const where = seenLive(copy.report, seen, o.text);
   const asked = judged.flatMap((f, i) => {
     if (f.proof.state !== 'couldnt-test' || seen[i]!.proof.state !== 'proved') return [];
     const on = where[i]?.where ?? seen[i]!.seen ?? [];
     const names = held.names!(seen[i]!.rule, on, true);
-    return names.length && names.every((n) => ways.has(n)) ? [{ i, rule: seen[i]!.rule, where: on, names }] : [];
+    if (!names.length) return [];
+    const one = { i, rule: seen[i]!.rule, where: on, names };
+    if (askedTogether(one.rule)) return names.every((n) => together.has(n)) ? [{ ...one, together }] : [];
+    return names.every((n) => ways.has(n)) ? [one] : [];
   });
   if (!asked.length) return judged;
-  const was = Object.fromEntries([...ways.keys()].map((n) => [n, recipe.env[n] ?? null]));
+  const was = Object.fromEntries([...ways.keys(), ...together.keys()].map((n) => [n, recipe.env[n] ?? null]));
   let n = 0;
   const said = await askAgain(asked, ways, was, async (turn) => {
     if (ctx.signal.aborted) return undefined;
@@ -708,6 +714,8 @@ export function findStarts(o: StartsAsked, ctx: ToolContext): Starts | { error: 
       p.app!.beside = found.apps.map((a) => a.dir);
       const turns = files ? turnsOf(p, files, p.app!.dir) : {};
       if (Object.keys(turns).length) p.turns = turns;
+      const together = files ? turnsOf(p, files, p.app!.dir, otherKinds) : {};
+      if (Object.keys(together).length) p.together = together;
     }
   } else {
     // No app Trimates recognises: the one start command of old, read from the run's folder.
@@ -764,7 +772,7 @@ const wholeOf = (r: TryRecipe) =>
 // VM is stopped at. besides: what else each may do; more: the most the other ways to start it can add.
 export type VmSaid = { starts: string[]; runs: string; besides: string; otherWays: boolean; more: string; commands: string[]; why: string };
 // The most copies it is asked again on.
-const againOf = (ps: Proving[]) => Math.max(0, ...ps.map((p) => mostAgain(new Map(Object.entries(p.turns ?? {})))));
+const againOf = (ps: Proving[]) => Math.max(0, ...ps.map((p) => Math.max(mostAgain(new Map(Object.entries(p.turns ?? {}))), mostTogether(p.together ?? {}))));
 export function vmSaid(provings: Proving[], limit: number, what = 'that commit'): VmSaid {
   const proving = provings[0];
   if (!proving) return { starts: [], runs: '', besides: '', otherWays: false, more: '', commands: [], why: '' };
@@ -795,8 +803,8 @@ export function vmSaid(provings: Proving[], limit: number, what = 'that commit')
     ...(model ? [`with up to ${MAX_TRIES} recipes ${model.name} works out${several ? ' for each app' : ''}, each in a fresh VM: ${model.name} is sent the log with the project's secrets hidden, the names of the project's files and those files it asks for, never one that holds secrets, and may only choose commands already written in the project`] : []),
   ];
   const otherwise = ways.length ? `; if ${several ? 'an app' : 'it'} does not start, Trimates tries again ${ways.join(', then ')}` : '';
-  const turned = provings.filter((p) => p.turns);
-  const again = turned.length ? `; if what it sees may hang on ${names([...new Set(turned.flatMap((p) => Object.keys(p.turns!)))].slice(0, 6))}, which Trimates cannot tell the live app's value of, it starts ${several ? 'that app' : 'it'} up to ${againOf(turned)} more times with that the other way, each in a fresh VM` : '';
+  const turned = provings.filter((p) => p.turns || p.together);
+  const again = turned.length ? `; if what it sees may hang on ${names([...new Set(turned.flatMap((p) => Object.keys({ ...p.turns, ...p.together })))].slice(0, 6))}, which Trimates cannot tell the live app's value of, it starts ${several ? 'that app' : 'it'} up to ${againOf(turned)} more times with that the other way, each in a fresh VM` : '';
   // The most it can come to, from the limits each VM and each question to the model is held to.
   const most = Math.max(0, ...provings.map((p) => (p.plans?.length ?? 0) * limit + (p.model ? MAX_TRIES * (limit + PROPOSAL_MINUTES) : 0)));
   const later = againOf(turned) * limit;

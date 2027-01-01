@@ -1,6 +1,6 @@
 import { PLAIN_VALUE } from './env-check.js';
 import type { ProbeRow } from './live-proof.js';
-import { wordsAsked } from './setting-reads.js';
+import { asksOf, wordsAsked } from './setting-reads.js';
 import type { Files } from './shipped-settings.js';
 import { strongValue, weakens } from './weakens.js';
 
@@ -24,6 +24,24 @@ export function otherWay(files: Files, name: string, value: string | undefined):
   return ways.length > MAX_WAYS || ways.some((w) => w !== null && weakens(name, w)) ? undefined : ways;
 }
 
+// Where many settings are in doubt at once, every mix is too many. Then each gets one value for each other thing that the
+// code can do with it: one word that it asks for, none of those words, or not there. Of a switch that only "true" turns
+// on, any made-up word is the off of it, and "true" the one other. Undefined where that is not known, or takes more
+// copies than there are.
+const TOGETHER = 2;
+export function otherKinds(files: Files, name: string, value: string | undefined): (string | null)[] | undefined {
+  if (!value || strongValue(name)) return undefined;
+  const asks = asksOf(files, name);
+  if (!asks) return undefined;
+  const { words, truth, missing } = asks;
+  const kind = (v: string | null) => (v === null ? (truth || missing ? 'not there' : 'none of them') : words.has(v) ? `the word ${v}` : 'none of them');
+  const ways: (string | null)[] = [];
+  for (const v of [...words, 'trimates-other', null]) if (![value, ...ways].some((w) => kind(w) === kind(v))) ways.push(v);
+  return ways.length > TOGETHER || ways.some((w) => w !== null && weakens(name, w)) ? undefined : ways;
+}
+// A redirect that leads away was seen to, so it is asked only whether it still does: on every one of these copies.
+export const askedTogether = (rule: string): boolean => rule === 'unsafe-url-scheme' || rule === 'redirect-filter';
+
 // What a copy asked again says of a finding seen on the first: seen on every route it was, not seen on one of them, or no
 // answer, as when the probe did not judge one.
 export function sameAgain(rows: ProbeRow[], rule: string, where: string[]): 'same' | 'other' | 'unsure' {
@@ -37,7 +55,7 @@ export function sameAgain(rows: ProbeRow[], rule: string, where: string[]): 'sam
 }
 
 export type Turn = Record<string, string | null>;
-type Asked = { rule: string; where: string[]; names: string[] };
+type Asked = { rule: string; where: string[]; names: string[]; together?: Map<string, (string | null)[]> };
 type Values = Record<string, string | null>;
 // Every mix of what these settings may be, but the one the first copy had. Two turned together can hide each other: a
 // limit of 1 says nothing on a copy that switches limits off.
@@ -55,6 +73,8 @@ export function mostAgain(ways: Map<string, (string | null)[]>): number {
   return ways.size > 1 ? MAX_AGAIN : Math.min(MAX_AGAIN, [...ways.values()][0]?.length ?? 0);
 }
 
+export const mostTogether = (ways: Record<string, (string | null)[]>): number => Math.max(0, ...Object.values(ways).map((w) => w.length));
+
 export type Settled = { held: true; said: string } | { held: false; said: string } | undefined;
 // The value may be a word of the project's code, and what is said here reaches a model: shown only when it is plain.
 const valued = (n: string, v: string | null | undefined) => (v === null || v === undefined ? `${n} not set` : v === '' ? `${n} empty` : PLAIN_VALUE.test(v) ? `${n}=${v}` : `${n} set to another value its code names`);
@@ -65,7 +85,9 @@ const shown = (t: Turn, names: string[]) => names.map((n) => valued(n, t[n])).jo
 export async function askAgain(findings: Asked[], ways: Map<string, (string | null)[]>, was: Turn, run: (t: Turn) => Promise<ProbeRow[] | undefined>): Promise<Settled[]> {
   // One copy answers for findings that hang on different settings, and for the same mix of the same ones.
   let copies: Values[] = [];
-  const needs = findings.map((f) => mixesOf(f.names, ways, was));
+  // All of them changed in each copy. One that has no third value stays at its second.
+  const joint = (f: Asked): Values[] => Array.from({ length: Math.max(0, ...f.names.map((n) => f.together!.get(n)?.length ?? 0)) }, (_, k) => Object.fromEntries(f.names.map((n) => { const w = f.together!.get(n)!; return [n, w.length ? w[Math.min(k, w.length - 1)]! : was[n] ?? null]; })));
+  const needs = findings.map((f) => (f.together ? joint(f) : mixesOf(f.names, ways, was)));
   const taken = new Set<number>();
   for (const i of findings.map((_, k) => k).sort((a, b) => needs[a]!.length - needs[b]!.length)) {
     if (!needs[i]!.length) continue;
@@ -100,7 +122,7 @@ export async function askAgain(findings: Asked[], ways: Map<string, (string | nu
       const which = turned(by);
       out[i] = { held: false, said: `seen on the copy with ${shown(was, which)}, but not with ${shown(by, which)}; check it by hand, by what your live app has` };
     } else if (mine.every((c) => said(i, c) === 'same')) {
-      out[i] = { held: true, said: `seen on ${mine.length + 1} copies, with ${[was, ...mine].map((t) => shown(t, names)).join('; with ')}` };
+      out[i] = { held: true, said: `seen on ${mine.length + 1} copies, with ${[was, ...mine].map((t) => shown(t, names)).join('; with ')}${findings[i]!.together ? '. These were changed together, and no other mix of them was tried' : ''}` };
     }
   }
   return out;

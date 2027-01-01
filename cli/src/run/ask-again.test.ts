@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askAgain, otherWay, sameAgain, type Turn } from './ask-again.js';
+import { askAgain, otherKinds, otherWay, sameAgain, type Turn } from './ask-again.js';
 
 const at = (text: string) => ({ files: ['src/app.js'], read: (f: string) => (f === 'src/app.js' ? text : undefined) });
 const ON = 'GET /a';
@@ -171,5 +171,53 @@ describe('a copy asked again', () => {
     const many = Object.fromEntries(['A', 'B', 'C', 'D', 'E'].map((n) => [n, ['false']]));
     const { out, turns } = await ask(many, Object.fromEntries(Object.keys(many).map((n) => [n, 'true'])), () => true);
     expect([out, turns]).toEqual([undefined, []]);
+  });
+});
+
+describe('many settings in doubt at once', () => {
+  const kinds = (value: string, use: string) => otherKinds(at(use), 'BETA', value);
+  it('takes one value for each other thing the code can do with it', () => {
+    expect(kinds('gold', "if (process.env.BETA === 'true') guard();")).toEqual(['true']);
+    expect(kinds('true', "if (process.env.BETA === 'true') guard();")).toEqual(['trimates-other']);
+    expect(kinds('gold', 'if (process.env.BETA) guard();')).toEqual([null]);
+    expect(kinds('gold', "if (process.env.BETA === 'on' || process.env.BETA === '1') guard();")).toEqual(['1', 'on']);
+    expect(kinds('gold', "const on = process.env.BETA === 'true';\napp.get('/a', () => on && guard());")).toEqual(['true']);
+    // There and not the word, the word, and not there: three things, and the copy had the first.
+    expect(kinds('gold', "if (process.env.BETA) a(); if (process.env.BETA === 'true') guard();")).toEqual(['true', null]);
+  });
+  it('is not known of a list of hosts, of more words than there are copies, or of what is handed on', () => {
+    expect(kinds('a.example', "const hosts = process.env.BETA.split(',');\nif (!hosts.includes(to.host)) guard();")).toBeUndefined();
+    expect(kinds('gold', "if (['a', 'b', 'c'].includes(process.env.BETA)) guard();")).toBeUndefined();
+    expect(kinds('gold', 'const env = schema.parse(process.env);\nif (env.BETA) guard();')).toBeUndefined();
+  });
+
+  // A small app: where it leads away, by its settings.
+  const ask = async (leads: (e: Turn) => boolean, together: Record<string, (string | null)[]>, was: Turn) => {
+    const ran: Turn[] = [];
+    const [s] = await askAgain([{ rule: 'redirect-filter', where: [ON], names: Object.keys(together), together: new Map(Object.entries(together)) }], new Map(), was, async (turn) => { ran.push(turn); return [{ rule: 'redirect-filter', route: ON, outcome: leads({ ...was, ...turn }) ? 'seen' as const : 'not-seen' as const }]; });
+    return { s, ran };
+  };
+  const was = { STRICT: 'x', MODE: 'x', THERE: 'x', NODE_ENV: null };
+  const ways = { STRICT: ['true'], MODE: ['own', 'none'], THERE: [null], NODE_ENV: ['production'] };
+  it('starts two more copies at most, each with all of them changed, and holds only what leads away on each', async () => {
+    const { s, ran } = await ask(() => true, ways, was);
+    expect(ran).toEqual([{ STRICT: 'true', MODE: 'own', THERE: null, NODE_ENV: 'production' }, { STRICT: 'true', MODE: 'none', THERE: null, NODE_ENV: 'production' }]);
+    expect(s).toMatchObject({ held: true });
+    expect(s!.said).toBe('seen on 3 copies, with STRICT=x, MODE=x, THERE=x, NODE_ENV not set; with STRICT=true, MODE=own, THERE not set, NODE_ENV=production; with STRICT=true, MODE=none, THERE not set, NODE_ENV=production. These were changed together, and no other mix of them was tried');
+  });
+  it.each<[string, (e: Turn) => boolean]>([
+    ['a switch that only "true" turns on', (e) => e.STRICT !== 'true'],
+    ['the production mode', (e) => e.NODE_ENV !== 'production'],
+    ['a setting that is not there', (e) => e.THERE !== null],
+    ['the second of two words', (e) => e.MODE !== 'none'],
+  ])('is not held where %s stops it', async (_, leads) => {
+    const { s } = await ask(leads, ways, was);
+    expect(s).toMatchObject({ held: false });
+  });
+  // Two that hide each other: only the word with the copy's own first value stops it, and no start has that mix.
+  it('names the mixes it tried where two settings stop it only together', async () => {
+    const { s, ran } = await ask((e) => !(e.STRICT === 'true' && e.MODE === 'x'), { STRICT: ['true'], MODE: ['own'] }, was);
+    expect(ran).toHaveLength(1);
+    expect(s!.said).toContain('no other mix of them was tried');
   });
 });
