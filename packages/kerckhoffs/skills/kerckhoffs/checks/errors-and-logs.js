@@ -1106,12 +1106,16 @@ function openLicence(root, dir) {
   }
 }
 
+// A development server that builds pages shows their source. One that answers JSON has none to show.
+const servesPages = (deps) => ['next', 'vite', 'nuxt', 'react-scripts', 'astro', '@sveltejs/kit', '@remix-run/dev', '@angular/cli', 'gatsby', 'webpack-dev-server'].some((d) => Object.hasOwn(deps, d));
+
 function debugConfig(root, push, gaps) {
   const files = walk(root, (n) => n === 'package.json' || n === 'Procfile' || /^Dockerfile(?:\..+)?$/.test(n) || /^(?:vite|next)\.config\.(?:[cm]?js|ts)$/.test(n)).filter(outside);
   const said = push;
   push = (check, file, loc, message, note, detection, doubt, person) => said(check, file, loc, message, note, detection, doubt, person, isAside(file) ? 'it stands in a test, a fixture or a tool that the repository carries, and whether anything is served from there was not seen' : null);
   const read = (f) => { try { return decode(readFileSync(join(root, f))); } catch { return ''; } };
   const scriptsAt = (dir) => { for (let d = dir; ; d = posix.dirname(d)) { try { return JSON.parse(read(posix.join(d, 'package.json'))).scripts ?? {}; } catch {} if (d === '.' || d === '/') return {}; } };
+  const depsAt = (dir) => { for (let d = dir; ; d = posix.dirname(d)) { try { const p = JSON.parse(read(posix.join(d, 'package.json'))); return { ...p.dependencies, ...p.devDependencies }; } catch {} if (d === '.' || d === '/') return {}; } };
   const startIsRun = (dir) => files.some((f) => posix.dirname(f) === dir && (posix.basename(f) === 'Procfile' ? /^web\s*:.*/m.test(read(f)) && RUNS_START.test(read(f).match(/^web\s*:.*/m)[0]) : /^Dockerfile/.test(posix.basename(f)) && saidLast(read(f).split('\n')).some((i) => RUNS_START.test(read(f).split('\n')[i]))));
   const publicMaps = (file) => { const by = openLicence(root, posix.dirname(file)); return by ? `${by} gives the project an open licence, and maps show nothing new where the source is public` : null; };
   for (const file of files) perFile(gaps, file, () => {
@@ -1123,12 +1127,12 @@ function debugConfig(root, push, gaps) {
     if (base === 'package.json') {
       const pkg = JSON.parse(text);
       const start = pkg.scripts?.start;
+      const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
       const dev = typeof start === 'string' ? start.match(DEV_START)?.[0].trim() : null;
       const siteOnly = /^vite$|^vite\s+(?:dev|serve)$/.test(dev ?? '') && /\bvite\s+build\b/.test(pkg.scripts.build ?? '') && !startIsRun(posix.dirname(file));
       const unsure = !dev ? null : siteOnly ? 'the site is what the build script writes, and nothing that was read runs start where it is served' : WATCHER.test(dev) ? WATCHES : null;
       if (/^vite\s+preview\b/.test(start ?? '')) proved({ check: 'debug-mode', file, line: lineOf(/"start"\s*:/) }, 'vite preview serves what was built, and is not the development server', { file, line: lineOf(/"start"\s*:/) });
-      if (dev) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script runs in development mode (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production. Development mode shows full stack traces and source to the browser and skips production optimisations. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config', unsure);
-      const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+      if (dev) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script ${unsure === WATCHES ? 'starts the app under a watcher' : 'runs in development mode'} (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production unless told otherwise. ${unsure === WATCHES ? 'A watcher is made for the developer who changes the files, and does no work on a server' : servesPages(deps) ? 'A development server shows stack traces and source to the browser, and skips production optimisations' : 'Libraries that look at NODE_ENV then act as in development, where error answers often say more'}. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config', unsure);
       if (deps['react-scripts'] && typeof pkg.scripts?.build === 'string' && !/GENERATE_SOURCEMAP=false/.test(pkg.scripts.build)) {
         const dir = posix.dirname(file) === '.' ? '' : `${posix.dirname(file)}/`;
         const envs = walk(root, (n) => /^\.env(?:\.production)?$/.test(n)).filter((f) => f.startsWith(dir) && !f.slice(dir.length).includes('/'));
@@ -1139,7 +1143,7 @@ function debugConfig(root, push, gaps) {
     }
     if (base === 'Procfile') {
       const i = lines.findIndex((l) => /^web\s*:/.test(l) && (DEV_START.test(l.replace(/^web\s*:\s*/, '')) || /\b(?:npm|yarn|pnpm)\s+(?:run\s+)?dev\b/.test(l)));
-      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the web process runs the development server. Run the production build.`, 'Point web at the production start command.', 'config');
+      if (i >= 0) push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the web process runs the development command (${(lines[i].match(/\b(?:npm|yarn|pnpm)\s+(?:run\s+)?dev\b/) ?? lines[i].replace(/^web\s*:\s*/, '').match(DEV_START))[0].trim()}), and web is the process that a host serves the site from. Run the production build there.`, 'Point web at the production start command.', 'config');
       return;
     }
     if (base.startsWith('Dockerfile')) {
@@ -1156,7 +1160,7 @@ function debugConfig(root, push, gaps) {
           : mounted ? `${mounted} mounts the source over this image, as is done for development, and whether it is deployed too was not seen`
             : by.length && by.every((f) => DEV_NAME.test(posix.basename(f))) ? `only ${by[0]} builds it, and whether it is deployed too was not seen`
               : /\bnodemon\b/.test(started) && !DEV_START.test(started.replace(/\bnodemon\b/g, '')) ? WATCHES : null;
-      push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the image runs in development mode (${(lines[i].match(/NODE_ENV[\s=]+\w+/i) ?? lines[i].replace(/["\[\],]/g, ' ').match(DEV_START) ?? lines[i].match(/\b(?:npm|yarn|pnpm)\b.*?\bdev\b/) ?? ['a development command'])[0].trim()}). Development mode shows stack traces and source to the browser. Build and start the production server in the image.`, 'Set ENV NODE_ENV=production and CMD the production start command.', 'config', unsure);
+      push('debug-mode', file, { line: i + 1 }, `${file}:${i + 1}: the image ${unsure === WATCHES ? 'starts the app by its development command' : 'runs in development mode'} (${(lines[i].match(/NODE_ENV[\s=]+\w+/i) ?? lines[i].replace(/["\[\],]/g, ' ').match(DEV_START) ?? lines[i].replace(/["',\[\]\s]+/g, ' ').match(/\b(?:npm|yarn|pnpm)\b.*?\bdev\b/) ?? ['a development command'])[0].trim()}). ${unsure === WATCHES ? 'A watcher is made for the developer who changes the files, and does no work in an image' : servesPages(depsAt(dir)) ? 'A development server shows stack traces and source to the browser' : 'Libraries that look at NODE_ENV then act as in development, where error answers often say more'}. Build and start the production server in the image.`, 'Set ENV NODE_ENV=production and CMD the production start command.', 'config', unsure);
       return;
     }
     let tokens;
