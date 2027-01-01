@@ -151,6 +151,15 @@ describe('proving Kerckhoffs findings from its live report', () => {
     const out = proveLive(report([{ check: 'csrf', severity: 'error', detection: ['static', 'live'] }]), 1, [f]);
     expect('error' in out ? out : out.findings[0]!.message).toBe('a is open. The same is so at 2 more places: x.js:1, y.js:2. Each of those is still to be looked at by itself.');
   });
+  it('says of each finding where it was seen itself, not where another of its check in the same file was', () => {
+    const seen = [['/verify', 915], ['/password', 994], ['/v1/password', 994]] as const;
+    const json = JSON.parse(report(seen.map(([route]) => ({ check: 'limiter-spoofable-key', detection: ['live'], endpoints: [{ method: 'POST', route }], message: `POST ${route} counts` }))));
+    json.findings.forEach((f: { where: object }, i: number) => (f.where = { ...f.where, locations: [{ file: 'devices.ts', line: seen[i]![1] }] }));
+    const out = proveLive(JSON.stringify(json), 1, []);
+    if ('error' in out) throw new Error(out.error);
+    expect(out.findings.map((f) => f.line)).toEqual([915, 994, 994]);
+    expect(routesProved(JSON.stringify(json), out.findings, TEXT)).toEqual([['POST /verify'], ['POST /password'], ['POST /v1/password']]);
+  });
   it('proves a report only by its own place, and tells what was seen elsewhere as a finding of its own', () => {
     for (const check of ['error-detail', 'cors-origin', 'cookie-flags']) {
       const out = proveLive(report([{ check, detection: ['static'] }, { check, detection: ['live'], endpoints: GET }]), 1);
