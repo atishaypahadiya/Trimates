@@ -280,6 +280,8 @@ export async function lookAll(o: LooksInput): Promise<{ looks: LooksReport['look
       timeShare: READING_TIME,
       maxRounds: limits.rounds,
     });
+    // A turn that stalled, as when the Mac sleeps, can eat the share kept for the last note, and then nothing seen since would be noted.
+    budget.gone = Math.min(budget.gone, limits.ms * READING_TIME);
     if (ended.why === 'tokens' || ended.why === 'rounds' || ended.why === 'minutes') await talk(o, { ...common, first: 'Your room for reading is gone. Note now each problem you have seen and not noted: nothing comes after this.', tools: [NOTE], maxRounds: 1 });
     kept.end(ended);
     const { turns, files: opened } = progress(talkOf(o.dir, k));
