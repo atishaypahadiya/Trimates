@@ -8,6 +8,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
+import { scan } from '../bin/kerckhoffs.js';
 
 const ROOT = join(import.meta.dirname, '..');
 const TMP = join(ROOT, 'dist', 'quiet');
@@ -363,6 +364,43 @@ CASES.forEach(([check, name, code, quiet, page], i) => {
   console.log(`${good ? 'PASS' : 'FAIL'}  ${check}: ${name} is ${quiet === 'a problem' ? 'a problem' : quiet === 'by hand' ? 'said to be for a person' : quiet ? 'kept back' : 'reported'}${good ? '' : `  (${got.status}, ${said} findings${settled.length ? `, and a proof: ${settled[0].says}` : ', and no proof'})`}`);
   if (!good) failed++;
 });
+// What the texts about errors, logs and fetched addresses say, and the places left alone beside them.
+let many = 0;
+const HONO = (body, more = {}) => ({ 'package.json': '{"name":"a","type":"module","dependencies":{"hono":"4.6.0"}}', 'src/a.ts': `import { Hono } from 'hono';\nimport { load } from './load';\nconst app = new Hono();\n${body}\nexport default app;\n`, 'src/load.ts': "import { Pool } from 'pg';\nconst db = new Pool();\nexport async function load(id: string) {\n  try {\n    return { ok: true, rows: (await db.query('select * from reeds where id = $1', [id])).rows };\n  } catch (error) {\n    return { ok: false, why: (error as Error).message };\n  }\n}\n", ...more });
+const SCREEN = (top) => ({ 'src/Panel.jsx': `${top}\nexport function Panel({ store }) {\n  const go = useCallback(async () => { try { await store.start(); } catch (error) { store.end(error.message); } }, [store]);\n  return <button onClick={go}>go</button>;\n}\n` });
+const SCRIPT = (body) => ({ 'scripts/run.js': body });
+for (const [check, name, files, want] of [
+  ['error-detail', 'text: what is sent is on the line', HONO("app.get('/reeds', async (c) => { try { return c.json(await fetch('https://reeds.example')); } catch (err) { return c.json({ why: err.message }, 500); } });"), /^Check by hand: src\/a\.ts:\d+ sends err\.message to the client\. .* is a problem: its text can name tables, files or queries/],
+  ['error-detail', 'text: what is sent was caught in another file, which is named', HONO("app.get('/reeds', async (c) => c.json(await load('1')));"), /^Check by hand: src\/a\.ts:4 sends the client an answer with the message of an error in it \(caught at src\/load\.ts:6\)\./],
+  ['error-detail', 'a callback that runs once it is sent', { 'src/a.js': "import dgram from 'node:dgram';\nconst socket = dgram.createSocket('udp4');\nexport const ask = (bytes) => new Promise((done, fail) => { socket.send(bytes, 53, 'ns.example', (error) => { if (error) fail(error); }); });\nexport async function go(res) { try { await ask('a'); } catch (error) { log(error); } }\n" }, null],
+  ['error-detail', 'the error in what is sent', { 'src/a.js': "import express from 'express';\nimport { load } from 'some-store';\nconst app = express();\napp.get('/a', async (req, res) => { try { res.json(await load()); } catch (error) { res.send(error.message, (e) => log(e)); } });\napp.listen(3000);\n" }, /src\/a\.js:4 sends error\.message to the client/],
+  ['error-detail', 'a page that tells its own store', SCREEN("import { useCallback } from 'react';"), null],
+  ['error-detail', 'the same words where no page is', { 'src/panel.js': "import { useCallback } from './own';\nexport const go = async (store) => { try { await store.start(); } catch (error) { store.end(error.message); } };\n" }, /sends error\.message/],
+  ['error-detail', 'a helper that every call gives a word', { ...HONO(''), 'packages/web/package.json': '{"name":"web"}', 'packages/web/src/a.ts': "const failure = (status: number, error: string) => Response.json({ error }, { status });\nexport async function go(request: Request) { try { return await ask(request); } catch (error) { log(error); return failure(503, 'AWAY'); } }\n" }, null],
+  ['error-detail', 'the same helper given the text of the error', { ...HONO(''), 'packages/web/package.json': '{"name":"web"}', 'packages/web/src/a.ts': "const failure = (status: number, error: string) => Response.json({ error }, { status });\nexport async function go(request: Request) { try { return await ask(request); } catch (error) { return failure(503, error.message); } }\n" }, /sends error to the client/],
+  ['error-detail', 'text: a server action that hands on what an API answered', { 'src/actions.ts': "'use server'\nimport { HTTPError } from 'ky'\nimport { save } from './api'\nexport async function keep(data: FormData) {\n  try { await save(data) } catch (error) {\n    if (error instanceof HTTPError) {\n      const { message } = await error.response.json()\n      return { ok: false, message }\n    }\n  }\n}\n" }, /returns, from a server action, message to the client\. .*it is read from what another server answered/],
+  ['secret-in-log', 'a count called pass', SCRIPT("let pass = 0;\nfor (const c of cases) if (c()) pass++;\nconsole.log(`${pass}/${cases.length} checks`);\n"), null],
+  ['secret-in-log', 'text: a pass that is no count', SCRIPT("const pass = process.env.DOOR;\nconsole.log(`using ${pass}`);\n"), /^Check by hand: scripts\/run\.js:2 writes `pass` to the console\. .* If it opens anything/],
+  ['secret-in-log', 'a command that hides a value from the log of a build', SCRIPT("const password = make();\nconsole.log(`::add-mask::${password}`);\n"), null],
+  ['secret-in-log', 'the value itself in that log', SCRIPT("const password = make();\nuse(password);\nconsole.log(`now ${password}`);\n"), /password/],
+  ['ssrf', 'an address whose query alone is the caller\'s, after a ? or an &', HONO("const AT = process.env.REEDS_URL ?? '';\napp.get('/reeds', async (c) => { const r = await fetch(`${AT}${AT.includes('?') ? '&' : '?'}id=${c.req.query('id')}`); return c.json(await r.json()); });"), null],
+  ['ssrf', 'text: an address that begins with what the caller sent', HONO("app.get('/reeds', async (c) => { const r = await fetch(`${c.req.query('at')}?id=1`); return c.json(await r.json()); });"), /^Check by hand: GET \/reeds sends a request to a host that its caller has a say in \(fetch, src\/a\.ts:4\) with no check of the host .* If a caller can name any host there it is a problem/],
+  ['ssrf', 'the name of a file in a store', HONO("app.get('/reeds', async (c) => { const r = await fetch(`s3://${c.req.query('key')}`); return c.body(r.body); });"), null],
+  ['ssrf', 'text: a function of its own chooses the address', HONO("import http from 'node:http';\nimport { only } from './only';\napp.get('/reeds', async (c) => { http.request(c.req.query('at'), { lookup: only }, () => {}); return c.text('ok'); });", { 'src/only.ts': "export const only = (host: string, o: unknown, done: (e: Error | null) => void) => done(new Error('no'));\n" }), /chosen by a function of its own \(lookup\), which was not followed/],
+  ['ssrf', 'text: a host that is looked up and a redirect that is followed', HONO("import { lookup } from 'node:dns/promises';\napp.get('/reeds', async (c) => { const u = new URL(c.req.query('at')!); const found = await lookup(u.hostname); log(found); const r = await fetch(u); return c.text(await r.text()); });"), /with redirects followed and its address looked up at src\/a\.ts:5, where it was not followed whether an inner one is refused\. /],
+  ['error-detail', 'text: what a schema says, and the advice for that', HONO("import { z } from 'zod';\napp.post('/reeds', async (c) => { try { return c.json(await save()); } catch (err) { if (err instanceof z.ZodError) return c.json({ why: err.message }, 400); return c.text('no', 500); } });"), /what a schema says, .* name the field, in a message of your own\.$/],
+  ['error-detail', 'text: a field of an error that nothing is known of', HONO("app.get('/reeds', async (c) => { try { return c.json(await save()); } catch (err) { if (isShut(err)) return c.json(err.forCaller(), 503); return c.text('no', 500); } });"), /what forCaller\(\) gives back was not seen\. If it repeats what a database or a library said, it is a problem/],
+  ['html-sink', 'a button in a text that empties a box', { 'src/a.js': "export const form = (esc, t) => `<form class=\"reeds\"><b>${esc(t)}</b><button type=\"button\" onclick=\"$('#box').innerHTML=''\">Close</button></form>`;\n" }, null],
+  ['html-sink', 'a button in a text that fills a box', { 'src/a.js': "export const form = (esc, t) => `<form class=\"reeds\"><b>${esc(t)}</b><button type=\"button\" onclick=\"$('#box').innerHTML='<i>'+kept\">Close</button></form>`;\n" }, /holds a page or a script as text, and what it holds writes HTML/],
+]) {
+  const root = join(TMP, `text-${++many}`);
+  for (const [f, text] of Object.entries({ 'package.json': '{"name":"a","type":"module","dependencies":{"express":"5.0.0"}}', ...files })) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); }
+  const got = scan(root, { only: [check] }).findings.filter((f) => f.check === check && !f.kerckhoffs.notJudged && !/did not judge/.test(f.message)).map((f) => f.message);
+  const good = want ? got.length === 1 && want.test(got[0]) : !got.length;
+  console.log(`${good ? 'PASS' : 'FAIL'}  ${check}: ${name}${good ? '' : `  (${got.join(' | ') || 'nothing'})`}`);
+  if (!good) failed++;
+}
+
 rmSync(TMP, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);
