@@ -576,6 +576,17 @@ for (const [name, line] of [
   const mounted = at('mounted', { 'src/pots.js': router, 'src/plugin.js': plug("const app = new Hono()\napp.route('/kiln', pots)\nexport default app\n") }, ['unauthenticated-write']);
   ok('true: the same router where its mount is read is', mounted.length === 1 && !mounted[0].kerckhoffs.notJudged && /\/kiln\/pots/.test(mounted[0].message), JSON.stringify(mounted.map((f) => f.message)));
 
+  // A check that stands there is named, where it could not be judged.
+  const swap = (look) => `${P}const app = new Hono()\napp.delete('/keys/:id', async (c) => { const sent = await c.req.json(); ${look}await db.query('DELETE FROM grants WHERE id = $1', [c.req.param('id')]); return c.json({}) })\nexport default app\n`;
+  const looked = at('looked', { 'index.js': swap("const { rows } = await db.query('SELECT id FROM partners WHERE name = $1 AND seal = $2', [sent.name, sent.seal]); if (!rows[0]) return c.json({}, 404); ") }, ['unauthenticated-write']);
+  ok('true: a lookup that turns some away before the change is named with its answer', /Before that, index\.js:\d+ answers 404/.test(looked[0]?.message ?? '') && !/no check of who is calling was found|may stand in front/.test(looked[0].message), JSON.stringify(looked.map((f) => f.message)));
+  const unlooked = at('unlooked', { 'index.js': swap('') }, ['unauthenticated-write']);
+  ok('true: without it, that none was found is said', unlooked.length === 1 && /no check of who is calling was found before it/.test(unlooked[0].message), JSON.stringify(unlooked.map((f) => f.message)));
+  const gate = (bar) => `import { press } from 'kilnkit'\n${P}const app = new Hono()\napp.post('/pots', async (c) => { ${bar}press(await c.req.json()); return c.json({}) })\nexport default app\n`;
+  const barred = at('barred', { 'index.js': gate("if (c.req.header('x-seal') !== c.env.SEAL) return c.json({}, 403); ") }, ['routes-not-judged', 'unauthenticated-write', 'object-ownership']);
+  const unbarred = at('unbarred', { 'index.js': gate('') }, ['routes-not-judged', 'unauthenticated-write', 'object-ownership']);
+  ok('true: a route that could not be judged is told with the refusal that stands on it', /where index\.js:\d+ answers 403/.test(JSON.stringify(barred)) && !JSON.stringify(unbarred).includes('answers 403') && JSON.stringify(unbarred).includes('POST /pots'), JSON.stringify([barred, unbarred].map((l) => l.map((f) => f.message))));
+
   const koa = at('koa-line', { 'package.json': '{\n  "name": "shop",\n  "scripts": {\n    "koa": "node shop.js"\n  },\n  "dependencies": {\n    "koa": "2.16.0"\n  }\n}\n', 'shop.js': "import Koa from 'koa'\nnew Koa().listen(80)\n" }, ['unauthenticated-write']);
   ok('true: the line of a package is the one that depends on it, and no script of that name', /package\.json:7 depends on koa/.test(koa[0]?.message ?? ''), JSON.stringify(koa.map((f) => f.message)));
 

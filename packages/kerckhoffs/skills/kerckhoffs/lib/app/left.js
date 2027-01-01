@@ -84,7 +84,7 @@ export function unread(e, asks) {
   const spec = specOf(v);
   // request.log.info({ url: request.url }) keeps an address, and asks nothing of it.
   if (LOGS.test(v.name ?? '') && chain(v).some((l) => /^(?:log|logger)$/i.test(l.name ?? ''))) return null;
-  if (chosen(v)) return /^(?:node:)?fs(?:$|\/)/.test(spec ?? '') ? `${nameOf(v)}() (${e.file}:${e.line}) is given the name of a file, and the request has a part in it` : `${nameOf(v)}() (${e.file}:${e.line}) speaks to a server the request names`;
+  if (chosen(v)) return /^(?:node:)?fs(?:$|\/)/.test(spec ?? '') ? `${nameOf(v)}() (${e.file}:${e.line}) is given the name of a file, and the request has a part in it` : `${nameOf(v)}() (${e.file}:${e.line}) is given a part of the request, and what it does with it was not followed`;
   // fetch(USERS_API + id, { method: 'DELETE' }): what the other service does with it is out of sight.
   if (!spec && v.name === 'fetch' && !v.recv && !asks) return sendsOn(v) ? `what is changed by the ${sendsOn(v)} sent at ${e.file}:${e.line} is up to the service it goes to` : null;
   // rm('/data/uploads'), client.flushAll(): nothing of the request in it, and a change all the same.

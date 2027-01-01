@@ -3,7 +3,7 @@
 
 import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
-import { weights } from './judge.js';
+import { standing, weights } from './judge.js';
 
 export const CHECK = 'routes-not-judged';
 const LISTED = 200;
@@ -43,7 +43,7 @@ export function gather(findings) {
         if (other) { if (!other.checks.includes(f.check)) other.checks.push(f.check); continue; }
       }
       const k = `${r.method} ${r.path} ${r.file}:${r.line} ${r.why}`;
-      if (!at.routes.has(k)) { const kept = { ...r, checks: [] }; weights.set(kept, weights.get(r) ?? 0); at.routes.set(k, kept); }
+      if (!at.routes.has(k)) { const kept = { ...r, checks: [] }; weights.set(kept, weights.get(r) ?? 0); standing.set(kept, standing.get(r)); at.routes.set(k, kept); }
       const { checks } = at.routes.get(k);
       if (!checks.includes(f.check)) checks.push(f.check);
     }
@@ -58,7 +58,7 @@ export function gather(findings) {
     // A file that was not read to its end is no route: it may add some, or none.
     const files = new Set(list.filter((r) => !r.method && !r.path).map((r) => `${r.file}:${r.line}`)).size;
     const places = new Set(list.map((r) => `${r.method} ${r.path} ${r.file}:${r.line}`)).size;
-    const at = (r) => `${[r.method, r.path].filter(Boolean).join(' ') || 'code that may add routes'} (${r.file}:${r.line})`;
+    const at = (r) => `${[r.method, r.path].filter(Boolean).join(' ') || 'code that may add routes'} (${r.file}:${r.line}${standing.get(r) ? `, where ${standing.get(r)}` : ''})`;
     const causes = new Map();
     for (const r of list) {
       const [cause, by = null] = causeOf(r.why);

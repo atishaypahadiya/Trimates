@@ -412,7 +412,7 @@ function tiesOne(f, about, record, many, own) {
   const itself = there ? new Set(sides.flatMap((v) => (v.k === 'any' ? v.alts.map((a) => a.v) : [v])).flatMap((v) => { const out = []; for (let at = v; at && !(at.call && dataOp(at)); at = at.recv) out.push(at); return rowOf(v) ? out : []; })) : null;
   // note.ownerId === (query.owner ?? me): held against whoever they say, unless only an administrator may say it.
   const named = (w) => w.k === 'any' && w.alts.some((a) => ['body', 'query', 'param', 'header'].includes(a.v.src?.in) && !own(a.v) && ![...a.facts].some(overAll));
-  return sides.some((v) => find(v, (w) => own(w) && !readFrom(w, record), (w) => w === record || named(w) || !itself?.has(w) && !!own.past?.(w))) && sides.some((v) => find(v, about, other)) && (!by || trust(`whether ${by}() asks if the record is the caller's could not be told`));
+  return sides.some((v) => find(v, (w) => own(w) && !readFrom(w, record), (w) => w === record || named(w) || !itself?.has(w) && !!own.past?.(w))) && sides.some((v) => find(v, about, other)) && (!by || trust(`${by}() is given the record and the caller, and whether it asks if the one is the other's could not be told`));
 }
 // canOpen(me, note), whose code was not read: it was given both, and what it
 // asked of them is only its name's to say. A query that found a row, and a list
@@ -1099,7 +1099,7 @@ function judge(r, on, { of: columnsOf, named: tableNamed, everywhere, groups: pa
     if (lead) { on.unsure(`whether ${lead.name} is asked of the caller could not be told`); continue; }
     // Asked of something that was given both, whose code is not read.
     const put = [...e.facts].flatMap(each).filter((f) => !onlyThere(f)).flatMap((f) => f.eq ?? [f.v]).find((v) => v && find(v, (w) => past(w) && !LIMITS.test(chain(w).map((l) => l.name ?? '').join(' ')) && w !== e.v && !accesses(r.trace).some((q) => q.e.v === w) && [...(w.args ?? []), w.recv].some((a) => a && find(a, about))));
-    if (put) { on.unsure(`whether ${chain(put).map((l) => l.name).findLast((n) => n && !/^\d+$/.test(n)) ?? 'a call'}() asks if the record is the caller's could not be told`); continue; }
+    if (put) { const by = chain(put).findLast((l) => l.args && l.name && !l.name.startsWith('[')); on.unsure(by ? `${by.name}() is given the record and the caller, and whether it asks if the one is the other's could not be told` : 'something is asked of the record and the caller together, and whether that holds the one to the other could not be told'); continue; }
     if (!cols && !(op.table && owned.has(op.table)) && !byOwner(op, id)) { on.unsure(`whether ${op.table ? `a row of ${op.table}` : 'the record it reaches'} (${e.file}:${e.line}) belongs to one user could not be told`); continue; }
     const asks = leaveAt(e.facts, false) ?? (op.write || !out.length ? barredAt(r.trace, e.facts, i) : ((ways) => (ways.every(Boolean) ? ways[0] : null))(out.map((a) => (a.v.status?.v >= 400 ? null : barredAt(r.trace, a.facts, ((n) => (n < 0 ? Infinity : n))(r.trace.events.indexOf(a)))))));
     if (asks) { on.unsure(asks); continue; }

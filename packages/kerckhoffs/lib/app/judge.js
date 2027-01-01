@@ -1896,6 +1896,15 @@ const TOO_MANY = 1000;
 // what the request names by an id, then one that changes anything, then one that
 // reads by an id. Kept beside the note, for notes.js.
 export const weights = new WeakMap();
+// What a route is seen to turn somebody away with, for a reader of a note that
+// could not tell whom: a check that stands there is not one that was not found.
+export const standing = new WeakMap();
+export const refusedAt = (trace, before = Infinity, statuses = [401, 403]) => {
+  const there = refusals(trace).filter((w) => w.i < before && w.e.file && w.e.line > 1);
+  // The one nearest to what it stands before says the most of it.
+  const q = statuses.map((n) => there.findLast((w) => w.status === n)).find(Boolean);
+  return q ? `${q.e.file}:${q.e.line} answers ${q.status}` : null;
+};
 const named = (op) => filters(op).some((v) => !!find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in)));
 function weightOf(r) {
   const all = accesses(r.trace);
@@ -1931,7 +1940,7 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     if (hit || whys.size) said = true;
     if (hit) { whys.clear(); break; }
     if (on) quiet.push(...on.kept);
-    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: full ? 0 : weightOf(each) });
+    if (whys.size && !open.some((o) => o.file === r.file && o.line === r.line && o.method === r.method && o.path === r.path)) open.push({ framework: r.framework, method: r.method, path: r.path, file: r.file, line: r.line, why: [...whys][0], weight: full ? 0 : weightOf(each), stands: full ? null : refusedAt(each.trace, Infinity, /no code on the way asks who is calling/.test([...whys][0]) ? [401, 403, 404] : undefined) });
   }
   // Silent on every app it is mounted in, or not at all.
   if (!said) for (const k of quiet) keep(found, check, { method: r.method, path: r.path, file: r.file, line: r.line, ...k }); }
@@ -1944,14 +1953,14 @@ function notJudged(root, check, meta, says, open) {
   for (const o of open) { const key = `${o.framework}\0${projectOf(root, o.file) ?? '.'}`; if (!by.has(key)) by.set(key, []); by.get(key).push(o); }
   return [...by].map(([key, list]) => {
     const [framework, project] = key.split('\0');
-    const say = (o) => `${[o.method, o.path].filter(Boolean).join(' ') || 'code that may add routes'} (${o.file}:${o.line}): ${o.why}`;
+    const say = (o) => `${[o.method, o.path].filter(Boolean).join(' ') || 'code that may add routes'} (${o.file}:${o.line}${o.stands ? `, where ${o.stands}` : ''}): ${o.why}`;
     const locations = list.slice(0, 50).map((o) => ({ file: o.file, line: o.line }));
     return finding({
       specialist: 'kerckhoffs', check, severity: 'info',
       fingerprint: fingerprint(check, 'not-judged', project, framework.toLowerCase()),
       message: `${check} did not judge ${says} for ${list.length === 1 ? 'one' : list.length} of the ${framework} routes in ${project === '.' ? 'this project' : project}: ${list.slice(0, 5).map(say).join('; ')}${list.length > 5 ? `; and ${list.length - 5} more, listed in notJudged` : ''}. Nothing here says they are safe: check them by hand.`,
       floor: 'security', detection: ['static'], rules: [meta.rule], where: { locations },
-      extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework, routes: list.map((o) => { const said = { ...(o.method ? { method: o.method } : {}), ...(o.path ? { path: o.path } : {}), file: o.file, line: o.line, why: o.why.slice(0, 300) }; weights.set(said, o.weight ?? 0); return said; }) } }, list[0].file),
+      extension: checked({ strength: meta.strength, cwe: meta.cwe, ...(meta.asvs ? { asvs: meta.asvs } : {}), top10: meta.top10, notJudged: { what: 'routes', framework, routes: list.map((o) => { const said = { ...(o.method ? { method: o.method } : {}), ...(o.path ? { path: o.path } : {}), file: o.file, line: o.line, why: o.why.slice(0, 300) }; weights.set(said, o.weight ?? 0); if (o.stands) standing.set(said, o.stands); return said; }) } }, list[0].file),
     });
   });
 }
