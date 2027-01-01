@@ -25,7 +25,10 @@
 // (lib/guards.js). Only a limiter package that the route itself runs is taken
 // for enough: tries counted in the project's own code are left to a person. Not read: one applied by the host (a WAF, an edge rule).
 // A route that takes only a long random token, and a costly one behind a
-// permission, are left to a person.
+// permission, are left to a person. So is a route whose address only holds the
+// word session, token or refresh, where nothing else speaks for a sign-in.
+// limiter-spoofable-key is a warning where the limit guards neither a sign-in
+// nor something that costs money.
 
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { jsFiles, readJs, routesIn, middlewareOf } from '../lib/routes.js';

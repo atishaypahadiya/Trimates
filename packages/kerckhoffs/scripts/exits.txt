@@ -174,6 +174,11 @@ flow-order.js	subject	isPunct(tokens[i - 1], '?')
 flow-order.js	gap	!read
 flow-order.js	subject	!r.handler
 flow-order.js	subject	w < 0
+flow-order.js	subject	!STATE_KEY.test(tokens[i].value ?? '')
+flow-order.js	subject	!['name', 'str'].includes(tokens[i].type)
+flow-order.js	subject	tokens[i + 2]?.type !== 'name'
+flow-order.js	subject	!isPunct(tokens[k + 1], ',') && !isPunct(tokens[k + 1], '}')
+flow-order.js	subject	onlyPicks(ctx, from, i)
 functions.js	subject	!f.definer
 functions.js	gap	f.overloaded
 injection.js	subject	!at.length
@@ -313,6 +318,12 @@ rate-limits.js	subject	!c
 rate-limits.js	subject	!c.arg
 rate-limits.js	subject	at === null
 rate-limits.js	subject	r.kind !== 'action' && (setsAnothers(says, sent) || otherSession(says, () => !sentNoSecret(sent) || opensSession(follow.reach(ctx, [from, to]))))
+rate-limits.js	subject	!isPunct(tokens[i], '{')
+rate-limits.js	subject	!isName(tokens[i - 1], ['const', 'let', 'var'])
+rate-limits.js	subject	end < 0
+rate-limits.js	subject	!isPunct(tokens[end + 1], '=')
+rate-limits.js	subject	callsIn(tokens, a, b).some((c) => !/^(?:parse|safeParse|parseAsync|safeParseAsync|validate\w*|fromEntries)$/.test(c.name))
+rate-limits.js	elsewhere	word && !signsSomebodyIn(reach, names)
 rls-disabled.js	subject	t.rls.on
 rls-disabled.js	subject	!roles.length
 rls-disabled.js	subject	!t.opened

@@ -12,7 +12,9 @@
 // lookup of the payment itself (sessions.retrieve, paymentIntents.retrieve, a
 // capture) is left to a person: whether it is the one for this order was not
 // followed. Admin routes, which mark payments
-// by hand (a bank transfer), are not judged.
+// by hand (a bank transfer), are not judged, and nor is a new row whose own
+// amount was asked to be 0. A state that is taken from the body of a provider's
+// event, with no check of its signature, is reported as well.
 //
 // On Hono and Fastify a project that names no payment provider, in a route
 // that names no sale, is left as not judged: "completed" may be a delivery.
