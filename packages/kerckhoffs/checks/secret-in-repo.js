@@ -14,7 +14,8 @@
 // What counts as a secret:
 //   - in any text file: a key its issuer documents as secret (lib/keys.js:
 //     Stripe secret and restricted keys, Supabase secret keys, a
-//     service_role JWT), error;
+//     service_role JWT), error; a warning for a test-mode key, and for a
+//     private key in an example file;
 //   - in an .env file, a file a compose file names as an env_file, or a
 //     compose service's environment: a variable whose name says secret (as
 //     in secret-public-prefix) with a value,
@@ -120,6 +121,23 @@ function doubtByFile(file) {
   return null;
 }
 
+const EMPTIED = 'Leave the value empty there, say in the file how to make a key pair, and make a new pair wherever this one was copied to.';
+
+// Whether the key at this line of a CI workflow is given to a job that runs
+// tests and puts nothing in place: { why }, or null.
+function inTestJob(file, lines, line) {
+  if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(file)) return null;
+  const isHead = (l) => /^ {2}[\w-]+:\s*$/.test(l);
+  let a = line - 1;
+  while (a >= 0 && !isHead(lines[a])) a--;
+  let b = line;
+  while (b < lines.length && !/^ {0,2}[^\s#]/.test(lines[b])) b++;
+  const job = lines.slice(Math.max(a, 0), b);
+  const runs = job.findIndex((l) => /^\s*(?:-\s+)?run:.*\btests?\b/.test(l));
+  if (a < 0 || runs < 0 || job.some((l) => /deploy|publish|release|ssh|scp|rsync/i.test(l))) return null;
+  return { why: `it is given to the job ${lines[a].trim().slice(0, -1)} of a CI workflow, which runs tests (${file}:${a + runs + 1}), and whether anything outside that job trusts it was not seen` };
+}
+
 const MADE_UP_PLACE = /(?:^|\/)(?:tests?|__tests__|spec|examples?|samples?|docs?|fixtures?|mocks?|seeds?|e2e|scripts?)\/|\.(?:test|spec)\.[a-z]+$|\.mdx?$/i;
 const OFTEN = 'it stands in a test, an example, a script or a document, where such a text is often made up, and whether it was ever issued was not seen';
 
@@ -199,9 +217,14 @@ export function run(root) {
       if (k.key.public) continue;
       if (k.key.test && TESTY.test(file)) continue;
       keyLines.add(at.line);
+      if (k.key.kind === 'connection string with a password' && /^<[^<>]+>$/.test(databaseUrl(k.value)?.password ?? '') && proved({ check: CHECK, file, line: at.line }, 'where the password goes, the address has a name in angle brackets to be filled in', { file, line: at.line })) continue;
       const byFile = local ? null : doubtByFile(file);
-      const doubt = doubtOfKey(k.key, k.value, file) ?? (byFile ? { why: byFile } : null);
-      const often = !doubt && MADE_UP_PLACE.test(file);
+      const doubt = doubtOfKey(k.key, k.value, file) ?? (byFile ? { why: byFile } : k.key.issuer === 'private-key' ? inTestJob(file, lines, at.line) : null);
+      // A file to copy from stays in the repository; what is wrong is that it
+      // gives everyone who copies it the same key.
+      const example = EXAMPLE.test(file);
+      const sample = example && k.key.issuer === 'private-key';
+      const often = !doubt && !sample && MADE_UP_PLACE.test(file);
       const tag = variable ?? `${k.key.issuer}-${k.key.kind}`;
       counts[tag] = (counts[tag] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
@@ -210,13 +233,15 @@ export function run(root) {
       const said = finding({
         specialist: 'kerckhoffs',
         check: CHECK,
-        severity: local ? 'info' : !isTracked && index.paths ? 'warning' : 'error',
+        severity: local ? 'info' : !isTracked && index.paths || k.key.test || sample ? 'warning' : 'error',
         fingerprint: fingerprint(CHECK, file, tag, String(counts[tag])),
         message: local
           ? `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. ${localFix}`
+          : sample && !doubt
+          ? `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. By its name it is an example to copy, and whether anything runs with the key as it is was not seen. Where it does, anyone who can read the repository can sign with that key. ${EMPTIED}`
           : doubt || often
           ? `${file}:${at.line} holds a text in the form of ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. If it was ever a real one, anyone who can read the repository ${misuse(k.key)}, and it stays in history after the file changes. Then ${lower(rotation(k.key))}, and keep the new one out of the repository: ${keepOut(variable)}.`
-          : `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository ${misuse(k.key)}, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: ${keepOut(variable)}.`,
+          : `${file}:${at.line} holds ${what}${variable ? ` in ${variable}` : ''}, and the file is ${state}. Anyone who can read the repository ${misuse(k.key)}${k.key.test ? ', in the test account alone: no real payment or customer is in its reach' : ''}, and it stays in history after the file changes. ${rotation(k.key)}, then keep the new one out of the repository: ${example ? 'leave the value empty in the example file' : keepOut(variable)}.`,
         floor: 'security',
         detection: [env ? 'config' : 'static'],
         rules: ['SEC-04'],
@@ -229,7 +254,7 @@ export function run(root) {
           ...(variable ? { variable } : {}),
           basis: 'value',
           secret: { issuer: issuerOf(k.key), kind: k.key.kind, ...(k.key.test !== undefined ? { test: k.key.test } : {}), ...(k.key.prefix ? { prefix: k.key.prefix } : {}), ...(k.key.role ? { role: k.key.role } : {}), length: k.length },
-          fix: { kind: 'guided', locations: [...locations, ...copies], note: local ? localFix : `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers)${env ? `, ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values` : ', and read it from there'}.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
+          fix: { kind: 'guided', locations: [...locations, ...copies], note: local ? localFix : example ? (sample ? EMPTIED : `${rotation(k.key)}, and leave the value empty in the example file.`) : `Rotate the key first: it is in the repository${isTracked ? "'s history" : ''} already or will be. Then ${compose ? `${keepOut(variable)}.` : `move it to the environment the app runs in (a secret store, the host's settings, or an .env file that .gitignore covers)${env ? `, ${isTracked ? 'untrack the file with git rm --cached, ' : ''}and add the file to .gitignore. Commit only an example file with empty values` : ', and read it from there'}.`}${copies.length ? ` The same key is also in ${[...new Set(copies.map((c) => c.file))].join(', ')}.` : ''}` },
         }, file),
       }, { forbidden: hiding(k.value, file, variable) });
       findings.push(doubt?.safe ? aside(said, doubt.safe) : doubt?.why && !local ? byHand(said, doubt.why) : keepReason(said, often ? OFTEN : null));

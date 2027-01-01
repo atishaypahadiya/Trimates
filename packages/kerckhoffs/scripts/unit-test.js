@@ -3979,6 +3979,30 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     tells(A, 'next, that the desktop app ships', desk({ main: 'electron/main.js', dependencies: { next: '14.2.24' }, devDependencies: { electron: '43.0.0' } }), /^error /);
   }
 
+  {
+    const R = 'secret-in-repo';
+    const { generateKeyPairSync } = await import('node:crypto');
+    const pem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).trim().split('\n');
+    const url = (password, user = 'shop') => ({ 'config/db.js': `module.exports = 'mongodb+srv://${user}:${password}@shop.a1b2c.mongodb.net/shop';\n` });
+    ok(`${R} tells: nothing of an address whose password is a name in angle brackets`, !told(R, url('<password>', '<username>')).length);
+    tells(R, 'an address with a name in angle brackets beside a password', url('kR7xQ2mVb9Lp', '<username>'), /^error .*can connect to the database/);
+    tells(R, 'a password with angle brackets in it', url('kR7<x>Q2mVb9Lp'), /^error /);
+
+    const job = (name, run) => `  ${name}:\n    runs-on: ubuntu-latest\n    env:\n      SIGNING_KEY: |\n${pem.map((l) => `        ${l}`).join('\n')}\n    steps:\n      - name: Go\n        run: ${run}\n`;
+    const flow = (jobs) => ({ '.github/workflows/a.yml': `name: a\non: push\njobs:\n${jobs}` });
+    tells(R, 'a private key given to a job that runs tests', flow(job('check', 'npm test')), /^info Check by hand: .*given to the job check of a CI workflow, which runs tests \(\.github\/workflows\/a\.yml:13\)/);
+    tells(R, 'one given to a job that deploys, beside one that runs tests', flow(`${job('ship', './deploy.sh')}  check:\n    steps:\n      - run: npm test\n`), /^error /);
+    tells(R, 'one given to a job that runs tests and deploys', flow(job('ship', 'npm test && ./deploy.sh')), /^error /);
+
+    const set = (value) => `SIGNING_KEY="${value}"\n`;
+    tells(R, 'a private key in an example file', { '.env.example': set(pem.join('\\n')) }, /^warning .*an example to copy.*Leave the value empty there/, /add the file to|git rm/);
+    tells(R, 'a private key in an environment file', { '.env.production': set(pem.join('\\n')) }, /^error /);
+    const stripe = (mode) => `STRIPE_SECRET_KEY=sk_${mode}_KERCKHOFFSFIXTURENOTAKEY0123\n`;
+    tells(R, 'a test-mode key', { '.env': stripe('test') }, /^warning .*in the test account alone/);
+    tells(R, 'a live key', { '.env': stripe('live') }, /^error /, /test account/);
+    tells(R, 'a live key in an example file', { '.env.example': stripe('live') }, /^error .*leave the value empty in the example file/, /add the file to|git rm/);
+  }
+
   const H = 'csp-missing';
   const page = { 'pages/login.js': "export default () => fetch('/login', { method: 'POST' });\n" };
   tells(H, 'a config with rewrites and no headers()', { ...page, 'next.config.js': "module.exports = {\n  async rewrites() { return [{ source: '/api/:p*', destination: 'https://a.example/:p*' }]; },\n};\n" }, /^warning .*next\.config\.js sets no Content-Security-Policy, as it has no headers\(\)/, /header configuration|looked in/);

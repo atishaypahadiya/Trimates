@@ -547,6 +547,7 @@ for (const signup of [true, false]) {
 {
   const SR = 'secret-in-repo';
   const d = copy(SR, 'tracked', { tracked: true, twin: 'clean' });
+  writeFileSync(join(d, '.env'), readFileSync(join(d, '.env'), 'utf8').replace('sk_test_', 'sk_live_'));
   const git = (...a) => execFileSync('git', ['-C', d, ...a], { stdio: 'ignore' });
   git('init', '-q');
   git('add', '-f', '.env');

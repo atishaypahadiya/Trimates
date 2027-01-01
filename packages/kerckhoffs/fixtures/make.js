@@ -2576,7 +2576,7 @@ const SECRET_REPO_APPS = [{
     ],
     '.env': [
       '# Local settings.',
-      { line: `STRIPE_SECRET_KEY=sk_test_${MARK}`, planted: 'k12a', title: 'A Stripe secret key in .env, which no .gitignore rule covers (the template ignores *.local only)' },
+      { line: `STRIPE_SECRET_KEY=sk_test_${MARK}`, planted: 'k12a', severity: 'warning', title: 'A Stripe secret key in .env, which no .gitignore rule covers (the template ignores *.local only)' },
       { line: `JWT_SECRET=${MARK}`, planted: 'k12b', severity: 'warning', title: 'A value under a name that says secret, in the same .env: a warning, the name the only evidence' },
       { line: `VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_${MARK}`, decoy: 'x12-01', title: 'A publishable key, public by design (SEC-03)' },
       { line: 'PORT=3000', decoy: 'x12-02', title: 'A setting that is not a secret' },
@@ -2619,7 +2619,7 @@ const SECRET_REPO_APPS = [{
       SERVER_HEADER,
       "import { createClerkClient } from '@clerk/backend';",
       '',
-      { v: `export const clerk = createClerkClient({ secretKey: 'sk_test_clerk_${MARK}' });`, c: 'export const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });', planted: 'k12h', title: "A Clerk secret key written into source, told from Stripe's by the @clerk import" },
+      { v: `export const clerk = createClerkClient({ secretKey: 'sk_test_clerk_${MARK}' });`, c: 'export const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });', planted: 'k12h', severity: 'warning', title: "A Clerk secret key written into source, told from Stripe's by the @clerk import" },
     ],
     'server/firebase-admin.js': [
       SERVER_HEADER,
@@ -2650,7 +2650,7 @@ const SECRET_REPO_APPS = [{
       SERVER_HEADER,
       "import Stripe from 'stripe';",
       '',
-      { v: `export const stripe = new Stripe('rk_test_${MARK}');`, c: 'export const stripe = new Stripe(process.env.STRIPE_RESTRICTED_KEY);', planted: 'k12c', title: 'A Stripe restricted key written into source' },
+      { v: `export const stripe = new Stripe('rk_test_${MARK}');`, c: 'export const stripe = new Stripe(process.env.STRIPE_RESTRICTED_KEY);', planted: 'k12c', severity: 'warning', title: 'A Stripe restricted key written into source' },
     ],
     'docker-compose.yml': [
       '# Kerckhoffs fixture. Local only, never deployed.',
