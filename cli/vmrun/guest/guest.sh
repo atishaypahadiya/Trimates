@@ -786,6 +786,18 @@ listeners() {
 # repository's, and as that user a link in it reaches only what the app could already write.
 project_brief() { runuser -u "$APP_USER" -- sh -c 'umask 022 && cd -- "$1" && rm -f kerckhoffs.brief.json && cat > kerckhoffs.brief.json' sh "$1"; }
 
+# For our own test runs alone, and not for main. An address kept for documentation, which is nobody's and not private,
+# so that the probe can ask the app as somebody from outside would. It is this VM's own, on an interface that leads
+# nowhere: what is sent to it stays on lo, and no other address is reached by it. The canary runs after it.
+test_address() {
+  ip link add trimates-test type dummy
+  ip link set dev trimates-test addrgenmode none
+  ip address add 198.51.100.7/32 dev trimates-test
+  ip link set dev trimates-test up
+  [[ $(ip -o route get 198.51.100.7) == *" dev lo "* ]] || { echo "guest: the test address does not stay in the VM" >&2; return 3; }
+  ! ip -o route show dev trimates-test | grep -q . || { echo "guest: the test address has a route out" >&2; return 3; }
+}
+
 run_stage() {
   local dir port url
   dir=$WORK/$(recipe '.dir // ""')
@@ -793,6 +805,7 @@ run_stage() {
 
   systemctl stop squid
   phase wall-run wall_run
+  phase test-address test_address
   phase canary canary
   if carrying; then phase carry-old carry_old; fi
 
