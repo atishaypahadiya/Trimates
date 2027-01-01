@@ -66,6 +66,14 @@ const WRITES = /^(?:insert|insertOne|insertMany|update|updateOne|updateMany|upse
 const WRITE_SQL = /^\s*(?:with\b[\s\S]*?\b)?(?:insert|update|upsert|merge)\b/i;
 const ADMIN = /admin|staff|role/i;
 const KIND = (f) => (/total|amount|price|subtotal|cost|discount|balance|credits/i.test(f) ? 'a price or amount' : /role|admin/i.test(f) ? 'a role' : /owner|user|author|sender|creator/i.test(f) ? 'an owner' : /status|paid/i.test(f) ? 'a payment or workflow state' : 'a score or plan');
+// Where each kind is to be taken from instead.
+const FROM = {
+  'a price or amount': 'Take prices and totals from the product records.',
+  'a role': 'Take roles from your own records, and let only an administrator change one.',
+  'an owner': 'Take the owner from the session.',
+  'a payment or workflow state': 'Take the payment state from the payment provider, and let only those move a state whose step it is.',
+  'a score or plan': 'Work it out on the server, from your own records.',
+};
 
 // Write calls in from..to: [{ at, from, to }] with their argument range.
 function writes(tokens, from, to) {
@@ -575,7 +583,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} takes ${fields.join(', ')} from the request and writes ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')} the client chooses. A request can set its own ${fields.join(' or ')}. Derive ${fields.length > 1 ? 'these' : 'it'} on the server: prices and totals from the product records, the owner from the session, roles from your own records, payment state from the payment provider.`,
+      message: `${r.method} ${r.path} writes ${fields.join(', ')} as the request gives ${fields.length > 1 ? 'them' : 'it'} (${locations[0].file}:${locations[0].line}): ${kinds.join(' and ')}. No check that the sender may choose ${fields.length > 1 ? 'them' : 'it'} was found before that. Where there is none, any sender sets ${fields.length > 1 ? 'them' : 'it'} at will. ${kinds.map((k) => FROM[k]).join(' ')}`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-03'],

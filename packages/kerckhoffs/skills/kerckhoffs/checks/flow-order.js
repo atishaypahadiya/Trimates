@@ -320,6 +320,10 @@ function ofThis(told, op, facts) {
   return !about.size || [...about].some((q) => row.has(q)) || (row.size ? false : null);
 }
 
+// paypal.orders.capture(id), fetch(`${PAYPAL}/v2/checkout/orders/${id}/capture`)
+const TAKES = /\/capture\b|\/checkout\/orders\b|\/payment_intents\b/;
+const takes = (e) => e.type === 'call' && !dataOp(e.v) && (/^capture(?:[A-Z_]|$)/.test(e.v.name ?? '') || (e.v.args ?? []).slice(0, 1).some((a) => !!find(a, (w) => TAKES.test(isStr(w) ? w.v : w.k === 'tpl' ? w.parts.filter((p) => typeof p === 'string').join('') : ''))));
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -332,7 +336,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} marks a payment done (${write.file}:${write.line}) without confirming it with the payment provider: ${lacks}. Anyone can send this request without paying, and the order is marked paid. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
+      message: `${r.method} ${r.path} marks a payment done (${write.file}:${write.line}), and no confirmation of it by the payment provider was found on the way there: ${lacks}. Where nothing else confirms it, whoever may send this request has an order marked paid without paying. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-04'],
@@ -411,7 +415,8 @@ export function run(root) {
       const asks = leaveAt(e.facts);
       if (asks) { on.unsure(asks); continue; }
       const route = { file: r.file, line: r.line };
-      report(r, e, e.file === r.file && e.line === r.line ? [route] : [route, place(e)], c.lacks);
+      const took = c.lacks ? null : r.trace.events.slice(0, i).find(takes);
+      report(r, e, e.file === r.file && e.line === r.line ? [route] : [route, place(e)], c.lacks ?? (took ? `${took.v.name}() at ${took.file}:${took.line} looks like a call to take the payment, and no test of what it answers was seen` : undefined));
       on.hit(e);
       return true;
     }
@@ -419,7 +424,5 @@ export function run(root) {
     return false;
   }, null, REASONS));
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes mark an order paid without the payment provider saying so'));
-  // One that is left to a person says what follows if nothing else asks for the money.
-  for (const said of findings) if (said.kerckhoffs?.byHand) said.message = said.message.replace('Anyone can send this request without paying, and', 'Unless something here takes the payment first, anyone can send this request without paying, and');
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }
