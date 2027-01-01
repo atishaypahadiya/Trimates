@@ -2,6 +2,9 @@ import cluster from 'node:cluster';
 import { createServer } from 'node:http';
 import { fail, routesOf, sleep, socketOn } from './frame.mjs';
 
+const turns = process.env.TURNS?.split(' ');
+let turn = 0;
+
 function serve(trap, closed) {
   const { routes, sessions, sockets } = routesOf(trap, closed);
   const table = Object.entries(routes).map(([name, run]) => { const [method, path] = name.split(' '); return { method, re: new RegExp(`^${path.replace(/:\w+/g, '([^/]+)')}$`), run }; });
@@ -13,6 +16,8 @@ function serve(trap, closed) {
       let text = '';
       for await (const chunk of req) text += chunk;
       if (process.env.SLOW || process.env.STEADY) await sleep(Number(process.env.STEADY ?? 0) + Math.random() * Number(process.env.SLOW ?? 0));
+      // A machine that is busy just when it is the turn of one of them: TURNS is the path, and a wait for each request to it.
+      if (turns && url.pathname === turns[0]) await sleep(Number(turns[1].split(',')[turn++] ?? 0));
       const route = find(req.method, url.pathname);
       const [id, sub] = route.re.exec(url.pathname).slice(1).map(decodeURIComponent);
       // Whoever takes me from it has asked for somebody signed in.
