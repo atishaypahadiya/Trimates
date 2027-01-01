@@ -6,6 +6,8 @@ import type { Hunk } from '../ui/blocks.js';
 import { printable } from '../ui/printable.js';
 import { checksNamed } from '../ui/theme.js';
 import { probeRepo } from '../run/repo.js';
+import type { ToldEdit } from '../inspectors/types.js';
+import { NOT_PUT_IN } from '../run/design.js';
 import { againSaid } from '../run/offers.js';
 import { failed } from './fs.js';
 import { oneLine, tidy } from './paths.js';
@@ -185,7 +187,15 @@ function stateOf(rec: RunRecord): string {
   return isLive(rec) ? 'is still running, so this can change' : `ended without finishing in its ${rec.phase} phase; ${carry}`;
 }
 
-function explained(rec: RunRecord, f: RecordFinding, moved: boolean): string[] {
+const linesOf = (text: string) => (text.trim() ? text.replace(/\n$/, '').split('\n').map(shown) : []);
+// The person is shown the edits; the model hears where they stand, since none is for a model to put in.
+function designLines(d: NonNullable<RecordFinding['design']>, whole: boolean): string[] {
+  const edits = (list: ToldEdit[]) => [`${list.map((e) => `${e.file}:${e.line}`).join(', ')}${whole ? '' : ' (the user sees the edit itself)'}.`, ...(whole ? list.flatMap((e) => [...linesOf(e.from).map((l) => `  - ${l}`), ...linesOf(e.to).map((l) => `  + ${l}`)]) : [])];
+  const under = (lead: string, list: ToldEdit[] | undefined) => (list ? (([at, ...rest]) => [`${lead}${at}`, ...rest])(edits(list)) : []);
+  return [`- What to change: ${d.change}`, ...under('- Its edit is for ', d.edits), ...under(`- The user's choice, since ${d.choice}: an edit for `, d.offered), ...(d.rest ? [`- Left without an edit: ${d.rest}.`] : []), ...(d.unready ? [`- No edit is ready: ${d.unready}.`] : []), ...(d.edits || d.offered ? [`- ${NOT_PUT_IN}`] : [])];
+}
+
+function explained(rec: RunRecord, f: RecordFinding, moved: boolean, whole = false): string[] {
   const offer = rec.changes?.find((c) => c.offer && !c.held && c.mends.some((m) => m.inspector === f.inspector && m.rule === f.rule && m.file === f.file && m.line === f.line && m.app === f.app))?.offer;
   const proof =
     f.proof.state === 'proved'
@@ -196,7 +206,9 @@ function explained(rec: RunRecord, f: RecordFinding, moved: boolean): string[] {
         ? 'not reproducible: Trimates ran the check on the running copy in the VM and did not see it.'
         : `couldn't test: ${f.proof.reason} (as the run recorded it).`;
   const fix = f.fix;
-  const fixLines = !fix
+  const fixLines = f.design
+    ? designLines(f.design, whole)
+    : !fix
     ? [f.proof.state !== 'proved' ? (f.inspector === 'erlang' ? '- Fix: not tried: what is only found by reading is tried when Trimates has its own edits for it and the app runs in the VM.' : '- Fix: not tried: only what the VM proves is sent to be fixed.') : rec.fix ? `- Fix: not tried${rec.state === 'finished' ? '' : ' yet'}.` : '- Fix: none was asked for; this was a report-only run.']
     : fix.state === 'fixed'
       ? [`- Fix: fixed${fix.checked?.read ? `: found by reading and not proved; ${READ_AGAIN_SAID}. The app answered as before` : fix.checked ? `: Trimates ran the check on ${fix.checked.routes.join(', ')} again and no longer saw it` : ''}.${stillToCheck(fix.checked)}`, ...(fix.patch ? ['- show_fix shows its diff.'] : [])]
@@ -233,13 +245,13 @@ export const explainFinding: Tool = {
     if (!found.length) return failed('Explained', 'a finding', noneFound(rec, input));
     const now = probeRepo(rec.folder, ctx.home);
     const moved = !(now.kind === 'git' && now.head === rec.head);
-    const lines = [
+    const linesFor = (whole: boolean) => [
       `From the record of run ${rec.id}, a ${rec.fix ? 'fix' : 'report-only'} run on ${tidy(rec.folder, ctx.home)} at ${short(rec.head)}, which ${stateOf(rec)}.`,
-      ...found.slice(0, 5).flatMap((f, i) => [...(i ? [''] : []), ...explained(rec, f, moved)]),
+      ...found.slice(0, 5).flatMap((f, i) => [...(i ? [''] : []), ...explained(rec, f, moved, whole)]),
       ...(found.length > 5 ? ['', `${found.length - 5} more match; name the file to narrow it.`] : []),
     ];
     const f = found[0]!;
-    return { output: lines.join('\n'), verb: 'Explained', target: named(f), summary: f.fix ? (f.fix.state === 'fixed' ? 'fixed' : 'still open') : f.proof.state === 'proved' ? 'proved' : f.proof.state === 'not-reproducible' ? 'not reproducible' : "couldn't test", detail: lines };
+    return { output: linesFor(false).join('\n'), verb: 'Explained', target: named(f), summary: f.fix ? (f.fix.state === 'fixed' ? 'fixed' : 'still open') : f.proof.state === 'proved' ? 'proved' : f.proof.state === 'not-reproducible' ? 'not reproducible' : "couldn't test", detail: linesFor(true) };
   },
 };
 

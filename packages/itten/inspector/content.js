@@ -324,6 +324,11 @@ export function focused(pad) {
   const x = Math.max(0, Math.floor(box.l - pad)), y = Math.max(0, Math.floor(box.t - pad));
   // In page coordinates, as the other passes' screenshots take them.
   const clip = { x: x + window.scrollX, y: y + window.scrollY, width: Math.min(vw, Math.ceil(box.r + pad)) - x, height: Math.min(vh, Math.ceil(box.b + pad)) - y };
+  // A picture of the screen is measured from what is in sight, which on a phone lies further down in a page wider than it.
+  const vv = window.visualViewport, left = clip.x - vv.pageLeft, top = clip.y - vv.pageTop;
+  const view = { x: Math.max(0, left), y: Math.max(0, top) };
+  view.width = Math.min(vv.width, left + clip.width) - view.x;
+  view.height = Math.min(vv.height, top + clip.height) - view.y;
   // The perimeter is the minimum bounding box's, and a link that wraps is
   // measured as if on one line (WCAG 2.2, "minimum bounding box").
   const parts = [...el.getClientRects()].filter((x) => x.width && x.height);
@@ -335,5 +340,5 @@ export function focused(pad) {
   bounds.r = Math.min(rv.endsWith('%') ? parseFloat(rv) / 100 * Math.min(q.width, q.height) : parseFloat(rv) || 0, bounds.w / 2, bounds.h / 2);
   const typing = el.matches('input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=image]), textarea, [contenteditable=""], [contenteditable="true"]');
   const ring = cs.outlineStyle !== 'none' ? `outline ${cs.outlineWidth} ${cs.outlineStyle} ${cs.outlineColor}` : cs.boxShadow !== 'none' ? `box-shadow ${cs.boxShadow}` : `border-color ${cs.borderTopColor}`;
-  return { element, clip, typing, box: bounds, ua, ring };
+  return { element, view, typing, box: bounds, ua, ring };
 }

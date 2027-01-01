@@ -10,6 +10,17 @@ import { type Finding, type Severity } from './types.js';
 // critical or low.
 export const SEVERITY_OF: Record<string, Severity> = { error: 'high', warning: 'medium', info: 'info' };
 
+// One reason that many live checks share is said once, with how many: each in turn would fill the line before the next reason came.
+export function whyOnce(reason: unknown): unknown {
+  if (typeof reason !== 'string') return reason;
+  const why = new Map<string, string[]>();
+  for (const part of reason.split('; ')) {
+    const [, check, same] = /^(live [^:]+): (.+)$/.exec(part) ?? [];
+    why.set(same ?? part, [...(why.get(same ?? part) ?? []), check ?? '']);
+  }
+  return [...why].map(([said, checks]) => (!checks[0] ? said : checks.length === 1 ? `${checks[0]}: ${said}` : `${checks.length} live checks, ${checks[0]!.slice('live '.length)} among them: ${said}`)).join('; ');
+}
+
 export type Report = { status: 'complete' | 'partial' | 'refused'; reason?: string; findings: Finding[]; unread: number };
 
 const text = (v: unknown, max = 2000): string | undefined => (typeof v === 'string' && v.trim() ? v.slice(0, max) : undefined);
@@ -100,7 +111,7 @@ export function readReport(json: string, shape?: Shape): Report | { error: strin
       else unread++;
     }
   }
-  return { status: o.status, ...(text(o.reason) ? { reason: text(o.reason)! } : {}), findings, unread };
+  return { status: o.status, ...(text(whyOnce(o.reason)) ? { reason: text(whyOnce(o.reason))! } : {}), findings, unread };
 }
 
 // The line a specialist prints per finding: severity padded, check, file:line, message, two spaces between.

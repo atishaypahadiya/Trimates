@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="built.css">
+</head>
+<body>
+<nav><a href="index.html">People</a> <a href="groups.html">Groups</a> <a href="settings.html">Settings</a> <a href="apps.map">Export</a></nav>
+<header class="row"><select class="lang" aria-label="Language"><option>English</option></select><button class="btn">Alerts</button></header>
+<main>
+<h1>Settings</h1>
+<div class="find" style="max-width: 448px"><input class="field" type="search" aria-label="Find" placeholder="Name"></div>
+<form class="stack">
+<div><label class="label">Email address for the weekly letter</label><input class="field" id="email" name="email"></div>
+<div><label class="label" for="s1">Full name</label><input class="field" id="s1"></div>
+<div><label class="label" for="s2">City</label><input class="field" id="s2"></div>
+<div><label class="label text-serif" for="s3">Time zone</label><select class="field" id="s3"><option>Paris</option></select></div>
+<div><label class="label" for="s4">Phone</label><input class="field dim" id="s4"></div>
+<label><input type="checkbox" name="news"> Send me news</label>
+<button class="btn full mid">Save changes</button>
+</form>
+<div class="row"><button class="btn">Sign out</button><button class="btn on-amber">Confirm address</button><button class="btn btn-small">Import</button></div>
+<div><button class="btn btn-odd">Reset</button></div>
+<p class="fainter">No other devices</p>
+<p class="faint">Last saved today</p>
+</main>
+<footer class="faint row"><a href="index.html">About</a><a href="index.html">Terms of use</a><a href="index.html"><button class="btn">Help</button></a></footer>
+</body>
+</html>

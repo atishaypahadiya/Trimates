@@ -7,6 +7,7 @@ import { fileShown, ownFix } from '../agents/own-fixer.js';
 import type { Brain } from '../brain/brain.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
+import { ITTEN_CLOSE, ITTEN_PAGES, PAGES_MOST, pagesScript } from '../inspectors/itten.js';
 import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
 import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
@@ -16,6 +17,7 @@ import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
 import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, onOneSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
+import { NOT_PUT_IN } from '../run/design.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
 import { pageFor, type ProjectFiles } from '../run/dev-server.js';
@@ -42,6 +44,7 @@ import { gitFence } from '../sandbox/git-programs.js';
 import { type Inspector, INSPECTORS, capital, checksNamed, theCheck, tradeNamed } from '../ui/theme.js';
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
+import { lookAtApp, type OnPages } from './app-pages.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
 import { lockFixes } from './locks.js';
@@ -80,8 +83,9 @@ const short = (head: string) => head.slice(0, 7);
 type Fixing = { name: string; who: { name: string; email: string }; branch: string; patches: string; instead?: string } & ({ agent: AgentId; path: string } | { agent: 'own'; brain: Brain });
 
 // One inspector the run asked for: what it runs and on what, or why it cannot.
-// nothing: there is nothing of its kind in this project, which is no failure.
-type Part = { inspector: Inspector; adapter: InspectorAdapter; path?: string; page?: { url: string; port: number }; cannot?: string; nothing?: true };
+// nothing: there is nothing of its kind in this project, which is no failure. pages: the script that reads the whole app
+// from its page on; an older copy of Itten has none, and only the page is read.
+type Part = { inspector: Inspector; adapter: InspectorAdapter; path?: string; page?: { url: string; port: number }; pages?: string; cannot?: string; nothing?: true };
 
 async function partsFor(requested: Inspector[], given: string | undefined, target: string, ctx: ToolContext): Promise<Part[]> {
   return Promise.all(
@@ -99,7 +103,8 @@ async function partsFor(requested: Inspector[], given: string | undefined, targe
       }
       const page = pageAddress(url);
       if ('error' in page) return { inspector, adapter, cannot: `Trimates cannot load ${oneLine(url).slice(0, 200)}: ${page.error}` };
-      return { inspector, adapter, path: found.path, page };
+      const pages = pagesScript(found.path);
+      return { inspector, adapter, path: found.path, page, ...(pages ? { pages } : {}) };
     }),
   );
 }
@@ -119,7 +124,7 @@ export const VM_SIZE = '2 CPUs and 4 GiB';
 
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
-async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = [], handed?: string, tries = false, offered = false): Promise<'yes' | ToolOutcome> {
+async function consent(parts: Part[], scope: string, head: string | undefined, root: string, provings: Proving[], fixing: Fixing | undefined, chromium: ChromiumNeed | undefined, ctx: ToolContext, cannot: string[] = [], handed?: string, tries = false, offered = false, codeHere = false): Promise<'yes' | ToolOutcome> {
   // Named wherever the person decides: this run may change code for what nobody has shown to be a problem.
   const unproved = fixing !== undefined && parts.some((p) => !p.cannot && p.inspector === 'erlang');
   const offers = unproved || (fixing !== undefined && offered);
@@ -140,7 +145,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const who = fixing && `${fixing.who.name} <${fixing.who.email}>`;
   const checkout = Boolean(head && reading.length);
   const pageUrl = page && oneLine(page.page!.url);
-  const reads = [checkout && `the last commit, ${short(head!)}, in a checkout of its own`, pageUrl && `the page at ${pageUrl}`].filter(Boolean).join(', and ');
+  const reads = [checkout && `the last commit, ${short(head!)}, in a checkout of its own`, page && (page.pages ? `up to ${PAGES_MOST} pages of your running app, from ${pageUrl}` : `the page at ${pageUrl}`), codeHere && !checkout && 'the committed files of this folder'].filter(Boolean).join(', and ');
   const before = [chromium && 'the Chromium download first', reading.length && `${reading}, read-only`, page && `${checksNamed(['itten'])} in a headless browser`, proving && vm.runs].filter((s): s is string => Boolean(s));
   const runs = `${before.join(', then ')}${vm.besides}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
@@ -173,7 +178,11 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
       checkout
         ? `The run makes a temporary git worktree of the last commit, ${short(head!)}, recorded under .git/worktrees, with git's hooks and filters off, and removes it when the run ends. Trimates reads it with ${reading}, and changes nothing.`
         : '',
-      page ? `For ${checksNamed(['itten'])}, Trimates opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.` : '',
+      page?.pages
+        ? `For ${checksNamed(['itten'])}, Trimates opens up to ${PAGES_MOST} pages of your running app in a headless browser, starting at ${pageUrl}. The others are links on that page and pages your code names. It clicks nothing and types nothing: the one key it presses is Tab, to see where the focus goes. It signs in nowhere, and holds back whatever a page tries to send. It leaves out any address that looks like it may change something, but can't know of one that doesn't look like it. The browser can reach port ${page.page!.port} on this computer and nothing else.${checkout ? ' To say where a fix goes, Trimates also reads that checkout.' : codeHere ? ' To say where a fix goes, Trimates also reads the files of this folder that git has committed, as they are now.' : ''}`
+        : page
+          ? `For ${checksNamed(['itten'])}, Trimates opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.`
+          : '',
       chromium ? chromium.disclosure : '',
       proving
         ? `${vm.why}${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
@@ -225,14 +234,16 @@ async function fixerFor(input: Record<string, unknown>, root: string, id: string
   return { agent, name, path, who, branch: fixBranch(id), patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches') };
 }
 
-function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, shown: string, ctx: ToolContext, onReport?: (judge: Judge) => void): Promise<InspectorResult> {
+function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, shown: string, ctx: ToolContext, onReport?: (judge: Judge) => void, on?: OnPages): Promise<InspectorResult> {
   const { done } = ctx.inspectors!.runs.inspect(
     {
-      adapter: part.adapter,
-      path: part.path!,
+      adapter: on?.adapter ?? part.adapter,
+      path: on?.path ?? part.path!,
       target: folder,
       ...(part.page ? { url: part.page.url } : {}),
-      ...(wt && !part.page ? { worktree: { path: wt.path, gitDir: wt.gitDir, commonDir: wt.commonDir } } : {}),
+      ...(on?.also?.length ? { also: on.also } : {}),
+      ...(on?.files ? { files: on.files } : {}),
+      ...(wt && (!part.page || inside(folder, real(wt.path))) ? { worktree: { path: wt.path, gitDir: wt.gitDir, commonDir: wt.commonDir } } : {}),
       env: ctx.env,
       home: ctx.home,
       trimatesHome: ctx.inspectors!.trimatesHome,
@@ -269,6 +280,15 @@ function proofFor(p: PartResult): string | undefined {
 export const UNDER_THE_REPORT =
   'The user already sees the report Trimates drew of this run, finding by finding: do not repeat it. Under it, say at most three sentences: what changed for the app, and the one thing to look at next. No counts, no list of findings, no branch name. Never call a finding confirmed that the run did not prove, and never call a scan full when checks did not run.';
 const notRun = (p: Part): PartResult => ({ inspector: p.inspector, findings: [], couldntTest: p.cannot ?? `${capital(theCheck(p.adapter))} did not run.`, ...(p.nothing ? { nothing: true as const } : {}) });
+
+// Where edits stand, and never the edits: no model is to put in what nobody can measure yet.
+function pagesForModel(r: InspectorResult): string {
+  const { pages } = r;
+  if (!pages) return '';
+  const { door, failed, held, left } = pages;
+  const not = [door.length && `${door.length} ask for a sign-in`, failed.length && `${failed.length} did not open`, left.acts && `${left.acts} may do more than show a page`, left.more && `${left.more} are past the most it opens or one more of a kind`, left.time && `${left.time} had no time left`].filter(Boolean);
+  return `Pages read: ${pages.read.join(', ')}.${not.length ? ` Not read: ${not.join('; ')}.` : ''}${held ? ` These tried to send something, which was held back, so they may look half empty: ${held.join(', ')}.` : ''}${r.findings.some((f) => f.ready || f.offer) ? ` The user sees the edits for some findings. ${NOT_PUT_IN} Do not put them in yourself unless the user asks.` : ''}`;
+}
 
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
   return [
@@ -610,12 +630,12 @@ export const startRun: Tool = {
   spec: {
     name: 'start_run',
     description:
-      "Start a report-only run on the project: Trimates reads a clean checkout of its last commit with the checks you choose, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on a page the user's dev server is already serving on this computer (give url). To the user, Trimates is the one who does all of it, and those names are only labels. The security findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. The load and design findings stay couldn't test for now. With fix, each finding the VM proves is then fixed in the run's own checkout, by Trimates' own edits or by the user's coding agent; so are the load problems found by reading that Trimates has edits for, which are never proved. Then Trimates reproves the fixes in fresh VMs and puts those that hold on a new branch; set fix only when the user has asked for the findings to be fixed.",
+      "Start a report-only run on the project: Trimates reads a clean checkout of its last commit with the checks you choose, side by side, and the user gets one report. Nothing in the project changes. It asks the user first, every time, since git records the checkout in the project's .git until the run ends. Use it when the user wants their app or project checked; use run_inspector for one quick scan, or a folder that is not in a git repository. kerckhoffs is security and erlang is load, on the code; itten is design, on up to ten pages of the app the user's dev server is already serving on this computer, from the one you give as url; its fixes are told and not put in yet. To the user, Trimates is the one who does all of it, and those names are only labels. The security findings are then tried on a copy of the app in a fresh VM on this Mac, when it can run one: proved, not reproducible, or couldn't test, with why. The load and design findings stay couldn't test for now. With fix, each finding the VM proves is then fixed in the run's own checkout, by Trimates' own edits or by the user's coding agent; so are the load problems found by reading that Trimates has edits for, which are never proved. Then Trimates reproves the fixes in fresh VMs and puts those that hold on a new branch; set fix only when the user has asked for the findings to be fixed.",
     parameters: {
       type: 'object',
       properties: {
         inspectors: { type: 'array', items: { type: 'string', enum: Object.keys(INSPECTORS) }, description: 'Which checks the request needs, at least one.' },
-        url: { type: 'string', description: 'For itten: the address of the page on this computer, such as http://localhost:5173/. Left out, it is the dev server already running from this project.' },
+        url: { type: 'string', description: 'For itten: the address of the page to start at on this computer, such as http://localhost:5173/. Left out, it is the dev server already running from this project.' },
         target: { type: 'string', description: 'The folder to run on, inside the folder Trimates was started in; relative to the working directory. Default: the working directory.' },
         start: { type: 'string', description: "The one command that starts the app, only as the user gave it, for when a run said it could not tell or the app did not start. Otherwise leave it out: Trimates reads TRIMATES.md, or finds it in the repository's files and asks." },
         starts: { type: 'object', additionalProperties: { type: 'string' }, description: "When the folder holds several apps: each app's start command as the user gave it, by the app's folder from the top of the repository (\".\" for the top), as a run named it. Only for apps a run could not start or start right; Trimates finds the rest itself." },
@@ -697,7 +717,7 @@ export const startRun: Tool = {
     const got = handedId && repo && trimatesHome ? await readHanded(trimatesHome, handedId, repo.head, repo.rel) : undefined;
     const handed = got && 'findings' in got ? got : undefined;
     const id = shortId();
-    const reads = (p: Part): string => (p.page ? `the page at ${p.page.url}` : `the code at ${short(repo!.head)}`);
+    const reads = (p: Part): string => (p.page ? (p.pages ? `up to ${PAGES_MOST} pages of the running app, from ${p.page.url}` : `the page at ${p.page.url}`) : `the code at ${short(repo!.head)}`);
     const plan: RunPlan = {
       id,
       scope,
@@ -752,13 +772,15 @@ export const startRun: Tool = {
     const told = from
       ? `This continues run ${from.id}, which ${from.state === 'stopped' ? 'stopped' : 'ended without finishing'} in its ${from.phase} phase: ${from.proved ? `what its VM proved is reused if Trimates finds the same again${fix ? ', and only the fixes still open are tried' : ''}` : 'its VM had proved nothing yet, so this is that run again from the start'}.`
       : stale;
+    // What of the folder git has committed: the only code the design check is given, since the fence starts no git to say what is ignored.
+    const committed = itten?.pages ? filesIn(target, ctx.home) : undefined;
     const permit = ctx.permit;
     const asking: ToolContext = told ? { ...ctx, permit: { ...permit, ask: (r) => permit.ask({ ...r, ...(from && r.title ? { title: `Continue run ${from.id}: ${r.title[0]!.toLowerCase()}${r.title.slice(1)}` } : {}), reason: `${told} ${r.reason}` }) } } : ctx;
     const yes = await consent(parts, scope, repo?.head, repo?.root ?? project, provings, fixing, chromium, asking, [
       ...parts.filter((p) => p.cannot && !p.nothing).map((p) => `run ${checksNamed([p.inspector])}: ${p.cannot}`),
       ...(plan.unread ? [`read ${names(unreadSaid(plan.unread))}`] : []),
       ...(kerckhoffs && !proving && noProof ? [`try what it finds on a running app: ${noProof}`] : []),
-    ], handed && handedId, handed?.findings.some((f) => f.plan && requested.includes(f.inspector)), handed?.findings.some((f) => f.offer && requested.includes(f.inspector)));
+    ], handed && handedId, handed?.findings.some((f) => f.plan && requested.includes(f.inspector)), handed?.findings.some((f) => f.offer && f.inspector !== 'itten' && requested.includes(f.inspector)), committed !== undefined);
     if (yes !== 'yes') return yes;
     // The run's record, kept from here to its end; a run on a page alone has no commit to keep it by.
     let record: RunRecord | undefined;
@@ -1151,7 +1173,9 @@ export const startRun: Tool = {
           const where = p.page ? p.page.url : `${scope} at ${short(repo!.head)}`;
           live.set(p.inspector, { inspector: p.inspector, state: 'reading' });
           tell('read');
-          const r = await inspectIn(p, folder, wt, where, ctx);
+          const inWt = wt && !missing && !astray && elsewhere === undefined ? inCheckout : undefined;
+          const code = wt && !inWt ? undefined : committed;
+          const r = p.pages ? await lookAtApp({ close: { adapter: ITTEN_CLOSE, path: p.path! }, script: p.pages, page: p.page!, target, ...(inWt ? { checkout: inWt } : {}), ...(code ? { committed: code } : {}) }, (on) => inspectIn(p, on.folder, wt, on.url, ctx, undefined, on), ctx) : await inspectIn(p, folder, wt, where, ctx);
           results.set(p.inspector, partResult(p.inspector, r));
           if (p.inspector === 'kerckhoffs') {
             located = r.located ?? [];
@@ -1159,7 +1183,7 @@ export const startRun: Tool = {
           }
           live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
           tell('read');
-          if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
+          if (r.status !== 'error') said.set(p.inspector, findingsForModel(p.adapter.name, where, r, [...(p.pages ? [ITTEN_PAGES.scope!, pagesForModel(r)].filter(Boolean) : p.adapter.scope ? [p.adapter.scope] : []), ...(p.page ? [PAGE_REACH(p.page.port)] : [])]));
         }),
       );
       first = readingOf([...results.values()].flatMap((p) => p.findings));

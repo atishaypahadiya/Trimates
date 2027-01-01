@@ -74,6 +74,9 @@ jobs:
           DISTINCT_REPORTS: ${{ steps.distinct.outputs.report-dir }}
         run: node scripts/fixture-test.js --from "$SYSTEM_REPORTS" --from "$DISTINCT_REPORTS"
 
+      - name: What nobody sees, and the fonts Linux has others for
+        run: node scripts/unseen-test.js
+
       # Firefox, in this job only. The action installs and asks for WebKit alone, for every project that uses it;
       # here the fixtures are inspected once more by the inspector itself with WebKit and Firefox, so the Firefox
       # pass has a run behind it (Linux; on macOS 27.2 Playwright's Firefox does not start). The step fails if
