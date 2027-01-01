@@ -1960,7 +1960,7 @@ function notJudged(root, check, meta, says, open) {
   for (const o of open) { const key = `${o.framework}\0${projectOf(root, o.file) ?? '.'}`; if (!by.has(key)) by.set(key, []); by.get(key).push(o); }
   return [...by].map(([key, list]) => {
     const [framework, project] = key.split('\0');
-    const say = (o) => `${[o.method, o.path].filter(Boolean).join(' ') || 'code that may add routes'} (${o.file}:${o.line}${o.stands ? `, where ${o.stands}` : ''}): ${o.why}`;
+    const say = (o) => `${[o.method, o.path].filter(Boolean).join(' ') || 'code outside any known route'} (${o.file}:${o.line}${o.stands ? `, where ${o.stands}` : ''}): ${o.why}`;
     const locations = list.slice(0, 50).map((o) => ({ file: o.file, line: o.line }));
     return finding({
       specialist: 'kerckhoffs', check, severity: 'info',

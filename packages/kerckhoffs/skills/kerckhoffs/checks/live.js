@@ -415,7 +415,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     if (r.headers['x-powered-by']) stack.push({ r, name: 'X-Powered-By' });
     if (/\d/.test(String(r.headers.server ?? ''))) stack.push({ r, name: 'Server' });
   }
-  headerFinding('stack-headers', stack, (h) => `${[...new Set(h.map((x) => `${x.name}: ${shown(x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by'])}`))].join(', ')} ${h.length === 1 ? 'is' : 'are'} sent (${[...new Set(h.map((x) => `GET ${x.r.path}`))].join(', ')}), naming the server software and its version to anyone who asks.`, 'Turn off X-Powered-By (app.disable(\'x-powered-by\')) and send no version in Server.');
+  headerFinding('stack-headers', stack, (h) => `${[...new Set(h.map((x) => `${x.name}: ${shown(x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by'])}`))].join(', ')} ${new Set(h.map((x) => `${x.name}: ${x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by']}`)).size === 1 ? 'is' : 'are'} sent (${[...new Set(h.map((x) => `GET ${x.r.path}`))].join(', ')}), naming ${h.some((x) => /\d/.test(x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by'])) ? 'the server software and its version' : 'the server software'} to anyone who asks.`, 'Turn off X-Powered-By (app.disable(\'x-powered-by\')) and send no version in Server.');
 
   // ---- cookie-flags (k27, HDR-10 to HDR-12) ----
   if (wants('cookie-flags')) await tryRun('cookie-flags', async () => {
