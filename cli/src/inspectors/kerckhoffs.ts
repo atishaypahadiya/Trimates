@@ -203,7 +203,7 @@ function partlyRead(json: string | undefined): { said: string; each?: Unread[] }
 export function parseKerckhoffs(run: RunOutput): Parsed {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
-  if (code === 64) return error(`The security check was given a wrong argument (exit 64); ${SEE_OUTPUT}.`);
+  if (code === 64) return error(`The security check was given a wrong argument (exit 64), as one that TRIMATES_KERCKHOFFS names is when it is too old to know --places; ${SEE_OUTPUT}.`);
   if (code === 70) return error(`The security check failed (exit 70); ${SEE_OUTPUT}.`);
   if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'The security check ended without an exit code' : `The security check ended with exit ${code}, which it never uses; ${SEE_OUTPUT}.`);
 

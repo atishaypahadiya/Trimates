@@ -1001,6 +1001,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     mkdirSync(torn, { recursive: true });
     writeFileSync(join(torn, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"4.21.0"}}\n');
     writeFileSync(join(torn, 'server.js'), "const express = require('express');\nconst app = express();\napp.get('/herons', (req, res) => { res.json({ a: 1 }); });\nconst s = `never closed ${;\napp.listen(3000);\n");
+    ok('a scan of one check says nothing of a large file that it did not have to follow', scanned(big, { only: ['nosniff'] }).status === 'complete');
     for (const [what, at] of [['too large to follow', big], ['that cannot be read', torn]]) {
       const [all, asked] = [await scanLive(at, url, { env: {} }), await scanLive(at, url, { env: {}, requestsOnly: true })];
       ok(`live: requests only: a route file ${what} makes the report partial, as a whole run does`, all.status === 'partial' && asked.status === 'partial' && /server\.js: /.test(asked.reason) && asked.reason === all.reason, `${all.reason}\n--\n${asked.reason}`);

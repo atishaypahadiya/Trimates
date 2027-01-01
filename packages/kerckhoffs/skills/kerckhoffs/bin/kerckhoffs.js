@@ -168,8 +168,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
     const lost = [];
-    const apart = [];
-    const table = routeTable(root, [], known, lost, apart);
+    const nowhere = [];
+    const table = routeTable(root, [], known, lost, nowhere);
     atEach(findings, known);
     if (asRead) { atEach(asRead.places, known); run.asRead = asRead; }
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
@@ -202,7 +202,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
     // Written in the code beside those: at an address that was not worked out,
     // or for any method or path, so there is no one address to list.
-    const rest = new Set([...known.filter((r) => !routes.has(`${r.method} ${r.path}`) && !(r.method === 'ALL' && routes.has(`GET ${r.path}`))), ...apart, ...apps(root).unread].map((r) => `${r.file}:${r.line}:${r.method}`)).size;
+    const rest = new Set([...known.filter((r) => !routes.has(`${r.method} ${r.path}`) && !(r.method === 'ALL' && routes.has(`GET ${r.path}`))), ...nowhere, ...apps(root).unread].map((r) => `${r.file}:${r.line}:${r.method}`)).size;
     if (rest) run.routesApart = rest;
     // Only where an app is followed is it known where the reading of a route stopped.
     const ends = new Map();
@@ -210,7 +210,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     const traced = [...routes.keys()].filter((at) => ends.has(at)).map((at) => ends.get(at));
     if (traced.length) run.routesFollowed = { of: traced.length, toTheEnd: traced.filter((n) => n < 2).length, withDoubt: traced.filter((n) => n === 1).length };
     // Written in the code, and at no address a caller could ask.
-    const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...apart];
+    const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...nowhere];
     if (unplaced.length) run.unplaced = unplaced.slice(0, ROUTES_LISTED);
     const proven = takeProved();
     if (proven.length) run.proved = proven;

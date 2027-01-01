@@ -48,15 +48,16 @@ const BY_LINE = new Set(['unsafe-url-scheme', 'redirect-filter']);
 
 // The VM's report with this Mac's places in it, or as it is when the VM read the code itself.
 // inCopy: whether a file is in the commit the VM ran. What only this Mac has, such as an .env file, the copy never had.
+// inApp: whether a file is the started app's own; what it was asked says nothing of another app's code.
 // Without the places, or without the list of the commit, nothing is joined, and the report says so.
-export function joinSeen(report: string, places: Places | undefined, inCopy: ((file: string) => boolean) | undefined): string {
+export function joinSeen(report: string, places: Places | undefined, inCopy: ((file: string) => boolean) | undefined, inApp: (file: string) => boolean = () => true): string {
   const r = parsed(report);
   const probe = record(record(r.kerckhoffs).live);
   if (probe.apart !== true || !Array.isArray(r.findings)) return report;
   if (!places || !inCopy) return JSON.stringify({ ...r, kerckhoffs: { ...record(r.kerckhoffs), live: { ...probe, unjoined: places ? 'commit' : 'places' } } });
   const answersAt = new Map(Object.entries(record(probe.answersAt)).map(([route, lines]) => [route, new Set(list(lines))]));
   const joined: unknown[] = places.at
-    .filter((p) => !live(p) && list(p.where.locations).every((l) => inCopy(String(record(l).file))))
+    .filter((p) => !live(p) && list(p.where.locations).every((l) => inCopy(String(record(l).file)) && inApp(String(record(l).file))))
     .map((p) => ({ ...p, detection: [...p.detection], where: { ...p.where }, message: 'read on this Mac', mine: p.detection.includes('static') ? 'read' : 'set' }));
   const all = joined as Seen[];
   for (const v of r.findings) {

@@ -54,6 +54,12 @@ describe('what a copy showed, joined to what was read on this Mac', () => {
     const got = JSON.parse(joinSeen(report([seen('ssrf', ['/b'])], { apart: true }), own, here));
     expect(got.findings.map((f: F) => f.detection)).toEqual([['static'], ['live']]);
   });
+  it("is joined to the started app's own code, where another app has the same report", () => {
+    const own = placesIn(['y', 'x'].map((app) => ({ ...read('ssrf', [3], ['/a']), where: { locations: [at(3, `apps/${app}/server.js`)], endpoints: [get('/a')] } })));
+    const proved = (app: string) => JSON.parse(joinSeen(report([seen('ssrf', ['/a'])], { apart: true }), own, () => true, (f) => f.startsWith(`apps/${app}/`))).findings.map((f: F) => [f.where.locations?.[0]?.file, f.detection.join('+')]);
+    expect(proved('x')).toEqual([['apps/x/server.js', 'static+live']]);
+    expect(proved('y')).toEqual([['apps/y/server.js', 'static+live']]);
+  });
   it('takes nothing from the copy that says it was read and not seen', () => {
     const joined = joinSeen(report([read('ssrf', [3], ['/a']), { ...seen('ssrf', ['/a']), detection: ['static', 'live'] }], { apart: true }), placesIn([]), () => true);
     const got = proveLive(joined, 1, [{ rule: 'ssrf', severity: 'medium', file: 'server.js', line: 3, message: 'm' }], (s) => s, scope);
