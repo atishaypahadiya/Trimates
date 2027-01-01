@@ -14,7 +14,8 @@ import type { ToolContext } from './types.js';
 
 export type DesignReadRequest = { adapter: typeof ITTEN_HELD; path: string; folder: string; files: string[]; locks: { check: string; file: string }[] };
 // some: a part of the files only.
-type Unread = { error: string; some?: true };
+// judge: what the check said of the files it could read.
+type Unread = { error: string; some?: true; judge?: Judge };
 type Asked = {
   // What became of each finding with edits, as it was measured.
   findings: ProvedFinding[];
@@ -72,8 +73,9 @@ export async function lockDesign(o: Asked): Promise<{ head: string; notes: strin
     return now.state === 'holds' ? undefined : now.state === 'unsure' ? `${now.why}${now.at ? `: ${asData(now.at.file)}, line ${now.at.line}` : ''}` : 'the code with the fix still shows the mistake';
   };
   for (const f of stayed) {
-    if (f.fix?.state !== 'fixed' || 'error' in withIt) continue;
-    const twins = locks.filter((l) => l.check === f.rule && f.ready?.some((e) => 'file' in e && e.file === l.file)).flatMap((l) => ((now) => (now.state === 'unsure' ? (now.twins ?? []) : []))(withIt.judge(l)));
+    const told = withIt.judge;
+    if (f.fix?.state !== 'fixed' || !told) continue;
+    const twins = locks.filter((l) => l.check === f.rule && f.ready?.some((e) => 'file' in e && e.file === l.file)).flatMap((l) => ((now) => (now.state === 'broken' ? [] : (now.twins ?? [])))(told(l)));
     if (twins.length) rest.set(f, { state: 'open', attempts: 0, reason: `${PART_SAID}. ${restSaid(twins)}`, part: { routes: [], answers: [], ...f.fix.checked, ...(f.fix.checked?.measured ? { measured: { ...f.fix.checked.measured, part: true } } : {}) } });
   }
   const each = locks.map((l) => ({ l, why: why(l) }));
@@ -106,7 +108,7 @@ async function readAt(commit: string, locks: ReadLock[], path: string, o: Asked)
   if (!files) return { error: 'git could not give the files of the commit' };
   let judge: Judge | undefined;
   const r = await o.read({ adapter: ITTEN_HELD, path, folder: o.folder, files, locks: locks.map(({ check, file }) => ({ check, file })) }, (j) => void (judge = j));
-  if (r.status !== 'error' && r.partial) return { error: partSaid(r.partial, files), some: true };
+  if (r.status !== 'error' && r.partial) return { error: partSaid(r.partial, files), some: true, ...(judge ? { judge } : {}) };
   if (r.status === 'error' || !judge) return { error: (r.error ?? 'the check gave no report').replace(/\.$/, '') };
   return { judge };
 }

@@ -2647,6 +2647,16 @@ describe('start_run fixing what it proves', () => {
         expect(forModel).toContain('it mends a part, and the rest is still open');
       });
 
+      it.each([
+        ['locks a fix of one file and still calls it a part', { ...says({ state: 'holds', places: [{ file: 'ui/a.html', line: 9 }] }) }, ['Lock the design fixes', 'Fix field-text-phone in site.css:1']],
+        ['calls it a part too where a file could not be opened', { ...says({ state: 'unsure', why: 'twin', places: [{ file: 'ui/a.html', line: 9 }] }), status: 'partial', reason: 'ui/Field.vue could not be read' }, ['Fix field-text-phone in site.css:1']],
+      ])('%s when the same mistake is in another', async (_what, report, commits) => {
+        const made = withHeld({ report: says(BACK), then: { file: 'site.css', has: '16px', report } });
+        const { outcome } = await go(made.ctx);
+        expect(designOf(outcome)[0]![2]).toContain('The same mistake is in 1 more place, which no page Trimates opened shows: ui/a.html, line 9. Trimates changed nothing there: ask for it if you want it changed too');
+        expect(subjects(made)).toEqual(commits);
+      });
+
       it('writes none for a fix that mends a part, and says what stays unlocked', async () => {
         const PART = finding('field-text-phone', 1, { fix: { kind: 'auto', edits: [edit(1, 21, 4, '16px')] }, rest: '"Code": the size is forced' });
         const named = (places: string[], stays?: string[]) => { const l = looksAt(['field-text-phone']); return { ...l, looks: l.looks.map((x) => ({ ...x, found: x.found.map((f) => ({ ...f, places, ...(stays ? { stays } : {}) })) })) }; };

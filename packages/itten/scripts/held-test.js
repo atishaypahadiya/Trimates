@@ -24,7 +24,7 @@ function planted(files) {
 }
 const told = (check, file, files) => {
   const l = held(planted(files), [{ check, file }], Object.keys(files)).itten.held[0];
-  return `${l.state}${l.why ? ` ${l.why}` : ''}${l.line ? ` ${l.line}` : ''}${l.why === 'twin' ? ` at ${l.places.map((p) => `${p.file}:${p.line}`).join(' ')}` : ''}`;
+  return `${l.state}${l.why ? ` ${l.why}` : ''}${l.line ? ` ${l.line}` : ''}${l.places ? ` at ${l.places.map((p) => `${p.file}:${p.line}`).join(' ')}` : ''}`;
 };
 
 // ------------------------------------------------- 16 px in fields on a phone
@@ -43,6 +43,7 @@ const KIT = {
   'kit/chat/Box.tsx': 'export const Box = () => <textarea className="text-[15px]" />;\n',
   'kit/chat/Talk.tsx': "import { Box } from './Box';\nexport const Talk = () => <Box />;\n",
 };
+const FORMS = { 'site.css': `${SMALL}.mono.tiny { font-size: 12px; }${EDIT}`, 'In.vue': `<template><input :class="['field', mono ? 'mono tiny' : '']"></template>`, 'main.js': "import './site.css';" };
 const SIZE = [
   ['css: the edit taken out', BACK + ' 1', 'site.css', plain(SMALL)],
   ['css: the edit there', HOLDS, 'site.css', plain(SMALL + EDIT)],
@@ -73,6 +74,13 @@ const SIZE = [
   ['css: the rule moved to another sheet', `${cannot('twin')} at index.html:2`, 'site.css', plain('.hero { color: red; }\n', `${PAGE}<input class="other">`, { 'forms.css': `${SMALL}${EDIT}.other { font-size: 12px; }`, 'site.css': `.field { color: red; }\ninput.zero { font-size: 16px; }`, 'b.html': '<input class="zero">' })],
   ['css: a library sets the field', cannot('open'), 'site.css', plain('.hero { color: red; }\n', '<link rel="stylesheet" href="https://cdn.test/bootstrap.css"><link href="/site.css"><input class="form-control">')],
   ['css: fields drawn by a script', cannot('kind'), 'site.css', plain(SMALL + EDIT, PAGE, { 'a.js': "const i = document.createElement('input');" })],
+  ['css: another small field, beside one drawn by a script', `${cannot('twin')} at index.html:2`, 'site.css', plain(SMALL + EDIT, `${PAGE}<input class="other">`, { 'forms.css': '.other { font-size: 12px; }', 'a.js': "const i = document.createElement('input');" })],
+  ['css: another small field, beside a style that is not read', cannot('kind'), 'site.css', plain(SMALL + EDIT, `${PAGE}<input class="other">`, { 'forms.css': '.other { font-size: 12px; }', 'more.sass': '.other\n  font-size: 12px\n' })],
+  ['vue: a field that is small in one of its forms', `${cannot('twin')} at In.vue:1`, 'site.css', { 'site.css': `${SMALL}.mono.tiny { font-size: 12px; }${EDIT}`, 'In.vue': `<template><input :class="['field', mono ? 'mono tiny' : '']"></template>`, 'main.js': "import './site.css';" }],
+  ['vue: a part that is used in its small form', `${cannot('twin')} at In.vue:1`, 'site.css', { ...FORMS, 'F.vue': '<template><div><In mono /></div></template>' }],
+  ['vue: a part that is never used in its small form', cannot('open'), 'site.css', { ...FORMS, 'F.vue': '<template><div><In name="a" /></div></template>' }],
+  ['vue: a field with two other forms', cannot('open'), 'site.css', { 'site.css': `${SMALL}.mono.tiny { font-size: 12px; }${EDIT}`, 'In.vue': `<template><input :class="['field', mono ? 'mono' : 'tiny']"></template>`, 'main.js': "import './site.css';" }],
+  ['vue: a field whose other form is as large', HOLDS, 'site.css', { 'site.css': `${SMALL}.tiny { font-size: 12px; }${EDIT}`, 'In.vue': `<template><input :class="['field', mono ? 'mono tiny' : '']"></template>`, 'main.js': "import './site.css';" }],
   ['css: a page that may not be zoomed', cannot('elsewhere'), 'site.css', plain(SMALL, `<meta name="viewport" content="width=device-width, maximum-scale=1">${PAGE}`)],
   ['scss: nested, with a variable', HOLDS, 'site.scss', { 'site.scss': '$touch: 16px; // not 14px\n.form {\n  .field {\n    font-size: 14px;\n    @media (pointer: coarse) { font-size: $touch; }\n  }\n}\n', 'index.html': '<link href="/site.css"><form class="form"><input class="field"></form>', 'main.js': "import './site.scss';" }],
   ['scss: nested, the rule taken out', BACK + ' 3', 'site.scss', { 'site.scss': '.form {\n  .field {\n    font-size: 14px;\n  }\n}\n', 'index.html': '<form class="form"><input class="field"></form>', 'main.js': "import './site.scss';" }],
@@ -128,6 +136,7 @@ const JOINED = '<label for="e">E</label><input id="e">';
 const LABEL = [
   ['ejs: the for taken out', BACK + ' 2', 'login.ejs', email('<label class="x"><%= t("login.email") %></label>')],
   ['ejs: the edit there', HOLDS, 'login.ejs', email('<label for="email" class="x"><%= t("login.email") %></label>')],
+  ['ejs: another page with a loose label', `${HOLDS} at other.ejs:1`, 'login.ejs', { ...email('<label for="email">Mail</label>'), 'other.ejs': '<div><label>Name</label><input name="n"></div>' }],
   ['ejs: another id on both', HOLDS, 'login.ejs', email('<label for="mail">Mail</label>', '<input name="email" id="mail">')],
   ['ejs: wrapped round the field', HOLDS, 'login.ejs', email('<label>Mail', '<input name="email"></label>')],
   ['ejs: an id worked out the same way', HOLDS, 'login.ejs', email('<label for="m-<%= i %>">Mail</label>', '<input id="m-<%= i %>">')],

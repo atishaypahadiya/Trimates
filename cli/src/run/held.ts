@@ -1,7 +1,8 @@
 // What a tool's report says of a lock. Read from the report as the tool wrote it: what is shown of one has had values hidden
 // in it, and a name changed there would match nothing. why holds none of the report's words; at is the report's own, and is
 // to be cleaned before it is shown.
-export type Held = { state: 'holds' } | { state: 'broken'; line?: number } | { state: 'unsure'; why: string; at?: Spot; twins?: Spot[] };
+// twins: where the same mistake surely is as well.
+export type Held = { state: 'holds'; twins?: Spot[] } | { state: 'broken'; line?: number } | { state: 'unsure'; why: string; at?: Spot; twins?: Spot[] };
 export type Spot = { file: string; line: number };
 
 // Asks a report of a lock, for whoever is not to have the report itself.
@@ -33,8 +34,8 @@ function designHeld(r: Obj, lock: { check: string; file: string }): Held {
   const mine = list(obj(r.itten).held).map(obj).filter((l) => l.check === lock.check && l.file === lock.file);
   const l = obj(mine[0]);
   const [at] = spotOf(l.at);
-  const twins = l.why === 'twin' ? list(l.places).flatMap(spotOf) : [];
-  if (mine.length === 1 && l.state === 'holds') return { state: 'holds' };
+  const twins = list(l.places).flatMap(spotOf);
+  if (mine.length === 1 && l.state === 'holds') return { state: 'holds', ...(twins.length ? { twins } : {}) };
   if (mine.length === 1 && l.state === 'broken') return { state: 'broken', ...(isLine(l.line) ? { line: l.line } : {}) };
   const why = mine.length === 1 && l.state === 'unsure' && typeof l.why === 'string' && Object.hasOwn(DESIGN_WHY, l.why) ? DESIGN_WHY[l.why] : undefined;
   return { state: 'unsure', why: why ?? 'its report could not be read', ...(why && at ? { at } : {}), ...(twins.length ? { twins } : {}) };

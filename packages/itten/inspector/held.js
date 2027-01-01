@@ -3,7 +3,8 @@
 //   holds    the file was read, and the mistake is not in it
 //   broken   the mistake is in it, with the line where one line has it
 //   unsure   anything else, with a word of WHY and, where one place is the
-//            cause, its file and line; for a twin, every place that has it
+//            cause, its file and line
+// places: where the same mistake surely is as well, in a part the app uses.
 // A broken that is wrong is worse than an unsure, and a holds that nothing
 // read is the worst, so whatever the source leaves open ends as unsure.
 //
@@ -45,7 +46,8 @@ const state = (is, more = {}) => ({ state: is, ...more });
 const lineIn = (d) => positionOf(d.text, d.at).line;
 const unsure = (why, t) => state('unsure', { why, ...(t ? { at: { file: t.file, line: lineIn(t) } } : {}) });
 
-const twins = (list) => ({ ...unsure('twin', list[0].t), places: list.map(({ t }) => ({ file: t.file, line: lineIn(t) })) });
+const placesOf = (list) => ({ places: list.map((t) => ({ file: t.file, line: lineIn(t) })) });
+const twins = (list) => ({ ...unsure('twin', list[0]), ...placesOf(list) });
 
 // ------------------------------------------------------------ the project
 // The text without its comments, each character still at its place.
@@ -419,6 +421,14 @@ function fieldSizes(t, app) {
   };
   return goesDown(t, SIZE, app, bare, () => [{ is: 'around', by: BROWSER }]);
 }
+// The field with the classes it only sometimes has, where one piece of text gives them all: then it does stand so at times.
+function atTimes(t, app) {
+  const can = classesOf(t), code = t.attrs.filter((a) => a.name === 'class' && a.code).map((a) => a.value).join(' ');
+  const one = !can.open && can.may.size > 0 && [...code.matchAll(/'([^'\n]*)'|"([^"\n]*)"/g)].some((m) => { const has = (m[1] ?? m[2]).trim().split(/\s+/); return has.length === can.may.size && has.every((c) => can.may.has(c)); });
+  // Used by others, one of them has to ask for it.
+  const asks = /([\w$]+)\s*(?:\?|&&)/.exec(code)?.[1], calls = callers(t, app), asked = !calls.length || calls.some((c) => asks && new RegExp(`(?<![\\w-])${escaped(asks)}(?![\\w-])`).test(c.said.slice(c.at, c.end)));
+  return one && asked ? { ...t, can: { fixed: new Set([...can.fixed, ...can.may]), may: new Set(), open: false } } : null;
+}
 function fieldText(file, app) {
   const sheet = SHEET.test(file), each = app.tags.filter((t) => isField(t) && (sheet || t.file === file)).map((t) => ({ t, got: fieldSizes(t, app) }));
   // A page that may not be zoomed does not zoom for a field either.
@@ -428,7 +438,10 @@ function fieldText(file, app) {
   if (small.length && held) return unsure('elsewhere', held);
   if (here) return state('broken', { line: Math.min(...here.got.map((g) => lineIn(source(g)))) });
   const mends = each.some((e) => e.got.some((g) => g.is === 'ok' && g.by.decl?.file === file));
-  if (small.length) return lost ? unsure('kind', lost) : mends || !sheet ? twins(small) : state('broken');
+  // What is not read of the fields takes nothing from one that is surely small; a style that is not read could mend it.
+  const also = mends && !styleLost(app, SIZE) ? each.filter((e) => used(e.t) && (small.includes(e) || ((t) => t && only(fieldSizes(t, app), 'small'))(atTimes(e.t, app)))).map((e) => e.t) : [];
+  if (also.length) return twins(also);
+  if (small.length) return lost ? unsure('kind', lost) : !sheet ? twins(small.map((e) => e.t)) : state('broken');
   if (lost) return unsure('kind', lost);
   if (!each.length) return unsure('none');
   const open = each.find((e) => used(e.t) && !only(e.got, 'ok') && !(sheet && only(e.got, 'around')));
@@ -499,14 +512,20 @@ function givesId(t, app) {
   }
   return app.parts.get(name);
 }
+function labelsIn(file, app) {
+  const mine = app.tags.filter((t) => t.file === file);
+  return mine.filter((t) => t.tag === 'label' || /^(\w+\.)?\w*Label$/.test(t.tag)).map((l) => ({ l, is: labelled(l, mine, app) }));
+}
 function labels(file, app) {
   if (!READ.test(file)) return unsure('kind');
-  const mine = app.tags.filter((t) => t.file === file), list = mine.filter((t) => t.tag === 'label' || /^(\w+\.)?\w*Label$/.test(t.tag)).map((l) => ({ l, is: labelled(l, mine, app) }));
+  const list = labelsIn(file, app);
   const first = (is) => list.find((x) => x.is === is)?.l, loose = first('loose'), open = first('open'), lost = app.dark.find((d) => d.what === 'label' && d.file === file);
   if (loose) return state('broken', { line: lineIn(loose) });
   if (lost) return unsure('kind', lost);
   if (open) return unsure('open', open);
-  return first('joined') ? state('holds') : unsure('none');
+  if (!first('joined')) return unsure('none');
+  app.loose ??= [...new Set(app.tags.filter((t) => t.tag === 'label').map((t) => t.file))].flatMap((f) => labelsIn(f, app)).filter((x) => x.is === 'loose' && !app.unused(x.l)).map((x) => x.l);
+  return state('holds', app.loose.length ? placesOf(app.loose) : {});
 }
 
 // ------------------------------------------------ checkboxes in the app's colour
@@ -566,7 +585,8 @@ function accent(file, app) {
   const blue = each.filter((e) => e.plain === YES && only(e.got, 'blue')), here = blue.find((e) => e.got.every((g) => source(g)?.file === file));
   if (here) return state('broken', { line: lineIn(source(here.got[0])) });
   const mends = each.some((e) => e.got.some((g) => g.is === 'own' && source(g)?.file === file));
-  if (blue.length) return lost ? unsure('kind', lost) : sheet && (mends || set.length) ? twins(blue) : state('broken', sheet ? {} : { line: lineIn(blue[0].t) });
+  if (blue.length && sheet && mends && !styleLost(app, ACCENT)) return twins(blue.map((e) => e.t));
+  if (blue.length) return lost ? unsure('kind', lost) : sheet && set.length ? twins(blue.map((e) => e.t)) : state('broken', sheet ? {} : { line: lineIn(blue[0].t) });
   if (lost) return unsure('kind', lost);
   if (!each.length) return unsure('none');
   const strange = each.flatMap((e) => e.got).find((g) => g.is === 'colour'), open = each.find((e) => e.plain !== YES || !only(e.got, 'own'));
@@ -597,7 +617,9 @@ const SAID = { 'field-text-phone': 'The text of a field is under 16 px on a phon
 const unreadNamed = (n, shut) => { const first = shut.slice(0, 3), more = n - first.length; return !first.length ? `${n} of the project's files` : more ? `${first.join(', ')} and ${more} more` : first.length > 1 ? `${first.slice(0, -1).join(', ')} and ${first.at(-1)}` : first[0]; };
 export function held(root, locks, files = null) {
   const started = new Date().toISOString(), project = open(root, files), { unread, shut } = project.code;
-  const each = locks.map(({ check, file }) => ({ check, file, ...heldIn(project, { check, file }) }));
+  // A style in a file that was not opened could mend a place of a check of style.
+  const blind = unread > shut.length || shut.some((f) => /\.(s?css|sass|less|pcss|postcss|styl|stylus)$/.test(f));
+  const each = locks.map(({ check, file }) => { const l = { check, file, ...heldIn(project, { check, file }) }; if (blind && check !== 'label-loose') delete l.places; return l; });
   const findings = each.filter((l) => l.state === 'broken').map((l, n) => ({
     ...toFinding({ id: `i${String(n + 1).padStart(3, '0')}`, fingerprint: `${l.check}|held|${l.file}`, check: l.check, severity: 'warning', message: SAID[l.check], count: 1, rule: 'The app\'s own measures' }),
     where: { locations: [{ file: l.file, line: l.line ?? 1 }] },
