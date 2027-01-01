@@ -20,7 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        # A push to a branch runs on one version, since the Macs are few. Main, a pull request and a run started by hand,
+        # as before each merge, have all three.
+        node: ${{ fromJSON(github.event_name == 'push' && github.ref != 'refs/heads/main' && '[24]' || '[22, 24, 26]') }}
         # Listed in cli/test-parts.json by the time they take. A test file in neither ends the job.
         part: [1, 2]
     steps:

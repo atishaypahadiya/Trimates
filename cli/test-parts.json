@@ -116,6 +116,7 @@
     "src/run/traps.test.ts",
     "src/run/unasked.test.ts",
     "src/run/unread-code.test.ts",
+    "src/run/unread.test.ts",
     "src/run/vm-times.test.ts",
     "src/run/vm.real.test.ts",
     "src/run/vm.test.ts",
