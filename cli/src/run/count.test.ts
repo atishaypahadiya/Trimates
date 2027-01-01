@@ -140,6 +140,7 @@ insert into halls select id, 'x' from owners;`);
     app = createServer((q, s) => {
       const parts = q.url!.slice(1).split('/');
       if (parts[0] === 'private') return void s.writeHead(401).end();
+      if (parts[0] === 'hangs') return;
       const one = answers[parts[0] === 'owners' ? 'mine' : parts[0]!];
       if (!one) return void s.writeHead(404).end();
       const text = one(parts[1] ?? '');
@@ -246,5 +247,17 @@ insert into halls select id, 'x' from owners;`);
     const halls = Number(psql(url, 'select count(*) from halls'));
     expect(fill(db, tableOf(db, 'public', 'halls'), 100)).toMatchObject({ rows: halls, why: 'one of its rules lets no copy of a row in' });
     expect(psql(url, 'select count(*) from halls')).toBe(String(halls));
+  });
+
+  it('gives up on an app that no longer answers, and has written down what it knew by then', async () => {
+    const kept: { routes: { route: string; why?: string }[] }[] = [];
+    const ask = { url: base, env: { DATABASE_URL: url }, mark: MARK, database: url, psql: PSQL, patience: 1_500, keep: (so: (typeof kept)[0]) => kept.push(JSON.parse(JSON.stringify(so))) };
+    const r = await count({ ...ask, routes: ['GET /capped', 'GET /hangs/1', 'GET /hangs/2', 'GET /hangs/3', 'GET /summed'] });
+    expect(r.routes.map((x: { why?: string }) => x.why)).toEqual([undefined, 'it did not answer', 'it did not answer', 'it did not answer', 'the app had stopped answering']);
+    expect(r.routes[0].many).toBeDefined();
+    expect(kept[0]!.routes).toMatchObject([{ route: 'GET /capped', why: 'the time for it ran out' }]);
+    // One that hangs says nothing of the next.
+    expect((await count({ ...ask, routes: ['GET /hangs/1', 'GET /summed'] })).routes[1].why).toBeUndefined();
+    expect((await count({ ...ask, budget: -1, routes: ['GET /capped'] })).routes[0].why).toBe('the time for it ran out');
   });
 });
