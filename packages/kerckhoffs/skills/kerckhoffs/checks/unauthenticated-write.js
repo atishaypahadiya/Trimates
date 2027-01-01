@@ -29,6 +29,8 @@ import { jsFiles, readJs, routesIn, authenticatedAt, middlewareOf, authMiddlewar
 import { closing, isName, isPunct, flat, parts } from '../lib/js.js';
 import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
+import { keepReason, reasonOf } from '../lib/reasons.js';
+import { refusedIn } from '../lib/refusal.js';
 import { judgeApps, accesses, joinsStaff, adds, filters, writes, ownWrites, holdsOwnSecret, authAt, dataOp, place, find, factsIn, shownBy, refusals, signUp, signUpOf, PEOPLE, signsIn, SESSION, NO_SESSION, TOO_LONG, refusedAt } from '../lib/app/judge.js';
 import { chain, isStr, reaches } from '../lib/app/values.js';
 import { outsideRoutes } from '../lib/aside.js';
@@ -424,6 +426,8 @@ export function run(root) {
         r.uncovered ? `; ${r.uncovered.file} authenticates the paths its matcher lists, and the matcher (line ${r.uncovered.line}) leaves ${r.path} out` : '',
       ].join('');
       report({ method: r.method, path: r.path, file }, write, how, middlewareOf(r, uses).some((m) => authMiddleware(m.name)), locations);
+      const turned = refusedIn(follow, ctx, [from, w], [401, 403]);
+      turnedBy.set(findings.at(-1), turned && `${turned.file}:${turned.line} answers ${turned.status}`);
       if (notBuilt(follow, ctx, r)) byHand(findings.at(-1), NOT_BUILT);
       quiet.tell(findings.at(-1));
       if (held[0] && !left && !reads) stood.set(findings.at(-1), { r, file, why: held[0].says });
@@ -479,7 +483,14 @@ export function run(root) {
   // What is left to a person may have been asked in a way that was not followed: a password, a signature.
   // One that names a fault of the check it saw keeps its words.
   for (const f of findings) {
-    if (!f.kerckhoffs.byHand) continue;
+    if (!f.kerckhoffs.byHand) {
+      // lib/turned-down.js leaves most of these to a person later, in these words.
+      const said = `Check by hand: ${f.message}`.match(OPENS);
+      const turns = turnedBy.get(f);
+      const seen = said && leftToSee(said[4], '', turns);
+      if (seen) keepReason(f, reasonOf(f) ?? (turns ? 'what that refusal asks for was not judged' : 'whether the host, or a proxy in front of the app, asks who is calling cannot be seen in the code'), { seen: `${said[2]} changes data (${said[3]})${seen}` });
+      continue;
+    }
     const said = f.message.match(OPENS);
     const seen = said && leftToSee(said[4], f.kerckhoffs.byHand.why, turnedBy.get(f));
     const other = said && asksOf.get(f);

@@ -23,7 +23,8 @@ import { jsFiles, readJs, routesIn, middlewareOf, authMiddleware, guardAt } from
 import { closing, parts, isName, isPunct } from '../lib/js.js';
 import { perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
-import { joinsStaff, adds, shownBy, ownWrites, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE, refusals } from '../lib/app/judge.js';
+import { joinsStaff, adds, shownBy, ownWrites, judgeApps, accesses, authAt, authIn, answers, dataOp, find, hasInput, signUp, signsIn, writes, PEOPLE, refusals, refusedAt } from '../lib/app/judge.js';
+import { refusedIn } from '../lib/refusal.js';
 import { alts, isStr, meetAll } from '../lib/app/values.js';
 import { apps } from '../lib/app/index.js';
 import { asked } from '../lib/app/left.js';
@@ -162,14 +163,22 @@ export function run(root) {
   const notes = [...apps(root).notes];
   const gaps = [];
   const follow = follower(root);
+  // A 401 or 403 in the route's own code, which its reader could not tell the meaning of.
+  const turnsAt = (r) => {
+    if (r.trace) return refusedAt(r.trace);
+    const q = r.from && refusedIn(follow, r.from, [r.handler.from, r.handler.to], [401, 403]);
+    return q ? `${q.file}:${q.line} answers ${q.status}` : null;
+  };
   const report = (file, key, how, open, locations, doubt = null) => {
+    const turned = open.filter((r) => turnsAt(r));
+    const turns = turned.length ? ` On ${turned.length === open.length ? turned.length === 1 ? 'it' : 'each of them' : `${turned.length} of them`} something does refuse some requests, and whether that is for want of a sign-in was not judged (${turned.slice(0, 3).map((r) => `${r.method} ${r.path}: ${turnsAt(r)}`).join(', ')}).` : '';
     const listed = open.slice(0, 5).map((r) => { const made = joinsStaff(r); return `${r.method} ${r.path} (line ${r.line}${made ? `: ${adds(made)}` : ''})`; }).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
   findings.push(weigh(open[0].framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
     fingerprint: fingerprint(CHECK, file, ...key),
-    message: `${file}: ${how}, so every other route starts open, including the next one anyone adds. Open now, with no auth of their own: ${listed}. Turn it round: authenticate every request, and list the few public paths (sign-in, sign-up, the public catalogue, webhooks with their own signature check) as the exceptions.`,
+    message: `${file}: ${how}, so every other route starts open, including the next one anyone adds. Open now, with no auth of their own found: ${listed}.${turns} Turn it round: authenticate every request, and list the few public paths (sign-in, sign-up, the public catalogue, webhooks with their own signature check) as the exceptions.`,
     floor: 'security',
     detection: ['config'],
     rules: ['AUZ-04'],
@@ -195,6 +204,7 @@ export function run(root) {
     if (!routes.length) return;
     const lists = protectedLists(tokens);
     const ctx = follow.own(file, text, tokens);
+    for (const r of routes) r.from = ctx;
     const authUses = uses.filter((u) => u.names.some((n) => authMiddleware(n) && !isRouter(follow, ctx, n)));
     const mounted = authUses.filter((u) => u.path !== null && u.path !== '/');
     let shape = null;

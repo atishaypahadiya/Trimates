@@ -119,7 +119,7 @@ export function turnDown(f, root = null) {
   if (f.check === 'secret-in-repo') return doubtOfKept(f);
   const seen = root && NEEDS_CALLER.has(f.check) ? callerCheck(root, f) : null;
   if (!seen) return f;
-  byHand(f, `${seen} looks like the check of who is calling that this says is missing`);
+  byHand(f, f.check === 'deny-by-default' ? `each route that is open has words of a sign-in or a refusal in its own code, the first at ${seen}, and what they do was not judged` : `${seen} looks like the check of who is calling that this says is missing`);
   f.kerckhoffs.byHand.seen = seen;
   return f;
 }
