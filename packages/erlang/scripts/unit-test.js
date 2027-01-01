@@ -1813,7 +1813,13 @@ console.log('\noversized-payload: SELECT *, compression and calls per item');
     const byHand = (f) => f?.severity === 'info' && f.erlang.fix.kind === 'guided' && /BREACH/.test(f.message);
     ok('Hono, a secret beside what the caller sent: by hand, no edits', byHand(answer("const csrfToken = make(); return c.html(`<p>${c.req.query('q')}</p><input value=\"${csrfToken}\">`);")));
     ok('  the same as a value with a name', byHand(answer("const q = c.req.query('q'); return c.json({ q, csrfToken: make() });")));
-    ok('  a secret alone: the edits', answer("const csrfToken = make(); return c.json({ csrfToken });")?.erlang.fix.kind === 'auto');
+    ok('  named so, with a value of another name', byHand(answer("const made = make(); const q = c.req.query('q'); return c.json({ q, csrfToken: made });")));
+    for (const [what, line] of [['every query', "return c.json({ q: c.req.queries('q'), apiKey: key() });"], ['the address', 'return c.html(`${c.req.url} ${session.accessToken}`);'], ['a Response of its own', "return new Response(`${c.req.query('q')} ${session.accessToken}`);"], ['newResponse', "return c.newResponse(`${c.req.path} ${session.accessToken}`);"]]) ok(`  ${what}: by hand`, byHand(answer(line)), answer(line)?.message);
+    const steps = (f) => f?.severity === 'warning' && f.erlang.fix.kind === 'guided';
+    ok('  a secret beside a value that was not followed: the steps, no edits', steps(answer('return c.json({ apiKey: key(), list: find() });')));
+    ok('  a CSRF token named anywhere: the steps, no edits', steps(one({ ...hono('^4.13.0'), 'view.js': 'export const view = (s, q) => `${s.csrf_token}${q}`;\n' })));
+    ok('  a secret alone: the edits', answer("const apiKey = make(); return c.json({ apiKey });")?.erlang.fix.kind === 'auto');
+    ok('  no secret, a value that was not followed: the edits', answer("return c.json({ list: find(), q: c.req.query('q') });")?.erlang.fix.kind === 'auto');
     ok("  the caller's own key given back: the edits", answer("return c.json({ q: c.req.query('q'), apiKey: c.req.query('apiKey') });")?.erlang.fix.kind === 'auto');
   }
   const page = (body) => ({ 'web/page.js': `export async function list(api) {\n  const items = await api.get('/items');\n${body}\n}\n` });

@@ -125,40 +125,78 @@ export function honoEdits(made) {
 }
 
 // An answer that holds a secret of the app's beside what the caller sent: compressed, it gets shorter when the two are
-// alike, so its length gives the secret away piece by piece (BREACH).
-const SECRET = /^(?:_?csrf|xsrf)(?:_?-?token)?$|^(?:csrf|xsrf|session|access|refresh|auth|api|client|private)_?-?(?:token|secret|key)$|^(?:secret|sessionId|session_id)$/i;
-const ANSWERS = new Set(['send', 'json', 'render', 'view', 'html', 'end', 'write', 'text', 'body', 'sendFile']);
-export function mixes(cx, call) {
-  const c = unwrap(call.expression);
-  if (!ts.isPropertyAccessExpression(c) || !ANSWERS.has(c.name.text)) return null;
+// alike, so its length gives the secret away piece by piece (BREACH). Where a secret stands beside a value that was not
+// followed, sent is null: nothing is claimed of it, and nothing is compressed by an edit either.
+const SECRET = /^(?:_?csrf|xsrf)(?:_?-?token)?$|^(?:csrf|xsrf|session|access|refresh|auth|api|client|private)_?-?(?:token|secret|key)$|^(?:secret|token|sessionId|session_id)$/i;
+const ANSWERS = new Set(['send', 'json', 'render', 'view', 'html', 'end', 'write', 'text', 'body', 'newResponse', 'sendFile']);
+const SENT = new Set(['query', 'queries', 'param', 'params', 'body', 'parseBody', 'json', 'text', 'valid', 'url', 'originalUrl', 'path', 'raw', 'header', 'headers', 'cookies']);
+export const answers = (n) => {
+  const c = unwrap(n.expression);
+  return ts.isNewExpression(n) ? ts.isIdentifier(c) && c.text === 'Response' : ts.isPropertyAccessExpression(c) && ANSWERS.has(c.name.text);
+};
+export function mixes(cx, given, isRequest) {
   let secret = null;
   let sent = null;
+  let unknown = false;
   const seen = new Set();
-  const given = (e) => { e = unwrap(e); return !!e && /^(?:(?:req|request|ctx|c|context)\.)?(?:req|request|ctx|c)\.(?:(?:query|params|body)\b|(?:param|valid|parseBody|json)\()/.test(e.getText()); };
-  const look = (n, depth) => {
-    if (seen.has(n)) return;
+  const named = (n) => n.getText().replace(/^['"]|['"]$/g, '');
+  // req.query.a, c.req.query('a') and what is read of either.
+  const fromCaller = (e) => {
+    for (e = unwrap(e); e; e = ts.isCallExpression(e) || ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e) || ts.isAwaitExpression(e) ? unwrap(e.expression) : null) {
+      if (!ts.isPropertyAccessExpression(e) || !SENT.has(e.name.text)) continue;
+      const on = unwrap(e.expression);
+      if (ts.isPropertyAccessExpression(on) && /^(?:req|request)$/.test(on.name.text)) return true;
+      if (ts.isIdentifier(on) && (/^(?:req|request)$/.test(on.text) || isRequest(declOf(cx, on)?.decl))) return true;
+    }
+    return false;
+  };
+  // within: inside what makes the secret, whose parts are the secret's own.
+  const look = (n, depth, within) => {
+    if (!n || seen.has(n)) return;
     seen.add(n);
     // What the caller sent is no secret to the caller, whatever its name.
-    if (ts.isExpression(n) && !ts.isIdentifier(n) && given(n)) { sent ??= n.getText().slice(0, 60); return; }
+    if (ts.isExpression(n) && !ts.isIdentifier(n) && fromCaller(n)) { sent ??= n.getText().slice(0, 60); return; }
     if (ts.isIdentifier(n)) {
       const d = declOf(cx, n)?.decl;
       const from = d && (ts.isBindingElement(d) ? d.parent.parent : d);
-      if (from && ts.isVariableDeclaration(from) && from.initializer && depth < 2 && !ts.isFunctionLike(unwrap(from.initializer))) {
-        if (given(from.initializer)) { sent ??= n.text; return; }
-        look(from.initializer, depth + 1);
-      }
-      if (SECRET.test(n.text)) secret ??= n.text;
+      const made = from && ts.isVariableDeclaration(from) ? unwrap(from.initializer) : null;
+      if (made && fromCaller(made)) { sent ??= n.text; return; }
+      const own = SECRET.test(n.text);
+      if (own) secret ??= n.text;
+      if (made && depth < 4 && !ts.isFunctionLike(made)) look(made, depth + 1, within || own);
+      else if (!own && !within && n.text !== 'undefined') unknown = true;
       return;
     }
-    if (ts.isPropertyAssignment(n)) {
-      if (given(n.initializer) || ts.isIdentifier(unwrap(n.initializer))) { look(n.initializer, depth); return; }
-      const name = n.name.getText().replace(/^['"]|['"]$/g, '');
-      if (SECRET.test(name)) secret ??= name;
-      look(n.initializer, depth);
+    if (ts.isPropertyAccessExpression(n)) {
+      if (SECRET.test(n.name.text)) secret ??= n.name.text;
+      else if (!within) unknown = true;
+      look(n.expression, depth, true);
       return;
     }
-    ts.forEachChild(n, (k) => look(k, depth));
+    if (ts.isPropertyAssignment(n) || ts.isJsxAttribute(n)) {
+      if (!n.initializer || fromCaller(ts.isJsxExpression(n.initializer) ? n.initializer.expression : n.initializer)) { look(n.initializer, depth, within); return; }
+      const before = sent;
+      sent = null;
+      const own = SECRET.test(named(n.name));
+      look(n.initializer, depth, within || own);
+      // A secret's name on nothing but what the caller sent.
+      if (own && !(sent && ts.isIdentifier(unwrap(n.initializer)))) secret ??= named(n.name);
+      sent = before ?? sent;
+      return;
+    }
+    if (ts.isShorthandPropertyAssignment(n)) { look(n.name, depth, within); return; }
+    if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
+      const c = unwrap(n.expression);
+      const own = SECRET.test(ts.isPropertyAccessExpression(c) ? c.name.text : c.getText());
+      if (own) secret ??= ts.isPropertyAccessExpression(c) ? c.name.text : c.getText();
+      else if (!within) unknown = true;
+      for (const a of n.arguments ?? []) look(a, depth, within || own);
+      if (ts.isPropertyAccessExpression(c)) look(c.expression, depth, true);
+      return;
+    }
+    if (ts.isElementAccessExpression(n) || ts.isFunctionLike(n)) { if (!within) unknown = true; }
+    ts.forEachChild(n, (k) => look(k, depth, within));
   };
-  for (const a of call.arguments) look(a, 0);
-  return secret && sent ? { secret, sent } : null;
+  for (const a of given) look(a, 0, false);
+  return secret && (sent || unknown) ? { secret, sent } : null;
 }

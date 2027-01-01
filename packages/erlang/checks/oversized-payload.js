@@ -41,7 +41,7 @@ import { findHandlers, functionsOf } from '../lib/handlers.js';
 import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
 import { leftOut } from '../lib/left-out.js';
 import { readSchema, tableNamed, keyHeld, oneRowEach } from '../lib/schema.js';
-import { fastifyReach, holdsStreams, honoEdits, honoFrom, honoServed, isCompress, mixes } from '../lib/compression.js';
+import { fastifyReach, holdsStreams, honoEdits, honoFrom, answers, honoServed, isCompress, mixes } from '../lib/compression.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'oversized-payload';
@@ -244,6 +244,14 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   // answer fits in one packet either way.
   let large = false;
   const mixed = [];
+  // A page may be made where no handler was seen to reach, so an edit waits for no such doubt either.
+  let secretNear = [...files.values()].some((t) => /(?:csrf|xsrf)[_-]?token/i.test(t));
+  const answered = (n, given) => {
+    const mix = mixes(cx, given, (d) => !!d && H.requestParam(d));
+    if (!mix) return;
+    secretNear = true;
+    if (mix.sent && H.reach(n).length) mixed.push({ ...mix, node: n });
+  };
   const partly = [];
   const STATIC = new Set(['@hono/node-server/serve-static', '@fastify/static', 'fastify-static', 'serve-static', 'sirv', 'koa-static', '@fastify/view', '@fastify/vite', 'vite', 'next']);
   function sendsMuch(n, o) {
@@ -272,6 +280,9 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   for (const rel of rels) {
     perFile(gaps, rel, () => {
       const visit = (n) => {
+        if (ts.isNewExpression(n) && answers(n)) answered(n, n.arguments ?? []);
+        if (H.handlers.some((h) => h.fn === n) && !ts.isBlock(n.body)) answered(n.body, [n.body]);
+        if (ts.isReturnStatement(n) && n.expression) answered(n, [n.expression]);
         if (ts.isCallExpression(n)) {
           const o = origin(cx, n.expression);
           if (isLib(o, 'express')) apps.push({ node: n, framework: 'express' });
@@ -279,8 +290,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
           const hono = honoServed(cx, n);
           if (hono && !apps.some((a) => a.node === hono.node)) apps.push({ node: hono.node, framework: 'hono', made: hono });
           if (isLib(o, 'compression') || o.k === 'import' && o.module === 'hono/compress') compressed = true;
-          const mix = mixes(cx, n);
-          if (mix && H.reach(n).length) mixed.push({ ...mix, node: n });
+          if (answers(n)) answered(n, n.arguments);
           large ||= sendsMuch(n, o);
           const c = unwrap(n.expression);
           if (ts.isPropertyAccessExpression(c) && c.name.text === 'register' && n.arguments[0]) {
@@ -351,7 +361,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   else if (H.handlers.length || apps.length) {
     for (const app of apps) {
       const n = app.node;
-      const edits = app.framework === 'hono' && !mixed.length && holdsStreams(honoFrom(root, fileOf(n))) ? honoEdits(app.made) : null;
+      const edits = app.framework === 'hono' && !secretNear && holdsStreams(honoFrom(root, fileOf(n))) ? honoEdits(app.made) : null;
       const sf = n.getSourceFile();
       const stmt = statementOf(n);
       const imports = sf.statements.filter(ts.isImportDeclaration);
