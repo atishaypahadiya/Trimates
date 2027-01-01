@@ -466,6 +466,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (stopped) return done({ error: stopped, stage: 'stopped' });
       if (code === 75) return done({ error: `this Mac was not free for a VM: ${last(/not started after|waiting, not running alongside/)?.replace(/^.*?: (not started after \d+ s: |waiting, not running alongside: )/, '') ?? 'something else was running'}`, stage: 'machine' });
       if (code === 3) return done({ error: 'the VM had a mount of this Mac, a port forwarded to it, or a wall that did not hold, so the app was not started in it', stage: 'wall' });
+      const macWall = code === 4 ? last(/^launch: the wall on this Mac: /)?.replace(/^launch: the wall on this Mac: /, '') : undefined;
+      if (macWall) return done({ error: macWall, stage: 'wall' });
       if (code !== 0) {
         // The install's own output goes to the launcher's log, not to what it says here.
         const kept = readOut(join(r.out, 'launch.log'))?.slice(-512 * 1024).split('\n').map(printable).filter(Boolean) ?? [];
