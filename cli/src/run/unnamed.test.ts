@@ -62,6 +62,14 @@ describe('the settings that no installed package names', () => {
     symlinkSync(tree({ 'x.js': `env.${NAME}` }), join(away, 'node_modules', 'k'));
     expect(unnamed(away, [NAME])).toEqual([]);
   });
+  it('says why it gave up, so that nothing found and not looked at are told apart', () => {
+    const said: string[] = [];
+    const tell = (why: string) => void said.push(why);
+    unnamed(tree({ ...QUIET, 'node_modules/keel/data.tar.gz': 'x' }), [NAME], { tell });
+    unnamed(tree({ ...QUIET }), [NAME], { tell });
+    unnamed(tree({ 'src/app.js': '' }), [NAME], { tell });
+    expect(said).toEqual(['a packed file is among the packages', '1 of 1 settings are named by no package', 'no installed packages were found']);
+  });
 });
 
 describe('a proof on a copy with a setting that is not the app’s', () => {

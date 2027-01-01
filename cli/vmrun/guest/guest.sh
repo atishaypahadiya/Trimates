@@ -925,12 +925,14 @@ run_stage() {
     # Requests that write, once all that is judged on this copy is written down and closed. Only where Kerckhoffs was
     # given the word of a copy, and never where somebody looks at the app later.
     if [[ $(recipe '.writes != null') == true && -n ${word:-} && $(recipe '.hold // 0') == 0 && ! -e /opt/vmrun/kept && -s $OUT/.env-used ]]; then
+      echo "guest: stage writes" >&2
       local wfrom; wfrom=$(now_ms)
       jq --slurpfile e "$OUT/.env-used" '.env = $e[0]' "$live" > "$live.own" && chown "$PROBE_USER" "$live.own" && chmod 0400 "$live.own"
       as_probe 240 /opt/vmrun/writes.mjs "$live.own" /srv/probe/writes.json /srv/probe/pair.json "$word" || echo "guest: the requests that write stopped" >&2
       rm -f "$live.own"
       jq -n --arg name writes --argjson ms "$(( $(now_ms) - wfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
       if [[ -s /srv/probe/writes.json ]]; then hidden_json /srv/probe/writes.json "$OUT/writes.json"; fi
+    else echo "guest: no requests that write were sent: $(if [[ $(recipe '.writes != null') == true ]]; then echo 'not on this copy'; else echo 'none were asked for'; fi)" >&2
     fi
   fi
   # The end of what the app printed, only when the run says a model will read it for the next recipe, and hidden in
@@ -940,7 +942,7 @@ run_stage() {
   echo '[]' > "$OUT/.unnamed"
   if [[ $ready == true && -s $OUT/probe.json ]]; then
     local asked; asked=$(jq -c --slurpfile s "$OUT/.start" '[(.env // {} | keys[]), ($s[0].added // [])[]] | unique' "$R")
-    as_app timeout --kill-after=10 90 /usr/local/bin/node /opt/vmrun/named.mjs "$WORK" "/home/$APP_USER" "$asked" > "$OUT/.unnamed" || true
+    as_app timeout --kill-after=10 90 /usr/local/bin/node /opt/vmrun/named.mjs "$WORK" "/home/$APP_USER" "$asked" > "$OUT/.unnamed" || echo "guest: the look for settings that no package names stopped" >&2
     jq -es 'length == 1 and (.[0] | type == "array")' "$OUT/.unnamed" >/dev/null 2>&1 || echo '[]' > "$OUT/.unnamed"
   fi
   systemctl stop trimates-app 2>/dev/null || true

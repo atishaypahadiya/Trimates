@@ -69,34 +69,38 @@ function elsewhere(home) {
   return false;
 }
 
-export function unnamed(root, names, { now = Date.now, ms = MS, home } = {}) {
+export function unnamed(root, names, { now = Date.now, ms = MS, home, tell = () => {} } = {}) {
+  const none = (why) => { tell(why); return []; };
   const end = now() + ms;
   let left = [...new Set(names)].filter((n) => ASKED.test(n)).map((name) => ({ name, re: mentions(name) }));
   try {
     const top = realpathSync(root) + sep;
-    if (home && existsSync(home) && elsewhere(home)) return [];
+    if (home && existsSync(home) && elsewhere(home)) return none('packages lie outside the project as well');
     const dirs = installed(root);
-    if (!dirs?.length) return [];
+    if (!dirs?.length) return none(dirs ? 'no installed packages were found' : 'the packages are kept in archives or behind a link');
     while (dirs.length && left.length) {
       const dir = dirs.pop();
       for (const e of readdirSync(dir, { withFileTypes: true })) {
         const at = join(dir, e.name);
         if (e.isDirectory()) { dirs.push(at); continue; }
         // A link inside leads to another package here, or to the project's own code, which is read on the Mac.
-        if (e.isSymbolicLink() && leadsOut(at, top)) return [];
+        if (e.isSymbolicLink() && leadsOut(at, top)) return none('a link leads out of the project');
         if (!e.isFile() || NOT_RUN.test(e.name)) continue;
-        const text = PACKED.test(e.name) || now() > end ? undefined : textOf(at);
-        if (text === undefined) return [];
+        if (PACKED.test(e.name)) return none('a packed file is among the packages');
+        if (now() > end) return none('there was no time to read them all');
+        const text = textOf(at);
+        if (text === undefined) return none('a file is too large or no plain file');
         left = left.filter(({ re }) => !re.test(text));
       }
     }
   } catch {
-    return [];
+    return none('a file or folder could not be read');
   }
+  tell(`${left.length} of ${names.length} settings are named by no package`);
   return left.map(({ name }) => name);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [, , root, home, names] = process.argv;
-  process.stdout.write(JSON.stringify(unnamed(root, JSON.parse(names), { home })));
+  process.stdout.write(JSON.stringify(unnamed(root, JSON.parse(names), { home, tell: (why) => console.error(`guest: settings that no package names: ${why}`) })));
 }
