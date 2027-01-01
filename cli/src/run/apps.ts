@@ -1578,7 +1578,9 @@ function joined(repo: Repo, apps: FoundApp[], roles: Map<string, Role>, scriptsI
     const role = roles.get(by.dir)!;
     if (by.page || !(by.runtime === 'worker' || role.listens)) continue;
     repo.load(role.sources);
-    const { folders, unsure } = by.runtime === 'worker' ? { folders: role.assets === undefined ? [] : [{ dir: role.assets, production: false }], unsure: false } : servedFolders(repo, by.dir, role.sources);
+    const { folders, unsure, unread } = by.runtime === 'worker' ? { folders: role.assets === undefined ? [] : [{ dir: role.assets, production: false }], unsure: false, unread: undefined } : servedFolders(repo, by.dir, role.sources);
+    // Another that serves the same files would make it nobody's, so one that could not be read leaves all as they are.
+    if (unread) return apps;
     const production = by.production || by.env.some((e) => e.name === 'NODE_ENV' && e.value === 'production') || /\bNODE_ENV=["']?production\b/.test(`${by.start} ${by.runs ?? ''}`);
     const serves = new Set(folders.filter((f) => production || !f.production).map((f) => f.dir));
     if (!serves.size && !unsure) continue;
@@ -1635,7 +1637,10 @@ function joined(repo: Repo, apps: FoundApp[], roles: Map<string, Role>, scriptsI
 }
 
 // What another way to start an app leaves out of the build of what it holds, which it still serves.
-export const heldBuilds = (siblings: Sibling[] | undefined, builds: string): Sibling[] => (siblings ?? []).filter((s) => s.held && !builds.split(/[\s'"=]+/).some((w) => s.dir !== '' && inside(w.replace(/^\.\//, ''), s.dir)));
+export const heldBuilds = (siblings: Sibling[] | undefined, builds: string): Sibling[] => {
+  const steps = builds.split('\n').filter((l) => /\b(?:build|generate)\b/.test(l)).flatMap((l) => l.split(/[\s'"=]+/)).map((w) => w.replace(/^\.\//, ''));
+  return (siblings ?? []).filter((s) => s.held && !steps.some((w) => s.dir !== '' && inside(w, s.dir)));
+};
 
 // What a folder left out is: '' says nothing of the repository, and undefined is an app that could not be started.
 function kindOf(why: string, pkg: Pkg | undefined): Nothing | '' | undefined {
