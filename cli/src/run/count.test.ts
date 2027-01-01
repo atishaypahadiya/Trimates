@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { give } from '../../vmrun/guest/accounts.mjs';
+import { give, roleIn } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { storeOf } from '../../vmrun/guest/writes.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
@@ -285,6 +285,27 @@ insert into memo_logs (body) values ('trimates0a1b2c');`);
     } finally {
       asked?.kill();
       slow.close();
+    }
+  });
+
+  it('reads what a person may do, and which column of a row changed, from the copy’s own tables', () => {
+    const db = claim({ url, mark: MARK, psql: PSQL });
+    psql(url, "create table helpers (id serial primary key, email text, role text, is_admin boolean, removed_at timestamptz, note text); insert into helpers (email, role, is_admin) values ('one@example.com', 'OPERATOR', false), ('two@example.com', 'x''; secret 99', true), ('two@example.com', 'ADMIN', true)");
+    try {
+      expect(roleIn(db, ['one@example.com'])).toBe('OPERATOR, is_admin no');
+      expect(roleIn(db, ['nobody@example.com'])).toBeUndefined();
+      // Two rows for one address: whose role it is cannot be told.
+      expect(roleIn(db, ['two@example.com'])).toBeUndefined();
+      const store = storeOf(db);
+      const row = { t: tableOf(db, 'public', 'helpers'), key: 'id', id: '1', table: 'public.helpers' };
+      const was = store.columns(row);
+      psql(url, "update helpers set removed_at = now(), note = '' where id = 1");
+      const now = store.columns(row);
+      // An empty text and none look alike, which loses a change and never makes one up.
+      expect([...was].filter(([c, h]) => now.get(c) !== h).map(([c]) => c)).toEqual(['removed_at']);
+      expect(JSON.stringify([...now])).not.toContain('OPERATOR');
+    } finally {
+      psql(url, 'drop table helpers');
     }
   });
 

@@ -18,7 +18,8 @@ export function toWriteFor(findings: Pick<ProvedFinding, 'rule' | 'routes'>[], r
 }
 
 const AS = { 'a stranger': 'somebody not signed in', 'another person': 'a second person' } as const;
-const didSaid = (s: WriteSeen) => `${s.route} from ${AS[s.as]} ${s.did === 'marked' ? `changed ${s.marked} of` : s.did} a row${s.table ? ` of ${s.table}` : ''}${s.did === 'made' ? '' : s.as === 'a stranger' ? ' that another person had made' : ' that the first had made'}`;
+const whoSaid = (s: { as: WriteSeen['as']; role?: string }) => `${AS[s.as]}${s.role ? ` (role: ${s.role})` : ''}`;
+const didSaid = (s: WriteSeen) => `${s.route} from ${whoSaid(s)} ${s.did === 'marked' ? `changed ${s.marked} of` : s.did} a row${s.table ? ` of ${s.table}` : ''}${s.did === 'made' ? '' : s.as === 'a stranger' ? ' that another person had made' : ' that the first had made'}`;
 export const wroteSaid = (seen: WriteSeen[]) => `In the copy, ${seen.map(didSaid).join(', and ')}`;
 
 function whyNot(routes: string[], as: WriteSeen['as'], w: Written): string | undefined {
@@ -26,7 +27,7 @@ function whyNot(routes: string[], as: WriteSeen['as'], w: Written): string | und
   for (const route of routes) {
     const s = w.sent.find((x) => x.route === route && x.as === as) ?? w.sent.find((x) => x.route === route && !x.as);
     if (!s?.why) continue;
-    return `in the copy, ${s.refused ? `${route} turned away ${AS[as]}` : s.as ? `what ${route} does for ${AS[as]} was not seen` : `${route} was not tried`}: ${s.why}`;
+    return `in the copy, ${s.refused ? `${route} turned away ${whoSaid({ ...s, as })}` : s.as ? `what ${route} does for ${whoSaid({ ...s, as })} was not seen` : `${route} was not tried`}: ${s.why}`;
   }
   return undefined;
 }
@@ -39,7 +40,8 @@ export function asWritten(findings: ProvedFinding[], w: Written | undefined): Pr
     const seen = w.seen.filter((s) => s.as === as && f.routes!.includes(s.route));
     const shown = as === 'a stranger' ? seen.filter((s) => s.did !== 'made') : [];
     if (shown.length) return { ...noLongerInDoubt(f, 'high'), inspector: f.inspector, proof: { state: 'proved' as const }, seen: [...new Set(shown.map((s) => s.route))], wrote: shown };
-    const reason = seen.length ? `in the copy, ${didSaid(seen[0]!)}, and only you know whether ${as === 'a stranger' ? 'it is meant to be open' : 'people share these'}` : whyNot(f.routes, as, w);
+    const reason = seen.length && seen[0]!.nobodys ? `in the copy, ${didSaid(seen[0]!)}. ${seen[0]!.table ? `The table ${seen[0]!.table}` : 'That table'} has no column for a person, so it does not say whose a row is: what holds is which roles the route lets by`
+      : seen.length ? `in the copy, ${didSaid(seen[0]!)}, and only you know whether ${as === 'a stranger' ? 'it is meant to be open' : 'people share these'}` : whyNot(f.routes, as, w);
     return reason ? { ...f, proof: { state: 'couldnt-test' as const, reason } } : f;
   });
 }

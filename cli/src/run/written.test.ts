@@ -26,6 +26,8 @@ it('leaves a row that a stranger made, or that a second person changed, to a per
   expect(made).toMatchObject({ severity: 'info', look: 'by-hand', proof: { state: 'couldnt-test', reason: 'in the copy, POST /reeds from somebody not signed in made a row of public.reeds, and only you know whether it is meant to be open' } });
   const other = only(open(PUT, { rule: 'object-ownership' }), did({ seen: [{ route: PUT, as: 'another person', did: 'changed', fields: [] }] }));
   expect(other.proof).toEqual({ state: 'couldnt-test', reason: 'in the copy, PUT /reeds/:id from a second person changed a row that the first had made, and only you know whether people share these' });
+  const shared = only(open(PUT, { rule: 'object-ownership' }), did({ seen: [{ route: PUT, as: 'another person', role: 'OPERATOR', did: 'marked', marked: 'is_active', nobodys: true, table: 'public.reeds', fields: [] }] }));
+  expect(shared.proof).toEqual({ state: 'couldnt-test', reason: 'in the copy, PUT /reeds/:id from a second person (role: OPERATOR) changed is_active of a row of public.reeds that the first had made. The table public.reeds has no column for a person, so it does not say whose a row is: what holds is which roles the route lets by' });
 });
 
 it('never takes what a second person did for a stranger’s, nor one route’s for another’s', () => {

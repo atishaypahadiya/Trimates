@@ -6,6 +6,7 @@
 // routes, tables and fields, and never a value.
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { asOneOfOurs, fieldsIn, originsIn, send, valuesFor } from './accounts.mjs';
 import { allTables, claim, full, get, name, NotOurs, refusal, rowsOf, text } from './count.mjs';
@@ -134,6 +135,9 @@ export function storeOf(db) {
 
 // A row that is only marked as gone stays, and one of these says so.
 const GONE = /delet|remov|archiv|revok|disabl|enabl|cancel|trash|hidden|^(?:status|state|(?:is_?)?(?:in)?active)$/i;
+// A column, or the table a column points to, that can say whose a row is. Read widely: what may be one counts as one.
+const PERSON = /user|owner|author|creator|member|account|person|people|profile|customer|client|tenant|org|team|group|workspace|company|mail|admin|operator|employee|author|(?:^|_)by$|By$/i;
+export const namesPerson = (t) => t.columns.some((c) => PERSON.test(c.name)) || (t.links ?? []).some((l) => PERSON.test(l.parent));
 class Silent extends Error {}
 class Late extends Error {}
 const STRANGER = 'a stranger';
@@ -143,7 +147,7 @@ const NO_ROW = 'the pass could make no row of its own there';
 const NO_TIME = 'the time for it ran out';
 
 // pair: the sessions of the two people, as far as there are any. store: storeOf() of a claimed database.
-export async function writes({ url, routes, pair, origins = [], store, budget = BUDGET_MS, patience = PATIENCE_MS, wait = 400, keep = () => {} }) {
+export async function writes({ url, routes, pair, roles = {}, origins = [], store, budget = BUDGET_MS, patience = PATIENCE_MS, wait = 400, keep = () => {} }) {
   const until = Date.now() + budget;
   const order = inOrder(routes);
   const sent = [];
@@ -163,6 +167,7 @@ export async function writes({ url, routes, pair, origins = [], store, budget = 
   // What the app was given and may hand back as the name of a field.
   const given = [first, second].flatMap((s) => Object.values(s ?? {})).flatMap((v) => String(v).split(/[^A-Za-z0-9]+/)).filter((v) => v.length >= 8).map(bare);
   const tells = (s) => !given.some((v) => bare(s).includes(v));
+  const roleOf = (as) => { const role = as === OTHER ? roles.b : as === OWNER ? roles.a : undefined; return role ? { role } : {}; };
   const makers = new Map();
   const unmade = new Map();
   let firstOut = false;
@@ -238,11 +243,11 @@ export async function writes({ url, routes, pair, origins = [], store, budget = 
   };
   const saw = (route, as, did, row, fields = [], marked) => {
     const known = new Set([...FIRST, ...row.t.columns.map((c) => c.name)].map(bare));
-    seen.push({ route: route.route, as, did, ...(marked ? { marked } : {}), ...(tells(row.table) ? { table: row.table } : {}), request: { method: route.method, route: route.route, as, fields: fields.filter((f) => known.has(bare(f)) && tells(f)) } });
+    seen.push({ route: route.route, as, ...roleOf(as), did, ...(as === OTHER && !namesPerson(row.t) ? { nobodys: true } : {}), ...(marked ? { marked } : {}), ...(tells(row.table) ? { table: row.table } : {}), request: { method: route.method, route: route.route, as, fields: fields.filter((f) => known.has(bare(f)) && tells(f)) } });
     keep(result());
     return {};
   };
-  const tell = (route, as, { refused, why }) => sent.push({ route: route.route, as, ...(refused ? { refused } : {}), ...(why ? { why } : {}) });
+  const tell = (route, as, { refused, why }) => sent.push({ route: route.route, as, ...roleOf(as), ...(refused ? { refused } : {}), ...(why ? { why } : {}) });
   const asEach = (one) => async (route) => {
     for (const [as, session] of who) tell(route, as, await one(route, as, session));
   };
@@ -312,7 +317,7 @@ export async function writes({ url, routes, pair, origins = [], store, budget = 
 }
 
 // Nothing is sent before every line of this has let it. notACopy: Kerckhoffs' own (lib/copy.js).
-export async function writePass({ recipe, word, kept, notACopy, pair, database, psql, keep }) {
+export async function writePass({ recipe, word, kept, notACopy, pair, roles, database, psql, keep }) {
   const none = (why) => ({ format: FORMAT, why: `nothing that writes was sent: ${why}`, sent: [], seen: [] });
   if (recipe.hold) return none('the app is held for somebody to look at');
   if (kept) return none('the VM is kept after the run');
@@ -324,7 +329,7 @@ export async function writePass({ recipe, word, kept, notACopy, pair, database, 
   } catch (error) {
     return none(error instanceof NotOurs ? error.message : 'the database could not be read');
   }
-  return writes({ url: recipe.url, routes: recipe.writes.routes, pair, origins: originsIn(recipe.url, recipe.env), store, keep });
+  return writes({ url: recipe.url, routes: recipe.writes.routes, pair, roles, origins: originsIn(recipe.url, recipe.env), store, keep });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -332,11 +337,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const put = (v) => writeFileSync(out, JSON.stringify(v));
   const { PG_URL } = await import('./start.mjs');
   const { notACopy } = await import('/opt/vmrun/tool/lib/copy.js');
-  let pair;
-  try {
-    pair = JSON.parse(readFileSync(sessions, 'utf8'));
-  } catch {}
-  put(await writePass({ recipe: JSON.parse(readFileSync(live, 'utf8')), word, kept: existsSync(KEPT), notACopy, pair, database: PG_URL, keep: put }));
+  const read = (file) => {
+    try {
+      return JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      return undefined;
+    }
+  };
+  const [pair, roles] = [read(sessions), read(join(dirname(sessions), 'roles.json'))];
+  put(await writePass({ recipe: JSON.parse(readFileSync(live, 'utf8')), word, kept: existsSync(KEPT), notACopy, pair, roles, database: PG_URL, keep: put }));
   // An answer that never ended would keep this open.
   process.exit(0);
 }

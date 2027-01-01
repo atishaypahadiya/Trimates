@@ -21,7 +21,7 @@ export type FirstAdmin = { email: string; password: string; by?: OwnCommand };
 // Kerckhoffs how to sign in. given: the tables that hold rows of the second one's, copied from others'. rights: which of
 // them is known to have rights of its own, so that what it may do says nothing of what a person may. took: the fields of
 // the sign-up that were given a value from a row the copy held.
-export type AccountsMade = { people: number; shut: number; way?: Way; why?: string; probe: boolean; given: string[]; rights?: ('a' | 'b')[]; took?: string[]; own?: { exit: number; in: boolean } };
+export type AccountsMade = { people: number; shut: number; way?: Way; why?: string; probe: boolean; given: string[]; rights?: ('a' | 'b')[]; roles?: { a?: string; b?: string }; took?: string[]; own?: { exit: number; in: boolean } };
 const WAYS = ['sign-up', 'seed', 'admin', 'mail'] as const;
 type Way = (typeof WAYS)[number];
 
@@ -172,12 +172,14 @@ export function readAccounts(text: string, say: (s: string) => string): Accounts
   const count = (v: unknown, max: number) => (Number.isInteger(v) && (v as number) >= 0 ? Math.min(v as number, max) : 0);
   const people = count(o.people, 2);
   const took = (Array.isArray(o.took) ? o.took : []).filter((x): x is string => typeof x === 'string' && /^\w{1,40}$/.test(x)).slice(0, 5);
+  const role = (n: 'a' | 'b') => { const v = (o!.roles as Record<string, unknown> | undefined)?.[n]; return typeof v === 'string' && /^[A-Za-z][\w, -]{0,99}$/.test(v) ? say(v) : undefined; };
   const rights = (Array.isArray(o.rights) ? o.rights : []).filter((x): x is 'a' | 'b' => x === 'a' || x === 'b').slice(0, 2);
   return {
     people,
     shut: count(o.shut, 40),
     ...(people && WAYS.includes(o.way as Way) ? { way: o.way as Way } : {}),
     ...(people && rights.length ? { rights } : {}),
+    ...(people && (role('a') || role('b')) ? { roles: { ...(role('a') ? { a: role('a') } : {}), ...(role('b') ? { b: role('b') } : {}) } } : {}),
     ...(people && took.length ? { took } : {}),
     ...(own && Number.isInteger(own.exit) ? { own: { exit: own.exit as number, in: own.in === true } } : {}),
     ...(typeof o.why === 'string' ? { why: say(o.why.slice(0, 300)) } : {}),
@@ -192,7 +194,9 @@ export const SIGNED_IN: ReadonlySet<string> = new Set(['object-ownership', 'mass
 const ownSaid = ({ exit, in: entered }: { exit: number; in: boolean }) =>
   `The project's own command that makes an administrator was run once in the copy, with an address and a password Trimates made up: ${exit ? `it ended with exit ${exit}, and was not tried another way` : entered ? 'that administrator was asked only for counting rows, and nothing they may do is told as open to others' : 'nobody could sign in with them'}`;
 
-export const accountsSaid = (a: AccountsMade | undefined, rows: { rule: string; route: string; outcome: string }[]): string => `${whoSaid(a, rows)}${a?.own ? `. ${ownSaid(a.own)}` : ''}`;
+export const accountsSaid = (a: AccountsMade | undefined, rows: { rule: string; route: string; outcome: string }[]): string => `${whoSaid(a, rows)}${a?.people ? `. ${rolesSaid(a)}` : ''}${a?.own ? `. ${ownSaid(a.own)}` : ''}`;
+
+const rolesSaid = ({ people, roles }: AccountsMade) => (!roles ? `No role of ${people === 2 ? 'theirs' : 'that account'} was found in the copy's tables` : `In the copy's tables the role of the first is ${roles.a ?? 'not said'}${people === 2 ? `, and of the second ${roles.b ?? 'not said'}` : ''}`);
 
 function whoSaid(a: AccountsMade | undefined, rows: { rule: string; route: string; outcome: string }[]): string {
   if (!a) return 'nobody signed in, as Trimates found no route that signs in, so what is behind a sign-in was not tried';

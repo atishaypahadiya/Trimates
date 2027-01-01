@@ -108,7 +108,8 @@ describe('two people in the copy', () => {
   it('are told of plainly: what was tried as them, or that nobody could sign in and how much that left', () => {
     const made = { people: 2, shut: 4, way: 'sign-up' as const, probe: true, given: ['notes'] };
     const row = (rule: string, route: string, outcome: string) => ({ rule, route, outcome });
-    expect(accountsSaid(made, [row('object-ownership', 'GET /notes/:id', 'seen'), row('object-ownership', 'GET /letters/:id', 'not-seen'), row('nosniff', 'GET /', 'seen'), row('csrf', 'POST /x', 'skipped')])).toBe("signed in with two accounts made in the copy by the app's own sign-up. Tried with them: object-ownership seen on GET /notes/:id, not seen on GET /letters/:id");
+    expect(accountsSaid(made, [row('object-ownership', 'GET /notes/:id', 'seen'), row('object-ownership', 'GET /letters/:id', 'not-seen'), row('nosniff', 'GET /', 'seen'), row('csrf', 'POST /x', 'skipped')])).toBe("signed in with two accounts made in the copy by the app's own sign-up. Tried with them: object-ownership seen on GET /notes/:id, not seen on GET /letters/:id. No role of theirs was found in the copy's tables");
+    expect(accountsSaid({ ...made, roles: { a: 'ADMIN' } }, [])).toContain("In the copy's tables the role of the first is ADMIN, and of the second not said");
     expect(accountsSaid({ people: 0, shut: 4, probe: false, given: [], why: 'the app wants the account confirmed by a mail or a code first, and Trimates could not do that' }, [])).toBe('nobody could sign in: the app wants the account confirmed by a mail or a code first, and Trimates could not do that. 4 of the routes asked want a sign-in, and what is behind them was not tried');
     expect(accountsSaid({ ...made, probe: false }, [])).toContain('for counting rows only');
     expect(accountsSaid(undefined, [])).toContain('nobody signed in');

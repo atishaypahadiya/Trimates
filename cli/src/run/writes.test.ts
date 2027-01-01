@@ -12,7 +12,7 @@ afterAll(() => open.forEach((s) => { s.close(); s.closeAllConnections(); }));
 type Row = Record<string, string>;
 type Ask = { id?: string; who?: string; origin?: string; body: Row };
 type Said = { status: number; json?: unknown; endless?: true; to?: string };
-type Result = { why?: string; stopped?: { after: string }; seen: { route: string; as: string; did: string; marked?: string; table: string; request: object }[]; sent: { route: string; as?: string; refused?: true; why?: string }[] };
+type Result = { why?: string; stopped?: { after: string }; seen: { route: string; as: string; role?: string; nobodys?: boolean; did: string; marked?: string; table: string; request: object }[]; sent: { route: string; as?: string; role?: string; refused?: true; why?: string }[] };
 const A = { cookie: 'sid=a-of-this-run' };
 const B = { cookie: 'sid=b-of-this-run' };
 const ROUTES = ['DELETE /notes/:id', 'PATCH /notes/:id', 'POST /notes'];
@@ -201,6 +201,20 @@ describe('what counts as seen', () => {
     }
     h = await soft('revokedAt', true);
     expect((await h.go()).seen.filter((s) => s.did === 'marked')).toEqual([]);
+  });
+
+  it('tells the role beside each request of a person, and that the table names nobody, only of the other person', async () => {
+    const open = (q: Ask) => h.put(q);
+    let h = await house({ change: open });
+    const r = await h.go({ routes: ['POST /notes', 'PUT /notes/:id'], roles: { a: 'ADMIN', b: 'OPERATOR' } });
+    expect(r.seen.find((s) => s.as === 'another person')).toMatchObject({ role: 'OPERATOR', nobodys: true });
+    expect(r.sent.filter((s) => s.as === 'another person').map((s) => s.role)).toEqual(r.sent.filter((s) => s.as === 'another person').map(() => 'OPERATOR'));
+    expect([...r.seen, ...r.sent].filter((s) => s.as === 'a stranger' && (s.role || (s as { nobodys?: boolean }).nobodys))).toEqual([]);
+    // A table that says whose a row is, by any name for it.
+    for (const column of ['created_by', 'teamId', 'owner']) {
+      h = await house({ change: open, columns: [column] });
+      expect((await h.go({ routes: ['POST /notes', 'PUT /notes/:id'] })).seen.find((s) => s.as === 'another person')).not.toHaveProperty('nobodys');
+    }
   });
 
   it('says why the first person was given no row, where a route wanted one', async () => {

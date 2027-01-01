@@ -346,6 +346,27 @@ export function give(db, who) {
   return [...new Set(given)];
 }
 
+const ROLE = /^(?:user_?)?(?:roles?|rank|type|level)$|^(?:account|access|permission)_?(?:type|level|role)$/i;
+const RUNS = /^is_?(?:admin|administrator|super_?admin|super_?user|staff|owner|moderator)$/i;
+// What the copy's own row of a person says they may do, as it is written there: undefined where no one row says it.
+export function roleIn(db, names) {
+  const said = new Set();
+  for (const t of allTables(db)) {
+    const cols = t.columns.filter((c) => ROLE.test(c.name) || RUNS.test(c.name));
+    if (!cols.length) continue;
+    for (const c of t.columns.filter((x) => /mail|user|login/i.test(x.name) && /^(?:text|character varying|citext)/.test(x.type))) {
+      const rows = [...new Set(names)].filter(Boolean).flatMap((who) => rowsWith(db, t, c, who));
+      if (rows.length !== 1) continue;
+      for (const q of cols) {
+        const v = rows[0][q.name];
+        if (RUNS.test(q.name) ? typeof v === 'boolean' : typeof v === 'string' && /^[A-Za-z][\w -]{0,30}$/.test(v)) said.add(RUNS.test(q.name) ? `${q.name} ${v ? 'yes' : 'no'}` : v);
+      }
+      break;
+    }
+  }
+  return said.size ? [...said].slice(0, 3).join(', ') : undefined;
+}
+
 // What a page of the app's own is known by: where it answers, and any address its settings hold.
 export const originsIn = (url, env = {}) => [...new Set([url, String(url).replace('127.0.0.1', 'localhost'), ...Object.values(env)].flatMap((v) => {
   try {
@@ -563,6 +584,13 @@ export async function accounts({ looked = [], url, dir, signUp = [], signIn = []
       if (!out.given.length && last.p.email !== last.username) out.given = give(db, last.p.email);
     } catch {}
   }
+  const roles = {};
+  if (database && mark) {
+    try {
+      const db = claim({ url: database, env, mark, psql });
+      found.slice(0, 2).forEach((f, i) => { const role = roleIn(db, [f.username, f.p.email]); if (role) roles['ab'[i]] = role; });
+    } catch {}
+  }
   // Each the owner of the one thing they made to get in is nobody who runs the place.
   const each = found.length === 2 && found.every((f) => f.rank && f.made);
   const rights = each ? [] : ['a', 'b'].filter((_, i) => found[i]?.rank);
@@ -571,7 +599,7 @@ export async function accounts({ looked = [], url, dir, signUp = [], signIn = []
   // With nothing a brief can say to sign in by, the sessions themselves are handed over.
   const held = found.length === 2 && !rights.length && !live ? Object.fromEntries(found.map((f, i) => [`KERCKHOFFS_LIVE_${'AB'[i]}_SESSION`, Buffer.from(JSON.stringify(f.session)).toString('base64')])) : undefined;
   return {
-    said: { ...out, ...own, way, people: found.length, ...(rights.length ? { rights } : {}), probe: Boolean(live ?? held) },
+    said: { ...out, ...own, way, people: found.length, ...(rights.length ? { rights } : {}), ...(Object.keys(roles).length ? { roles } : {}), probe: Boolean(live ?? held) },
     session: last.session,
     ...(admin?.by && boss?.session ? { chief: boss.session } : {}),
     entered: [...went],
@@ -599,6 +627,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (got.session) keep('session.json', JSON.stringify(got.session));
     const pair = pairOf(got);
     if (pair) keep('pair.json', JSON.stringify(pair));
+    if (pair && got.said.roles) keep('roles.json', JSON.stringify(got.said.roles));
     if (got.chief) keep('admin.json', JSON.stringify(got.chief));
     if (got.live && Object.values(got.env).every((v) => /^[\x21-\x7e]{1,200}$/.test(v))) {
       // The project's own brief stays what it is; only how to sign in to this copy is Trimates'.
