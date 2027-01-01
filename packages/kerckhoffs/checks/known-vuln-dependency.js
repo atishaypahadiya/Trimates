@@ -20,6 +20,7 @@ import { OUTPUT_DIRS } from '../lib/refs.js';
 import { readScope } from '../lib/scope.js';
 import { installing, lockedPackages } from '../lib/lockfile.js';
 import { entriesOf } from '../lib/advisories.js';
+import { word } from '../lib/shell.js';
 import { perFile, decode, describe } from '../lib/isolate.js';
 import { readTable } from './dependency-advisory.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -63,19 +64,24 @@ function named(advisories) {
 function fixText(name, fix, { add, over }) {
   if (!fix) return { says: 'No fix is published yet; check whether the app reaches the affected code, and watch for one.', note: `No fix is published for ${name}: check whether the app reaches the affected code, and upgrade when a fix appears.` };
   if (fix.how === 'parent') return { says: `The fix is to upgrade ${fix.name}${fix.version ? ` to ${fix.version}` : ''}, which pulls it in${fix.major ? ' (a major version: check its changelog)' : ''}.`, note: `Upgrade ${fix.name}${fix.version ? ` to ${fix.version}` : ''}, which pulls ${name} in, then commit the lockfile.` };
+  const asked = word(`${name}${fix.version ? `@^${fix.version}` : '@latest'}`);
   const to = fix.version ? ` to ${fix.version} or later` : fix.range ? ` to a version in ${fix.range}` : '';
-  return { says: `Fixed${fix.version ? ` in ${fix.version}` : ''}: upgrade${to}.`, note: `Upgrade ${name}${to} (${add} ${name}${fix.version ? `@^${fix.version}` : '@latest'}; for a transitive dependency, upgrade the package that pulls it in, or add ${over}), then commit the lockfile and rerun the audit.` };
+  return { says: `Fixed${fix.version ? ` in ${fix.version}` : ''}: upgrade${to}.`, note: `Upgrade ${name}${to} (${asked ? `${add} ${asked}` : 'with the package manager of the lockfile'}; for a transitive dependency, upgrade the package that pulls it in, or add ${over}), then commit the lockfile and rerun the audit.` };
 }
 
 // The command that writes an advisory file for these lockfiles, and the files it
-// writes. npm audit reads npm's own lockfile and stops without one.
+// writes. npm audit reads npm's own lockfile and stops without one. A path that
+// cannot stand in a command gets words and none.
 function auditOf(files) {
-  if (files.every((f) => installing(f).npm) && files.length < 4) {
-    const dirs = files.map(dirOf);
-    return { run: `npm audit --json > audit.json${dirs.length > 1 || dirs[0] ? ` in ${dirs.map((d) => (d ? `${d}/` : 'the root')).join(' and in ')}` : ''}`, writes: dirs.map((d) => posix.join(d, 'audit.json')) };
+  const npm = files.every((f) => installing(f).npm);
+  const dirs = files.map(dirOf);
+  if (npm && files.length < 4) {
+    const where = dirs.map((d) => (d ? word(`${d}/`) : 'the root'));
+    if (where.every(Boolean)) return { run: `npm audit --json > audit.json${dirs.length > 1 || dirs[0] ? ` in ${where.join(' and in ')}` : ''}`, writes: dirs.map((d) => posix.join(d, 'audit.json')) };
   }
-  const named = files.slice(0, 3).map((f) => `--lockfile ${/\s/.test(f) ? `"${f}"` : f}`).join(' ');
-  return { run: `osv-scanner ${named} --format json > osv.json${files.length > 3 ? ', with a --lockfile for each of the others too,' : ''}`, writes: ['osv.json'] };
+  const named = files.slice(0, 3).map(word);
+  if (named.every(Boolean)) return { run: `osv-scanner ${named.map((f) => `--lockfile ${f}`).join(' ')} --format json > osv.json${files.length > 3 ? ', with a --lockfile for each of the others too,' : ''}`, writes: ['osv.json'] };
+  return { run: 'osv-scanner over the lockfiles, with its answer as JSON in a file osv.json (a folder here has a character in its name that no command should carry, so none is written out),', writes: ['osv.json'] };
 }
 
 export function run(root) {

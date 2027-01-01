@@ -17,6 +17,7 @@
 
 import { readFileSync } from 'node:fs';
 import { lockfilesOf } from './known-vuln-dependency.js';
+import { word } from '../lib/shell.js';
 import { installing } from '../lib/lockfile.js';
 import { satisfies, compareVersions, isVersion } from '../lib/semver.js';
 import { finding, fingerprint } from '../core/finding.js';
@@ -81,7 +82,7 @@ function words(row, p, how, clear, table, { add, over }) {
   }
   return {
     says: `${named}, rated ${row.severity} by GitHub, covers it. Fixed in ${first}: ${to}. ${dated}`,
-    note: `Upgrade ${p.name} to ${clear ?? first} or later (${add} ${p.name}@^${clear ?? first}; for a transitive dependency, upgrade the package that pulls it in, or add ${over}), then commit the lockfile.`,
+    note: `Upgrade ${p.name} to ${clear ?? first} or later (${add} ${word(`${p.name}@^${clear ?? first}`)}; for a transitive dependency, upgrade the package that pulls it in, or add ${over}), then commit the lockfile.`,
   };
 }
 

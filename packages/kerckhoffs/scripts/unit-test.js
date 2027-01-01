@@ -4039,8 +4039,16 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(V, 'no npm audit where pnpm wrote the only lockfile', { 'pnpm-lock.yaml': pnpm }, /Run osv-scanner --lockfile pnpm-lock\.yaml --format json > osv\.json and name osv\.json in/, /npm audit/);
   tells(V, 'nor where yarn did', { 'yarn.lock': '# yarn lockfile v1\n\nleft@^1.0.0:\n  version "1.0.0"\n' }, /osv-scanner --lockfile yarn\.lock/, /npm audit/);
   tells(V, 'nor where one of two is not of npm', { 'package-lock.json': one, 'api/pnpm-lock.yaml': pnpm }, /--lockfile package-lock\.json/, /npm audit/);
+  for (const [dir, as] of [['$(touch x)', "'$(touch x)/pnpm-lock.yaml'"], ['`id`', "'`id`/pnpm-lock.yaml'"], ["it's", "'it'\\''s/pnpm-lock.yaml'"], ['-web', './-web/pnpm-lock.yaml'], ['web', 'web/pnpm-lock.yaml']]) {
+    const all = told(V, { [`${dir}/pnpm-lock.yaml`]: pnpm });
+    ok(`${V} tells: the folder ${dir} as one word of the command`, all[0]?.message.includes(`osv-scanner --lockfile ${as} --format json`) && all[0].kerckhoffs.fix.note.includes(`--lockfile ${as} `), all[0]?.message);
+  }
+  tells(V, "a folder of npm's with a command in its name", { '$(touch x)/package-lock.json': one }, /audit\.json in '\$\(touch x\)\/' and name/);
+  tells(V, 'no command for a folder with a line break in its name', { 'a\nb/pnpm-lock.yaml': pnpm }, /no command should carry/, /--lockfile/);
+  const bad = (name) => told(V, { 'package-lock.json': lock({ [`node_modules/${name}`]: { version: '1.0.0' } }), 'audit.json': JSON.stringify({ advisories: { 1: { module_name: name, vulnerable_versions: '<2.0.0', patched_versions: '>=2.0.0', severity: 'high', title: 'x', url: '', id: 1 } } }), 'kerckhoffs.config.json': '{"advisories":["audit.json"]}' })[0]?.kerckhoffs.fix.note ?? '';
+  ok(`${V} tells: a package whose name holds a command as one word of it`, bad('a$(touch x)').includes("npm install 'a$(touch x)@^2.0.0'") && bad('left').includes("npm install 'left@^2.0.0'"), bad('a$(touch x)'));
   const how = (file, text) => told(A, { [file]: text })[0]?.kerckhoffs.fix.note;
-  ok(`${A} tells: the upgrade in the words of who wrote the lockfile`, /npm install next@/.test(how('package-lock.json', pinned['package-lock.json'])) && /\(pnpm add next@/.test(how('pnpm-lock.yaml', pnpm.replace('left@1.0.0', 'next@14.2.24'))) && /\(yarn add next@.*resolutions/.test(how('yarn.lock', '# yarn lockfile v1\n\nnext@^14.0.0:\n  version "14.2.24"\n')));
+  ok(`${A} tells: the upgrade in the words of who wrote the lockfile`, /npm install 'next@\^/.test(how('package-lock.json', pinned['package-lock.json'])) && /\(pnpm add 'next@/.test(how('pnpm-lock.yaml', pnpm.replace('left@1.0.0', 'next@14.2.24'))) && /\(yarn add 'next@.*resolutions/.test(how('yarn.lock', '# yarn lockfile v1\n\nnext@^14.0.0:\n  version "14.2.24"\n')));
 
   const B = 'secret-build-arg';
   const image = (more) => ({ 'Dockerfile': `FROM postgres:17\nARG DB_PASSWORD\n${more}` });
