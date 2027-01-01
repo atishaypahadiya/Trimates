@@ -36,6 +36,7 @@ import { hiding, MADE_UP, readable, madeUpKey } from '../lib/made-up.js';
 import { around, refusals, callsAlways, onlyInDevelopment, isScript, isTestSetup } from '../lib/runs-when.js';
 import { composeFiles, readCompose } from '../lib/compose.js';
 import { byHand } from '../lib/by-hand.js';
+import { keepReason } from '../lib/reasons.js';
 import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -156,7 +157,9 @@ function settled(code, file, tokens, f, root) {
   if (dev?.proof) return { safe: 'it is read in development alone', line: dev.line };
   if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
   if (isTestSetup(file)) return { sign: 'by its name the file sets up a test runner, and whether anything else loads it was not followed' };
-  if (LASTS.test(f.literal) || ABOUT_TAILS.includes(f.name.toUpperCase().split(/_+/).at(-1))) return { sign: 'its name or its value says that it is about a secret (how long one lasts, what one begins with) and not one' };
+  const tail = f.name.toUpperCase().split(/_+/).at(-1);
+  if (ABOUT_TAILS.includes(tail)) return { sign: 'its name says that it is about a secret (how long one lasts, what one begins with) and not one' };
+  if (LASTS.test(f.literal)) return { sign: 'the value is a length of time, as of how long a secret lasts, and what the app does with it was not followed' };
   const same = around(tokens, f.at).find((b) => b.fn !== undefined);
   for (const r of refusals(tokens, f.name, f.literal)) {
     const its = around(tokens, r.at).find((b) => b.fn !== undefined);
@@ -176,7 +179,7 @@ function settled(code, file, tokens, f, root) {
   if (PUBLIC_PREFIX.test(f.name)) return { why: 'a value under this prefix is built into what the browser gets, so it is no secret to begin with, and whether a server takes this one was not seen' };
   if (words.includes('TEST') || words.includes('E2E') || words[0] === 'DEV') return { why: 'the name says it is for tests or development, and whether this file runs anywhere else was not seen' };
   const api = words.findIndex((w, i) => w === 'API' && words[i + 1] === 'KEY');
-  if (api > 0 && !OWN.test(words[api - 1]) && readable(f.literal) && /your|xxx|here|placeholder|change|example|dummy|fake/i.test(f.literal)) return { why: "the literal is made of words, which is no key to another company's API, and whether the app checks its own callers against it was not seen" };
+  if (api > 0 && !OWN.test(words[api - 1]) && readable(f.literal) && /your|xxx|here|placeholder|change|example|dummy|fake/i.test(f.literal)) return { stands: true, why: "the literal is made of words, which is no key to another company's API, and whether the app checks its own callers against it was not seen" };
   if ((isScript(file) || SEED.test(file)) && !loaded(code, file)) return { why: 'nothing here that runs on a server loads this file, so it is a command somebody runs, and where they run it was not seen' };
   return {};
 }
@@ -245,7 +248,7 @@ export function run(root) {
         check: CHECK,
         severity: 'error',
         fingerprint: fingerprint(CHECK, file, f.name, String(counts[f.name])),
-        message: `${file}:${t.line} reads ${f.name} from the environment and falls back to a literal (${f.literal.length} characters) when it is unset; ${why}. Wherever the variable is missing, production included, that literal is the secret, and anyone who reads the source has it. Fail at start-up instead: if ${f.name} is unset, log which variable is missing and exit.`,
+        message: `${file}:${t.line} reads ${f.name} from the environment and falls back to a literal (${f.literal.length} characters) when it is unset; ${why}. Wherever the variable is missing, production included, ${so.stands ? "a call to that company's API fails at its first use, and where the app checks its own callers against this value, anyone who reads the source gets in" : 'the app runs with that literal, and anyone who reads the source has it'}. Fail at start-up instead: if ${f.name} is unset, log which variable is missing and exit.`,
         floor: 'security',
         detection: ['static'],
         rules: ['SEC-05'],
@@ -263,7 +266,7 @@ export function run(root) {
           },
         }, file),
       }, { forbidden: hiding(f.literal) });
-      findings.push(so.sign ? aside(said, so.sign) : so.why ? byHand(said, so.why) : said);
+      findings.push(so.sign ? aside(said, so.sign) : so.why ? byHand(said, so.why) : keepReason(said, `whether ${f.name} is always set where the app runs was not seen`));
     }
   });
   return { findings, run: { reads, notes }, incomplete: gaps };

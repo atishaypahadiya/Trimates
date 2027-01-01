@@ -1,7 +1,6 @@
 // pii-in-url (SEC-09): an email address or phone number put in a URL's
-// query string or fragment. URLs are written to server and proxy logs,
-// analytics and browser history, and are sent to other sites in the
-// Referer header, so the address ends up where the app does not control it.
+// query string or fragment. URLs are written to server and proxy logs, and to
+// the history of a browser that opens one.
 //
 // Read in JavaScript and TypeScript outside tests, in the shapes
 // secret-in-url reads (lib/js.js tokens): a parameter in a string or
@@ -9,10 +8,12 @@
 // axios's params. The parameter's name says email or phone (email, e_mail,
 // emailAddress, phone, phone_number, mobile, tel, msisdn), and its value is
 // an expression, not a literal: a fixed address in code is the app's own.
-// Not reported: a line that runs only in development. Left to a person: a link
-// in a one-time email flow (reset, verify, invite, confirm, magic link,
-// unsubscribe), where the address identifies the account it was sent to.
-// A params object that no HTTP call is seen to take is left to a person.
+// Not reported: a line that runs only in development.
+// Left to a person: an address that also carries a token or a code, or whose
+// path names a step of confirming an account (reset, verify, invite, confirm,
+// magic link, unsubscribe), where the email says which one.
+// A params object that no HTTP call is seen to take is left to a person, and so
+// is code that only tests seem to load.
 //
 // A warning (SHOULD): the name is the evidence that the value is personal.
 
@@ -26,7 +27,9 @@ import { IN_DEVELOPMENT, onlyInDevelopment } from '../lib/runs-when.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { ASIDE, isAside } from '../lib/aside.js';
-import { indexOf, IN_TYPE, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
+import { handedTo, ofMessage } from '../lib/address.js';
+import { MAY_BE_TEST, onlyTests } from '../lib/only-tests.js';
+import { indexOf, IN_TYPE, IN_MESSAGE, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -49,12 +52,21 @@ function expression(toks) {
   return last && last.length > 60 ? `${last.slice(0, 57)}...` : last;
 }
 
+// Another parameter of the same address that lets somebody in: &token=, ?code=.
+const LETS_IN = /[?&]((?:\w*_)?(?:token|code|otp|sig(?:nature)?))=/i;
+function flow(text, kind) {
+  const by = text.match(LETS_IN)?.[1];
+  if (by) return `the same address carries ${by}, so the two together may be what lets in somebody who is not signed in, and whether it could do without ${kind} was not followed`;
+  return ONE_TIME.test(text) ? `the words of the address name a step such as confirming an account, where ${kind} says which one, and whether that page could take it another way was not followed` : null;
+}
+
 const DEV_BY_NAME = 'a name in the condition around it says development, and where that name gets its value was not followed';
 
 export function run(root) {
   const findings = [];
   const notes = [];
   const gaps = [];
+  const tested = onlyTests(root);
   for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
     if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
@@ -71,10 +83,16 @@ export function run(root) {
       // '?email=' + email: the text that ends there has no value of its own, and what is joined to it does.
       if (!expr && kind && !params.some((o) => o !== q && o.param === q.param && o.at.line === q.at.line && expression(o.toks))) proved({ check: CHECK, file, line: q.at.line }, 'what is put there is written in the code', { file, line: q.at.line });
       if (!expr) continue;
-      // The one-time email link: the flow is named in the URL's own text.
-      const dev = onlyInDevelopment(tokens, indexOf(tokens, q.at));
+      const i = indexOf(tokens, q.at);
+      if (q.sent === false && ofMessage(tokens, i) && proved({ check: CHECK, file, line: q.at.line }, IN_MESSAGE, { file, line: q.at.line })) continue;
+      const dev = onlyInDevelopment(tokens, i);
       if (dev?.proof && proved({ check: CHECK, file, line: q.at.line }, IN_DEVELOPMENT, { file, line: dev.line })) continue;
-      const sign = dev ? DEV_BY_NAME : ONE_TIME.test(q.text ?? '') ? 'the words of the address say that it is a link to be used once, as one sent by email is, and whether it is used up was not seen' : null;
+      const test = tested(file);
+      const sign = dev ? DEV_BY_NAME : test ? MAY_BE_TEST(test) : flow(q.text ?? '', kind.replace(/^an? /, 'the '));
+      const to = handedTo(tokens, i);
+      const kept = q.sent === false ? 'An HTTP client that takes such an object writes it into the address, which servers and proxies write to their logs.'
+        : to?.to === 'call' ? `It is the address of a request, which the server that answers it, and any proxy on the way, may write to their logs, and the ${kind === 'an email address' ? 'email' : 'number'} with it.`
+        : `${to ? `Line ${to.line} sends the visitor's browser there. ` : ''}A browser keeps the addresses it opens in its history, and servers, proxies and analytics write them down, so the ${kind === 'an email address' ? 'email' : 'number'} is kept in places made for no such thing.`;
       counts[q.param] = (counts[q.param] ?? 0) + 1;
       const locations = [{ file, line: q.at.line, column: q.at.column }];
       const said = finding({
@@ -82,7 +100,7 @@ export function run(root) {
         check: CHECK,
         severity: 'warning',
         fingerprint: fingerprint(CHECK, file, q.param, String(counts[q.param])),
-        message: `${file}:${q.at.line} puts ${kind} (${expr}) in a URL, as the ${q.param} parameter ${q.how}. URLs are written to server and proxy logs, analytics and browser history, and are sent to other sites in the Referer header, so the ${kind === 'an email address' ? 'address' : 'number'} is kept and shared where the app does not control it. Send it in the body of a POST, or name the person by the session or an opaque id instead.`,
+        message: `${file}:${q.at.line} puts ${kind} (${expr}) in ${q.sent === false ? `an object called params, as ${q.param}` : `a URL, as the ${q.param} parameter ${q.how}`}. ${kept} Send it in the body of a POST, or name the person by the session or an opaque id instead.`,
         floor: 'security',
         detection: ['static'],
         rules: ['SEC-09'],

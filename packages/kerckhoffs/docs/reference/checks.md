@@ -703,10 +703,9 @@ What counts as a secret:
     warning: the name is the evidence, not the value. ${VAR} is Compose
     filling the value in, not a value. A Resend variable's re_ value is a
     key (lib/keys.js, classifyNamed).
-    Nothing is written by an address with no password in it. Left to a
-    person: words that say they are fake or to be filled in; a password of words on a
-    container that opens no port to other machines, or in a compose file
-    for development, a local database's, and an environment file of tests.
+    Nothing is written by an address with no password in it, or by the path
+    of a file. Since the name alone is the evidence, a person decides, and
+    is told what the file shows: words or not, and which port is open.
   - in a Hono or Fastify app: a text in the code that a token is checked
     with (hono/jwt, @fastify/jwt, jsonwebtoken, jose), error. A public key
     is none.
@@ -831,8 +830,7 @@ The literal is never written to the finding.
 
 ```text
 secret-in-url (SEC-07): an API key or session token put in a URL. URLs
-are written to server and proxy logs and browser history, and leak to
-third parties in the Referer header. A fragment (#access_token=...) is
+are written to server and proxy logs and browser history. A fragment (#access_token=...) is
 not sent to the server, but it stays in history and every script on the
 page can read it, which is why OAuth no longer returns tokens there
 [S83].
@@ -881,9 +879,8 @@ where a route sends that error's text to the caller (lib/key-in-error.js).
 
 ```text
 pii-in-url (SEC-09): an email address or phone number put in a URL's
-query string or fragment. URLs are written to server and proxy logs,
-analytics and browser history, and are sent to other sites in the
-Referer header, so the address ends up where the app does not control it.
+query string or fragment. URLs are written to server and proxy logs, and to
+the history of a browser that opens one.
 
 Read in JavaScript and TypeScript outside tests, in the shapes
 secret-in-url reads (lib/js.js tokens): a parameter in a string or
@@ -891,10 +888,12 @@ template, searchParams.set or .append, new URLSearchParams({ ... }), and
 axios's params. The parameter's name says email or phone (email, e_mail,
 emailAddress, phone, phone_number, mobile, tel, msisdn), and its value is
 an expression, not a literal: a fixed address in code is the app's own.
-Not reported: a line that runs only in development. Left to a person: a link
-in a one-time email flow (reset, verify, invite, confirm, magic link,
-unsubscribe), where the address identifies the account it was sent to.
-A params object that no HTTP call is seen to take is left to a person.
+Not reported: a line that runs only in development.
+Left to a person: an address that also carries a token or a code, or whose
+path names a step of confirming an account (reset, verify, invite, confirm,
+magic link, unsubscribe), where the email says which one.
+A params object that no HTTP call is seen to take is left to a person, and so
+is code that only tests seem to load.
 
 A warning (SHOULD): the name is the evidence that the value is personal.
 ```
@@ -1540,8 +1539,8 @@ file was written is not reported (a note says the file is out of date).
   error  an advisory with a fix (DEP-01: with no remediation policy
          recorded, a known advisory that can be fixed is overdue);
   info   an advisory with no fix published.
-With lockfiles and no advisory file, one info finding says dependencies
-were not checked against advisories. A known advisory does not mean the
+With lockfiles and no advisory file, one info finding says that only the
+packages in Kerckhoffs's own table (dependency-advisory) were checked. A known advisory does not mean the
 code reaches the vulnerable function; the finding says which advisory
 and leaves reachability to the owner (reference/07-dependencies.md).
 ```
@@ -1569,7 +1568,8 @@ for those, and both checks may name the same advisory.
          version). Each is critical or high on GitHub, and DEP-01 treats
          a known advisory as overdue.
 Whether the code reaches the vulnerable part is not judged. A lockfile
-that stands among a project's tests is to be checked by hand.
+that stands among a project's tests, or that package.json has left behind,
+is to be checked by hand.
 ```
 
 ## checks/auth-config.js
@@ -1677,8 +1677,10 @@ from anon and authenticated too [S117]. Reported:
     is_, has_, can_, check_, require_ or assert_, where what that decides
     was not followed; one that calls a function in several steps which
     knows who is calling; one that compares the hash of an argument with a
-    stored one, so its caller holds a secret; and a yes-or-no question that
-    a policy asks, which its callers must be able to run;
+    stored one, so its caller holds a secret; one that finds its row by a
+    token the caller brings; one that takes nothing and answers with counts
+    and sums; and a yes-or-no question that a policy asks, which its callers
+    must be able to run;
   function-search-path (warning): a security definer function, in any
     schema, with no set search_path: a caller who can create objects in a
     schema on the path can make it run their code with the owner's rights

@@ -879,7 +879,7 @@ for (const signup of [true, false]) {
   let d = copy(KV, 'no-config');
   unlinkSync(join(d, 'kerckhoffs.config.json'));
   let r = scan(d, { only });
-  ok('known-vuln-dependency: with no advisory file configured, one info says dependencies were not checked, and the run passes', r.findings.length === 1 && r.findings[0].severity === 'info' && /not checked against advisories/.test(r.findings[0].message) && exitCode(r) === 0, r.findings.map((f) => `${f.severity}: ${f.message.slice(0, 80)}`).join(' | '));
+  ok('known-vuln-dependency: with no advisory file configured, one info says most dependencies were not checked, and the run passes', r.findings.length === 1 && r.findings[0].severity === 'info' && /not checked against advisories/.test(r.findings[0].message) && exitCode(r) === 0, r.findings.map((f) => `${f.severity}: ${f.message.slice(0, 80)}`).join(' | '));
   // A configured file that is gone, or not an advisory file: partial.
   d = copy(KV, 'missing-file');
   unlinkSync(join(d, 'audit.json'));
@@ -952,6 +952,8 @@ for (const signup of [true, false]) {
   // next 11.x for CVE-2025-29927: no patch on the line, the nearest named.
   d = copy(DA, 'next-11');
   writeFileSync(join(d, 'package-lock.json'), readFileSync(join(d, 'package-lock.json'), 'utf8').replace('"version": "14.2.24"', '"version": "11.1.4"'));
+  // A lockfile that package.json no longer asks for is left to a person, which is not what this control is about.
+  writeFileSync(join(d, 'package.json'), readFileSync(join(d, 'package.json'), 'utf8').replace(/("next": *")[^"]*/, '$1^11.1.4'));
   r = scan(d, { only });
   const mw = r.findings.find((f) => f.kerckhoffs.advisory.ghsa === 'GHSA-f82v-jwr5-mffw');
   ok('dependency-advisory: next 11.1.4 gives CVE-2025-29927 as an error with fixedIn null, saying the line has no patch and naming 12.3.5', mw?.severity === 'error' && mw.kerckhoffs.advisory.fixedIn === null && /has no patch/.test(mw.message) && /12\.3\.5/.test(mw.message), mw?.message);

@@ -1,6 +1,5 @@
 // secret-in-url (SEC-07): an API key or session token put in a URL. URLs
-// are written to server and proxy logs and browser history, and leak to
-// third parties in the Referer header. A fragment (#access_token=...) is
+// are written to server and proxy logs and browser history. A fragment (#access_token=...) is
 // not sent to the server, but it stays in history and every script on the
 // page can read it, which is why OAuth no longer returns tokens there
 // [S83].
@@ -51,6 +50,8 @@ import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { ASIDE, isAside, outsideRoutes } from '../lib/aside.js';
+import { alsoInHeader, beginning, handedTo, linkOfAny, madeFresh, ofMessage } from '../lib/address.js';
+import { MAY_BE_TEST, onlyTests } from '../lib/only-tests.js';
 
 export const CHECK = 'secret-in-url';
 export const CODE = /\.(?:[cm]?js|[cm]?ts|jsx|tsx|vue|svelte)$/;
@@ -356,7 +357,7 @@ export function* paramsIn(tokens, root = tokens, afterQuery = false) {
         if (!name) continue;
         // params: { email: string; ... } is the type of a parameter, and sends nothing.
         if (axios && isPunct(tokens[a + 1], ':') && isName(tokens[a + 2], TYPES)) { yield { at: k, param: name, toks: [], type: true }; continue; }
-        yield { at: t, param: name, toks: isPunct(tokens[a + 1], ':') ? tokens.slice(a + 2, b + 1) : [k], ...(axios ? { sent: by !== null && SENDS.test(by.name) } : { grant }), how: axios ? 'in the params axios writes into the URL' : 'in URLSearchParams', fragment: false, ...(!axios ? { reach: reachOf(tokens, i, root, afterQuery) } : {}) };
+        yield { at: t, param: name, toks: isPunct(tokens[a + 1], ':') ? tokens.slice(a + 2, b + 1) : [k], ...(axios ? { sent: by !== null && SENDS.test(by.name) } : { grant }), how: !axios ? 'in URLSearchParams' : by !== null && SENDS.test(by.name) ? 'in the params of a request, which the client writes into the URL' : 'in an object called params', fragment: false, ...(!axios ? { reach: reachOf(tokens, i, root, afterQuery) } : {}) };
       }
     }
   }
@@ -368,7 +369,8 @@ export function indexOf(tokens, at) {
   return k < 0 ? 0 : k;
 }
 export const IN_TYPE = 'it stands in a type, which puts nothing anywhere';
-export const NOT_SEEN_SENT = 'it is in an object called params, and no HTTP call was seen to take that object, so whether it ends in an address was not seen';
+export const NOT_SEEN_SENT = 'no HTTP call was seen to take that object, so whether it ends in an address was not seen';
+export const IN_MESSAGE = 'it is the params of a JSON-RPC message, which are no part of an address';
 
 // The text an address was made from, for one whose parameter is set on it: const url = new URL('/verify', base).
 function madeFrom(tokens, i) {
@@ -379,7 +381,7 @@ function madeFrom(tokens, i) {
   return d >= 0 && (to?.type === 'str' || to?.type === 'tpl') ? to.value : '';
 }
 
-const LINK = /reset|verif|invit|confirm|magic|unsubscribe|activat/i;
+const LINK = /reset|recover|verif|invit|confirm|magic|unsubscribe|activat/i;
 const SIGNS = /(?:\bs|S)ign(?:ed)?(?:Upload|Download)?(?:Url|URL|Link)/;
 const ONE_FILE = /\/sign(?:ed)?\/|[?&]alt=media&token=/;
 // config.client[0].api_key[0].current_key is how google-services.json holds the
@@ -391,29 +393,61 @@ const webKey = (tokens, i, name) => {
   const read = tokens.slice(d + 2, end < 0 ? d + 24 : end).filter((t) => t.type === 'name').map((t) => t.value);
   return /^\w+ client api_key current_key$/.test(read.join(' ')) ? tokens[d].line : null;
 };
+// const KEY = process.env.NEXT_PUBLIC_KEY: the variable, where its prefix puts the value in what a browser gets.
+function inThePage(tokens, i, name) {
+  const d = tokens.findLastIndex((t, k) => k < i && isName(t, name) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const'));
+  if (d < 0 || !seenFrom(tokens, d, i)) return null;
+  // process.env.NAME or import.meta.env.NAME and nothing else: what stands beside it may be a secret.
+  const chain = ['process', '.', 'env', '.'].every((w, k) => tokens[d + 2 + k]?.value === w) ? 4 : ['import', '.', 'meta', '.', 'env', '.'].every((w, k) => tokens[d + 2 + k]?.value === w) ? 6 : 0;
+  const at = d + 2 + chain;
+  const next = tokens[at + 1];
+  const ends = !next || isPunct(next, ';') || isPunct(next, ',') || next.line > tokens[at].line && next.type === 'name' && !isName(next, ['as', 'satisfies', 'in', 'instanceof']);
+  return chain && ends && tokens[at]?.type === 'name' && PUBLIC_PREFIX.test(tokens[at].value) ? tokens[at].value : null;
+}
+// A key that names the app to somebody else's service, which may take it no other way.
+const SERVICE_KEY = /^(?:api[_-]?key|apikey|key|appid|app[_-]?key|access[_-]?token|secret)$/i;
+const OUTSIDE = /^https?:\/\/(?!localhost|127\.)[\w.-]+/i;
+const MAPS = /^https:\/\/maps\.googleapis\.com\/maps\/api\/(?:js|staticmap|embed|streetview)\b/;
 // Why a secret in an address is not known to do harm there: { safe }, { why } or {}.
 function settled(q, v, tokens, text, file) {
   const i = indexOf(tokens, q.at);
+  const starts = beginning(tokens, i) || (q.text ?? '');
   const dev = onlyInDevelopment(tokens, i);
-  if (schemeOf(q.text) === 'otpauth') return { safe: 'an otpauth: address is shown to an authenticator app and sent to no server', line: q.at.line };
+  // A service that draws the code is sent the secret, and the ways to hand it one are many.
+  if (schemeOf(starts) === 'otpauth') return { app: true, why: 'the address is for an authenticator app, and whether a service that draws its code is sent it too was not followed' };
   if (dev?.proof) return { safe: 'it runs in development alone', line: dev.line };
   if (dev) return { sign: 'a name in the condition around it says development, and where that name gets its value was not followed' };
   const web = v.name && v.plain ? webKey(tokens, i, v.name) : null;
   if (web) return { safe: 'it is the web key of a Firebase app, which is public', line: web };
+  const open = v.name && v.plain ? inThePage(tokens, i, v.name) : null;
+  if (open) return { why: `its variable ${open} has a prefix that builds it into the page, so every visitor can have it already, and what it opens was not seen` };
+  if (MAPS.test(starts) && q.param === 'key') return { safe: "a map of Google's takes its key in the address, and in no other way", line: q.at.line };
+  // username=a&password=b, with no address before it.
+  if (/^[\w.-]+=/.test(starts) && !starts.includes('?')) {
+    if (isPunct(tokens[i - 1], ':') && isName(tokens[i - 2], ['body', 'data']) && SENDS_BODY.test(givenTo(tokens, i - 2)?.name ?? '')) return { safe: 'it is written as a form and sent as the body of a request', line: q.at.line };
+    return { why: 'it is written as a form, and whether that is sent as a body or joined to an address was not followed' };
+  }
+  const to = handedTo(tokens, i);
+  const found = { to };
   if (v.once) return { sign: 'its name says that it is made to be used once, and whether it is used up was not seen' };
   if (v.name && v.plain && tokens.some((t, k) => isName(t, v.name) && seenFrom(tokens, k, i) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], 'const') && tokens[k + 2]?.type === 'str' && saysFake(tokens[k + 2].value))) return { sign: MADE_UP };
-  if (q.reach === 'app' || schemeOf(q.text)) return { why: 'the address opens an app on the device and not a site, so no server or proxy writes it down, and whether another app can take the same address was not seen' };
+  if (q.reach === 'app' || schemeOf(starts)) return { app: true, why: 'where that address goes before the app opens it, and whether another app can take it, was not seen' };
   if (q.reach === 'unknown' && q.grant) return { why: 'it is a form that asks an OAuth server for a token, which is sent as a body, and where this one goes was not followed' };
   if (/(?:^|\/)(?:dev|dev-server|mock-server)\//.test(file)) return { why: 'the file is in a folder for development, and whether it is ever run on a server was not seen' };
   if (q.sent === false) return { why: NOT_SEEN_SENT };
   if (/^token$/i.test(q.param)) {
     const inside = around(tokens, i).find((b) => b.fn)?.fn ?? '';
-    if (LINK.test(q.text ?? '') || LINK.test(inside) || LINK.test(madeFrom(tokens, i)) || v.plain && /invit/i.test(file.split('/').at(-1))) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
+    if (LINK.test(q.text ?? '') || (tokens[i].holes ?? []).some((h) => h.some((t) => t.type === 'name' && LINK.test(t.value))) || LINK.test(inside) || LINK.test(madeFrom(tokens, i)) || v.plain && /invit/i.test(file.split('/').at(-1))) return { why: 'the link is one of a flow that sends a token to be used once, as by email, and whether this one is used up or runs out was not seen' };
     if (v.plain && SIGNS.test(inside) || ONE_FILE.test(q.text ?? '')) return { why: 'the link looks like one that is signed for a single file, where the token opens that file and nothing else, and how long it lasts was not seen' };
+    const fresh = v.plain && madeFresh(tokens, i, v.name);
+    if (fresh) return { why: `line ${fresh} makes the token anew each time, as is done for a link that is used once, and how long it lasts and whether it is used up was not followed` };
+    if (v.plain && linkOfAny(tokens, i, v.name)) return { why: 'the function that makes the link is given both the path and the token, and which token that is was not followed' };
     if (q.reach === 'fragment') return { why: 'a fragment is not sent to any server, and whether the page takes it out of the address and what the token opens was not seen' };
   }
   if (SESSION.test(q.param) && SESSION.test((v.name ?? '')) && !fromSignIn(text, v.what.replace(/^the secret in /, ''))) return { why: MAY_BE_A_RECORD };
-  return {};
+  const named = SERVICE_KEY.test(q.param) || /^token$/i.test(q.param) && OUTSIDE.test(starts);
+  if (to?.to === 'call' && !to.writes && named && !starts.startsWith('/') && !alsoInHeader(tokens, v.name)) return { ...found, service: true, why: 'many services take a key in the address alone, and whether this one takes it another way cannot be read from the code' };
+  return found;
 }
 
 export function run(root) {
@@ -422,6 +456,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const sources = [];
+  const tested = onlyTests(root);
   for (const file of walk(root, (n) => CODE.test(n)).filter((f) => !f.split('/').some((p) => OUTPUT_DIRS.has(p)))) perFile(gaps, file, () => {
     if (TESTY.test(file)) return;
     const text = decode(readFileSync(join(root, file)));
@@ -430,19 +465,36 @@ export function run(root) {
     try { tokens = tokenize(text, { jsx: /\.[jt]sx$/.test(file) }); } catch (e) { notes.push(`${file}: not read as JavaScript (${e.message})`); return; }
     sources.push({ file, tokens });
     const counts = {};
-    const report = (at, param, v, how, fragment = false, unsure = false, why = null, sign = null) => {
+    const report = (at, param, v, how, so, fragment = false, unsure = false) => {
+      const { why = null, sign = null, to = null } = so;
       counts[param] = (counts[param] ?? 0) + 1;
       const locations = [{ file, line: at.line, column: at.column }];
+      const spot = `${file}:${at.line}`;
+      const loose = why || sign;
+      const held = v.what.replace(/^the secret in /, 'the value of ');
+      const message = so.service
+        ? `${spot} puts ${v.what} into the URL of a request, as the ${param} parameter ${how}. Whoever runs the service it is sent to, and any proxy on the way, may write addresses to their logs, and the key with them. Where the service also takes the key in a header or in the body of a request, send it there.`
+        : so.app && !fragment
+        ? `${spot} puts ${held} into an address that opens an app, as the ${param} parameter ${how}. The app that the device opens it with gets the value.`
+        : how === 'in an object called params'
+        ? `${spot} puts ${held} in an object called params, as ${param}. An HTTP client that takes such an object writes it into the address, which servers and proxies write to their logs.`
+        : loose && !unsure && !fragment
+        ? `${spot} puts ${held} into a URL, as the ${param} parameter ${how}. Servers and proxies write addresses to their logs, and a browser keeps those it opens in its history, so whoever reads either has the value.`
+        : unsure
+        ? `${spot} puts ${v.what} in URLSearchParams, as the ${param} parameter, and the code here does not show where it goes. Sent as the body of a POST it stays out of URLs; joined to an address, it is written to server and proxy logs and browser history. Check where it goes, and keep the secret in a header or the request body.`
+        : fragment
+        ? `${spot} puts ${v.what} into a URL, as the ${param} parameter ${how}. A fragment is not sent to the server, but it stays in browser history and every script on the page can read it, so the secret leaks to any of them. Return it in the body of a POST, or set it as a cookie (HttpOnly, Secure, SameSite); for OAuth, use the authorization code flow with PKCE instead of a token in the fragment.`
+        : to?.to === 'browser'
+        ? `${spot} puts ${v.what} into a URL, as the ${param} parameter ${how}, and line ${to.line} sends the visitor's browser there. The browser keeps the address in its history, and servers and proxies write it to their logs, so whoever reads either has the secret. Set it as a cookie (HttpOnly, Secure, SameSite), or send a code that works once and that the page exchanges for it.`
+        : to
+        ? `${spot} puts ${v.what} into the URL of a request, as the ${param} parameter ${how}. The server that answers it, and any proxy on the way, may write addresses to their logs, and the secret with them. Send it in a header instead (Authorization, or the header the API documents, such as x-api-key), or in the request body.`
+        : `${spot} puts ${v.what} into a URL, as the ${param} parameter ${how}. Servers and proxies write addresses to their logs, and a browser keeps those it opens in its history, so whoever reads either has the secret. Send it in a header instead (Authorization, or the header the API documents, such as x-api-key), or in the request body.`;
       const said = finding({
         specialist: 'kerckhoffs',
         check: CHECK,
         ...(unsure ? { severity: 'warning' } : { severity: 'error' }),
         fingerprint: fingerprint(CHECK, file, param, String(counts[param])),
-        message: unsure
-          ? `${file}:${at.line} puts ${v.what} in URLSearchParams, as the ${param} parameter, and the code here does not show where it goes. Sent as the body of a POST it stays out of URLs; joined to an address, it is written to server and proxy logs and browser history, and sent to other sites in the Referer header. Check where it goes, and keep the secret in a header or the request body.`
-          : fragment
-          ? `${file}:${at.line} puts ${v.what} into a URL, as the ${param} parameter ${how}. A fragment is not sent to the server, but it stays in browser history and every script on the page can read it, so the secret leaks to any of them. Return it in the body of a POST, or set it as a cookie (HttpOnly, Secure, SameSite); for OAuth, use the authorization code flow with PKCE instead of a token in the fragment.`
-          : `${file}:${at.line} puts ${v.what} into a URL, as the ${param} parameter ${how}. URLs are written to server and proxy logs and browser history, and are sent to other sites in the Referer header, so the secret leaks to anyone who reads them. Send it in a header instead (Authorization, or the header the API documents, such as x-api-key), or in the request body.`,
+        message,
         floor: 'security',
         detection: ['static'],
         rules: ['SEC-07'],
@@ -463,9 +515,11 @@ export function run(root) {
       if (q.type && proved({ check: CHECK, file, line: q.at.line }, IN_TYPE, { file, line: q.at.line })) continue;
       if (q.reach === 'body' && proved({ check: CHECK, file, line: q.at.line }, 'it is sent as the body of a request, and not in its address', { file, line: q.at.line })) continue;
       const v = secretValue(q.toks, resolve, { file, text });
+      if (q.sent === false && ofMessage(tokens, indexOf(tokens, q.at)) && proved({ check: CHECK, file, line: q.at.line }, IN_MESSAGE, { file, line: q.at.line })) continue;
       const so = v && settled(q, v, tokens, text, file);
       if (!v || so.safe && proved({ check: CHECK, file, line: q.at.line }, so.safe, { file, line: so.line })) continue;
-      report(q.at, q.param, v, q.how, q.fragment || q.reach === 'fragment', q.reach === 'unknown', so.why, so.sign);
+      const test = tested(file);
+      report(q.at, q.param, v, q.how, test ? { ...so, sign: MAY_BE_TEST(test) } : so, q.fragment || q.reach === 'fragment', q.reach === 'unknown');
     }
   });
   const told = {};

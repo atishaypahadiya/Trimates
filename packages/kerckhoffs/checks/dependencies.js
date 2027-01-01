@@ -36,6 +36,7 @@ import { walk, within } from '../lib/env.js';
 import { OUTPUT_DIRS } from '../lib/refs.js';
 import { ignoredBy, tracked } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
+import { keepReason } from '../lib/reasons.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
@@ -119,6 +120,9 @@ function memberOf(root, top, dir) {
   });
 }
 
+// Whether any of them may come in a newer version than the one written.
+const ranged = (deps) => deps.some(([, spec]) => !/^(?:npm:.+@)?\d+\.\d+\.\d+[\w.+-]*$/.test(spec.trim()));
+
 export function run(root) {
   const findings = [];
   const notes = [];
@@ -145,6 +149,7 @@ export function run(root) {
   // Why a manifest with no lockfile may be one that nobody installs to serve
   // anyone, or null.
   const seldomInstalled = (dir, pkg, deps) => {
+    if (!Object.keys(pkg.dependencies ?? {}).length && /(?:^|\/)(?:vendor|vendored|third[-_]?party)(?:\/|$)/i.test(dir)) return 'it stands in a folder of code taken over from elsewhere and names tools for development alone, and whether it is ever installed here was not seen';
     if (deps.every(([name]) => name.startsWith('@types/'))) return 'all it declares is type declarations, which no program runs';
     const inPackage = manifests.some((m) => m !== `${dir}/package.json` && (m === 'package.json' || dir.startsWith(`${posix.dirname(m)}/`)));
     if (dir && inPackage && TRIAL.test(dir)) return 'it stands among the tests, fixtures or examples of another package, and whether it is ever installed to serve anyone is not known';
@@ -179,7 +184,7 @@ export function run(root) {
       const said = push('lockfile-missing', 'warning', 'SHOULD', 'DEP-03', [], ['v5.0.0-15.1.2'], [], [dir || '.'], { file, line: 1 },
         keptOut
           ? `${keptOut} is kept out of git by .gitignore, so ${file}'s ${deps.length === 1 ? 'one dependency installs' : `${deps.length} dependencies install`} at whatever versions the registry serves on the day: each deployment can differ from what was tested, and the dependency checks have no inventory to read. Remove the rule and commit the lockfile.`
-          : `${file} declares ${deps.length === 1 ? 'a dependency' : `${deps.length} dependencies`} and no lockfile is committed with it (none here or in a workspace root above). Each install takes whatever versions the registry serves that day, so production can run code nobody tested, and the dependency checks have no inventory to read. Run the package manager's install and commit the lockfile it writes.`,
+          : `${file} declares ${deps.length === 1 ? 'a dependency' : `${deps.length} dependencies`} and no lockfile is committed with it (none here or in a workspace root above). ${ranged(deps) ? 'Each install takes the newest versions that package.json allows' : 'package.json names exact versions, but each install takes the newest versions that those packages allow for their own'}, so ${Object.keys(pkg.dependencies ?? {}).length ? 'production can run code nobody tested' : 'a build or a check can run code nobody tested'}, and the dependency checks have no inventory to read. Run the package manager's install and commit the lockfile it writes.`,
         keptOut ? `Delete the .gitignore rule that matches ${posix.basename(keptOut)} and commit the file; deploy with npm ci (or the package manager's frozen-lockfile install).` : 'Run npm install (or yarn, pnpm, bun) once, commit the lockfile it writes, and deploy with npm ci (or the frozen-lockfile install) so production gets exactly those versions.');
       const why = seldomInstalled(dir, pkg, deps);
       if ('publishConfig' in pkg && pkg.private !== true) aside(said, 'its package.json says how it is published, so it may be a library, whose own lockfile nobody who installs it reads');
@@ -207,9 +212,10 @@ export function run(root) {
       const line = at >= 0 ? at + 1 : 1;
       if (by) { if (by !== read[0]) proved({ check: 'missing-package', file, line }, 'a lockfile that covers the package resolves it', { file: by.file, line: 1 }); continue; }
       const said = push('missing-package', 'warning', 'MUST', 'DEP-02', ['CWE-1357', 'CWE-829'], ['v5.0.0-15.2.4'], ['A03:2025', 'A08:2025'], [file, name], { file, line, ...(at >= 0 ? { column: lines[at].indexOf('"') + 1 } : {}) },
-        `${file}:${line} declares ${name}, and ${named} never resolved it: the install that wrote the lockfile did not fetch it. That is what a package name that does not exist looks like (anyone can register it later, and the next install then runs their code), or a name added by hand and never installed. Check the name on the registry and in the code that imports it; remove it, correct it, or install it so the lockfile records it.`,
+        `${file}:${line} declares ${name}, and ${named} does not record it: the lockfile was not written again after the name was added, or the install did not find the package. npm ci and other frozen installs refuse such a pair. If no package of that name exists, anyone can register it later, and the next install then runs their code. Check the name on the registry and in the code that imports it; remove it, correct it, or install it so the lockfile records it.`,
         `Look ${name} up on the registry yourself: if it does not exist or is not the package the code means, remove it or correct the name; if it is right, run the install so ${posix.basename(read[0].file)} records it, and commit both files.`);
       const scope = name.startsWith('@') ? name.split('/')[0] : null;
+      keepReason(said, 'whether a package of that name exists was not looked up, and the lockfile may only be older than package.json');
       if (unread) byHand(said, 'another lockfile covers this manifest and could not be read, and it may record the package');
       else if (scope && read.some((l) => l.scope(scope))) byHand(said, `the lockfile has other packages of ${scope}, so that scope has an owner and nobody else can publish the name; what is certain is only that the lockfile is behind package.json, which npm ci refuses`);
     }

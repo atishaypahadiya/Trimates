@@ -4,6 +4,7 @@
 // a person (docs/explanation/how-sure.md). What was seen on the running app
 // stays a problem, and so does what the code of a Hono or Fastify app settles.
 
+import { reasonOf } from './reasons.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isSettled } from './app/weigh.js';
@@ -76,9 +77,9 @@ function callerCheck(root, f) {
 // were right in 1 of 23, and the others in 3 of 8.
 const ASIDE = /(?:^|\/)(?:tests?|__tests__|spec|examples?|samples?|docs?|fixtures?|mocks?|seeds?|e2e|scripts?)\/|\.(?:test|spec)\.[a-z]+$|\.mdx?$/i;
 function doubtOfKept(f) {
-  if (f.kerckhoffs.basis === 'name') return byHand(f, 'only its name says it is a secret, and such a value is most often a default for a database on the developer\'s own machine');
+  if (f.kerckhoffs.basis === 'name') return byHand(f, reasonOf(f) ?? 'only its name says it is a secret, and such a value is most often a default for a database on the developer\'s own machine');
   const file = f.where.locations?.[0]?.file ?? '';
-  return ASIDE.test(file) ? byHand(f, 'a key in a test, an example, a script or a document is most often made up') : f;
+  return ASIDE.test(file) ? byHand(f, reasonOf(f) ?? 'a key in a test, an example, a script or a document is most often made up') : f;
 }
 
 export function turnDown(f, root = null) {
@@ -92,7 +93,7 @@ export function turnDown(f, root = null) {
   if (f.detection.includes('live') || isSettled(f)) return f;
   f.kerckhoffs ??= {};
   const [wrong, read, cause] = DOWN[f.check] ?? [];
-  if (read) return byHand(f, `${wrong} of ${read} reports of this check on public projects were wrong when read against the code, most often because of ${cause}`);
+  if (read) return byHand(f, reasonOf(f) ?? `${wrong} of ${read} reports of this check on public projects were wrong when read against the code, most often because of ${cause}`);
   if (f.check === 'secret-in-repo') return doubtOfKept(f);
   const seen = root && NEEDS_CALLER.has(f.check) ? callerCheck(root, f) : null;
   if (!seen) return f;

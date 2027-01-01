@@ -69,9 +69,23 @@ function maybeSent(p, name, anchor) {
   const at = p.partly.find((h) => h.name === name);
   if (at && !p.off.has(name)) return `${at.file}:${at.line} sets one, and whether every answer gets it was not seen`;
   if (name === 'content-security-policy' && anchor.sends && !p.anchors.some((a) => a.via === 'server' && !a.sends)) return `the server at ${anchor.file}:${anchor.line} ${anchor.sends}, and was seen to send no page`;
+  if (anchor.elsewhere) return `headers() in ${anchor.file} takes its rules from somewhere else, which was not followed`;
   if (anchor.local) return `the server at ${anchor.file}:${anchor.line} listens on this machine alone, so it is a tool of the project's own, or something stands in front of it that may set the header`;
   return null;
 }
+
+// Where the header would be set, as the one that sets none, and whether any
+// other file names it. A report of a header that is sent nowhere says "sets no",
+// which the live probe can refute (cli/src/run/live-proof.ts).
+function setsNo(p, name, anchor) {
+  const at = p.off.has(name.toLowerCase()) ? null : p.partly.find((h) => h.name === name.toLowerCase());
+  const by = anchor.via === 'server' ? `the server at ${anchor.file}:${anchor.line} sets no ${name}` : `${anchor.file} sets no ${name}${anchor.via === 'next.config' ? ', as it has no headers()' : ''}`;
+  const whole = p.project === '.' ? '' : ` in ${p.project}`;
+  return `${by}${at ? `, and ${at.file}:${at.line} sets one` : `, and no other file that was read${whole} sets one`}`;
+}
+// A test's server, where the app's own code names the header: nothing is missing.
+const ownSets = (p, name, anchor) => isTest(anchor.file) && valuesOf(p, name).find((h) => h.value?.trim() && !partly(h, p) && !isTest(h.file) && !isTool(h.file)) || null;
+const capital = (s) => (s.startsWith('the ') ? `T${s.slice(1)}` : s);
 
 // apps/compiler/server.js in a repository with one package.json: what
 // apps/site sends is none of its answers.
@@ -89,18 +103,18 @@ export function run(root) {
   const projects = headersOf(root, gaps, perFile);
   judge(root, projects, notes, (f, doubt) => findings.push(doubt ? byHand(f, doubt) : f));
   const said = new Set(findings.map((f) => f.fingerprint));
-  judge(root, headersOf(root, [], perFile, true), [], (f) => {
+  judge(root, headersOf(root, [], perFile, true), [], (f, doubt) => {
     const { file } = f.where.locations[0];
     if (said.has(f.fingerprint)) return;
-    if (isTest(file) || isTool(file)) findings.push(aside(f, 'it stands in a test, a fixture or a tool that the repository carries, and whether anything serves people from there was not seen'));
-    else findings.push(byHand(f, 'the only server that was read here is that of a test or a tool, so which answers carry this was not seen'));
+    if (isTest(file) || isTool(file)) findings.push(aside(f, 'by its path it is a test, a fixture or a tool that the repository carries, and whether anything serves people from there was not seen'));
+    else findings.push(byHand(f, doubt ?? 'no server was read here but that of a test or a tool, so which answers carry this was not seen'));
   });
   return { findings, run: { projects: projects.length, notes }, incomplete: gaps };
 }
 
 // One route's answer, or some of the paths of a table of headers.
 const partly = (h, p) => !!h.one || h.via === 'meta' && (p.documents ?? []).some((file) => !valuesOf(p, h.name).some((x) => x.via === 'meta' && x.file === file)) || h.via !== 'meta' && !!h.scope && !CATCH_ALL.test(h.scope) && !/\(\?!/.test(h.scope);
-const UNREAD = 'its value is put together as the server runs';
+const UNREAD = 'the value is not written out where it is set';
 
 // What another folder's server sends, for pages whose own folder has no server.
 function setBeside(projects, p) {
@@ -130,7 +144,7 @@ function judge(root, projects, notes, tell) {
     tell(f, doubt);
   };
   // A value that is put together as the server runs.
-  const unread = (check, p, h, name) => push(check, p, `${h.file}#${h.scope}#unread`, h, `${h.file}:${h.line} sets ${name} to a value that the code puts together, so what it says was not judged. Look at what is sent.`, `Look at the ${name} that the running site answers with.`, UNREAD);
+  const unread = (check, p, h, name) => push(check, p, `${h.file}#${h.scope}#unread`, h, `${h.file}:${h.line} sets ${name} to a value that is not written out there, so what it says was not read. Look at what is sent.`, `Look at the ${name} that the running site answers with.`, UNREAD);
   for (const p of projects) {
     notes.push(...p.notes);
     const anchor = anchorOf(p);
@@ -141,7 +155,7 @@ function judge(root, projects, notes, tell) {
       if (off) push('csp-missing', p, 'none', off, `${name} serves HTML, and ${off.file}:${off.line} tells helmet() to send no Content-Security-Policy, which nothing else that was read sets for every page. With none, an injected script runs with the page's full power. Give helmet() a policy with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, note);
       // The only server that was read is a test's: the page is what is left to
       // say it of, as it could carry a policy itself.
-      else if (p.tested && p.page) push('csp-missing', p, 'none', p.page, `${p.page.file} is a page with no Content-Security-Policy: it has none of its own, and nothing in ${name === 'The project' ? 'the project' : name} that was read sets one for it. With none, an injected script runs with the page's full power. Add a policy where the page is served, with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, note, maybeSent(p, 'content-security-policy', p.page) ?? setBeside(projects, p));
+      else if (p.tested && p.page) push('csp-missing', p, 'none', p.page, `${p.page.file} is a page with no Content-Security-Policy of its own${maybeSent(p, 'content-security-policy', p.page) ?? setBeside(projects, p) ? '' : `, and nothing that was read in ${name === 'The project' ? 'the project' : name} sets one`}. Where none is sent with it, an injected script runs with the page's full power. Add a policy where the page is served, with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, note, maybeSent(p, 'content-security-policy', p.page) ?? setBeside(projects, p));
     }
     if (!anchor) { if (p.html) notes.push(`${p.project}: no header configuration Kerckhoffs reads (vercel.json, netlify.toml, _headers, firebase.json hosting, next.config headers(), a server); headers not judged`); continue; }
     const where = `${anchor.file}:${anchor.line} (${anchor.via})`;
@@ -150,20 +164,31 @@ function judge(root, projects, notes, tell) {
     const tables = p.anchors.some((a) => a.via !== 'server');
     // csp-missing
     const servers = new Set(p.anchors.filter((a) => a.via === 'server').map((a) => a.file));
-    const isSet = (check, name, all) => { const sent = all.filter((x) => x.value?.trim()); const h = sent.find((x) => !partly(x, p)) ?? sent[0]; if (!h) return; if (partly(h, p)) { push(check, p, 'some', anchor, `${h.file}:${h.line} sets ${name} for ${h.one ? 'the answer of one route' : h.scope}, and nothing that was read sets it for all.`, `Send ${name} with every answer.`, 'which answers need it was not followed'); return; } if (servers.size > 1 && h.file !== anchor.file && servers.has(anchor.file)) push(check, p, 'other', anchor, `${where} is one of ${servers.size} servers here, and ${name} is set at ${h.file}:${h.line}.`, `Send ${name} from each server that a browser can reach.`, 'which of the servers send it was not followed'); else proved({ check, file: anchor.file, line: anchor.line }, `${name} is set`, { file: h.file, line: h.line }); };
+    const testOnly = (check, name) => { const own = ownSets(p, name, anchor); return !!own && proved({ check, file: anchor.file, line: anchor.line }, "the server is a test's, and the app's own code sets the header", { file: own.file, line: own.line }); };
+    const isSet = (check, name, all) => { const sent = all.filter((x) => x.value?.trim()); const h = sent.find((x) => !partly(x, p)) ?? sent[0]; if (!h || testOnly(check, all[0].name)) return; if (partly(h, p)) { push(check, p, 'some', anchor, `${h.file}:${h.line} sets ${name} for ${h.one ? 'the answer of one route' : h.scope}, and nothing that was read sets it for all.`, `Send ${name} with every answer.`, 'which answers need it was not followed'); return; } if (servers.size > 1 && h.file !== anchor.file && servers.has(anchor.file)) push(check, p, 'other', anchor, `${where} is one of ${servers.size} servers here, and ${name} is set at ${h.file}:${h.line}.`, `Send ${name} from each server that a browser can reach.`, 'which of the servers send it was not followed'); else proved({ check, file: anchor.file, line: anchor.line }, `${name} is set`, { file: h.file, line: h.line }); };
     if (p.html) {
       isSet('csp-missing', 'a Content-Security-Policy', header);
-      if (!header.length) push('csp-missing', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} serves HTML, and its header configuration sets no Content-Security-Policy (looked in ${where} and the rest of the project). With none, an injected script runs with the page's full power. Add a policy for HTML responses with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, "Add Content-Security-Policy to the catch-all rule, starting from: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'. Tighten script-src to nonces or hashes where the host can add them.", maybeSent(p, 'content-security-policy', anchor) ?? (tables || sendsPages(p, anchor) ? null : `the server at ${anchor.file}:${anchor.line} was seen to send no page, and what serves the project's HTML was not seen`));
+      if (!header.length) push('csp-missing', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} serves HTML, and ${setsNo(p, 'Content-Security-Policy', anchor)}. Where none is sent, an injected script runs with the page's full power. Add a policy for HTML responses with at least object-src 'none' and base-uri 'none', and scripts restricted to nonces, hashes or an allow-list.`, `${CATCH_ALL.test(anchor.scope ?? '') ? 'Add Content-Security-Policy to the catch-all rule' : anchor.via === 'next.config' ? `Add headers() to ${posix.basename(anchor.file)} with a rule for every path that sends Content-Security-Policy` : 'Send Content-Security-Policy with every page'}, starting from: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'. Tighten script-src to nonces or hashes where the host can add them.`, maybeSent(p, 'content-security-policy', anchor) ?? (tables || sendsPages(p, anchor) ? null : `the server at ${anchor.file}:${anchor.line} was seen to send no page, and what serves the project's HTML was not seen`));
       for (const h of header) {
         if (h.value === null) { unread('csp-missing', p, h, 'the Content-Security-Policy'); continue; }
         const d = csp(h.value);
         // A sandbox in a meta tag is not heeded.
         if (d.sandbox && !d.sandbox.some((v) => /^allow-scripts$/i.test(v)) && h.via !== 'meta' && proved({ check: 'csp-missing', file: h.file, line: h.line }, 'its sandbox lets no script run', { file: h.file, line: h.line })) continue;
-        const objectNone = (d['object-src'] ?? (d['default-src'] ?? [])).includes("'none'");
+        const plugins = d['object-src'] ?? d['default-src'];
+        const objectNone = !!plugins?.includes("'none'");
+        const ownPlugins = !!plugins?.length && plugins.every((v) => v.toLowerCase() === "'self'");
         const base = d['base-uri'];
         const baseNone = !!base && base.every((v) => ["'none'", "'self'"].includes(v.toLowerCase()));
         if (base && baseNone && !base.some((v) => v.toLowerCase() === "'none'") && objectNone) proved({ check: 'csp-missing', file: h.file, line: h.line }, "its base-uri allows this site's own address alone", { file: h.file, line: h.line });
-        if (!objectNone || !baseNone) push('csp-missing', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sets a Content-Security-Policy without ${[!objectNone && "object-src 'none'", !baseNone && "base-uri 'none'"].filter(Boolean).join(' or ')}, the minimum ASVS 3.4.3 asks for: plugins, or a <base> tag an injection adds, can still load script from elsewhere.`, `Add ${[!objectNone && "object-src 'none'", !baseNone && "base-uri 'none'"].filter(Boolean).join(' and ')} to the policy.`, objectNone && !base && FROM_LIST(d) ? 'its scripts come from a list of hosts only, so a <base> tag that points elsewhere loads none' : null);
+        if (objectNone && baseNone) continue;
+        const fromList = !baseNone && !base && FROM_LIST(d);
+        const lacks = [!objectNone && "object-src 'none'", !baseNone && "base-uri 'none'"].filter(Boolean);
+        const open = [
+          !objectNone && (ownPlugins ? `plugins load from this site alone, by its ${d['object-src'] ? 'object-src' : 'default-src'}` : 'a plugin that an injection adds can load from elsewhere'),
+          !baseNone && (fromList ? 'a <base> tag that points elsewhere loads no script, as scripts come from a list of hosts only' : 'a <base> tag that an injection adds can point the scripts of the page at another site'),
+        ].filter(Boolean).join(', and ');
+        const closed = (objectNone || ownPlugins) && (baseNone || fromList);
+        push('csp-missing', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sets a Content-Security-Policy without ${lacks.join(' or ')}, the minimum ASVS 3.4.3 asks for: ${open}.`, `Add ${lacks.join(' and ')} to the policy.`, closed ? 'what the policy leaves out is closed by another part of it' : null);
       }
     }
     // csp-unsafe
@@ -190,13 +215,13 @@ function judge(root, projects, notes, tell) {
     const byHost = anchor.via === '_headers' && onPages(root, p);
     const hosted = byHost ? 'a script here deploys to Cloudflare Pages, which sends one with every file itself, and whether this is where the site is served from was not seen' : null;
     isSet('nosniff', 'X-Content-Type-Options', sniff);
-    if (!sniff.length) push('nosniff', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} sets no X-Content-Type-Options (looked in ${where} and the rest of the project), so a browser may run an uploaded or mis-typed response as a script or a page. Send X-Content-Type-Options: nosniff on every response.`, 'Add X-Content-Type-Options: nosniff to the catch-all rule (or the server\'s headers for every response).', maybeSent(p, 'x-content-type-options', anchor) ?? hosted);
+    if (!sniff.length) { if (!testOnly('nosniff', 'x-content-type-options')) push('nosniff', p, 'none', anchor, `${capital(setsNo(p, 'X-Content-Type-Options', anchor))}. Without it, a browser may run an uploaded or mis-typed response as a script or a page. Send X-Content-Type-Options: nosniff on every response.`, 'Send X-Content-Type-Options: nosniff with every response.', maybeSent(p, 'x-content-type-options', anchor) ?? hosted); }
     else for (const h of sniff) if (h.value === null) unread('nosniff', p, h, 'X-Content-Type-Options'); else if (h.value.trim().toLowerCase() !== 'nosniff') push('nosniff', p, `${h.file}#${h.scope}`, h, `${h.file}:${h.line} sets X-Content-Type-Options to something other than nosniff, which browsers ignore.`, 'Set the value to nosniff.');
     // referrer-policy
     const refs = valuesOf(p, 'referrer-policy');
     const pageless = !tables && !p.html && !p.pages.length ? 'no page that it serves was seen, and the policy matters only for pages' : null;
     isSet('referrer-policy', 'Referrer-Policy', refs);
-    if (!refs.length) push('referrer-policy', p, 'none', anchor, `${p.project === '.' ? 'The project' : p.project} sets no Referrer-Policy (looked in ${where} and the rest of the project). Browsers default to strict-origin-when-cross-origin today, but older ones send full URLs, paths and query strings included, to every site a page links to. Send Referrer-Policy: strict-origin-when-cross-origin or stricter.`, 'Add Referrer-Policy: strict-origin-when-cross-origin (or no-referrer, same-origin, strict-origin).', maybeSent(p, 'referrer-policy', anchor) ?? hosted ?? pageless);
+    if (!refs.length) { if (!testOnly('referrer-policy', 'referrer-policy')) push('referrer-policy', p, 'none', anchor, `${capital(setsNo(p, 'Referrer-Policy', anchor))}. Browsers default to strict-origin-when-cross-origin today, but older ones send full URLs, paths and query strings included, to every site a page links to. Send Referrer-Policy: strict-origin-when-cross-origin or stricter.`, 'Add Referrer-Policy: strict-origin-when-cross-origin (or no-referrer, same-origin, strict-origin).', maybeSent(p, 'referrer-policy', anchor) ?? hosted ?? pageless); }
     else for (const h of refs) {
       if (h.value === null) { unread('referrer-policy', p, h, 'Referrer-Policy'); continue; }
       const last = h.value.split(',').map((v) => v.trim().toLowerCase()).filter(Boolean).at(-1);

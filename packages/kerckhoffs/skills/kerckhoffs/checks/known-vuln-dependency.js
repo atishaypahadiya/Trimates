@@ -8,8 +8,8 @@
 //   error  an advisory with a fix (DEP-01: with no remediation policy
 //          recorded, a known advisory that can be fixed is overdue);
 //   info   an advisory with no fix published.
-// With lockfiles and no advisory file, one info finding says dependencies
-// were not checked against advisories. A known advisory does not mean the
+// With lockfiles and no advisory file, one info finding says that only the
+// packages in Kerckhoffs's own table (dependency-advisory) were checked. A known advisory does not mean the
 // code reaches the vulnerable function; the finding says which advisory
 // and leaves reachability to the owner (reference/07-dependencies.md).
 
@@ -21,6 +21,7 @@ import { readScope } from '../lib/scope.js';
 import { lockedPackages } from '../lib/lockfile.js';
 import { entriesOf } from '../lib/advisories.js';
 import { perFile, decode, describe } from '../lib/isolate.js';
+import { readTable } from './dependency-advisory.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -90,11 +91,13 @@ export function run(root) {
   if (!readable.length) return { findings, run: { lockfiles: locks.length, advisoryFiles: files, notes }, incomplete: gaps };
   if (!files.length) {
     const locations = readable.slice(0, 20).map((l) => ({ file: l.file, line: 1 }));
+    const table = readTable();
+    const known = [...new Set(table.rows.map((r) => r.package.replace(/^(react-server-dom)-.*/, '$1-*')))];
     const pinned = readable.reduce((n, l) => n + l.packages.length, 0);
     findings.push(finding({
       specialist: 'kerckhoffs', check: CHECK, severity: 'info',
       fingerprint: fingerprint(CHECK, 'not-checked'),
-      message: `Dependencies were not checked against advisories: ${readable.length === 1 ? `${readable[0].file} pins` : `${readable.length} lockfiles pin`} ${pinned} packages, and no advisory file is configured. Kerckhoffs never fetches advisories; run npm audit --json > audit.json (or osv-scanner --format json) and name the file in kerckhoffs.config.json under "advisories".`,
+      message: `${readable.length === 1 ? `${readable[0].file} pins` : `${readable.length} lockfiles pin`} ${pinned} ${pinned === 1 ? 'package' : 'packages'}, and no advisory file is configured, so only Kerckhoffs's own table was looked in. It holds the critical and high advisories for ${known.join(', ').replace(/, ([^,]*)$/, ' and $1')}, as of ${table.compiled}; other packages were not checked against advisories. Run npm audit --json > audit.json (or osv-scanner --format json) and name the file in kerckhoffs.config.json under "advisories".`,
       floor: 'security', detection: ['config'], rules: ['DEP-01'], where: { locations },
       extension: ext(locations, 'Write an advisory file with your own tooling (npm audit --json > audit.json, or osv-scanner --format json --output osv.json) and add it to kerckhoffs.config.json: { "advisories": ["audit.json"] }.', { notJudged: { what: 'advisories', packages: pinned } }),
     }));
