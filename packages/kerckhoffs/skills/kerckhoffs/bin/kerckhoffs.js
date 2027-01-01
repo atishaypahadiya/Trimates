@@ -216,7 +216,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   if (!read && !live) incomplete.push(`no file in ${subjectOf(given)} was read: the directory is empty, or every file in it is excluded or under node_modules or .git`);
   if (live) {
     mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings, live.answersAt);
-    run.live = { target: live.target, requests: live.requests, notes: live.notes, probed: live.probed ?? [] };
+    run.live = { target: live.target, requests: live.requests, ...(live.ms ? { ms: live.ms } : {}), notes: live.notes, probed: live.probed ?? [] };
     incomplete.push(...live.gaps);
     if (live.left) { left.said.push(live.left.said); left.routes.push(...live.left.routes); }
   }

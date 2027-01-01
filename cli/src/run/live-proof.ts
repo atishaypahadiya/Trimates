@@ -53,7 +53,7 @@ const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file
 // is a finding of its own. The findings are the static run's on this Mac, since the copy lacks the history
 // and the .env files; each is looked up in that report by check and place.
 // probed: each check and route the probe ran (Kerckhoffs 0.7.1), absent from an older Kerckhoffs.
-type Probed = { check: string; route: string; at?: string; answered?: number; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
+type Probed = { check: string; route: string; at?: string; answered?: number; noToken?: true; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
 type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; probed?: Probed[]; lost: number; left?: Set<string> };
 const OUTCOMES = new Set(['seen', 'not-seen', 'skipped', 'unclear']);
 
@@ -84,7 +84,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     ? live.probed.slice(0, 5000).flatMap((v): Probed[] => {
         const p = record(v);
         if (typeof p.check !== 'string' || typeof p.method !== 'string' || typeof p.route !== 'string' || !OUTCOMES.has(p.outcome as string)) return [];
-        return [{ check: clean(p.check, text, 60), route: `${clean(p.method, text, 10)} ${clean(p.route, text)}`, outcome: p.outcome as Probed['outcome'], ...(typeof p.answered === 'number' ? { answered: p.answered } : {}), ...(typeof p.at === 'string' ? { at: clean(p.at, text) } : {}), ...(typeof p.reason === 'string' ? { reason: clean(p.reason, text, 400) } : {}) }];
+        return [{ check: clean(p.check, text, 60), route: `${clean(p.method, text, 10)} ${clean(p.route, text)}`, outcome: p.outcome as Probed['outcome'], ...(typeof p.answered === 'number' ? { answered: p.answered } : {}), ...(p.lacked === 'form-token' ? { noToken: true as const } : {}), ...(typeof p.at === 'string' ? { at: clean(p.at, text) } : {}), ...(typeof p.reason === 'string' ? { reason: clean(p.reason, text, 400) } : {}) }];
       })
     : undefined;
   return {
@@ -157,24 +157,27 @@ export function probeRows(reportJson: string, text: (s: string) => string, probe
 
 // How a stranger fared at the routes that write: told whether or not any of them has a report, since a route that
 // turns everybody away has none. writes: what was sent in the copy beside the probe.
-export type Strangers = { tried: number; refused: number; open: number };
+export type Strangers = { tried: number; refused: number; open: number; noToken?: number };
 type Sent = { seen: { route: string; as: string }[]; sent: { route: string; as?: string; refused?: true }[] };
 export function strangersAt(reportJson: string, probeExit: number | null, writes?: Sent): Strangers | undefined {
   const live = readLive(reportJson, probeExit, (s) => s);
   if ('error' in live || live.unread || live.lost) return undefined;
-  const at = new Map<string, 'refused' | 'open' | 'unclear'>();
-  const put = (route: string, how: 'refused' | 'open' | 'unclear') => { const had = at.get(route); at.set(route, !had || had === how ? how : had === 'open' || how === 'open' ? 'open' : 'unclear'); };
-  for (const p of live.probed ?? []) if (p.check === 'unauthenticated-write' && p.outcome !== 'skipped') put(p.route, p.outcome === 'seen' ? 'open' : p.answered === 401 || p.answered === 403 ? 'refused' : 'unclear');
+  type How = 'refused' | 'open' | 'token' | 'unclear';
+  const at = new Map<string, How>();
+  const put = (route: string, how: How) => { const had = at.get(route); at.set(route, !had || had === how ? how : had === 'open' || how === 'open' ? 'open' : [had, how].includes('token') && [had, how].includes('unclear') ? 'token' : 'unclear'); };
+  for (const p of live.probed ?? []) if (p.check === 'unauthenticated-write' && p.outcome !== 'skipped') put(p.route, p.outcome === 'seen' ? 'open' : p.noToken ? 'token' : p.outcome === 'not-seen' && (p.answered === 401 || p.answered === 403) ? 'refused' : 'unclear');
   for (const w of writes?.seen ?? []) if (w.as === 'a stranger') put(w.route, 'open');
   for (const w of writes?.sent ?? []) if (w.as === 'a stranger' && !writes!.seen.some((x) => x.as === w.as && x.route === w.route)) put(w.route, w.refused ? 'refused' : 'unclear');
   const how = [...at.values()];
-  return at.size ? { tried: at.size, refused: how.filter((h) => h === 'refused').length, open: how.filter((h) => h === 'open').length } : undefined;
+  return at.size ? { tried: at.size, refused: how.filter((h) => h === 'refused').length, open: how.filter((h) => h === 'open').length, ...(how.includes('token') ? { noToken: how.filter((h) => h === 'token').length } : {}) } : undefined;
 }
-export function strangersSaid({ tried, refused, open }: Strangers): string {
+export function strangersSaid({ tried, refused, open, noToken = 0 }: Strangers): string {
   const of = `${tried} ${tried === 1 ? 'route that writes was' : 'routes that write were'} tried without an account`;
   if (refused === tried) return `${of}, and ${tried === 1 ? 'it' : `all ${tried}`} refused`;
-  const unclear = tried - refused - open;
-  return `${of}: ${[refused && `${refused} refused`, open && `${open} let it write`, unclear && `${unclear} gave no clear answer`].filter(Boolean).join(', ')}`;
+  const token = "refused for the missing form token, so the sign-in wasn't tried";
+  if (noToken === tried) return `${of}, and ${tried === 1 ? 'it was' : `all ${tried} were`} ${token}`;
+  const unclear = tried - refused - open - noToken;
+  return `${of}: ${[refused && `${refused} refused`, open && `${open} let it write`, noToken && `${noToken} ${token}`, unclear && `${unclear} gave no clear answer`].filter(Boolean).join(', ')}`;
 }
 
 // Why the probe did not look for rule itself: a finding is ruled out only by a check that ran, on every route it

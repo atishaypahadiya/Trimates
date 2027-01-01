@@ -539,8 +539,8 @@ describe('a redirect that the copy was asked about', () => {
 });
 
 describe('strangers at the routes that write', () => {
-  const of = (rows: [string, string, number?][], writes?: Parameters<typeof strangersAt>[2]) => {
-    const got = strangersAt(report([], { live: { target: 'x', requests: 9, notes: [], probed: rows.map(([route, outcome, answered]) => ({ check: 'unauthenticated-write', method: 'POST', route, outcome, ...(answered ? { answered } : {}) })) } }), 0, writes);
+  const of = (rows: [string, string, number?, string?][], writes?: Parameters<typeof strangersAt>[2]) => {
+    const got = strangersAt(report([], { live: { target: 'x', requests: 9, notes: [], probed: rows.map(([route, outcome, answered, lacked]) => ({ check: 'unauthenticated-write', method: 'POST', route, outcome, ...(answered ? { answered } : {}), ...(lacked ? { lacked } : {}) })) } }), 0, writes);
     return got && strangersSaid(got);
   };
   it('are counted by what they were told, and one that was let in is never among the refused', () => {
@@ -549,5 +549,12 @@ describe('strangers at the routes that write', () => {
     expect(of([['/a', 'not-seen', 401], ['/b', 'not-seen', 429], ['/c', 'unclear'], ['/d', 'seen']])).toBe('4 routes that write were tried without an account: 1 refused, 1 let it write, 2 gave no clear answer');
     expect(of([['/a', 'not-seen', 401]], { seen: [{ route: 'POST /a', as: 'a stranger' }], sent: [{ route: 'POST /a', as: 'a stranger' }] })).toBe('1 route that writes was tried without an account: 1 let it write');
     expect(of([['/c', 'skipped']])).toBeUndefined();
+  });
+  it('are not said to have been refused where only the token of a form was missing, nor by a limit', () => {
+    const token = (route: string): [string, string, number, string] => [route, 'unclear', 403, 'form-token'];
+    expect(of([token('/a'), token('/b')])).toBe("2 routes that write were tried without an account, and all 2 were refused for the missing form token, so the sign-in wasn't tried");
+    expect(of([token('/a')])).toBe("1 route that writes was tried without an account, and it was refused for the missing form token, so the sign-in wasn't tried");
+    expect(of([token('/a'), ['/b', 'not-seen', 401], ['/c', 'unclear', 429]])).toBe("3 routes that write were tried without an account: 1 refused, 1 refused for the missing form token, so the sign-in wasn't tried, 1 gave no clear answer");
+    expect(of([token('/a')], { seen: [], sent: [{ route: 'POST /a', as: 'a stranger' }] })).toContain('for the missing form token');
   });
 });

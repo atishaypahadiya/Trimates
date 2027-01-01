@@ -50,6 +50,7 @@ import { quoteIdent, scramFinal, md5Password, frame, framer, parseDatabaseUrl, s
 import { lockedPackages } from '../lib/lockfile.js';
 import { covers as advisoryCovers, readTable } from '../checks/dependency-advisory.js';
 import { createServer } from 'node:http';
+import { pace } from '../lib/pace.js';
 import { parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
 import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
 import { csp } from '../lib/headers.js';
@@ -851,7 +852,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       '/query': "(req, res) => { const next = req.query.next ?? '/'; res.redirect(OWN + '/sign-in?then=' + encodeURIComponent(next)); }",
       '/shut': "(req, res) => { if (!req.headers.cookie) return res.redirect('/sign-in'); res.redirect(req.query.next); }",
       '/twice': "(req, res) => { if (req.query.back) return res.redirect(req.query.back.startsWith('/never/') ? req.query.back : '/home');\n res.redirect(req.query.next?.startsWith('/never/') ? req.query.next : '/home'); }",
-      '/breaks': '(req, res) => { if (/^\\/\\//.test(req.query.next)) return res.cut(); res.redirect(req.query.next ? "/home" : req.query.next); }',
+      '/breaks': '(req, res) => { if (/^https:/.test(req.query.next)) return res.cut(); res.redirect(req.query.next ? "/home" : req.query.next); }',
       '/partner': "(req, res) => { const next = req.query.next; res.redirect(['https://login.partner.example/start', 'https://docs.partner.example/a'].filter((x) => x === next).length ? next : '/home'); }",
       '/mixed': "(req, res) => { const next = req.query.next; res.redirect(['https://a.partner.example/1', 'https://b.partner.example/2', 'https://c.partner.example/3', 'https://d.partner.example/4', 'https://e.partner.example/5', 'https://f.partner.example/6', '/harbour'].filter((x) => x === next).length ? next : '/home'); }",
       '/asks': '(req, res) => { if (!req.headers.cookie) return res.status(401).end(); res.redirect(req.query.next); }',
@@ -889,10 +890,118 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a path of its own is sent, however many other sites stand beside it', of('/mixed').outcome === 'not-seen', JSON.stringify(of('/mixed')));
     const many = came.filter((c) => /^GET \/twice\?/.test(c)).length;
     ok('live: two redirects of one route share its 15 requests', many === 15 && p.probed.some((x) => x.route === '/twice' && x.outcome === 'unclear' && /^15 requests are the most/.test(x.reason)), `${many} ${JSON.stringify(p.probed.filter((x) => x.route === '/twice'))}`);
-    ok('live: what was sent is told also where no answer came', p.notes.some((n) => /GET \/breaks was asked 2 times for/.test(n)), p.notes.filter((n) => /breaks/.test(n)).join('; '));
+    ok('live: what was sent is told also where no answer came', p.notes.some((n) => /GET \/breaks was asked once for/.test(n)), p.notes.filter((n) => /breaks/.test(n)).join('; '));
     await ask(false);
     ok('live: outside a copy no redirect is tried', !came.some((c) => /kerckhoffs-probe\.invalid/.test(decodeURIComponent(c))), came.join(' | '));
     await new Promise((down) => app.close(down));
+  }
+  {
+    // An app whose own limit turns Trimates away: that says nothing of what stands behind it.
+    const dir = join(UNIT, 'live-turned-away');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/', (req, res) => res.send('<p>hi</p>'));\napp.get('/out', (req, res) => { res.redirect(req.query.next); });\napp.get('/reeds/:id', (req, res) => res.json({ id: req.params.id }));\napp.put('/reeds/:id', (req, res) => res.json({ ok: true }));\napp.get('/fetch-url', async (req, res) => res.json({}));\napp.post('/login', (req, res) => res.json({}));\napp.listen(3000);\n");
+    let left = 0;
+    let after = null;
+    const came = [];
+    const app = createServer((q, r) => {
+      came.push(q.url);
+      if (left-- > 0) { r.writeHead(429, after === null ? {} : { 'retry-after': after }); r.end(); return; }
+      const next = new URL(q.url, 'http://x').searchParams.get('next');
+      r.writeHead(next ? 302 : 200, next ? { location: next } : {});
+      r.end();
+    });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    const own = `http://127.0.0.1:${app.address().port}`;
+    const ask = async (n, wait, only = null) => { came.length = 0; left = n; after = wait; return probe(dir, { target: parseTarget(own).target, only, copy: true, env: {} }); };
+    const shut = await ask(Infinity, null);
+    const judged = shut.probed;
+    for (const check of ['served-dotfiles', 'error-detail', 'unauthenticated-write', 'cors-origin', 'cookie-flags', 'stack-headers', 'csp-missing', 'nosniff', 'ssrf', 'unsafe-url-scheme', 'auth-rate-limit', 'limiter-spoofable-key']) {
+      const rows = judged.filter((p) => p.check === check && p.outcome !== 'skipped');
+      ok(`live: an app that answers 429 to everything rules out nothing (${check})`, rows.length > 0 && rows.every((p) => p.outcome === 'unclear' && /429/.test(p.reason)), JSON.stringify(rows.slice(0, 3)));
+    }
+    ok('live: and in no other check either', !judged.some((p) => ['seen', 'not-seen'].includes(p.outcome)), JSON.stringify(judged.filter((p) => p.outcome === 'not-seen')));
+    const open = await ask(0, null);
+    ok('live: what was judged keeps the status it was judged by', open.probed.filter((p) => p.check === 'error-detail' && p.outcome === 'not-seen').every((p) => p.answered === 200) && open.probed.some((p) => p.check === 'error-detail' && p.outcome === 'not-seen'), JSON.stringify(open.probed.filter((p) => p.check === 'error-detail')));
+    const LED = ['unsafe-url-scheme'];
+    const row = (p) => p.probed.find((x) => x.route === '/out') ?? {};
+    const tries = () => came.filter((u) => u.startsWith('/out?next=')).length;
+    const still = await ask(Infinity, '3600', LED);
+    ok('live: a redirect that was turned away is asked no more', row(still).outcome === 'unclear' && /429/.test(row(still).reason) && tries() === 1, `${tries()} ${JSON.stringify(row(still))}`);
+    await new Promise((down) => app.close(down));
+  }
+  {
+    // An app that says how many requests it allows: the probe stays under that, and nothing is turned away.
+    const dir = join(UNIT, 'live-turned-away');
+    let left = 12;
+    let ends = Date.now() + 1000;
+    const came = [];
+    const app = createServer((q, r) => {
+      if (Date.now() >= ends) { left = 12; ends = Date.now() + 1000; }
+      const ok = left > 0;
+      left = Math.max(0, left - 1);
+      came.push({ url: q.url, ok });
+      const next = new URL(q.url, 'http://x').searchParams.get('next');
+      r.writeHead(!ok ? 429 : next ? 302 : 200, { 'x-ratelimit-limit': 12, 'x-ratelimit-remaining': left, 'x-ratelimit-reset': Math.ceil((ends - Date.now()) / 1000), ...(ok && next ? { location: next } : {}) });
+      r.end();
+    });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['served-dotfiles', 'error-detail', 'unauthenticated-write', 'cors-origin', 'unsafe-url-scheme'], copy: true, env: {} });
+    await new Promise((down) => app.close(down));
+    ok('live: an app that says how many requests it allows is asked no more than that', came.length > 12 && came.every((c) => c.ok) && p.notes.some((n) => /waited \d+ s before it asked more/.test(n)), `${came.length} ${came.filter((c) => !c.ok).length}`);
+    ok('live: one address alone shows a redirect that leads away', came.filter((c) => c.url.startsWith('/out?next=')).length === 1 && p.probed.some((x) => x.route === '/out' && x.outcome === 'seen'), came.map((c) => c.url).join(' '));
+    const at = (re) => came.findIndex((c) => re.test(c.url));
+    ok('live: what one request can settle is asked before what takes many', at(/^\/out\?next=/) < at(/^\/login$/), came.map((c) => c.url).join(' '));
+    let now = 0;
+    const waits = [];
+    const limit = pace({ now: () => now, sleep: async (ms) => { waits.push(ms); now += ms; }, may: () => true });
+    const used = async (reset) => { limit.heard(200, { 'x-ratelimit-limit': '9', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }); await limit.room(); };
+    await used(3600);
+    ok('live: a limit that lasts longer than a minute is not waited for', waits.length === 0, String(waits));
+    for (let n = 0; n < 4; n++) { await used(50); now += 60_000; }
+    ok('live: all waits of a run together are two minutes at most', waits.length === 2, String(waits));
+  }
+  {
+    // A guard of forged requests that stands before the sign-in: its 403 says nothing of who may.
+    const dir = join(UNIT, 'live-form-token');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/', (req, res) => res.send('<p>hi</p>'));\napp.put('/reeds/:id', (req, res) => res.json({ ok: true }));\napp.delete('/gulls/:id', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+    const TOKEN = 'tok-3f+9/==';
+    const ask = async ({ page = true, copy = true, as = 'field' } = {}) => {
+      const came = [];
+      const app = createServer((q, r) => {
+        let text = '';
+        q.on('data', (c) => { text += c; });
+        q.on('end', () => {
+          const say = (status, type, body, more = {}) => { r.writeHead(status, { 'content-type': type, ...more }); r.end(body); };
+          came.push(`${q.method} ${q.url}`);
+          if (q.method === 'GET') return say(200, 'text/html', page ? `<form><input type="hidden" name="_csrf" value="${TOKEN.replace('+', '&#43;')}"></form>` : '<p>hi</p>', { 'set-cookie': 'visit=one; Path=/; SameSite=Lax; HttpOnly' });
+          const given = q.headers['x-csrf-token'] === TOKEN && q.headers.cookie === 'visit=one';
+          if (!given) return say(403, 'application/json', '{"error":"csrf_invalid"}');
+          if (q.url.startsWith('/gulls')) return say(401, 'application/json', '{"error":"sign in"}');
+          return /^\/reeds\/[^/]+$/.test(q.url) ? say(200, 'application/json', '{"ok":true}') : say(404, 'application/json', '{}');
+        });
+      });
+      await new Promise((up) => app.listen(0, '127.0.0.1', up));
+      const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['unauthenticated-write'], copy, env: {} });
+      await new Promise((down) => app.close(down));
+      return { came, p, of: (route) => p.probed.find((x) => x.route === route) ?? {} };
+    };
+    const got = await ask();
+    ok('live: a form token is taken from a page, and the sign-in behind it is what answers', got.of('/gulls/:id').outcome === 'not-seen' && got.of('/gulls/:id').answered === 401, JSON.stringify(got.p.probed));
+    ok('live: and a write that is open behind the token is not taken for refused', got.of('/reeds/:id').outcome === 'unclear' && /answers a stranger 200/.test(got.of('/reeds/:id').reason), JSON.stringify(got.of('/reeds/:id')));
+    ok('live: the token is asked for once, and is in no note and no finding', got.came.filter((c) => c.startsWith('PUT /reeds/kerckhoffs-probe')).length === 2 && !JSON.stringify(got.p).includes(TOKEN), got.came.join(' '));
+    for (const [what, o] of [['no page gives one', { page: false }], ['it is no copy', { copy: false }]]) {
+      const none = await ask(o);
+      ok(`live: a refusal for the missing token is said as that, where ${what}`, ['/reeds/:id', '/gulls/:id'].every((x) => none.of(x).outcome === 'unclear' && none.of(x).lacked === 'form-token' && /so the sign-in was not tried/.test(none.of(x).reason)), JSON.stringify(none.p.probed));
+    }
+    const app = createServer((q, r) => { q.resume(); r.writeHead(q.method === 'GET' ? 200 : 403, { 'content-type': 'application/json' }); r.end(q.method === 'GET' ? '{}' : '{"error":"csrf_invalid"}'); });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+    const shut = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], copy: true, env: {} });
+    await new Promise((down) => app.close(down));
+    ok('live: attempts refused for the missing token show no sign-in without a limit', !shut.findings.length && shut.probed.length > 0 && shut.probed.every((x) => x.outcome === 'unclear'), JSON.stringify([shut.findings.map((f) => f.message), shut.probed]));
   }
   {
     // Signed in, the route writes whatever it is sent, so it is asked as nobody: a broken body is often answered

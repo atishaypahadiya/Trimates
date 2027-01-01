@@ -88,6 +88,8 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
   const log = [];
   // Every request sent, answered or not: what a request budget counts.
   let sent = 0;
+  // From the start of the process, in ms: what lies before the first and after the last is reading.
+  let clock = null;
   async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false, elsewhere = false, headersOnly = false }) {
     const address = await resolveLoopback(target.host, resolver);
     const h = { host: target.hostHeader, 'user-agent': 'kerckhoffs-live', accept: 'application/json, text/html;q=0.9, */*;q=0.1', ...headers };
@@ -103,6 +105,7 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     }
     const lib = target.protocol === 'https:' ? https : http;
     sent++;
+    clock ??= { firstRequest: Math.round(performance.now()), lastAnswer: null };
     const started = process.hrtime.bigint();
     const res = await new Promise((resolve, reject) => {
       const req = lib.request({
@@ -151,6 +154,7 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     let json = null;
     // A cut body is not parsed: half a JSON document is not the answer.
     if (!res.cut && /json/i.test(res.headers['content-type'] ?? '')) { try { json = JSON.parse(res.text); } catch { json = null; } }
+    clock.lastAnswer = Math.round(performance.now());
     log.push({ method, path, as: as ?? 'anonymous', status: res.status });
     return { ...res, json, ms, cookies };
   }
@@ -201,7 +205,7 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT } = {}) 
     if (!s?.saved.size || [...s.saved.keys()].some((k) => !s.held.has(k))) return null;
     return s.unknown ? 'whether a browser adds its session cookie to what another site sends is not known' : 'every cookie the app gave is SameSite Lax or Strict, and a browser adds none of them to what another site sends here';
   };
-  return { request, signIn, hold, heldBack, log, target, sent: () => sent };
+  return { request, signIn, hold, heldBack, log, target, sent: () => sent, clock: () => clock };
 }
 
 // What a response says about a limit, before any timing (CONTRACT.md,

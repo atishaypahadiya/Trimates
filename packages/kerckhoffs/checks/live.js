@@ -33,7 +33,9 @@ import { meetAll } from '../lib/app/values.js';
 import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
 import { perFile } from '../lib/isolate.js';
-import { noTime, PROBING } from '../lib/room.js';
+import { noTime, PROBING, timeFor } from '../lib/room.js';
+import { formTokenOf, lacksFormToken, withFormToken } from '../lib/form-token.js';
+import { pace } from '../lib/pace.js';
 import { isAside } from '../lib/aside.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -271,9 +273,42 @@ export async function probe(root, { target, live = null, env = process.env, only
   const ran = (check, method, route, outcome = null, reason = null, answered = null) => {
     if (wants(check) && !probed.some((p) => p.check === check && p.method === method && p.route === route)) probed.push({ check, method, route, ...(outcome ? { outcome } : {}), ...(reason ? { reason } : {}), ...(answered ? { answered } : {}) });
   };
-  const send = async (opts) => {
+  // The checks about limits are there to reach them, and so are not held back.
+  let paced = true;
+  const limit = pace({ may: (ms) => timeFor(PROBING, ms), say: (n) => notes.push(`live: the app's answers said that its limit on requests was used up, and Kerckhoffs waited ${n} s before it asked more`) });
+  const once = async (opts) => {
+    if (paced) await limit.room();
     const r = await http.request(opts);
+    limit.heard(r.status, r.headers);
     return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
+  };
+  // The token of the app's forms, by who asks: undefined until an answer asks for one.
+  const tokens = new Map();
+  const open = [];
+  const tokenFor = async (as) => {
+    for (const page of as ? [] : open) { const t = formTokenOf(page); if (t) return { ...t, from: page.path }; }
+    const signIn = routes.filter((r) => r.method === 'GET' && /(?:log|sign)-?(?:in|up)|register/i.test(r.path) && !r.path.includes(':') && !(r.app && r.may('read', !!as))).slice(0, 3).map((r) => r.path);
+    for (const path of new Set([...signIn, ...(as ? ['/', ...open.slice(0, 3).map((r) => r.path)] : [])])) {
+      const page = await once({ path, as });
+      const t = page.status < 300 ? formTokenOf(page) : null;
+      if (t) return { ...t, from: path };
+    }
+    return null;
+  };
+  const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
+  const send = async (opts) => {
+    const as = opts.as ?? null;
+    const known = copy && !opts.elsewhere && !SAFE.has(opts.method ?? 'GET') ? tokens.get(as) : null;
+    let r = await once(known ? withFormToken(opts, known) : opts);
+    if (SAFE.has(r.method) || opts.elsewhere) return r;
+    if (copy && !tokens.has(as) && lacksFormToken(r)) {
+      const t = await tokenFor(as);
+      tokens.set(as, t);
+      notes.push(t ? `live: the app turns away a request without the token of its forms; Kerckhoffs took one from GET ${t.from}, as a browser does, and asked again with it` : 'live: the app turns away a request without the token of its forms, and no page open to everybody gave one');
+      if (t) r = await once(withFormToken(opts, t));
+    }
+    if (lacksFormToken(r)) http.log.at(-1).noToken = true;
+    return r;
   };
   // A followed route is asked only what its code shows to be harmless.
   const may = (check, r, what, as = null) => {
@@ -319,6 +354,9 @@ export async function probe(root, { target, live = null, env = process.env, only
     notes.push(`live ${check}: ${r.method} ${r.path}: ${lost}`);
     return true;
   };
+  // A limit of the whole app turns away whoever asked too much, and says nothing of the route behind it.
+  const NO_TOKEN = 'refused for the missing form token, so the sign-in was not tried';
+  const TURNED_AWAY = 'it answered 429: a limit of the app turned the request away, so nothing shows what the route does';
   const tenth = (v) => Math.round(v * 10) / 10;
   const add = (check, { severity, endpoints = [], locations = [], key, message, note, requests, timing, rules }) => {
     const m = META[check];
@@ -389,8 +427,112 @@ export async function probe(root, { target, live = null, env = process.env, only
   if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
   const pageResponses = [];
   const pagesFrom = http.log.length;
-  for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { pageResponses.push(await send({ path: p, headersOnly: 'stream' })); });
+  for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { const r = await send({ path: p, headersOnly: 'stream' }); pageResponses.push(r); if (r.status < 300) open.push(r); });
   spans.set('pages', [pagesFrom, http.log.length]);
+  // What one request can settle stands before what takes many, for an app that allows only so many.
+  // ---- redirects (INJ-04): only in a copy that is thrown away, as nobody, and the answer is never followed ----
+  const LED = ['unsafe-url-scheme', 'redirect-filter'];
+  if (copy && LED.some(wants)) await tryRun(LED[0], async () => {
+    // Of all its redirects together: what a route is sent stays within what the person agreed to.
+    const spent = new Map();
+    for (const site of redirectsIn(root, gaps)) {
+      const place = `${site.file}:${site.line}`;
+      const on = routes.filter((r) => (r.answersAt ? site.lines.some((l) => r.answersAt.has(`${site.file}:${l}`)) : site.routes.some((q) => q.file === r.file && q.line === r.line)));
+      const said = (r, outcome, reason) => { for (const check of LED) if (wants(check) && !probed.some((p) => p.check === check && p.method === r.method && p.route === r.path && p.at === place)) probed.push({ check, method: r.method, route: r.path, at: place, outcome, ...(reason ? { reason } : {}) }); };
+      if (!on.length) notes.push(`live ${LED[0]}: the redirect at ${place} was not tried: no route was found that leads to it`);
+      for (const r of on.slice(0, 5)) await each(`${LED[0]} ${r.method} ${r.path}`, async () => {
+        if (r.method !== 'GET') return said(r, 'skipped', `it answers ${r.method}, and only a GET without an account is sent to a redirect`);
+        const not = !r.app ? null : !r.at.length ? 'its path takes none of the ids Kerckhoffs knows not to exist' : r.may('read', false);
+        if (not) return said(r, 'skipped', not);
+        const names = new Set((r.path.match(/:[\w$]+/g) ?? []).map((n) => n.slice(1)));
+        const inQuery = site.fields.filter((f) => !names.has(f));
+        const key = `${r.method} ${r.path}`;
+        const sentNow = [];
+        const put = async (value) => {
+          if ((spent.get(key) ?? 0) >= LED_MOST) return null;
+          spent.set(key, (spent.get(key) ?? 0) + 1);
+          sentNow.push(JSON.stringify(value));
+          const text = encodeURIComponent(value);
+          // The route's own path, with an id that is not there in every other place.
+          const to = r.path.split('/').map((p, i) => (p.startsWith(':') ? site.fields.includes(/^:([\w$]+)/.exec(p)?.[1]) ? text : askedAt(r).split('/')[i] : p)).join('/');
+          const res = await send({ path: `${to}${inQuery.length ? `?${inQuery.map((f) => `${encodeURIComponent(f)}=${text}`).join('&')}` : ''}`, headersOnly: true });
+          const moves = [301, 302, 303, 307, 308].includes(res.status) && typeof res.headers.location === 'string';
+          return { res: { ...res, path: r.path }, base: `${target.origin}${res.path}`, to: moves ? landsAt(res.headers.location, `${target.origin}${res.path}`) : null, moves };
+        };
+        const log = () => sentNow.length && notes.push(`live ${LED[0]}: ${key} was asked ${sentNow.length === 1 ? 'once' : `${sentNow.length} times`} for the redirect at ${place}, with ${sentNow.join(', ')} in ${site.fields.join(' and ')}; no answer was followed`);
+        // Told whatever comes of it, a request that got no answer too.
+        try {
+          const tries = [];
+          const turnedAway = (got) => got.res.status === 429 && (said(r, 'unclear', TURNED_AWAY), true);
+          const short = () => said(r, 'unclear', `${LED_MOST} requests are the most that one route is sent, and they did not settle it`);
+          const ways = foreign(target);
+          // One of them alone can show it. The others are worth asking only of a route that goes where it is told.
+          const leads = async (way) => {
+            const got = await put(way.value);
+            if (!got) { short(); return true; }
+            if (turnedAway(got)) return true;
+            if (got.moves && leadsAway(got.res.headers.location, got.base)) {
+              said(r, 'seen');
+              const check = wants(LED[0]) ? LED[0] : LED[1];
+              add(check, { key: `${r.method} ${r.path} ${place}`, endpoints: ep(r), locations: [{ file: site.file, line: site.line }], requests: [got.res],
+                message: `GET ${r.path}, asked without an account, answered ${got.res.status} and sent the visitor on to another site's address, given in ${site.fields.join(' or ')}. What got through is ${way.lets}. A link to your site can send people on to a look-alike sign-in page.`,
+                note: 'Work the address out the way a browser does, new URL(value, your own origin), redirect only where its origin is your own, and to a fixed page otherwise.' });
+              return true;
+            }
+            tries.push(got);
+            return false;
+          };
+          if (await leads(ways[0])) return;
+          // Not led away says something only where the field does decide where the answer leads.
+          const where = (t) => (t.to ? `${t.to.origin}${t.to.pathname}` : null);
+          let steers = false;
+          // What the project writes down may be somebody's real host, and the only foreign one to be sent is nobody's.
+          const ours = site.written.filter((w) => landsAt(w, target.origin)?.origin === target.origin).slice(0, 6);
+          for (const own of [`/${OWN}`, `${target.origin}/${OWN}`, ...ours]) {
+            const got = await put(own);
+            if (!got) return short();
+            if (turnedAway(got)) return;
+            const meant = landsAt(own, got.base);
+            if (got.to && got.to.pathname === meant?.pathname && !tries.some((t) => where(t) === where(got))) { steers = true; break; }
+          }
+          if (steers) for (const way of ways.slice(1)) if (await leads(way)) return;
+          if (steers) return said(r, 'not-seen', `tried on the copy: it doesn't lead away. ${tries.length} ways to write another site's address were sent in ${site.fields.join(' and ')}, and none was followed, while an address of the app's own was`);
+          const first = tries[0];
+          const how = first.res.status === 401 || first.res.status === 403 ? `it answered ${first.res.status}: it asks for a sign-in first, and this is tried without an account`
+            : first.to ? `it answered ${first.res.status} and led to ${shown(first.to.pathname)}, whatever address was sent, one of the app's own too` : `it answered ${first.res.status} and led nowhere, also with an address of the app's own`;
+          said(r, 'unclear', `${how}, so nothing shows that the redirect was reached`);
+        } finally { log(); }
+      });
+      if (on.length > 5) notes.push(`live ${LED[0]}: the redirect at ${place} is on ${on.length} routes, and the first 5 were asked`);
+    }
+  });
+
+  // ---- unauthenticated-write (k07, AUZ-02) ----
+  if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
+    for (const r of routes.filter((x) => x.method === 'POST' && !x.path.includes(':'))) ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist, so what was sent there might be kept');
+    for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
+      if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
+      if (!may('unauthenticated-write', r, 'id')) return;
+      const opts = { body: r.method === 'DELETE' ? undefined : {} };
+      const res = await ask(r, opts);
+      if (![401, 403, 405, 429].includes(res.status) && await unreached('unauthenticated-write', r, res, opts)) return;
+      if ([401, 403, 405, 429].includes(res.status)) { ran('unauthenticated-write', r.method, r.path, null, null, res.status); return; }
+      const open = (why) => { ran('unauthenticated-write', r.method, r.path, 'unclear', why); notes.push(`live unauthenticated-write: ${r.method} ${r.path}: ${why}`); };
+      const short = nothingShown(res, 'with no credentials');
+      if (short) { open(short); return; }
+      if (forVisitors(r)) { open(`it answers a stranger ${res.status}, and its name says that a visitor with no account, or another service, is meant to call it`); return; }
+      if (!signed('a')) { open(`it answers a stranger ${res.status}, and no test account is signed in to compare that with`); return; }
+      const kept = r.app && r.may('id', true);
+      if (kept) { open(`it answers a stranger ${res.status}, and a signed-in request to compare that with is not sent: ${kept}`); return; }
+      const theirs = [];
+      for (let i = 0; i < 2; i++) theirs.push(await send({ method: r.method, path: res.path, ...opts, as: 'a' }));
+      if (!alike(res, ...theirs)) { open(`it answers a stranger ${res.status}, and test account a otherwise, so nothing shows that the write ran`); return; }
+      ran('unauthenticated-write', r.method, r.path);
+      add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res, ...theirs],
+        message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status} as it does for test account a when signed in: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
+    });
+  });
+
   const headerFinding = (check, hits, message, note) => {
     if (!hits.length || !wants(check)) return;
     add(check, { key: check === 'stack-headers' ? hits.map((h) => h.name).filter((v, i, a) => a.indexOf(v) === i).join('+') : 'pages', endpoints: hits.map((h) => ({ method: 'GET', route: h.r.path })), requests: hits.map((h) => h.r), message: message(hits), note });
@@ -399,6 +541,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   const html = served.filter(isHtml);
   // What a redirect lacks says nothing of the page it leads to, and no redirect is followed.
   for (const r of pageResponses) if (moved(r.status)) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', `it answered ${r.status}, which sends the caller elsewhere, so no page was read`);
+  for (const r of pageResponses) if (r.status === 429) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', TURNED_AWAY);
   const policyOf = (r) => [r.headers['content-security-policy']].flat().filter(Boolean).join(', ');
   for (const r of html) {
     ran('csp-missing', 'GET', r.path);
@@ -506,32 +649,6 @@ export async function probe(root, { target, live = null, env = process.env, only
     });
   });
 
-  // ---- unauthenticated-write (k07, AUZ-02) ----
-  if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
-    for (const r of routes.filter((x) => x.method === 'POST' && !x.path.includes(':'))) ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist, so what was sent there might be kept');
-    for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
-      if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
-      if (!may('unauthenticated-write', r, 'id')) return;
-      const opts = { body: r.method === 'DELETE' ? undefined : {} };
-      const res = await ask(r, opts);
-      if (![401, 403, 405, 429].includes(res.status) && await unreached('unauthenticated-write', r, res, opts)) return;
-      if ([401, 403, 405, 429].includes(res.status)) { ran('unauthenticated-write', r.method, r.path, null, null, res.status); return; }
-      const open = (why) => { ran('unauthenticated-write', r.method, r.path, 'unclear', why); notes.push(`live unauthenticated-write: ${r.method} ${r.path}: ${why}`); };
-      const short = nothingShown(res, 'with no credentials');
-      if (short) { open(short); return; }
-      if (forVisitors(r)) { open(`it answers a stranger ${res.status}, and its name says that a visitor with no account, or another service, is meant to call it`); return; }
-      if (!signed('a')) { open(`it answers a stranger ${res.status}, and no test account is signed in to compare that with`); return; }
-      const kept = r.app && r.may('id', true);
-      if (kept) { open(`it answers a stranger ${res.status}, and a signed-in request to compare that with is not sent: ${kept}`); return; }
-      const theirs = [];
-      for (let i = 0; i < 2; i++) theirs.push(await send({ method: r.method, path: res.path, ...opts, as: 'a' }));
-      if (!alike(res, ...theirs)) { open(`it answers a stranger ${res.status}, and test account a otherwise, so nothing shows that the write ran`); return; }
-      ran('unauthenticated-write', r.method, r.path);
-      add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res, ...theirs],
-        message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status} as it does for test account a when signed in: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
-    });
-  });
-
   // ---- object-ownership (k06, AUZ-01): reads only ----
   if (wants('object-ownership') && signed('a') && signed('b')) await tryRun('object-ownership', async () => {
     for (const r of routes.filter((x) => x.method === 'GET' && x.signedIn && LAST_ID.test(x.path))) await each(`object-ownership ${r.method} ${r.path}`, async () => {
@@ -628,75 +745,6 @@ export async function probe(root, { target, live = null, env = process.env, only
     } finally { await c.close(); }
   });
 
-  // ---- redirects (INJ-04): only in a copy that is thrown away, as nobody, and the answer is never followed ----
-  const LED = ['unsafe-url-scheme', 'redirect-filter'];
-  if (copy && LED.some(wants)) await tryRun(LED[0], async () => {
-    // Of all its redirects together: what a route is sent stays within what the person agreed to.
-    const spent = new Map();
-    for (const site of redirectsIn(root, gaps)) {
-      const place = `${site.file}:${site.line}`;
-      const on = routes.filter((r) => (r.answersAt ? site.lines.some((l) => r.answersAt.has(`${site.file}:${l}`)) : site.routes.some((q) => q.file === r.file && q.line === r.line)));
-      const said = (r, outcome, reason) => { for (const check of LED) if (wants(check) && !probed.some((p) => p.check === check && p.method === r.method && p.route === r.path && p.at === place)) probed.push({ check, method: r.method, route: r.path, at: place, outcome, ...(reason ? { reason } : {}) }); };
-      if (!on.length) notes.push(`live ${LED[0]}: the redirect at ${place} was not tried: no route was found that leads to it`);
-      for (const r of on.slice(0, 5)) await each(`${LED[0]} ${r.method} ${r.path}`, async () => {
-        if (r.method !== 'GET') return said(r, 'skipped', `it answers ${r.method}, and only a GET without an account is sent to a redirect`);
-        const not = !r.app ? null : !r.at.length ? 'its path takes none of the ids Kerckhoffs knows not to exist' : r.may('read', false);
-        if (not) return said(r, 'skipped', not);
-        const names = new Set((r.path.match(/:[\w$]+/g) ?? []).map((n) => n.slice(1)));
-        const inQuery = site.fields.filter((f) => !names.has(f));
-        const key = `${r.method} ${r.path}`;
-        const sentNow = [];
-        const put = async (value) => {
-          if ((spent.get(key) ?? 0) >= LED_MOST) return null;
-          spent.set(key, (spent.get(key) ?? 0) + 1);
-          sentNow.push(JSON.stringify(value));
-          const text = encodeURIComponent(value);
-          // The route's own path, with an id that is not there in every other place.
-          const to = r.path.split('/').map((p, i) => (p.startsWith(':') ? site.fields.includes(/^:([\w$]+)/.exec(p)?.[1]) ? text : askedAt(r).split('/')[i] : p)).join('/');
-          const res = await send({ path: `${to}${inQuery.length ? `?${inQuery.map((f) => `${encodeURIComponent(f)}=${text}`).join('&')}` : ''}`, headersOnly: true });
-          const moves = [301, 302, 303, 307, 308].includes(res.status) && typeof res.headers.location === 'string';
-          return { res: { ...res, path: r.path }, base: `${target.origin}${res.path}`, to: moves ? landsAt(res.headers.location, `${target.origin}${res.path}`) : null, moves };
-        };
-        const log = () => sentNow.length && notes.push(`live ${LED[0]}: ${key} was asked ${sentNow.length} times for the redirect at ${place}, with ${sentNow.join(', ')} in ${site.fields.join(' and ')}; no answer was followed`);
-        // Told whatever comes of it, a request that got no answer too.
-        try {
-          const tries = [];
-          const short = () => said(r, 'unclear', `${LED_MOST} requests are the most that one route is sent, and they did not settle it`);
-          for (const way of foreign(target)) {
-            const got = await put(way.value);
-            if (!got) return short();
-            if (got.moves && leadsAway(got.res.headers.location, got.base)) {
-              said(r, 'seen');
-              const check = wants(LED[0]) ? LED[0] : LED[1];
-              add(check, { key: `${r.method} ${r.path} ${place}`, endpoints: ep(r), locations: [{ file: site.file, line: site.line }], requests: [got.res],
-                message: `GET ${r.path}, asked without an account, answered ${got.res.status} and sent the visitor on to another site's address, given in ${site.fields.join(' or ')}. What got through is ${way.lets}. A link to your site can send people on to a look-alike sign-in page.`,
-                note: 'Work the address out the way a browser does, new URL(value, your own origin), redirect only where its origin is your own, and to a fixed page otherwise.' });
-              return;
-            }
-            tries.push(got);
-          }
-          // Not led away says something only where the field does decide where the answer leads.
-          const where = (t) => (t.to ? `${t.to.origin}${t.to.pathname}` : null);
-          let steers = false;
-          // What the project writes down may be somebody's real host, and the only foreign one to be sent is nobody's.
-          const ours = site.written.filter((w) => landsAt(w, target.origin)?.origin === target.origin).slice(0, 6);
-          for (const own of [`/${OWN}`, `${target.origin}/${OWN}`, ...ours]) {
-            const got = await put(own);
-            if (!got) return short();
-            const meant = landsAt(own, got.base);
-            if (got.to && got.to.pathname === meant?.pathname && !tries.some((t) => where(t) === where(got))) { steers = true; break; }
-          }
-          if (steers) return said(r, 'not-seen', `tried on the copy: it doesn't lead away. ${tries.length} ways to write another site's address were sent in ${site.fields.join(' and ')}, and none was followed, while an address of the app's own was`);
-          const first = tries[0];
-          const how = first.res.status === 401 || first.res.status === 403 ? `it answered ${first.res.status}: it asks for a sign-in first, and this is tried without an account`
-            : first.to ? `it answered ${first.res.status} and led to ${shown(first.to.pathname)}, whatever address was sent, one of the app's own too` : `it answered ${first.res.status} and led nowhere, also with an address of the app's own`;
-          said(r, 'unclear', `${how}, so nothing shows that the redirect was reached`);
-        } finally { log(); }
-      });
-      if (on.length > 5) notes.push(`live ${LED[0]}: the redirect at ${place} is on ${on.length} routes, and the first 5 were asked`);
-    }
-  });
-
   // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
   const kept = signed('a') ? http.heldBack('a') : null;
   if (wants('csrf') && signed('a') && !byToken && kept) {
@@ -737,6 +785,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   // the timing read: every round slowed is a delay (info), none slowed is
   // no limit (a finding), a mix is "Timing unreliable" (info).
   if (wants('auth-rate-limit') || wants('limiter-spoofable-key')) await tryRun('rate limits', async () => {
+    paced = false;
     const auth = routes.filter((r) => r.method === 'POST' && AUTH_PATH.test(r.path) && !r.path.includes(':'));
     // The control: a cheap route no limiter on a sign-in route covers, a
     // GET with no parameter, outside sign-in, needing no session and naming
@@ -828,6 +877,20 @@ export async function probe(root, { target, live = null, env = process.env, only
         notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
         return;
       }
+      // A limit that is used up before the first attempt is not one that these attempts met.
+      if (limited?.status === 429 && attempts === 1) {
+        const why = 'its first attempt was answered 429 already, so a limit was used up before it, and whether it limits attempts to sign in is not judged';
+        for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) ran(check, r.method, r.path, 'unclear', why);
+        notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
+        return;
+      }
+      // Turned away for want of the form token each time: a limit that stands behind that was never reached.
+      if (!limited && !fell && answer && lacksFormToken(answer)) {
+        const why = `its ${attempts} attempts were refused for the missing form token, so whether it limits attempts to sign in is not judged`;
+        for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) { ran(check, r.method, r.path, 'unclear', why); probed.at(-1).lacked = 'form-token'; }
+        notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
+        return;
+      }
       // Asked last: an attempt more would count against a limiter that is there.
       if (!r.app && !limited && !fell && await missed(() => answer, { body })) return;
       const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
@@ -908,18 +971,26 @@ export async function probe(root, { target, live = null, env = process.env, only
   }
   const SECTION = { 'redirect-filter': LED[0], 'auth-rate-limit': 'rate limits', 'limiter-spoofable-key': 'rate limits', 'mass-assignment': 'example requests', 'client-derived-value': 'example requests', 'input-bounds': 'example requests' };
   const PAGE_CHECKS = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff', 'stack-headers', 'cookie-flags']);
+  const found = (p) => out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route));
   for (const p of probed) {
     if (p.outcome === 'skipped') continue;
     // The checks that read a page share its one request.
     const like = new RegExp(`^${p.route.split('/').map((s) => (s.startsWith(':') ? '[^/]+' : s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/')}$`);
-    const who = new Set([SECTION[p.check] ?? p.check, ...(PAGE_CHECKS.has(p.check) ? ['pages'] : [])].flatMap((s) => http.log.slice(...(spans.get(s) ?? [0, 0]))).filter((q) => q.method === p.method && like.test(q.path.split('?')[0])).map((q) => q.as));
+    const asked = [SECTION[p.check] ?? p.check, ...(PAGE_CHECKS.has(p.check) ? ['pages'] : [])].flatMap((s) => http.log.slice(...(spans.get(s) ?? [0, 0]))).filter((q) => like.test(q.path.split('?')[0]));
+    const mine = asked.filter((q) => q.method === p.method);
+    const who = new Set(mine.map((q) => q.as));
     if (who.size) p.as = ['anonymous', 'a', 'b'].filter((w) => who.has(w));
+    // For the two checks about limits a 429 is the answer. An OPTIONS is asked for the method it names.
+    if (p.outcome || SECTION[p.check] === 'rate limits' || found(p)) continue;
+    if (mine.length) p.answered ??= mine.at(-1).status;
+    if (p.check !== 'csrf' && mine.at(-1)?.noToken) { Object.assign(p, { outcome: 'unclear', reason: NO_TOKEN, lacked: 'form-token' }); continue; }
+    if (asked.some((q) => q.status === 429 && (q.method === p.method || q.method === 'OPTIONS'))) Object.assign(p, { outcome: 'unclear', reason: TURNED_AWAY });
   }
   for (const p of probed) {
     if (p.outcome) continue;
-    p.outcome = out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route)) ? 'seen' : 'not-seen';
+    p.outcome = found(p) ? 'seen' : 'not-seen';
   }
-  return { findings: out, notes, gaps, left, requests: http.log.length, probed, answersAt: new Map(routes.filter((r) => r.app).map((r) => [`${r.method} ${r.path}`, r.answersAt])) };
+  return { findings: out, notes, gaps, left, requests: http.log.length, ms: http.clock(), probed, answersAt: new Map(routes.filter((r) => r.app).map((r) => [`${r.method} ${r.path}`, r.answersAt])) };
 }
 
 // A limiter's refusal: a 429, or Retry-After on another 4xx. A 5xx is an
