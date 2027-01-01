@@ -825,10 +825,12 @@ function withoutCallback(args) {
   for (let i = 0; i < args.length; i++) {
     if (depth === 0 && isPunct(args[i], ',')) {
       const n = isName(args[i + 1], 'async') ? i + 2 : i + 1;
-      const close = isPunct(args[n], '(') ? closing(args, n) : -1;
-      if (isName(args[n], 'function') || args[n]?.type === 'name' && isPunct(args[n + 1], '=>') || close > 0 && isPunct(args[close + 1], '=>')) {
-        const from = args.findIndex((a, k) => k > Math.max(n, close) && isPunct(a, '{'));
-        const body = from > 0 && (isName(args[n], 'function') || isPunct(args[from - 1], '=>')) ? closing(args, from) : -1;
+      // The brace that stands right after its own arrow or its own parameters: an arrow without one gives something back.
+      const own = isName(args[n], 'function') ? args.findIndex((a, k) => k > n && isPunct(a, '(')) : isPunct(args[n], '(') ? n : -1;
+      const close = own > 0 ? closing(args, own) : args[n]?.type === 'name' ? n : -1;
+      const from = close < 0 ? -1 : isName(args[n], 'function') ? close + 1 : isPunct(args[close + 1], '=>') ? close + 2 : -1;
+      if (from > 0 && isPunct(args[from], '{')) {
+        const body = closing(args, from);
         const gives = body > 0 && args.slice(from, body).some((a, k, all) => isName(a, 'return') && !isPunct(all[k + 1], ';') && k + 1 < all.length && !isPunct(all[k + 1], '}'));
         if (body > 0 && !gives) return [...args.slice(0, i), ...withoutCallback(args.slice(body + 1))];
       }
