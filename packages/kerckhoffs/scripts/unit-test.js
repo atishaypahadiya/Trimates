@@ -850,6 +850,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       '/inside': "(req, res) => { const to = new URL(req.query.next ?? '/', OWN); res.redirect(to.origin === OWN ? to.href : '/'); }",
       '/query': "(req, res) => { const next = req.query.next ?? '/'; res.redirect(OWN + '/sign-in?then=' + encodeURIComponent(next)); }",
       '/shut': "(req, res) => { if (!req.headers.cookie) return res.redirect('/sign-in'); res.redirect(req.query.next); }",
+      '/twice': "(req, res) => { if (req.query.back) return res.redirect(req.query.back.startsWith('/never/') ? req.query.back : '/home');\n res.redirect(req.query.next?.startsWith('/never/') ? req.query.next : '/home'); }",
+      '/breaks': '(req, res) => { if (/^\\/\\//.test(req.query.next)) return res.cut(); res.redirect(req.query.next ? "/home" : req.query.next); }',
       '/asks': '(req, res) => { if (!req.headers.cookie) return res.status(401).end(); res.redirect(req.query.next); }',
     };
     writeFileSync(join(dir, 'server.js'), `import express from 'express';\nconst OWN = process.env.APP_URL;\nconst app = express();\n${Object.entries(handlers).map(([path, text]) => `app.get('${path}', ${text});\n`).join('')}app.post('/sent', (req, res) => { res.redirect(req.body.next); });\napp.listen(3000);\n`);
@@ -857,7 +859,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const app = createServer((q, r) => {
       const u = new URL(q.url, 'http://x');
       came.push(`${q.method} ${q.url}`);
-      const res = { redirect: (to) => { r.writeHead(302, { location: String(to) }); r.end(); }, status: (n) => ({ end: () => { r.writeHead(n); r.end(); } }) };
+      const res = { cut: () => q.socket.destroy(), redirect: (to) => { r.writeHead(302, { location: String(to) }); r.end(); }, status: (n) => ({ end: () => { r.writeHead(n); r.end(); } }) };
       const text = handlers[u.pathname];
       if (!text) { r.writeHead(404); r.end(); return; }
       new Function('OWN', `return ${text}`)(own)({ query: Object.fromEntries(u.searchParams), headers: q.headers }, res);
@@ -877,6 +879,9 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a redirect that answers a POST is not asked, and says so', of('/sent').outcome === 'skipped' && /only a GET without an account/.test(of('/sent').reason) && !came.some((c) => c.startsWith('POST')), JSON.stringify(of('/sent')));
     ok('live: no answer that leads away is followed', came.every((c) => /^(?:GET|OPTIONS) \//.test(c)) && p.findings.every((f) => f.kerckhoffs.live.requests.every((q) => q.as === 'anonymous')));
     ok('live: one route is sent at most 15 requests for its redirects, and the notes say which', Object.keys(handlers).every((path) => came.filter((c) => c.startsWith(`GET ${path}?next=`)).length <= 15) && p.notes.some((n) => /GET \/listed was asked \d+ times for the redirect at server\.js:9, with "https:\/\/kerckhoffs-probe\.invalid\/"/.test(n)), p.notes.join('; '));
+    const many = came.filter((c) => /^GET \/twice\?/.test(c)).length;
+    ok('live: two redirects of one route share its 15 requests', many === 15 && p.probed.some((x) => x.route === '/twice' && x.outcome === 'unclear' && /^15 requests are the most/.test(x.reason)), `${many} ${JSON.stringify(p.probed.filter((x) => x.route === '/twice'))}`);
+    ok('live: what was sent is told also where no answer came', p.notes.some((n) => /GET \/breaks was asked 2 times for/.test(n)), p.notes.filter((n) => /breaks/.test(n)).join('; '));
     await ask(false);
     ok('live: outside a copy no redirect is tried', !came.some((c) => /kerckhoffs-probe\.invalid/.test(decodeURIComponent(c))), came.join(' | '));
     await new Promise((down) => app.close(down));
