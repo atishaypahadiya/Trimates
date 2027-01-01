@@ -202,14 +202,15 @@ export class ErrorText {
 
   // The function a name stands for in a file, wherever it was imported from.
   fn(file, name, seen = new Set()) {
+    const kept = (f) => { (this.homes ??= new WeakMap()).set(f.body, file); return f; };
     const program = this.program(file);
     if (!program || seen.has(`${file}|${name}`)) return null;
     seen.add(`${file}|${name}`);
     for (const one of program.body) {
       const s = one.declaration ?? one;
-      if (isFn(s) && (s.id?.name === name || one.type === 'ExportDefaultDeclaration' && name === 'default')) return s;
+      if (isFn(s) && (s.id?.name === name || one.type === 'ExportDefaultDeclaration' && name === 'default')) return kept(s);
       const d = s.type === 'VariableDeclaration' && s.declarations.find((q) => q.id.name === name);
-      if (d) return isFn(bare(d.init)) ? bare(d.init) : null;
+      if (d) return isFn(bare(d.init)) ? kept(bare(d.init)) : null;
     }
     for (const s of program.body) {
       if (!s.source) continue;
@@ -221,6 +222,9 @@ export class ErrorText {
     }
     return null;
   }
+
+  // The same, from the body of a function that was found before.
+  fnFrom(body, file, name) { const home = body ? this.homes?.get(body) : file; return home ? this.fn(home, name) : null; }
 
   // The function a call runs: describe(), or errors.describe() of a file that is
   // brought in whole. `lost` names one that is brought in and was not found.
@@ -635,6 +639,15 @@ export class ErrorText {
     const loose = this.loose(file, program);
     if (loose) return loose;
     if (path.some((n) => (n.type === 'ObjectMethod' || n.type === 'ObjectProperty') && /^configure(?:Preview)?Server$/.test(n.key?.name ?? ''))) return 'by its name it is part of the development server of Vite, and that only that runs it was not followed';
+    // function serve(req, res) {}, which only a configureServer() in the same file calls.
+    const fn = path.find((n, i) => n.type === 'FunctionDeclaration' && n.id && path[i - 1]?.type === 'Program');
+    if (fn) {
+      const calls = [];
+      let more = false;
+      const visit = (n, at) => { const way = [...at, n]; if (n.type === 'Identifier' && n.name === fn.id.name && n !== fn.id && reads(n, at.at(-1))) { if (isCall(at.at(-1)) && at.at(-1).callee === n) calls.push(way); else more = true; } for (const k of kids(n)) visit(k, way); };
+      visit(program, []);
+      if (calls.length && !more && calls.every((way) => way.some((n) => (n.type === 'ObjectMethod' || n.type === 'ObjectProperty') && /^configure(?:Preview)?Server$/.test(n.key?.name ?? '')))) return `only configureServer() calls ${fn.id.name}(), which by its name is for the development server of Vite, and that only that runs it was not followed`;
+    }
     const ADMIN = /^(?:require|assert|ensure|verify|check|must|only|is)\w*Admin/i;
     for (let i = path.length - 1; i >= 0; i--) {
       if (!isFn(path[i])) continue;
