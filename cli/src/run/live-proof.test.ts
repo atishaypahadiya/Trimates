@@ -550,6 +550,10 @@ describe('strangers at the routes that write', () => {
     expect(of([['/a', 'not-seen', 401]], { seen: [{ route: 'POST /a', as: 'a stranger' }], sent: [{ route: 'POST /a', as: 'a stranger' }] })).toBe('1 route that writes was tried without an account: 1 let it write');
     expect(of([['/c', 'skipped']])).toBeUndefined();
   });
+  it('are not said to have been refused for the sign-in where every route gives the same 403', () => {
+    expect(of([['/a', 'not-seen', 403], ['/b', 'not-seen', 403]])).toBe("2 routes that write were tried without an account, and all 2 were turned away with the same 403, which doesn't say whether it was for the missing sign-in");
+    expect(of([['/a', 'not-seen', 403], ['/b', 'not-seen', 403], ['/c', 'not-seen', 401]])).toMatch(/all 3 refused$/);
+  });
   it('are not said to have been refused where only the token of a form was missing, nor by a limit', () => {
     const token = (route: string): [string, string, number, string] => [route, 'unclear', 403, 'form-token'];
     expect(of([token('/a'), token('/b')])).toBe("2 routes that write were tried without an account, and all 2 were refused for the missing form token, so the sign-in wasn't tried");

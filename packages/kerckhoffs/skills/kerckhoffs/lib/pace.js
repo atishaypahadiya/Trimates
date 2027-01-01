@@ -21,25 +21,37 @@ function until(reset, now) {
 
 // may: whether the run has time for a wait of so many milliseconds. say: told each wait.
 export function pace({ may = () => true, say = () => {}, now = Date.now, sleep = (ms) => new Promise((over) => setTimeout(over, ms)) } = {}) {
+  // By name and number allowed, since a route may have a limit of its own beside the app's.
   const limits = new Map();
   let used = 0;
+  const hear = (key, at, next) => {
+    const had = limits.get(key) ?? { on: new Map(), last: null, all: false };
+    // Only a count that goes on falling from one route to the next is the app's. Two routes may have a limit alike.
+    if (had.last && had.last.at !== at && had.last.until > now() && (next.left < had.last.left || key === '429')) had.all = true;
+    had.last = { ...next, at };
+    had.on.set(at, next);
+    limits.set(key, had);
+  };
   return {
-    heard(status, headers) {
+    // at: the method and path that was asked.
+    heard(at, status, headers) {
       const { counters, retryAfter } = limitHeaders(headers);
-      // A route may have a limit of its own beside the app's: told apart by the number allowed.
       for (const [name, { remaining, limit, reset }] of Object.entries(counters)) {
         const wait = until(reset, now());
-        if (remaining !== null && wait !== null) limits.set(`${name}:${limit}`, { left: remaining, until: now() + wait });
+        if (remaining !== null && wait !== null) hear(`${name}:${limit}`, at, { left: remaining, until: now() + wait });
       }
       if (status !== 429) return;
       const wait = retryAfter === null ? null : /^\s*\d+\s*$/.test(retryAfter) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - now());
-      if (wait !== null && !Number.isNaN(wait)) limits.set('429', { left: 0, until: now() + wait });
+      if (wait !== null && !Number.isNaN(wait)) hear('429', at, { left: 0, until: now() + wait });
     },
-    async room() {
-      const shut = [...limits.values()].filter((l) => l.left < 1 && l.until > now());
-      if (!shut.length) return;
-      const ms = Math.max(...shut.map((l) => l.until)) - now() + SPARE;
-      if (ms > EACH || used + ms > ALL || !may(ms)) return;
+    async room(at) {
+      const waits = [...limits.values()].flatMap((l) => [l.on.get(at), l.all ? l.last : null])
+        .filter((l) => l && l.left < 1 && l.until > now()).map((l) => l.until - now() + SPARE)
+        // One that lasts longer is not waited for, and is no reason to run into the others.
+        .filter((ms) => ms <= EACH);
+      if (!waits.length) return;
+      const ms = Math.max(...waits);
+      if (used + ms > ALL || !may(ms)) return;
       used += ms;
       say(Math.ceil(ms / 1000));
       await sleep(ms);

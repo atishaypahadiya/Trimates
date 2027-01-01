@@ -277,9 +277,10 @@ export async function probe(root, { target, live = null, env = process.env, only
   let paced = true;
   const limit = pace({ may: (ms) => timeFor(PROBING, ms), say: (n) => notes.push(`live: the app's answers said that its limit on requests was used up, and Kerckhoffs waited ${n} s before it asked more`) });
   const once = async (opts) => {
-    if (paced) await limit.room();
+    const at = `${opts.method ?? 'GET'} ${(opts.path ?? '/').split('?')[0]}`;
+    if (paced) await limit.room(at);
     const r = await http.request(opts);
-    limit.heard(r.status, r.headers);
+    limit.heard(at, r.status, r.headers);
     return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
   };
   // The token of the app's forms, by who asks: undefined until an answer asks for one.

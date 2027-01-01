@@ -955,11 +955,29 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     let now = 0;
     const waits = [];
     const limit = pace({ now: () => now, sleep: async (ms) => { waits.push(ms); now += ms; }, may: () => true });
-    const used = async (reset) => { limit.heard(200, { 'x-ratelimit-limit': '9', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }); await limit.room(); };
+    const used = async (reset) => { limit.heard('GET /a', 200, { 'x-ratelimit-limit': '9', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }); await limit.room('GET /a'); };
     await used(3600);
     ok('live: a limit that lasts longer than a minute is not waited for', waits.length === 0, String(waits));
     for (let n = 0; n < 4; n++) { await used(50); now += 60_000; }
     ok('live: all waits of a run together are two minutes at most', waits.length === 2, String(waits));
+    const waitsFor = async (next, heard) => {
+      const told = [];
+      const l = pace({ now: () => 1000, sleep: async (ms) => { told.push(ms); } });
+      for (const [at, limit, left, reset] of heard) l.heard(at, left < 0 ? 429 : 200, { 'x-ratelimit-limit': String(limit), 'x-ratelimit-remaining': String(Math.max(0, left)), 'x-ratelimit-reset': String(reset), ...(left < 0 ? { 'retry-after': String(reset) } : {}) });
+      await l.room(next);
+      return told.join();
+    };
+    const wide = [['GET /a', 120, 1, 30], ['GET /b', 120, 0, 30]];
+    for (const [what, next, heard, want] of [
+      ["the app's own limit is waited for on a route not asked before", 'GET /c', wide, '30300'],
+      ["one route's long limit does not switch that off", 'GET /c', [...wide, ['POST /long', 3, 0, 300]], '30300'],
+      ["nor on the route that has it", 'POST /long', [...wide, ['POST /long', 3, 0, 300]], '30300'],
+      ["one route's limit does not hold back another", 'GET /c', [['GET /a', 120, 81, 30], ['POST /own', 10, 1, 50], ['POST /own', 10, 0, 50], ['GET /b', 120, 80, 30]], ''],
+      ['but it does hold back its own', 'POST /own', [['POST /own', 10, 1, 50], ['POST /own', 10, 0, 50]], '50300'],
+      ['two routes with a limit alike are not taken for one', 'GET /c', [['POST /x', 10, 9, 50], ['POST /y', 10, 9, 50], ['POST /y', 10, 0, 50]], ''],
+      ['a 429 on one route is of that route', 'GET /c', [['POST /x', 5, -1, 20]], ''],
+      ['and on two it is of the app', 'GET /c', [['POST /x', 5, -1, 20], ['GET /y', 7, -1, 20]], '20300'],
+    ]) { const got = await waitsFor(next, heard); ok(`live: ${what}`, got === want, `${got} for ${want}`); }
   }
   {
     // A guard of forged requests that stands before the sign-in: its 403 says nothing of who may.

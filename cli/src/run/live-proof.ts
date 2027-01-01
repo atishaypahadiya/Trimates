@@ -157,7 +157,7 @@ export function probeRows(reportJson: string, text: (s: string) => string, probe
 
 // How a stranger fared at the routes that write: told whether or not any of them has a report, since a route that
 // turns everybody away has none. writes: what was sent in the copy beside the probe.
-export type Strangers = { tried: number; refused: number; open: number; noToken?: number };
+export type Strangers = { tried: number; refused: number; open: number; noToken?: number; same403?: true };
 type Sent = { seen: { route: string; as: string }[]; sent: { route: string; as?: string; refused?: true }[] };
 export function strangersAt(reportJson: string, probeExit: number | null, writes?: Sent): Strangers | undefined {
   const live = readLive(reportJson, probeExit, (s) => s);
@@ -169,10 +169,14 @@ export function strangersAt(reportJson: string, probeExit: number | null, writes
   for (const w of writes?.seen ?? []) if (w.as === 'a stranger') put(w.route, 'open');
   for (const w of writes?.sent ?? []) if (w.as === 'a stranger' && !writes!.seen.some((x) => x.as === w.as && x.route === w.route)) put(w.route, w.refused ? 'refused' : 'unclear');
   const how = [...at.values()];
-  return at.size ? { tried: at.size, refused: how.filter((h) => h === 'refused').length, open: how.filter((h) => h === 'open').length, ...(how.includes('token') ? { noToken: how.filter((h) => h === 'token').length } : {}) } : undefined;
+  // One guard before every route may turn away for something else, such as where a request comes from, in the same way.
+  const answers = (live.probed ?? []).filter((p) => p.check === 'unauthenticated-write' && p.outcome !== 'skipped').map((p) => p.answered);
+  const same403 = at.size > 1 && answers.length > 0 && answers.every((a) => a === 403) && how.every((h) => h === 'refused');
+  return at.size ? { tried: at.size, refused: how.filter((h) => h === 'refused').length, open: how.filter((h) => h === 'open').length, ...(how.includes('token') ? { noToken: how.filter((h) => h === 'token').length } : {}), ...(same403 ? { same403 } : {}) } : undefined;
 }
-export function strangersSaid({ tried, refused, open, noToken = 0 }: Strangers): string {
+export function strangersSaid({ tried, refused, open, noToken = 0, same403 }: Strangers): string {
   const of = `${tried} ${tried === 1 ? 'route that writes was' : 'routes that write were'} tried without an account`;
+  if (same403) return `${of}, and all ${tried} were turned away with the same 403, which doesn't say whether it was for the missing sign-in`;
   if (refused === tried) return `${of}, and ${tried === 1 ? 'it' : `all ${tried}`} refused`;
   const token = "refused for the missing form token, so the sign-in wasn't tried";
   if (noToken === tried) return `${of}, and ${tried === 1 ? 'it was' : `all ${tried} were`} ${token}`;
