@@ -678,7 +678,9 @@ export async function probe(root, { target, live = null, env = process.env, only
           // Not led away says something only where the field does decide where the answer leads.
           const where = (t) => (t.to ? `${t.to.origin}${t.to.pathname}` : null);
           let steers = false;
-          for (const own of [`/${OWN}`, `${target.origin}/${OWN}`, ...site.written]) {
+          // What the project writes down may be somebody's real host, and the only foreign one to be sent is nobody's.
+          const ours = site.written.filter((w) => landsAt(w, target.origin)?.origin === target.origin).slice(0, 6);
+          for (const own of [`/${OWN}`, `${target.origin}/${OWN}`, ...ours]) {
             const got = await put(own);
             if (!got) return short();
             const meant = landsAt(own, got.base);

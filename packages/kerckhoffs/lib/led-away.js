@@ -20,7 +20,7 @@ const holds = (a, b) => a.start <= b.start && b.end <= a.end;
 const LED = { parts: (list) => { const out = []; let text = ''; for (const x of list) { if (typeof x !== 'string') { out.push(x); text += 'x'; continue; } text += x; if (/^(?:[a-z]+:)?\/\/[^/?#]+[/?#]|^[/?#]|^x[/?#]/i.test(text)) break; } return out; } };
 
 // [{ file, line, lines, fields, routes: [{ file, line }], written }]: routes are those whose own call holds the redirect
-// or names the function that does, and written are addresses that stand nearest to it in the same file.
+// or names the function that does, and written are the paths in the same file, nearest first: a whole address there may be somebody's real host.
 export function redirectsIn(root, gaps = []) {
   const files = walk(root, (n) => CODE.test(n)).filter((f) => !isAside(f) && !f.split('/').some((p) => OUTPUT_DIRS.has(p)));
   const flow = new Flow(root, files);
@@ -36,8 +36,8 @@ export function redirectsIn(root, gaps = []) {
       const fields = [...new Set(starts.filter((s) => s.k === 'request' && s.field).map((s) => s.field))].slice(0, 6);
       if (!fields.length) return;
       const written = [];
-      every(f.program, (q) => { if (q.type === 'StringLiteral' && /^(?:\/(?![/\\])|https?:\/\/)[^\s:*]*$/.test(q.value.replace(/^https?:\/\/[^/]*/, (h) => h.replace(':', ''))) && q.value.length < 200 && q.value !== '/') written.push({ value: q.value, far: Math.abs(q.loc.start.line - n.loc.start.line) }); });
-      sites.push({ file, node: n, line: n.loc.start.line, lines: [...new Set([n.loc.start.line, bare(n.callee).property?.loc?.start.line ?? n.loc.start.line, n.loc.end.line])], fields, routes: [], written: [...new Set(written.sort((a, b) => a.far - b.far).map((w) => w.value))].slice(0, 6) });
+      every(f.program, (q) => { if (q.type === 'StringLiteral' && /^\/(?![/\\])[^\s:*]*$/.test(q.value) && q.value.length < 200 && q.value !== '/') written.push({ value: q.value, far: Math.abs(q.loc.start.line - n.loc.start.line) }); });
+      sites.push({ file, node: n, line: n.loc.start.line, lines: [...new Set([n.loc.start.line, bare(n.callee).property?.loc?.start.line ?? n.loc.start.line, n.loc.end.line])], fields, routes: [], written: [...new Set(written.sort((a, b) => a.far - b.far).map((w) => w.value))] });
     });
   });
   if (!sites.length) return [];

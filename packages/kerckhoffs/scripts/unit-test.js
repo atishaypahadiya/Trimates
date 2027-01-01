@@ -852,6 +852,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       '/shut': "(req, res) => { if (!req.headers.cookie) return res.redirect('/sign-in'); res.redirect(req.query.next); }",
       '/twice': "(req, res) => { if (req.query.back) return res.redirect(req.query.back.startsWith('/never/') ? req.query.back : '/home');\n res.redirect(req.query.next?.startsWith('/never/') ? req.query.next : '/home'); }",
       '/breaks': '(req, res) => { if (/^\\/\\//.test(req.query.next)) return res.cut(); res.redirect(req.query.next ? "/home" : req.query.next); }',
+      '/partner': "(req, res) => { const next = req.query.next; res.redirect(['https://login.partner.example/start', 'https://docs.partner.example/a'].filter((x) => x === next).length ? next : '/home'); }",
+      '/mixed': "(req, res) => { const next = req.query.next; res.redirect(['https://a.partner.example/1', 'https://b.partner.example/2', 'https://c.partner.example/3', 'https://d.partner.example/4', 'https://e.partner.example/5', 'https://f.partner.example/6', '/harbour'].filter((x) => x === next).length ? next : '/home'); }",
       '/asks': '(req, res) => { if (!req.headers.cookie) return res.status(401).end(); res.redirect(req.query.next); }',
     };
     writeFileSync(join(dir, 'server.js'), `import express from 'express';\nconst OWN = process.env.APP_URL;\nconst app = express();\n${Object.entries(handlers).map(([path, text]) => `app.get('${path}', ${text});\n`).join('')}app.post('/sent', (req, res) => { res.redirect(req.body.next); });\napp.listen(3000);\n`);
@@ -879,6 +881,12 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a redirect that answers a POST is not asked, and says so', of('/sent').outcome === 'skipped' && /only a GET without an account/.test(of('/sent').reason) && !came.some((c) => c.startsWith('POST')), JSON.stringify(of('/sent')));
     ok('live: no answer that leads away is followed', came.every((c) => /^(?:GET|OPTIONS) \//.test(c)) && p.findings.every((f) => f.kerckhoffs.live.requests.every((q) => q.as === 'anonymous')));
     ok('live: one route is sent at most 15 requests for its redirects, and the notes say which', Object.keys(handlers).every((path) => came.filter((c) => c.startsWith(`GET ${path}?next=`)).length <= 15) && p.notes.some((n) => /GET \/listed was asked \d+ times for the redirect at server\.js:9, with "https:\/\/kerckhoffs-probe\.invalid\/"/.test(n)), p.notes.join('; '));
+    const sentTo = came.flatMap((c) => [...new URL(c.slice(c.indexOf(' ') + 1), own).searchParams.values()]);
+    const hostOf = (v) => new URL(v, own).host;
+    ok('live: no address written in the project for another site is sent', sentTo.length > 50 && !sentTo.some((v) => /partner\.example/.test(v)), sentTo.filter((v) => /partner/.test(v)).join(' '));
+    ok('live: each address sent is the app\'s own or ends in .invalid', sentTo.every((v) => hostOf(v) === new URL(own).host || hostOf(v).endsWith('.invalid')), [...new Set(sentTo.map(hostOf))].join(' '));
+    ok('live: a redirect to a list of other sites alone is left open', of('/partner').outcome === 'unclear', JSON.stringify(of('/partner')));
+    ok('live: a path of its own is sent, however many other sites stand beside it', of('/mixed').outcome === 'not-seen', JSON.stringify(of('/mixed')));
     const many = came.filter((c) => /^GET \/twice\?/.test(c)).length;
     ok('live: two redirects of one route share its 15 requests', many === 15 && p.probed.some((x) => x.route === '/twice' && x.outcome === 'unclear' && /^15 requests are the most/.test(x.reason)), `${many} ${JSON.stringify(p.probed.filter((x) => x.route === '/twice'))}`);
     ok('live: what was sent is told also where no answer came', p.notes.some((n) => /GET \/breaks was asked 2 times for/.test(n)), p.notes.filter((n) => /breaks/.test(n)).join('; '));
