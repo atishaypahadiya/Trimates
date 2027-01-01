@@ -69,7 +69,7 @@ Text contrast against rendered pixels. The text colour against the pixels render
 
 ## `font-fallback`
 
-Font fallback. The font that actually drew each text run, from the browser's rendering engine, against the family requested. Error when a web font failed to load or when text renders in a fallback; warning when some glyphs come from another font, when a family is not in the system, or when a form control's computed family differs from the page's (the browser's control font), even if the control holds no text yet.
+Font fallback. The font that actually drew each text run, from the browser's rendering engine, against the family requested. Error when a web font failed to load or when text renders in a fallback, unless it is the stand-in with the same widths that Linux draws for Arial, Helvetica, Courier New, Times New Roman or Georgia; warning when some glyphs come from another font, when a family is not in the system, or when a form control's computed family differs from the page's (the browser's control font), even if the control holds no text yet.
 
 | Property | Value |
 |---|---|
