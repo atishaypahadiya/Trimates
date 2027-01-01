@@ -103,30 +103,102 @@ export function honoFrom(root, file) {
 }
 export const holdsStreams = (v) => !!v && ((d) => (d ?? 0) >= 0)(v.map((x, i) => x - WHOLE[i]).find((d) => d !== 0));
 
-// The edits that put Hono's compress on an app first, before anything else is called on it; null where it cannot be
-// placed by reading.
-export function honoEdits(made) {
-  const d = made.node.parent;
-  const stmt = d && ts.isVariableDeclaration(d) && ts.isIdentifier(d.name) && d.initializer === made.node ? d.parent.parent : null;
-  if (!made.bare || !stmt || !ts.isVariableStatement(stmt) || stmt.declarationList.declarations.length !== 1) return null;
-  const sf = made.node.getSourceFile();
-  const from = sf.statements.filter((s) => ts.isImportDeclaration(s) && !s.importClause?.isTypeOnly).at(-1);
-  if (!from) return null;
+// Hono's compress put right in front of serveStatic packs what comes through that one call: the files, and whatever the
+// call lets on when it finds none. A route added before it answers without ever reaching it. So it is offered where all
+// that can answer after it says the same to everybody, and where nothing around it reads what it packed.
+const STATIC = /^@hono\/node-server\/serve-static$/;
+const ADDS = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'all', 'on', 'use', 'route', 'mount', 'notFound', 'basePath', 'openapi', 'openAPIRegistry']);
+// Hono's own that leave an answer's body alone.
+const HEADERS_ONLY = /^hono\/(?:cors|logger|secure-headers|body-limit|csrf|request-id|timing|timeout|powered-by|context-storage|trailing-slash|method-override|language|ip-restriction|basic-auth|bearer-auth|jwt)$/;
+const BODY = /\.res\b(?!\.(?:headers|status|ok)\b)/;
+const isStatic = (cx, e) => { e = unwrap(e); if (!e || !ts.isCallExpression(e)) return false; const o = origin(cx, e.expression); return o.k === 'import' && STATIC.test(o.module); };
+const upTo = (path) => path.replace(/[*:].*$/, '');
+const meet = (a, b) => upTo(a).startsWith(upTo(b)) || upTo(b).startsWith(upTo(a));
+const isRead = (cx, e) => { e = unwrap(e); if (e && ts.isAwaitExpression(e)) e = unwrap(e.expression); return !!e && ts.isCallExpression(e) && /^(?:readFile|readFileSync)$/.test((ts.isPropertyAccessExpression(e.expression) ? e.expression.name : e.expression).getText()); };
+
+// The same answer for everybody: a page that is written out, or read from a file into a constant.
+function sameForAll(cx, fn) {
+  const within_ = (d) => { for (let p = d; p; p = p.parent) if (p === fn) return true; return false; };
+  const fixed = (e, depth = 0) => {
+    e = unwrap(e);
+    if (!e || depth > 4) return false;
+    if (ts.isStringLiteralLike(e) || ts.isNumericLiteral(e)) return true;
+    if (ts.isConditionalExpression(e)) return fixed(e.whenTrue, depth + 1) && fixed(e.whenFalse, depth + 1);
+    if (e.kind === ts.SyntaxKind.NullKeyword) return true;
+    if (isRead(cx, e)) return [...all(e)].every((n) => !ts.isIdentifier(n) || !within_(declOf(cx, n)?.decl ?? null) || ts.isPropertyAccessExpression(n.parent) && n.parent.name === n);
+    if (!ts.isIdentifier(e)) return false;
+    const d = declOf(cx, e)?.decl;
+    return !!d && ts.isVariableDeclaration(d) && !!(d.parent.flags & ts.NodeFlags.Const) && fixed(d.initializer, depth + 1);
+  };
+  const given = !fn.body ? [] : ts.isBlock(fn.body) ? [...own(fn.body)].filter((n) => ts.isReturnStatement(n) && n.expression).map((r) => r.expression) : [fn.body];
+  return given.length > 0 && given.every((e) => {
+    e = unwrap(e);
+    if (ts.isAwaitExpression(e)) e = unwrap(e.expression);
+    if (!ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression)) return false;
+    const name = e.expression.name.text;
+    return name === 'notFound' || /^(?:html|text|body)$/.test(name) && fixed(e.arguments[0]) && e.arguments.slice(1).every((a) => ts.isNumericLiteral(unwrap(a)));
+  });
+}
+
+// { edits, paths } or { why }. calls: every call in the project.
+export function honoFiles(cx, made, calls) {
+  const added = [];
+  for (const n of calls) {
+    const c = unwrap(n.expression);
+    if (ts.isPropertyAccessExpression(c) && ADDS.has(c.name.text) && madeBy(cx, c.expression)?.node === made.node) {
+      if (c.name.text === 'basePath') return { why: 'its paths have a prefix' };
+      const first = unwrap(n.arguments[0]);
+      const plain = c.name.text === 'notFound' || c.name.text === 'use' && first && (ts.isCallExpression(first) || functionsOf(cx, first).length > 0);
+      const path = plain ? '*' : first && ts.isStringLiteralLike(first) ? first.text : null;
+      added.push({ node: n, name: c.name.text, at: c.name.getStart(), file: n.getSourceFile(), within: holder(n), path: path?.replace(/^\*/, '/*') ?? null, does: plain ? [...n.arguments] : n.arguments.slice(1) });
+    } else if (!/^(?:serve|createAdaptorServer|showRoutes|testClient|createNodeWebSocket)$/.test(c.getText().split('.').at(-1)) && n.arguments.some((a) => ts.isIdentifier(unwrap(a)) && madeBy(cx, a)?.node === made.node) && !(ts.isPropertyAccessExpression(c) && /^(?:route|mount)$/.test(c.name.text))) {
+      return { why: 'it is handed to a function that may add to it' };
+    }
+  }
+  const files = added.filter((a) => ['use', 'get', 'all'].includes(a.name) && a.path !== null && a.does.some((e) => isStatic(cx, e)));
+  const good = files.filter((f) => {
+    const s = f.does.findIndex((e) => isStatic(cx, e));
+    const safeAfter = (e) => isStatic(cx, e) || ((fns) => fns.length > 0 && fns.every((fn) => sameForAll(cx, fn)))(functionsOf(cx, e));
+    if (!f.does.slice(s + 1).every(safeAfter)) return false;
+    return added.every((a) => {
+      if (a === f || a.path !== null && !meet(a.path, f.path)) return true;
+      const before = a.file === f.file && a.within === f.within && a.at < f.at && a.name !== 'notFound';
+      if (!before) return a.path !== null && !['route', 'mount', 'on', 'openapi'].includes(a.name) && a.does.every((e) => safeAfter(e) || a.name === 'use' && knownHeaders(cx, e));
+      // What stands around it and reads an answer's body would read it packed.
+      if (a.name === 'route' || a.name === 'mount') return a.path !== null && upTo(a.path) !== '/';
+      return a.name !== 'use' || a.does.every((e) => isStatic(cx, e) || headersOnly(cx, e));
+    });
+  });
+  if (!files.length) return { why: 'no path was seen that hands out files alone' };
+  if (!good.length) return { why: 'what hands out its files also lets other answers through' };
+  const sf = good[0].file;
+  const from = sf.statements.filter((x) => ts.isImportDeclaration(x) && !x.importClause?.isTypeOnly).at(-1);
+  if (!from) return { why: 'its file has no import to stand beside' };
   const taken = [...all(sf)].some((n) => ts.isIdentifier(n) && n.text === 'compress');
+  const name = taken ? 'compressFiles' : 'compress';
   const quote = from.moduleSpecifier.getText()[0];
-  const end = (n) => { const p = sf.getLineAndCharacterOfPosition(n.end); return { file: relOf(sf.fileName), line: p.line + 1, column: p.character + 1, length: 0 }; };
-  const indent = /^[ \t]*/.exec(sf.text.slice(sf.getLineStarts()[sf.getLineAndCharacterOfPosition(stmt.getStart()).line]))[0];
-  const semi = stmt.getText().endsWith(';') ? ';' : '';
-  const name = taken ? 'compressAnswers' : 'compress';
-  return [
-    { ...end(from), replace: `\nimport { compress${taken ? ' as compressAnswers' : ''} } from ${quote}hono/compress${quote}${semi}` },
-    { ...end(stmt), replace: `\n${indent}${d.name.text}.use(${name}())${semi}` },
-  ];
+  const spot = (at) => { const p = sf.getLineAndCharacterOfPosition(at); return { file: relOf(sf.fileName), line: p.line + 1, column: p.character + 1, length: 0 }; };
+  const mine = good.filter((f) => f.file === sf);
+  return {
+    paths: [...new Set(mine.map((f) => f.path))],
+    edits: [
+      { ...spot(from.end), replace: `\nimport { compress${taken ? ' as compressFiles' : ''} } from ${quote}hono/compress${quote}${from.getText().endsWith(';') ? ';' : ''}` },
+      ...mine.map((f) => ({ ...spot(unwrap(f.does.find((e) => isStatic(cx, e))).getStart()), replace: `${name}(), ` })),
+    ],
+  };
+}
+const madeWith = (e) => { e = unwrap(e); return ts.isCallExpression(e) ? e.expression : e; };
+function knownHeaders(cx, e) { const o = origin(cx, madeWith(e)); return o.k === 'import' && HEADERS_ONLY.test(o.module); }
+function headersOnly(cx, e) {
+  e = unwrap(e);
+  const callee = madeWith(e);
+  if (origin(cx, callee).k === 'import') return knownHeaders(cx, e);
+  const fns = [...functionsOf(cx, e), ...(ts.isCallExpression(e) ? functionsOf(cx, callee) : [])];
+  return fns.length > 0 && fns.every((fn) => !BODY.test(fn.getText()));
 }
 
 // An answer that holds a secret of the app's beside what the caller sent: compressed, it gets shorter when the two are
-// alike, so its length gives the secret away piece by piece (BREACH). Where a secret stands beside a value that was not
-// followed, sent is null: nothing is claimed of it, and nothing is compressed by an edit either.
+// alike, so its length gives the secret away piece by piece (BREACH).
 const SECRET = /^(?:_?csrf|xsrf)(?:_?-?token)?$|^(?:csrf|xsrf|session|access|refresh|auth|api|client|private)_?-?(?:token|secret|key)$|^(?:secret|token|sessionId|session_id)$/i;
 const ANSWERS = new Set(['send', 'json', 'render', 'view', 'html', 'end', 'write', 'text', 'body', 'newResponse', 'sendFile']);
 const SENT = new Set(['query', 'queries', 'param', 'params', 'body', 'parseBody', 'json', 'text', 'valid', 'url', 'originalUrl', 'path', 'raw', 'header', 'headers', 'cookies']);
@@ -137,7 +209,6 @@ export const answers = (n) => {
 export function mixes(cx, given, isRequest) {
   let secret = null;
   let sent = null;
-  let unknown = false;
   const seen = new Set();
   const named = (n) => n.getText().replace(/^['"]|['"]$/g, '');
   // req.query.a, c.req.query('a') and what is read of either.
@@ -150,8 +221,7 @@ export function mixes(cx, given, isRequest) {
     }
     return false;
   };
-  // within: inside what makes the secret, whose parts are the secret's own.
-  const look = (n, depth, within) => {
+  const look = (n, depth) => {
     if (!n || seen.has(n)) return;
     seen.add(n);
     // What the caller sent is no secret to the caller, whatever its name.
@@ -163,40 +233,36 @@ export function mixes(cx, given, isRequest) {
       if (made && fromCaller(made)) { sent ??= n.text; return; }
       const own = SECRET.test(n.text);
       if (own) secret ??= n.text;
-      if (made && depth < 4 && !ts.isFunctionLike(made)) look(made, depth + 1, within || own);
-      else if (!own && !within && n.text !== 'undefined') unknown = true;
+      if (made && depth < 4 && !ts.isFunctionLike(made)) look(made, depth + 1);
       return;
     }
     if (ts.isPropertyAccessExpression(n)) {
       if (SECRET.test(n.name.text)) secret ??= n.name.text;
-      else if (!within) unknown = true;
-      look(n.expression, depth, true);
+      look(n.expression, depth);
       return;
     }
     if (ts.isPropertyAssignment(n) || ts.isJsxAttribute(n)) {
-      if (!n.initializer || fromCaller(ts.isJsxExpression(n.initializer) ? n.initializer.expression : n.initializer)) { look(n.initializer, depth, within); return; }
+      if (!n.initializer || fromCaller(ts.isJsxExpression(n.initializer) ? n.initializer.expression : n.initializer)) { look(n.initializer, depth); return; }
       const before = sent;
       sent = null;
       const own = SECRET.test(named(n.name));
-      look(n.initializer, depth, within || own);
+      look(n.initializer, depth);
       // A secret's name on nothing but what the caller sent.
       if (own && !(sent && ts.isIdentifier(unwrap(n.initializer)))) secret ??= named(n.name);
       sent = before ?? sent;
       return;
     }
-    if (ts.isShorthandPropertyAssignment(n)) { look(n.name, depth, within); return; }
+    if (ts.isShorthandPropertyAssignment(n)) { look(n.name, depth); return; }
     if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
       const c = unwrap(n.expression);
       const own = SECRET.test(ts.isPropertyAccessExpression(c) ? c.name.text : c.getText());
       if (own) secret ??= ts.isPropertyAccessExpression(c) ? c.name.text : c.getText();
-      else if (!within) unknown = true;
-      for (const a of n.arguments ?? []) look(a, depth, within || own);
-      if (ts.isPropertyAccessExpression(c)) look(c.expression, depth, true);
+      for (const a of n.arguments ?? []) look(a, depth);
+      if (ts.isPropertyAccessExpression(c)) look(c.expression, depth);
       return;
     }
-    if (ts.isElementAccessExpression(n) || ts.isFunctionLike(n)) { if (!within) unknown = true; }
-    ts.forEachChild(n, (k) => look(k, depth, within));
+    ts.forEachChild(n, (k) => look(k, depth));
   };
-  for (const a of given) look(a, 0, false);
-  return secret && (sent || unknown) ? { secret, sent } : null;
+  for (const a of given) look(a, 0);
+  return secret && sent ? { secret, sent } : null;
 }

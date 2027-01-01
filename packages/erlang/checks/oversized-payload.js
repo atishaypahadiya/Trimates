@@ -17,7 +17,7 @@
 //     (nginx `gzip on`, a Caddyfile `encode`). One finding per app, by hand
 //     where nothing it serves was seen to be large. A Hono app is judged
 //     where @hono/node-server serves it; its own compress needs no package,
-//     so it comes with edits. Routes of a Fastify app that its compression
+//     so for the files it hands out it comes with edits. Routes of a Fastify app that its compression
 //     does not reach are reported as that.
 //   - DAT-09, warning: a call to the service's own API (a URL that starts
 //     with `/`) inside a loop over a list, with the loop's item in the URL:
@@ -41,7 +41,7 @@ import { findHandlers, functionsOf } from '../lib/handlers.js';
 import { databases, prismaFacts, sqlFacts, splitTop } from '../lib/db.js';
 import { leftOut } from '../lib/left-out.js';
 import { readSchema, tableNamed, keyHeld, oneRowEach } from '../lib/schema.js';
-import { fastifyReach, holdsStreams, honoEdits, honoFrom, answers, honoServed, isCompress, mixes } from '../lib/compression.js';
+import { fastifyReach, holdsStreams, honoFiles, honoFrom, answers, honoServed, isCompress, mixes } from '../lib/compression.js';
 import { finding, fingerprint } from '../core/finding.js';
 
 export const CHECK = 'oversized-payload';
@@ -244,13 +244,10 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   // answer fits in one packet either way.
   let large = false;
   const mixed = [];
-  // A page may be made where no handler was seen to reach, so an edit waits for no such doubt either.
-  let secretNear = [...files.values()].some((t) => /(?:csrf|xsrf)[_-]?token/i.test(t));
+  const calls = [];
   const answered = (n, given) => {
     const mix = mixes(cx, given, (d) => !!d && H.requestParam(d));
-    if (!mix) return;
-    secretNear = true;
-    if (mix.sent && H.reach(n).length) mixed.push({ ...mix, node: n });
+    if (mix && H.reach(n).length) mixed.push({ ...mix, node: n });
   };
   const partly = [];
   const STATIC = new Set(['@hono/node-server/serve-static', '@fastify/static', 'fastify-static', 'serve-static', 'sirv', 'koa-static', '@fastify/view', '@fastify/vite', 'vite', 'next']);
@@ -284,6 +281,7 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
         if (H.handlers.some((h) => h.fn === n) && !ts.isBlock(n.body)) answered(n.body, [n.body]);
         if (ts.isReturnStatement(n) && n.expression) answered(n, [n.expression]);
         if (ts.isCallExpression(n)) {
+          calls.push(n);
           const o = origin(cx, n.expression);
           if (isLib(o, 'express')) apps.push({ node: n, framework: 'express' });
           else if (isLib(o, 'fastify') || (o.k === 'import' && o.module === 'fastify' && o.path.length === 1 && o.path[0] === 'fastify')) apps.push({ node: n, framework: 'fastify' });
@@ -361,15 +359,16 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
   else if (H.handlers.length || apps.length) {
     for (const app of apps) {
       const n = app.node;
-      const edits = app.framework === 'hono' && !secretNear && holdsStreams(honoFrom(root, fileOf(n))) ? honoEdits(app.made) : null;
+      const files = app.framework === 'hono' && holdsStreams(honoFrom(root, fileOf(n))) ? honoFiles(cx, app.made, calls) : null;
+      const edits = files?.edits;
       const sf = n.getSourceFile();
       const stmt = statementOf(n);
       const imports = sf.statements.filter(ts.isImportDeclaration);
       const afterImports = imports.length ? sf.getLineAndCharacterOfPosition(imports.at(-1).end).line + 2 : 1;
       const afterApp = sf.getLineAndCharacterOfPosition(stmt.end).line + 2;
-      findings.push({ rule: 'DAT-08', kind: 'uncompressed', node: n, reach: [], keyParts: [`${fileOf(n)}#${symbolAt(n) ?? '<module>'}`, 'uncompressed'],
+      findings.push({ rule: 'DAT-08', kind: 'uncompressed', node: n, reach: [], keyParts: [`${fileOf(n)}#${symbolAt(n) ?? '<module>'}`, 'uncompressed'], covers: files?.paths,
         message: `The ${NAMES[app.framework]} app made here sends its responses uncompressed: no ${NEEDS[app.framework]} is registered, and no proxy configuration in the repository compresses. Where nothing in front of it does either, every text is sent at its full size, and compression can cut one by up to 70% (MDN). A server in front, such as nginx or the host's own edge, may do it: the code does not say (DAT-08).`,
-        fix: edits ? { kind: 'auto', edits, note: `Hono's own compress, before everything else of the app. It leaves live streams, parts of a file and answers that are compressed already as they are. Where something in front of the app compresses, change nothing (DAT-08).${BREACH}` } : { kind: 'guided', locations: [...new Set([afterImports, lineOf(n), afterApp])].sort((a, b) => a - b).map((line) => ({ file: fileOf(n), line })), note: COMPRESS_NOTE[app.framework] + BREACH } });
+        fix: edits ? { kind: 'auto', edits, note: `Hono's own compress, for the files under ${files.paths.join(' and ')} alone: they are the same for everybody, so their length gives nothing away. Every answer the app makes itself stays as it is. Where something in front of the app compresses, change nothing (DAT-08).` } : { kind: 'guided', locations: [...new Set([afterImports, lineOf(n), afterApp])].sort((a, b) => a - b).map((line) => ({ file: fileOf(n), line })), note: COMPRESS_NOTE[app.framework] + BREACH } });
     }
   }
 
@@ -391,11 +390,12 @@ export function run(root, { handlers: brief = [], smallTables = [] } = {}) {
       detection: ['static'],
       rules: [f.rule],
       where: { locations: [locationOf(f.node)], ...(endpoints.length ? { endpoints } : {}) },
-      extension: { strength: 'SHOULD', payload: f.kind, ...(info ? { unresolved: true } : {}), fix: f.fix },
+      extension: { strength: 'SHOULD', payload: f.kind, ...(f.covers ? { covers: f.covers } : {}), ...(info ? { unresolved: true } : {}), fix: f.fix },
     });
     const mix = mixed[0];
     if (f.kind !== 'uncompressed' && f.kind !== 'part-compressed') return made;
     if (edge) doubts.set(made.fingerprint, edge);
+    else if (f.covers) return made;
     else if (mix) doubts.set(made.fingerprint, `${fileOf(mix.node)}:${lineOf(mix.node)} answers with ${mix.secret} beside what the caller sent (${mix.sent}), and compressed, the length of that answer gives the secret away (BREACH)`);
     else if (f.asked) doubts.set(made.fingerprint, 'which answers ask for it was not followed');
     else if (f.kind === 'part-compressed' && !f.big) doubts.set(made.fingerprint, 'what it does not reach was not seen to answer with the files of a web app, or a list that has no end, and a short answer gains little');

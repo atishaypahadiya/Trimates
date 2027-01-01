@@ -61,9 +61,11 @@ const withAbout: Shape = (written, finding) => {
   const name = (v: unknown) => (typeof v === 'string' && NAME.test(v) ? v : undefined);
   const [table, payload] = [name(e.table), name(e.payload)];
   const columns = Array.isArray(e.index) && e.index.length <= 32 && e.index.every(name) ? (e.index as string[]) : undefined;
+  // The paths whose files the edits compress, and nothing else.
+  const covers = Array.isArray(e.covers) && e.covers.length <= 20 && e.covers.every((v) => typeof v === 'string' && /^\/[\w./*:-]{0,200}$/.test(v)) ? (e.covers as string[]) : undefined;
   // A pool with a limit on its queries and none on connecting is reported too, and is another matter.
   const waits = e.client === 'pg' && typeof written.message === 'string' && written.message.includes('no statement_timeout or query_timeout');
-  return table || payload || waits ? { ...finding, about: { ...(table ? { table } : {}), ...(columns?.length ? { columns } : {}), ...(payload ? { payload } : {}), ...(waits ? { waits: 'pg' as const } : {}) } } : finding;
+  return table || payload || waits || covers ? { ...finding, about: { ...(table ? { table } : {}), ...(columns?.length ? { columns } : {}), ...(payload ? { payload } : {}), ...(waits ? { waits: 'pg' as const } : {}), ...(covers?.length ? { covers } : {}) } } : finding;
 };
 // What Erlang is unsure of, and what is worth doing and no problem, are said as that and counted as no issue.
 const shaped: Shape = (written, read) => {

@@ -29,7 +29,7 @@ export type Finding = {
   routes?: string[];
   // What it is about, where the report says so beside its words: a table and its columns, the kind of
   // payload, or whose query it lets wait for ever.
-  about?: { table?: string; columns?: string[]; payload?: string; waits?: 'pg' };
+  about?: { table?: string; columns?: string[]; payload?: string; waits?: 'pg'; covers?: string[] };
   // Set on a finding that only says a check did not run: what was left unjudged. It is no problem found.
   notRun?: NotRun;
   // Info the inspector wants a person to look at: a finding it is not sure of, what it took on the owner's word,

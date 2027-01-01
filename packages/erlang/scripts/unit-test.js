@@ -1795,32 +1795,57 @@ console.log('\noversized-payload: SELECT *, compression and calls per item');
     at('Fastify, missed, and nginx compresses: nothing', ['app.register(compress);', big], 'silent', { 'nginx.conf': 'gzip on;\n' });
   }
   {
-    const hono = (version, { top = '', make = 'const app = new Hono();', body = "app.use('/*', serveStatic({ root: './dist' }));", serving = 'serve({ fetch: app.fetch, port: 3000 });' } = {}) => ({ 'package.json': JSON.stringify({ name: 'a', type: 'module', dependencies: { hono: version } }), 'app.js': `import { Hono } from 'hono';\nimport { serve } from '@hono/node-server';\nimport { serveStatic } from '@hono/node-server/serve-static';\n${top}\n${make}\n${body}\napp.get('/ok', (c) => c.json({ ok: true }));\n${serving}\n` });
+    const hono = (version, { top = '', make = 'const app = new Hono();', body = "app.use('/*', serveStatic({ root: './dist' }));", serving = 'serve({ fetch: app.fetch, port: 3000 });' } = {}) => ({ 'package.json': JSON.stringify({ name: 'a', type: 'module', dependencies: { hono: version } }), 'app.js': `import { Hono } from 'hono';\nimport { serve } from '@hono/node-server';\nimport { serveStatic } from '@hono/node-server/serve-static';\n${top}\n${make}\napp.get('/ok', (c) => c.json({ ok: true }));\n${body}\n${serving}\n` });
     const kinds = (files) => summary(scanOf(subject(files), OP));
     const one = (files) => scanOf(subject(files), OP, true).findings[0];
     ok('Hono on Node, 4.13 or later: a warning with edits', ((f) => f?.severity === 'warning' && f.erlang.fix.kind === 'auto')(one(hono('^4.13.0'))), kinds(hono('^4.13.0')));
-    expectAutoFixHolds("  the edits put Hono's own compress first", hono('^4.13.0'), OP);
+    ok('  put in front of the files alone', ((f) => JSON.stringify(f.erlang.fix.edits.map((e) => e.replace)) === JSON.stringify(["\nimport { compress } from 'hono/compress';", 'compress(), ']) && f.erlang.covers.join() === '/*')(one(hono('^4.13.0'))));
+    expectAutoFixHolds('  the edits hold', hono('^4.13.0'), OP);
     expectAutoFixHolds('  and under another name where compress is taken', hono('5.0.8', { top: 'const compress = 1;' }), OP);
     for (const v of ['^4.6.0', '^4.12.9', '>=4.13.0', 'catalog:', 'latest']) ok(`Hono ${v}: the steps, no edits`, one(hono(v))?.erlang.fix.kind === 'guided', kinds(hono(v)));
-    ok('Hono, routes called on it as it is made: the steps, no edits', one(hono('^4.13.0', { make: "const app = new Hono().get('/a', (c) => c.text('a'));" }))?.erlang.fix.kind === 'guided');
     ok('Hono with its compress: nothing', !one(hono('^4.13.0', { top: "import { compress } from 'hono/compress';", make: 'const app = new Hono();\napp.use(compress());' })));
     ok('Hono that no Node server serves: nothing', !one(hono('^4.13.0', { serving: 'export default app;' })));
     {
-      const files = { ...hono('^4.13.0'), 'make.js': "import { Hono } from 'hono';\nimport { serveStatic } from '@hono/node-server/serve-static';\nexport function createApp() {\n  const app = new Hono();\n  app.use('/*', serveStatic({ root: './dist' }));\n  app.get('/ok', (c) => c.json({ ok: true }));\n  return app;\n}\n", 'app.js': "import { serve } from '@hono/node-server';\nimport { createApp } from './make.js';\nconst app = createApp();\nserve({ fetch: app.fetch, port: 3000 });\n" };
-      ok('Hono made in a function of another file: the edits go there', ((f) => f?.erlang.fix.kind === 'auto' && f.erlang.fix.edits.every((e) => e.file === 'make.js') && f.erlang.fix.edits[1].replace === '\n  app.use(compress());')(one(files)), JSON.stringify(one(files)?.erlang.fix));
+      const files = { ...hono('^4.13.0'), 'make.js': "import { Hono } from 'hono';\nimport { serveStatic } from '@hono/node-server/serve-static';\nexport function createApp() {\n  const app = new Hono();\n  app.get('/ok', (c) => c.json({ ok: true }));\n  app.use('/*', serveStatic({ root: './dist' }));\n  return app;\n}\n", 'app.js': "import { serve } from '@hono/node-server';\nimport { createApp } from './make.js';\nconst app = createApp();\nserve({ fetch: app.fetch, port: 3000 });\n" };
+      ok('Hono made in a function of another file: the edits go there', ((f) => f?.erlang.fix.kind === 'auto' && f.erlang.fix.edits.every((e) => e.file === 'make.js') && f.erlang.fix.edits[1].replace === 'compress(), ')(one(files)), JSON.stringify(one(files)?.erlang.fix));
     }
-    const answer = (line) => one(hono('^4.13.0', { body: `app.use('/*', serveStatic({ root: './dist' }));\napp.get('/s', (c) => { ${line} });` }));
+    const STAT = "app.use('/*', serveStatic({ root: './dist' }));";
+    const offered = (body, top = '') => one(hono('^4.13.0', { body, top }))?.erlang.fix.kind === 'auto';
+    const secret = "app.get('/assets/me', (c) => c.html(`${c.req.query('q')} ${session.csrfToken}`));";
+    const live = "app.get('/live', (c) => streamSSE(c, async (s) => { await s.writeSSE({ data: 'x' }); }));";
+    for (const [name, body, want, top] of [
+      ['a page of its own after the files, the same for everybody', `${STAT}\napp.get('/*', (c) => { if (page) return c.html(page); return c.notFound(); });`, true, "import { readFileSync } from 'node:fs';\nconst page = readFileSync('./dist/index.html', 'utf8');"],
+      ['the index file after the files', `${STAT}\napp.get('*', serveStatic({ path: './dist/index.html' }));`, true],
+      ['a page read anew for each who asks, the same for everybody', `${STAT}\napp.get('*', async (c) => c.html(await readFile('./dist/index.html', 'utf8')));`, true, "import { readFile } from 'node:fs/promises';"],
+      ['an index page filled in for each person', `${STAT}\napp.get('*', async (c) => c.html(page.replace('NAME', await nameOf(c))));`, false, "const page = 'NAME';"],
+      ['a page that is filled in later for everybody', `${STAT}\napp.get('*', (c) => c.html(page));`, false, "let page = '';"],
+      ['something after the files that answers by itself', `${STAT}\napp.use('*', async (c, next) => { if (c.req.query('q')) return c.text(c.req.query('q')); await next(); });`, false],
+      ['an answer with a secret after the files, under their path', `${STAT}\n${secret}`, false],
+      ['the same before the files, which never reaches them', `${secret}\n${STAT}`, true],
+      ['a live stream after the files, under their path', `${STAT}\n${live}`, false, "import { streamSSE } from 'hono/streaming';"],
+      ['the same under another path', `app.use('/assets/*', serveStatic({ root: './dist' }));\n${live}`, true, "import { streamSSE } from 'hono/streaming';"],
+      ['an answer with a secret under another path', `app.use('/files/*', serveStatic({ root: './dist' }));\n${secret}`, true],
+      ['routes of another app joined after the files', `${STAT}\napp.route('/', more);`, false, 'const more = new Hono();'],
+      ['the same under another path', `app.use('/assets/*', serveStatic({ root: './dist' }));\napp.route('/api', more);`, true, 'const more = new Hono();'],
+      ['a not-found page that names who asks', `${STAT}\napp.notFound((c) => c.html(c.req.path));`, false],
+      ['headers set around the files', `app.use('*', cors());\napp.use('*', async (c, next) => { await next(); c.res.headers.set('x', '1'); });\n${STAT}`, true, "import { cors } from 'hono/cors';"],
+      ['something around the files that reads their text', `app.use('*', async (c, next) => { await next(); c.res = new Response((await c.res.text()).replace('a', 'b')); });\n${STAT}`, false],
+      ['a package around the files that was not read', `app.use('*', wrap());\n${STAT}`, false, "import { wrap } from 'some-package';"],
+      ['the app handed to a function that may add to it', `${STAT}\nmore(app);`, false, 'const more = (a) => a;'],
+      ['a path that is made up as it runs', 'app.use(`${base}/*`, serveStatic({ root: "./dist" }));', false, "const base = '/a';"],
+    ]) ok(`Hono, ${name}: ${want ? 'the edits' : 'the steps, no edits'}`, offered(body, top) === want);
+    const spoken = (line, static_ = `${STAT}\n`) => one(hono('^4.13.0', { body: `${static_}app.get('/s', (c) => { ${line} });` }));
     const byHand = (f) => f?.severity === 'info' && f.erlang.fix.kind === 'guided' && /BREACH/.test(f.message);
-    ok('Hono, a secret beside what the caller sent: by hand, no edits', byHand(answer("const csrfToken = make(); return c.html(`<p>${c.req.query('q')}</p><input value=\"${csrfToken}\">`);")));
-    ok('  the same as a value with a name', byHand(answer("const q = c.req.query('q'); return c.json({ q, csrfToken: make() });")));
-    ok('  named so, with a value of another name', byHand(answer("const made = make(); const q = c.req.query('q'); return c.json({ q, csrfToken: made });")));
-    for (const [what, line] of [['every query', "return c.json({ q: c.req.queries('q'), apiKey: key() });"], ['the address', 'return c.html(`${c.req.url} ${session.accessToken}`);'], ['a Response of its own', "return new Response(`${c.req.query('q')} ${session.accessToken}`);"], ['newResponse', "return c.newResponse(`${c.req.path} ${session.accessToken}`);"]]) ok(`  ${what}: by hand`, byHand(answer(line)), answer(line)?.message);
-    const steps = (f) => f?.severity === 'warning' && f.erlang.fix.kind === 'guided';
-    ok('  a secret beside a value that was not followed: the steps, no edits', steps(answer('return c.json({ apiKey: key(), list: find() });')));
-    ok('  a CSRF token named anywhere: the steps, no edits', steps(one({ ...hono('^4.13.0'), 'view.js': 'export const view = (s, q) => `${s.csrf_token}${q}`;\n' })));
-    ok('  a secret alone: the edits', answer("const apiKey = make(); return c.json({ apiKey });")?.erlang.fix.kind === 'auto');
-    ok('  no secret, a value that was not followed: the edits', answer("return c.json({ list: find(), q: c.req.query('q') });")?.erlang.fix.kind === 'auto');
-    ok("  the caller's own key given back: the edits", answer("return c.json({ q: c.req.query('q'), apiKey: c.req.query('apiKey') });")?.erlang.fix.kind === 'auto');
+    for (const [name, line] of [
+      ['a secret beside what the caller sent', "const csrfToken = make(); return c.html(`<p>${c.req.query('q')}</p><input value=\"${csrfToken}\">`);"],
+      ['as a value with a name', "const q = c.req.query('q'); return c.json({ q, csrfToken: make() });"],
+      ['named so, with a value of another name', "const made = make(); const q = c.req.query('q'); return c.json({ q, csrfToken: made });"],
+      ['every query', "return c.json({ q: c.req.queries('q'), apiKey: key() });"],
+      ['the address', 'return c.html(`${c.req.url} ${session.accessToken}`);'],
+      ['a Response of its own', "return new Response(`${c.req.query('q')} ${session.accessToken}`);"],
+      ['newResponse', 'return c.newResponse(`${c.req.path} ${session.accessToken}`);'],
+    ]) ok(`Hono, ${name}: by hand, no edits`, byHand(spoken(line)), spoken(line)?.message);
+    for (const [name, line] of [['a secret alone', 'const apiKey = make(); return c.json({ apiKey });'], ["the caller's own key given back", "return c.json({ q: c.req.query('q'), apiKey: c.req.query('apiKey') });"]]) ok(`Hono, ${name}: the steps, and a problem`, ((f) => f?.severity === 'warning' && f.erlang.fix.kind === 'guided')(spoken(line)));
   }
   const page = (body) => ({ 'web/page.js': `export async function list(api) {\n  const items = await api.get('/items');\n${body}\n}\n` });
   expectFindings('Promise.all over items.map with the item in the URL: a warning', page('  return Promise.all(items.map((i) => api.get(`/items/${i.id}/stock`)));'), [['warning', 'web/page.js', 3, 'guided']], OP);

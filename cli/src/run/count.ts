@@ -144,8 +144,25 @@ export const textsOf = (counted: Counted): Text[] => [
   ...(counted.page?.files ?? []).flatMap((f) => (f.text ? [{ route: `GET ${f.path}`, file: true as const, sent: f }] : [])),
 ];
 
-function packed(counted: Counted): CountSaid | string {
-  const texts = textsOf(counted);
+const within = (path: string, file: string) => (path.includes('*') ? file.startsWith(path.slice(0, path.indexOf('*'))) : file === path);
+
+// covers: the paths whose files the fix compresses. It is judged by those alone, and what it leaves is said with its bytes.
+function packed(counted: Counted, covers?: string[]): CountSaid | string {
+  const every = textsOf(counted);
+  const held = covers && every.filter((t) => t.file && covers.some((p) => within(p, t.route.slice(4))));
+  const loose = every.filter((t) => t.file && !t.sent.packed);
+  if (held?.length) {
+    const said = packedOf(held);
+    if (typeof said === 'string' || said.state !== 'seen') return said;
+    const bytes = (list: Text[]) => list.reduce((all, t) => all + t.sent.bytes, 0);
+    const own = every.filter((t) => !t.file && !t.sent.packed && t.sent.bytes >= 4096).sort((a, b) => b.sent.bytes - a.sent.bytes)[0];
+    const plain = held.filter((t) => !t.sent.packed);
+    return { ...said, reason: `${said.reason}. The fix covers ${n(bytes(plain))} of the ${n(bytes(loose))} bytes of scripts and styles measured there${own ? `, and leaves the app's own answers as they are, the longest ${n(own.sent.bytes)} bytes on ${own.route}` : ''}` };
+  }
+  return packedOf(every);
+}
+
+function packedOf(texts: Text[]): CountSaid | string {
   // Below this an app that compresses rightly leaves an answer as it is.
   const big = texts.filter((r) => r.sent.packed || r.sent.bytes >= 4096);
   const plain = big.filter((r) => !r.sent.packed);
@@ -158,7 +175,7 @@ function packed(counted: Counted): CountSaid | string {
   const sum = files.reduce((all, r) => all + r.sent.bytes, 0);
   const most = Math.max(0, ...rest.map((r) => r.sent.bytes));
   const asked = plain.every((r) => r.sent.asked) ? ` (accept-encoding: ${plain[0]!.sent.asked})` : '';
-  const said = [...(files.length ? [`the ${files.length === 1 ? 'script or style' : `${files.length} scripts and styles`} its start page loads (${n(sum)} bytes)`] : []), ...(rest.length ? [`${n(most)} bytes of text${files.length ? ` on ${rest.find((r) => r.sent.bytes === most)!.route}` : ''}`] : [])];
+  const said = [...(files.length ? [`${files.length === 1 ? 'a script or style' : `${files.length} scripts and styles`} its start page loads (${n(sum)} bytes)`] : []), ...(rest.length ? [`${n(most)} bytes of text${files.length ? ` on ${rest.find((r) => r.sent.bytes === most)!.route}` : ''}`] : [])];
   return { state: 'seen', reason: `asked for a compressed answer${asked}, it sent uncompressed: ${said.join(' and ')}`, on: plain.map((r) => r.route), ...(Math.max(sum, most) < ONE_FLIGHT ? { small: true as const } : {}) };
 }
 
@@ -176,7 +193,7 @@ export function judgeCount(f: Finding, all: Finding[], counted: Counted): CountS
   const none = (reason: string): CountSaid => ({ state: 'not-tried', reason, on: [] });
   if (counted.why) return none(counted.why);
   if (f.rule === 'missing-index' || f.rule === 'oversized-payload' || f.rule === 'no-timeout') {
-    const said = f.rule === 'missing-index' ? index(f, counted) : f.rule === 'no-timeout' ? waits(all, counted) : packed(counted);
+    const said = f.rule === 'missing-index' ? index(f, counted) : f.rule === 'no-timeout' ? waits(all, counted) : packed(counted, f.about?.covers);
     return typeof said === 'string' ? none(said) : said;
   }
   if (!f.routes?.length) return none('it is on no route that could be asked');
