@@ -57,6 +57,24 @@ function scan(plan: FakeInspectorPlan) {
   return { ...s, fake, result: inspect({ adapter: ERLANG, path: fake.program, target: s.project, env: { PATH: fake.path, ANTHROPIC_API_KEY: 'sk-ant-held-by-trimates-only' }, home: s.home, trimatesHome: s.trimatesHome }).done };
 }
 
+describe('an edit of Erlang that changes what people see', () => {
+  const note = 'GET /notes ends at the first 200 rows, in the order it has now; who has more no longer sees the rest there';
+  const edits = [{ file: 'src/app.js', line: 9, column: 40, length: 0, replace: '.limit(200)' }];
+  const read = (offer: unknown) => {
+    const report = erlangReport([{ check: 'unbounded-query', severity: 'info', file: 'src/app.js', line: 9, message: 'The list grows with the table.' }]);
+    Object.assign(report.findings[0]!.erlang, { fix: { kind: 'guided', locations: [], note: 'Page the list.' }, offer });
+    return parseErlang({ code: 0, lines: [], report: JSON.stringify(report) }).findings![0]!;
+  };
+  it('comes as an offer in its own words, and never as a fix', () => {
+    const f = read({ edits, note });
+    expect(f.offer).toEqual({ changes: note, may: [], edits });
+    expect(f.ready).toBeUndefined();
+  });
+  it('is left out where it cannot be read', () => {
+    for (const bad of [{ edits, note: '' }, { edits: [], note }, { edits: [{ ...edits[0], was: { digest: 'a'.repeat(64) } }], note }, { edits, note: 'x'.repeat(161) }, 'yes']) expect(read(bad).offer).toBeUndefined();
+  });
+});
+
 describe('finding Erlang', () => {
   it('runs the copy its variable names, laid out as Erlang is, and gets its version, not the Erlang runtime', async () => {
     const here = fakeErlang(temp('e'), {});

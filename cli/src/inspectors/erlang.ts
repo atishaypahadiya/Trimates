@@ -1,4 +1,4 @@
-import { setApart } from '../run/offers.js';
+import { offerIn, setApart } from '../run/offers.js';
 import { takeReady } from './ready.js';
 import { readReport, type Shape } from './report.js';
 import { countOf, type InspectorAdapter, type InspectorResult, noCounts, type RunOutput } from './types.js';
@@ -59,7 +59,11 @@ const lastSaid = (lines: string[]) =>
 const shaped: Shape = (written, read) => {
   const ext = (written.erlang ?? {}) as Record<string, unknown>;
   const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.goodPractice ? ('good-practice' as const) : undefined;
-  return setApart('erlang', takeReady('erlang')(written, look ? { ...read, look } : read));
+  const f = setApart('erlang', takeReady('erlang')(written, look ? { ...read, look } : read));
+  // An edit that changes what people see comes beside advice and never as a fix, with a line on what changes.
+  const said = (ext.offer && typeof ext.offer === 'object' ? ext.offer : {}) as Record<string, unknown>;
+  const own = f.offer || f.ready ? undefined : offerIn({ changes: said.note, why: 'the list grows with the table', may: [], edits: said.edits });
+  return own && 'offer' in own && !own.offer.edits.some((e) => 'was' in e) ? { ...f, offer: { changes: own.offer.changes, may: [], edits: own.offer.edits } } : f;
 };
 
 export function parseErlang(run: RunOutput): Omit<InspectorResult, 'ms' | 'raw'> {
