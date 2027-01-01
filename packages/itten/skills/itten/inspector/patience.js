@@ -12,6 +12,8 @@ const EACH = 65_000, ALL = 120_000, OPENS = 4;
 const BLIND = [5_000, 20_000, 40_000];
 // A time in whole seconds can end a little before the app lets go.
 const SPARE = 300, DAY = 86_400;
+// What is asked of the app next waits no longer than this for its allowance.
+const WHOLE = 120;
 
 // 503 only with a time to come back at: without one it is the app's own trouble, and so are 500, 408 and 425.
 const turnedAway = (status, headers) => status === 429 || (status === 503 && Boolean(headers['retry-after']));
@@ -25,7 +27,7 @@ export const turnedAwaySaid = (list) => [...new Set(list.map((x) => x.status))].
   return `${said(s).replace(/^t/, 'T')}, so ${and(at)} ${at.length > 1 ? 'were' : 'was'} not measured.`;
 });
 
-// What an answer's headers say: how long to wait, in ms, how many requests are left, and of which limit. null: not said, or not plainly.
+// What an answer's headers say: how long to wait and until all is allowed again, in ms, how many requests are left, and of which limit. null: not said, or not plainly.
 export function told(headers, now = Date.now()) {
   const num = (v) => (/^\s*\d+(\.\d+)?\s*$/.test(v ?? '') ? Number(v) : null);
   const clock = Date.parse(headers.date ?? '') || now;
@@ -38,8 +40,11 @@ export function told(headers, now = Date.now()) {
     return ms === undefined ? null : Math.max(0, ms - clock);
   };
   const after = headers['retry-after'], secs = num(after), at = secs === null && /:\d\d/.test(after ?? '') ? Date.parse(after) : NaN;
+  const back = secs !== null ? secs * 1000 : Number.isFinite(at) ? Math.max(0, at - clock) : null, again = reset(num(first('reset')) ?? part(/\b(?:t|reset)=(\d+)/));
   return {
-    wait: secs !== null ? secs * 1000 : Number.isFinite(at) ? Math.max(0, at - clock) : reset(num(first('reset')) ?? part(/\b(?:t|reset)=(\d+)/)),
+    wait: back ?? again,
+    // It can let go of one request before it allows as many as at first.
+    whole: back === null && again === null ? null : Math.max(back ?? 0, again ?? 0),
     left: num(first('remaining')) ?? part(/\b(?:r|remaining)=(\d+)/),
     limit: num(first('limit')) ?? part(/\blimit=(\d+)/),
     name: first('limit') ?? /^\s*"([^"]*)"/.exec(all)?.[1] ?? '',
@@ -53,7 +58,7 @@ export function watch(ctx) { looking.getStore()?.watch(ctx); return ctx; }
 // One for a run, shared by all its looks. say: told each wait.
 export function patience({ now = Date.now, sleep = (ms) => new Promise((ok) => setTimeout(ok, ms)), blind = BLIND, say = () => {} } = {}) {
   const limits = new Map(), open = new Set();
-  let shut = 0, used = 0, missed = 0, status = 429;
+  let whole = 0, shut = 0, used = 0, missed = 0, status = 429;
 
   const hold = (ms) => {
     const at = now(), until = at + ms + SPARE, more = Math.max(0, until - Math.max(at, shut));
@@ -90,6 +95,7 @@ export function patience({ now = Date.now, sleep = (ms) => new Promise((ok) => s
       look.asked.set(t.name, (look.asked.get(t.name) ?? 0) + 1);
       limits.set(t.name, { cost: Math.max(l.cost, look.asked.get(t.name)), left: t.left, limit: t.limit, until: now() + t.wait });
     }
+    if (t.whole !== null && (turnedAway(code, headers) || (t.left !== null && t.limit !== null && t.left < t.limit / 2))) whole = Math.max(whole, now() + t.whole);
     if (look.away || !turnedAway(code, headers)) return;
     look.away = { status: code, wait: t.wait };
     // Nothing more is asked of the app for a look that is not kept.
@@ -98,6 +104,8 @@ export function patience({ now = Date.now, sleep = (ms) => new Promise((ok) => s
 
   return {
     waited: () => used,
+    // For a report: how long from now until the app allows as much as before this run, where its answers said so.
+    allowance: () => { const s = Math.ceil((whole - now()) / 1000); return s > 0 ? { allowance: { seconds: Math.min(s, WHOLE) } } : {}; },
     turned: (code, headers) => heard(looking.getStore(), code, headers),
     // work opens the page at url, whole, and measures it. What it gives is kept only when nothing of it was turned away.
     // again: whether work can still be done anew. Throws TurnedAway when the app does not let go in time.

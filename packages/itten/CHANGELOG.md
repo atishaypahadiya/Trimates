@@ -32,7 +32,7 @@ Added:
 Fixed:
 
 - On a page whose Content-Security-Policy forbids inline styles, `contrast` measured the text against itself.
-- An app that allows so many requests in a time turned Itten's own away, and the refusal was measured as the page. Now Itten waits as long as the app says, at most two minutes in a run, and opens the page anew. A page that stays turned away is named in `turnedAway` and brings no finding.
+- An app that allows so many requests in a time turned Itten's own away, and the refusal was measured as the page. Now Itten waits as long as the app says, at most two minutes in a run, and opens the page anew. A page that stays turned away is named in `turnedAway` and brings no finding. Where little of what the app allows is left after a reading, `allowance.seconds` says when it is whole again.
 
 ## 0.7.0 · 17 December 2026
 

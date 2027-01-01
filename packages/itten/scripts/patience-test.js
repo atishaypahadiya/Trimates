@@ -55,8 +55,43 @@ const SHORT = { blind: [300, 800, 2200] };
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>';
 const TURNED = /our own requests for a while \(HTTP (429|503)\)/g;
 
-export async function run({ quiet = true } = {}) {
+// How long until the app's allowance is whole again, for whoever asks it something next.
+export async function allowanceTest({ quiet = true } = {}) {
   const fails = [];
+  const is = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) fails.push(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
+  const now = Date.parse('2026-05-01T10:00:00Z'), date = new Date(now).toUTCString();
+  for (const [what, want, answers, later = 0] of [
+    ['nothing named', undefined, [[200, {}], [429, {}]]],
+    ['more than half is left', undefined, [[200, { 'x-ratelimit-limit': '100', 'x-ratelimit-remaining': '50', 'x-ratelimit-reset': '40' }]]],
+    ['less than half is left', { seconds: 40 }, [[200, { 'x-ratelimit-limit': '100', 'x-ratelimit-remaining': '49', 'x-ratelimit-reset': '40' }]]],
+    ['the same, as a time', { seconds: 40 }, [[200, { 'ratelimit-limit': '100', 'ratelimit-remaining': '3', 'ratelimit-reset': String(now / 1000 + 40), date }]]],
+    ['less than half, and no time', undefined, [[200, { 'ratelimit-limit': '100', 'ratelimit-remaining': '3' }]]],
+    ['turned away', { seconds: 30 }, [[429, { 'retry-after': '30' }]]],
+    ['turned away, and whole only later', { seconds: 50 }, [[429, { 'retry-after': '3', 'ratelimit-reset': '50' }]]],
+    ['the largest of several', { seconds: 50 }, [[429, { 'retry-after': '50' }], [429, { 'retry-after': '9' }]]],
+    ['an hour', { seconds: 120 }, [[429, { 'retry-after': '3600' }]]],
+    ['part of it has passed', { seconds: 30 }, [[429, { 'retry-after': '50' }]], 20000],
+    ['all of it has passed', undefined, [[429, { 'retry-after': '5' }]], 20000],
+  ]) {
+    let t = now;
+    const care = patience({ now: () => t, sleep: async (ms) => { t += ms; } });
+    await care.whole('http://a.test/', () => { for (const a of answers) care.turned(...a); }, { again: () => false }).catch(() => {});
+    t += later;
+    is(`the allowance, ${what}`, care.allowance().allowance, want);
+  }
+  for (const [what, limit, window, low, high] of [['is told', 5, 100_000, 60, 100], ['is told as 120 s at most', 5, 300_000, 120, 120], ['is whole enough', 100, 100_000]]) {
+    const s = await serve({ limit, window, says: SAYS });
+    try {
+      const r = await pages(`${s.url}wide`, { quiet }), got = r.allowance?.seconds;
+      is(`the allowance of an app ${what}: the reading`, [r.status, s.got.asked], ['complete', 3]);
+      if (low ? !(got >= low && got <= high) : got !== undefined) fails.push(`the allowance of an app ${what}: ${got}`);
+    } finally { s.close(); }
+  }
+  return fails;
+}
+
+export async function run({ quiet = true } = {}) {
+  const fails = await allowanceTest({ quiet });
   const is = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) fails.push(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
   const on = async (spec, work) => { const s = await serve(spec); try { return await work(s); } catch (e) { fails.push(`it threw: ${String(e.stack).slice(0, 400)}`); return null; } finally { s.close(); } };
   const checks = (r) => (r.findings ?? []).map((f) => `${f.check} ${f.itten.head}`);

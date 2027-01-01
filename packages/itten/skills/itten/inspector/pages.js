@@ -148,7 +148,7 @@ export async function pages(url, { src = null, only = null, also = [], seconds =
     }
   } finally { await browser.close().catch(() => {}); }
   const report = read.length ? await app(read, { src, only, quiet, held, patience: care, turned, share, opened })
-    : { ...refusedReport(origin, turnedAwaySaid(turned).join(' ').replace(/\.$/, '')), blocked: true, missed: turnedAwaySaid(turned), turnedAway: turned.map((t) => t.page) };
+    : { ...refusedReport(origin, turnedAwaySaid(turned).join(' ').replace(/\.$/, '')), blocked: true, missed: turnedAwaySaid(turned), turnedAway: turned.map((t) => t.page), ...care.allowance() };
   const why = [...(report.missed ?? []), ...failed];
   return {
     ...report,
