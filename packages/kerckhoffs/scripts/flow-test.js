@@ -423,7 +423,9 @@ for (const [name, files, want] of [
   ['an address that another service of the server gives', HONO("return c.redirect(await c.env.LINKS.find(c.req.param('id')));"), /redirects to/],
   ['the same by a name of its own', HONO("const links = c.env.LINKS; return c.redirect(await links.find(c.req.param('id')));"), /redirects to/],
   ['the same taken out of env', HONO("const { LINKS } = c.env; return c.redirect(await LINKS.find(c.req.param('id')));"), /redirects to/],
-  ['a setting that is trimmed', HONO("return c.redirect(c.env.BASE_URL.replace('/v1', ''));"), null],
+  ['a binding of the server handed to a helper of the file', HONO("const ask = async (kv, id) => kv.find(id); return c.redirect(await ask(c.env.LINKS, c.req.param('id')));"), /redirects to/],
+  ['a binding of the server handed to a helper of another file', { 'src/ask.js': 'export async function ask(kv, id) { const got = await kv.find(id); return got; }', 'src/a.js': "import { Hono } from 'hono';\nimport { ask } from './ask.js';\nconst app = new Hono();\napp.get('/go', async (c) => c.redirect(await ask(c.env.LINKS, c.req.param('id'))));\nexport default app;" }, /redirects to/],
+  ['a setting of the server handed to a helper', HONO("const home = (at) => at; return c.redirect(home(c.env.BASE_URL));"), null],
   ['< taken out inside an attribute', PAGE("box.innerHTML = '<img alt=\"' + d.size.replace(/</g, '') + '\">';"), /puts HTML into the page/],
   ['< put back by the pattern of the swap', PAGE("box.innerHTML = d.size.replace(/</g, ' $&');"), /puts HTML into the page/],
   ['one name for a stylesheet and for a link, in a text', { 'src/a.js': "export const start = `var l = document.createElement(\"link\"); document.head.appendChild(l);` +\n  `l = document.createElement(\"a\"); l.href = f; document.body.appendChild(l);`;" }, /holds a page or a script as text/],
@@ -436,6 +438,16 @@ for (const [name, files, want] of [
   ['a template that adds the address to a text', { 'views/a.html': "<p><a href=\"{{ '' | append: page.link }}\">x</a></p>" }, /is a template/],
   ['a link of its own that hands the address on', { 'src/A.jsx': "import { Out } from 'some-links';\nconst Go = ({ to }) => <p><a href={'/x'}>y</a><Out to={to} /></p>;\nexport function A({ reed }) { return <Go href={reed.url} />; }" }, /gives <Go>, as an address to follow/],
 ]) { const got = texts(files); say(want ? got.length === 1 && want.test(got[0]) : !got.length, `texts: ${name}`, got.join(' | ') || 'nothing'); }
+
+// A file written to keep an expression busy is read in about the time of any other.
+const LONG = 200000;
+for (const [name, files] of [
+  ['words of a query', { 'src/a.js': `export const q = \`${'SELECT a '.repeat(LONG / 9)} ${'FROM b '.repeat(LONG / 7)} x.href = y <b>\`;` }],
+  ['an address in braces that never close', { 'views/a.html': `<a href="{{${' '.repeat(LONG)}">x</a>` }],
+  ['empty lines after a written text', { 'src/a.js': `export const q = \`box.innerHTML = 'a'${'\n'.repeat(LONG)}+ b\`;` }],
+  ['addresses without end in a text', { 'src/a.js': `export const q = \`${'l.href = x; '.repeat(LONG / 12)}\`;` }],
+  ['a name without end', { 'src/a.js': `export const q = \`${'l'.repeat(LONG)}.href = x; l.href = y\`;` }],
+]) { const from = Date.now(); texts(files); const took = Date.now() - from; say(took < 4000, `texts: ${name} are read in time`, `${took} ms`); }
 
 rmSync(base, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');

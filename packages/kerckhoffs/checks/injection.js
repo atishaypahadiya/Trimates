@@ -653,20 +653,21 @@ function judge(f, flow, kinds, push) {
 // A page or a script that the file holds as text and hands to a browser: what
 // is in it is no code of this file, so its values were not followed.
 const IN_TEXT = [
-  ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=|\s*(?:''|""|'[^'\n]*'|"[^"\n]*")\s*(?:[;}]|\n(?!\s*\+)|\\?["'](?=[\s>/])))|insertAdjacentHTML\(|document\.write\((?!\s*(?:'[^'\n]*'|"[^"\n]*")\s*\))|\bv-html=/g, 'writes HTML into a page with a value in it'],
+  ['html-sink', /\.(?:inner|outer)HTML\s*\+?=(?!=|\s*(?:''|""|'[^'\n]*'|"[^"\n]*")[^\S\n]*(?:[;}]|\n(?!\s*\+)|\\?["'](?=[\s>/])))|insertAdjacentHTML\(|document\.write\((?!\s*(?:'[^'\n]*'|"[^"\n]*")\s*\))|\bv-html=/g, 'writes HTML into a page with a value in it'],
   ['dynamic-eval', /(?<![\w$.])(?:eval|Function)\(/g, 'runs code built at run time'],
   ['unsafe-url-scheme', /window\.open\((?!\s*(?:['"`)]|(?:window\.)?URL\.createObjectURL))|\.href\s*=(?!=|\s*(?:['"`](?!\s*javascript:)|(?:window\.)?URL\.createObjectURL|(?:window\.)?location\.(?:origin|pathname|href)\s*[;+}]))|\bhref=\{(?!\s*['"`])|(?<=\s):href="/g, 'opens or links to an address that it works out'],
 ];
 // l = document.createElement('link'); l.href = file: a page loads from it, and nobody follows it.
 function loadedIn(text, m, all) {
-  const name = m[0].startsWith('.href') && /(?<![\w$.])([\w$]+)$/.exec(text.slice(0, m.index))?.[1]?.replace(/\$/g, '\\$');
+  const name = m[0].startsWith('.href') && /(?<![\w$.])([\w$]+)$/.exec(text.slice(Math.max(0, m.index - 80), m.index))?.[1]?.replace(/\$/g, '\\$');
   const times = (re) => (all.match(new RegExp(`(?<![\\w$.])${name}\\s*=(?!=)${re}`, 'g')) ?? []).length;
   const made = name ? times('\\s*document\\.createElement\\(\\\\?["\']link\\\\?["\']\\)') : 0;
   // The same name may stand for another element further on.
   return made > 0 && made === times('');
 }
 // ON a.href = b.href: a column of that name, in a query.
-const IN_SQL = /\b(?:SELECT\b[^]*\bFROM|INSERT\s+INTO|UPDATE\b[^]*\bSET|DELETE\s+FROM|MERGE\s+INTO)\b(?![^]*(?:<\/?\w|\bfunction\b|=>|document\.|window\.))/;
+const SQL_WORDS = [[/\bSELECT\b/, /\bFROM\b/], [/\bINSERT\s+INTO\b/], [/\bUPDATE\b/, /\bSET\b/], [/\bDELETE\s+FROM\b/], [/\bMERGE\s+INTO\b/]];
+const inSql = (text) => SQL_WORDS.some((all) => all.every((re) => re.test(text))) && !/<\/?\w|\bfunction\b|=>|\bdocument\.|\bwindow\./.test(text);
 function asText(f, push, seen) {
   const at = new Map();
   const whole = (n) => { const up = f.parent.get(n); return up?.type === 'TemplateLiteral' ? f.text.slice(up.start, up.end) : f.text.slice(n.start, n.end); };
@@ -675,9 +676,10 @@ function asText(f, push, seen) {
     if (n.type !== 'TemplateElement' && n.type !== 'StringLiteral') continue;
     const text = f.text.slice(n.start, n.end);
     if (text.length < 40) continue;
-    const column = /\bhref\s*=/.test(text) && IN_SQL.test(whole(n));
+    const column = /\bhref\s*=/.test(text) && inSql(whole(n));
     const inQuery = column && proved({ check: 'unsafe-url-scheme', file: f.file, line: n.loc.start.line }, 'href is the name of a column here, in a query', { file: f.file, line: n.loc.start.line });
-    for (const [check, re] of IN_TEXT) if (!inQuery || check !== 'unsafe-url-scheme') for (const m of text.matchAll(re)) if (!loadedIn(text, m, added(n))) at.set(check, [...(at.get(check) ?? []), n.loc.start.line + text.slice(0, m.index).split('\n').length - 1]);
+    const all = added(n);
+    for (const [check, re] of IN_TEXT) if (!inQuery || check !== 'unsafe-url-scheme') for (const m of text.matchAll(re)) if (!loadedIn(text, m, all)) at.set(check, [...(at.get(check) ?? []), n.loc.start.line + text.slice(0, m.index).split('\n').length - 1]);
   }
   for (const [check, , what] of IN_TEXT) {
     const lines = [...new Set(at.get(check) ?? [])].sort((a, b) => a - b);
@@ -716,7 +718,7 @@ function template(f, flow, html, link, push) {
   ];
   for (const [check, re, use, here] of uses) for (const m of text.matchAll(re)) {
     if (/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index)) || !here(m.index + 1)) continue;
-    if (/\.html?$/.test(f.file) && /\{\{$/.test(text.slice(0, m.index + m[0].length + 1))) continue;
+    if (/\.html?$/.test(f.file) && text.startsWith('{{', m.index + m[0].length - 1)) continue;
     const open = m[1] === undefined ? text.indexOf('{', m.index) : -1;
     const code = m[1] ?? braced(open)?.replace(/^@html\s/, '      ');
     const line = lineAt(m.index);
@@ -731,11 +733,12 @@ function template(f, flow, html, link, push) {
 function filledIn(f, push, lineAt) {
   const { text, file } = f;
   const open = [];
-  for (const m of text.matchAll(/(?<=\s)(?:href|action)\s*=\s*["']?\{\{[{-]?\s*([^}]*?)\s*-?\}?\}\}/g)) {
+  for (const m of text.matchAll(/(?<=\s)(?:href|action)\s*=\s*["']?\{\{[{-]?([^{}\n]{0,300})\}?\}\}/g)) {
     if (/<!--(?:(?!-->)[\s\S])*$/.test(text.slice(Math.max(0, m.index - 2000), m.index)) || !followed(elementAt(text, m.index + 1))) continue;
     const line = lineAt(m.index);
-    if (/^(['"])(?:https?:\/\/|\/|#)[^'"]*\1\s*(?:\|\s*\w+\s*)*$/i.test(m[1]) && proved({ check: 'unsafe-url-scheme', file, line }, 'the address is written in the template', { file, line })) continue;
-    open.push({ line, shown: `\`{{ ${m[1].slice(0, 50)} }}\`` });
+    const inside = m[1].replace(/-$/, '').trim();
+    if (/^(['"])(?:https?:\/\/|\/|#)[^'"]*\1\s*(?:\|\s*\w+\s*)*$/i.test(inside) && proved({ check: 'unsafe-url-scheme', file, line }, 'the address is written in the template', { file, line })) continue;
+    open.push({ line, shown: `\`{{ ${inside.slice(0, 50)} }}\`` });
   }
   if (!open.length) return;
   const lines = [...new Set(open.map((x) => x.line))];

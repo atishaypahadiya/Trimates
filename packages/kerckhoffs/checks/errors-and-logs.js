@@ -751,8 +751,8 @@ function whence(leak, at, e, found, t) {
   const node = adds ? null : e.node;
   const line = program && node ? text.slice(node.start, node.end) : '';
   const field = /\.([\w$]+)$/.exec(leak.text)?.[1];
-  const shown = field && new RegExp(`[\\w$]*(?:err|error|^e|\\be|ex|reason|cause)\\)?[?!]?\\.${field}\\b`, 'i').exec(line)?.[0];
-  if (!line && !adds || shown || !field && new RegExp(`\\b${leak.text.replace(/\$/g, '\\$')}\\b`).test(line)) return shown && !/^Error/.test(shown) ? ((name) => ({ leak: name, doubt: typeof leak.doubt === 'string' ? leak.doubt.replaceAll(leak.text, name) : leak.doubt }))(shown.replace(/[)?!]/g, '')) : {};
+  const shown = field && new RegExp(`(?<![\\w$])[\\w$]{0,40}(?:err|error|^e|\\be|ex|reason|cause)\\)?[?!]?\\.${field}\\b`, 'i').exec(line)?.[0];
+  if (!line && !adds || shown || !field && new RegExp(`\\b${leak.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`).test(line)) return shown && !/^Error/.test(shown) ? ((name) => ({ leak: name, doubt: typeof leak.doubt === 'string' ? leak.doubt.replaceAll(leak.text, name) : leak.doubt }))(shown.replace(/[)?!]/g, '')) : {};
   const err = leak.of;
   const caught = err?.file && err.line && failing(found.ev.files.get(err.file)?.program ?? { type: 'Program' }, offset(found.ev.files.get(err.file)?.text ?? '', err)) ? ` (caught at ${err.file === at.file ? `line ${err.line}` : `${err.file}:${err.line}`})` : '';
   const what = field ? `the ${field} of an error` : caught ? 'an error' : leak.text;
