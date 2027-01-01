@@ -113,6 +113,11 @@ jobs:
         run: node scripts/skill-test.js
       - name: The workflow runs on every push and pull request
         run: node scripts/ci-test.js
+      # Of the full check, which takes over an hour, only what needs no browser.
+      - name: What the source alone can tell
+        run: |
+          npm ci
+          for t in ready held everywhere fingerprint telemetry version; do node "scripts/$t-test.js"; done
 
   # The documentation, as npm test checks it: the numbers in the README and
   # docs/ against their sources, docs/reference/ against the code, the linters
