@@ -37,6 +37,8 @@ import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
+import { PLAIN } from '../lib/plain.js';
+import { keepReason } from '../lib/reasons.js';
 import { aside, proved } from '../lib/quiet.js';
 import { callsIn, follower } from '../lib/follow.js';
 import { restrictedTo } from '../lib/guards.js';
@@ -327,7 +329,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   const untold = [];
-  const push = (file, fp, locations, where, message, framework = null) => findings[findings.push(weigh(framework, finding({
+  const push = (file, fp, locations, where, message, framework = null) => findings[findings.push(keepReason(weigh(framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -344,7 +346,8 @@ export function run(root) {
       top10: ['A08:2025'],
       fix: { kind: 'guided', locations, note: 'Name the fields this action may set, read only those from the request (const { items } = req.body, or a schema that lists them and drops the rest), and set everything else on the server: the owner from the session, the status and totals from server logic.' },
     }, file),
-  }))) - 1];
+  }), PLAIN[CHECK]), PLAIN[CHECK])) - 1];
+
   const describe = (w) => (w.rest ? `the body minus a block-list (${w.name})` : w.name ? `the whole body (${w.name})` : 'the whole body');
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

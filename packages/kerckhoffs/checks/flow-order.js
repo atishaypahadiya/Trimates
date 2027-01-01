@@ -36,7 +36,7 @@ import { overOther, placeOf } from '../lib/app/place.js';
 import { KEEPS_NO_ROW, MODELS, PAYMENTS, specOf } from '../lib/app/known.js';
 import { isTakenAway, isTally } from '../lib/app/left.js';
 import { columnsIn } from '../lib/app/columns.js';
-import { kept as quietOf, quiet } from '../lib/app/quiet.js';
+import { kept as quietOf, quiet, restsOn } from '../lib/app/quiet.js';
 import { apps } from '../lib/app/index.js';
 import { checked } from '../lib/extension.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -44,6 +44,7 @@ import { byHand } from '../lib/by-hand.js';
 import { callsIn, follower } from '../lib/follow.js';
 import { behind, boundTo, holding, onlyPicks, restrictedTo } from '../lib/guards.js';
 import { bodyIn } from '../lib/body.js';
+import { PLAIN } from '../lib/plain.js';
 import { Quiet } from '../lib/quiet.js';
 import { adminFor, everyPlace, bestOf, programFor, paidFor } from '../lib/proofs.js';
 
@@ -321,6 +322,13 @@ function saysPaid(f, sides) {
 // Asked of the event itself: event.type === '...', payment.status.
 const asksOfIt = (f) => (f.eq ?? [f.v]).some((q) => q && !!find(q, (w) => STATED.test(w.name ?? '') || STATED.test(w.src?.path?.at(-1) ?? '')));
 const saysOtherwise = (f) => f.t && !!f.eq?.some((q) => isStr(q) && /expired|fail|cancel|refund|dispute|unpaid|declin|void/i.test(q.v));
+// The call whose answer a value is, where that is neither a row nor what was sent.
+function answerOf(q) {
+  if (q.k !== 'x' || q.src || rowOf(q)) return null;
+  const links = chain(q);
+  if (links.some((l) => dataOp(l.v) || l.v.src)) return null;
+  return links.findLast((l) => l.v.call && !l.v.pure && l.args?.length)?.v ?? null;
+}
 // What the provider was asked, or what it signed, on the way to the write:
 // { ok }, { maybe }, or { lacks }.
 function confirmation(trace, facts, before, op) {
@@ -421,7 +429,7 @@ export function run(root) {
         top10: ['A06:2025'],
         fix: { kind: 'guided', locations, note: 'Move the state change to the payment provider\'s webhook, verified with its signing secret (stripe.webhooks.constructEvent), and have the success page only show the order\'s state. If the page must update it, retrieve the payment by the id the provider gave, check it is paid and belongs to this order, and only then write.' },
       }, r.file),
-    })));
+    }), PLAIN[CHECK]));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);
@@ -483,6 +491,9 @@ export function run(root) {
       const c = confirmation(r.trace, e.facts, i, op);
       if (c.maybe) { on.unsure(c.maybe); continue; }
       if (c.ok) { on.safe(c.key ?? 'provider-said-so', c.by); continue; }
+      // ctx.gateway.checkPix(id), a call of the project's own, whose answer says that it is paid.
+      const own = c.lacks ? null : [...e.facts].filter((f) => f.eq && f.t && f.eq.some((q) => isStr(q) && /^(?:paid|succeeded|approved|captured|confirmed|completed?)$/i.test(q.v))).map((f) => f.eq.map((q) => answerOf(q)).find(Boolean)).find(Boolean);
+      if (own) { const at = restsOn(own); on.unsure(`what ${own.name || 'a call'}() answers${at?.line ? ` (${at.file}:${at.line})` : ''} says that it is paid, and whether that is the word of the payment provider was not followed`); continue; }
       if (team) { on.unsure(team.why); continue; }
       if (may) { on.unsure(`whether ${op.table ? `a row of ${op.table}` : 'what it marks'} is done only once it is paid for could not be told`); continue; }
       if (filters(op).some(owed)) { on.unsure('whether the caller, whose row it is, is the one the money is owed to could not be told'); continue; }

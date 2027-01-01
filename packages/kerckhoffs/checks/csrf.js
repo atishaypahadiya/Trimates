@@ -76,6 +76,8 @@ import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 import { weigh } from '../lib/app/weigh.js';
 import { byHand as leftToPerson } from '../lib/by-hand.js';
+import { PLAIN } from '../lib/plain.js';
+import { keepReason } from '../lib/reasons.js';
 import { follower } from '../lib/follow.js';
 import { expressRoutes } from '../lib/handlers.js';
 import { sentNames } from '../lib/standing.js';
@@ -470,7 +472,8 @@ export function run(root) {
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
       extension: extension(locations, note),
-    }));
+    }), r.socket ? null : PLAIN['csrf/opened']);
+    keepReason(said, r.socket ? PLAIN.csrf : PLAIN['csrf/opened']);
     findings.push(said);
     return said;
   };
@@ -495,7 +498,8 @@ export function run(root) {
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: open.map((r) => ({ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path })), locations },
       extension: extension(locations, "Add one middleware before the routes that refuses POST, PUT, PATCH and DELETE requests whose Sec-Fetch-Site is present and not 'same-origin' (falling back to an Origin check), or that lack a custom header such as X-Requested-With, or an anti-forgery token. Keep SameSite=Lax on the session cookie as a second layer."),
-    }), certain ? false : doubt);
+    }), certain ? false : doubt ?? (named ? null : PLAIN[cookie ? 'csrf/sent' : 'csrf']));
+    if (!cookie) keepReason(said, PLAIN.csrf);
     findings.push(held ? leftToPerson(said, held) : said);
   };
   const files = jsFiles(root);

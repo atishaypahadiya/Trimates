@@ -34,6 +34,8 @@ import { decode, perFile } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { PLAIN } from '../lib/plain.js';
+import { keepReason } from '../lib/reasons.js';
 import { aside, proved } from '../lib/quiet.js';
 import { ASIDE } from '../lib/aside.js';
 import { isAside } from '../lib/aside.js';
@@ -325,7 +327,7 @@ export function run(root) {
       message, floor: 'security', detection: [loc.config ? 'config' : 'static'], rules,
       where: { locations }, extension: extension(locations, note, rules),
     });
-    findings.push(isAside(file) ? aside(f, ASIDE) : doubt ? byHand(f, doubt) : f);
+    findings.push(isAside(file) ? aside(f, ASIDE) : doubt ? byHand(f, doubt) : keepReason(f, PLAIN[CHECK]));
   };
   const FIX = "Allow an exact list of origins: cors({ origin: ['https://app.example'], credentials: true }), or compare the request's Origin with a Set of full origins and set Access-Control-Allow-Origin only on a match, with Vary: Origin. Never echo the Origin unchecked, never allow 'null', never match by prefix, suffix or substring.";
   // A page of another site cannot fetch with a cookie that is Lax or Strict:

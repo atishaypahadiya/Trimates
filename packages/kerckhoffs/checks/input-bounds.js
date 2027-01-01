@@ -46,6 +46,8 @@ import { UNDEF, alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, servesOtherwise, weigh } from '../lib/app/weigh.js';
 import { byHand } from '../lib/by-hand.js';
+import { PLAIN } from '../lib/plain.js';
+import { keepReason } from '../lib/reasons.js';
 import { aside, proved } from '../lib/quiet.js';
 import { before, boundTo } from '../lib/guards.js';
 import { eitherOf } from '../lib/proofs.js';
@@ -617,7 +619,7 @@ export function run(root) {
   const notes = [];
   const gaps = [];
   // sides: the end that is held for every one of them, where that was read.
-  const report = (r, names, use, locations, why = null, sides = {}) => findings.push(((f) => (why ? byHand(f, why) : f))(weigh(r.framework, finding({
+  const report = (r, names, use, locations, why = null, sides = {}) => findings.push(((f) => (why ? byHand(f, why) : keepReason(f, PLAIN[CHECK])))(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
@@ -628,7 +630,7 @@ export function run(root) {
     rules: ['INP-01'],
     where: { endpoints: [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], locations },
     extension: extension(locations, 'Validate on the server, before any use: an integer for counts, a lower and an upper bound for every quantity and amount, and reject (400) anything outside. A schema (zod, valibot, joi) with .int().min().max() does it in one place; a database check constraint is a second line.'),
-  }))));
+  }), why ?? PLAIN[CHECK])));
   const schemas = new Set();
   const texts = new ErrorText(root, jsFiles(root));
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
@@ -668,9 +670,9 @@ export function run(root) {
         rules: ['INP-01'],
         where: { locations },
         extension: extension(locations, `Bound ${f.name} on both sides in the schema (.min() and .max(), and .int() for counts), and keep a database check constraint as a second line.`),
-      }));
+      }), PLAIN['input-bounds/schema']);
       const sign = beside ?? (read === 'answer' ? 'by where it stands the schema is for what the app itself answers, and that nothing sent is read with it was not followed' : null);
-      findings.push(sign ? aside(said, sign) : doubt ? byHand(said, doubt) : said);
+      findings.push(sign ? aside(said, sign) : doubt ? byHand(said, doubt) : keepReason(said, PLAIN['input-bounds/schema']));
     }
     const { routes } = routesIn(file, text, tokens);
     if (!frameworkAt(root, file) && !isAside(file) && /\bbody\b/.test(text) && !/['"](?:hono|fastify|@hono\/|@fastify\/)/.test(text)) {

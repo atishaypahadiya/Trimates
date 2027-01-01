@@ -39,6 +39,8 @@ import { perFile, decode } from '../lib/isolate.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { byHand } from '../lib/by-hand.js';
+import { PLAIN } from '../lib/plain.js';
+import { keepReason } from '../lib/reasons.js';
 import { aside, proved } from '../lib/quiet.js';
 import { boundAt } from '../lib/bindings.js';
 import { parseText } from '../lib/parse.js';
@@ -374,7 +376,7 @@ export function run(root) {
         }, file),
       });
       const sign = unsure ? 'its options are built where they were not read, and they may set all of this' : c.sign ?? (isAside(file) ? ASIDE : null);
-      findings.push(sign ? aside(f, sign) : lone && missing.length === 1 ? byHand(f, 'it is Secure, HttpOnly and has a SameSite, and the name matters only where a sibling subdomain is not trusted') : f);
+      findings.push(sign ? aside(f, sign) : lone && missing.length === 1 ? byHand(f, 'it is Secure, HttpOnly and has a SameSite, and the name matters only where a sibling subdomain is not trusted') : keepReason(f, PLAIN[c.credential ? 'cookie-flags' : 'cookie-flags/other']));
     }
   });
   return { findings, run: { cookies, notes }, incomplete: gaps };
