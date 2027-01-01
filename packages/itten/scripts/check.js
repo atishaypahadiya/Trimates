@@ -91,6 +91,8 @@
 //   moves what the finding does not name (scripts/app-fix-test.js);
 // - an edit comes to a planted source where it would be wrong, or none where
 //   it is right (scripts/ready-test.js);
+// - a mended mistake that is back is not seen in the source, or is seen where
+//   it is not or where the source leaves it open (scripts/held-test.js);
 // - skills/itten does not match the repository's protocol, inspector,
 //   schemas and lockfile, its SKILL.md breaks the Agent Skills
 //   specification, or a copy of it does not run on its own
@@ -532,6 +534,12 @@ try {
   for (const f of await readyTest()) fail('App', f);
 } catch (e) {
   fail('App', `the test of edits on planted sources could not run: ${e.message.split('\n')[0]}`);
+}
+try {
+  const { run: heldTest } = await import('./held-test.js');
+  for (const f of await heldTest()) fail('App', f);
+} catch (e) {
+  fail('App', `the test of mended mistakes could not run: ${e.message.split('\n')[0]}`);
 }
 try {
   const { run: appFixTest } = await import('./app-fix-test.js');
