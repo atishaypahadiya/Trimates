@@ -113,7 +113,7 @@ describe("a run's report", () => {
           "    The edits of 1 finding                     left out: they don’t fit the code in your folder",
           "    4 smaller notes                            on /; ask for the design check of that page to see them",
           "",
-          "  /run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse. A fix that is your choice is never put in.",
+          "  /run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse on the pages it opens. A fix that is your choice is never put in.",
           "",
           "  Nothing in your folder changed.",
         ]

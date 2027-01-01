@@ -14,7 +14,7 @@ The report has one note with every route whose code never asks who is calling, s
 
 `/run` now reads up to ten pages of your running app, and tells each fix with its file, line and change. It clicks nothing, signs in nowhere, and leaves out any address that looks like it may change something.
 
-`/run fix` now tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse. A fix that is your choice is never put in.
+`/run fix` now tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse on the pages it opens. The same mistake on other pages is mended the same way, and the report says how many of those places it didn't see. A fix that is your choice is never put in.
 
 For a design point without a ready edit, `/run fix` asks your coding agent for one, and keeps it by the same measuring. It may use only the colours and sizes your app uses, and it gets no picture.
 

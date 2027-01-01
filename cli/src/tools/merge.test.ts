@@ -35,7 +35,7 @@ const plainEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filt
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args], { cwd, env: plainEnv(), stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const BRANCH = 'trimates/kerckhoffs/abc123';
 
-type Setup = { offers?: number; parts?: number; locks?: boolean; designLocks?: boolean; answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
+type Setup = { design?: number; offers?: number; parts?: number; locks?: boolean; designLocks?: boolean; answer?: Decision; mode?: SessionRules['mode']; remote?: boolean; gh?: boolean; record?: boolean | 'bare'; proof?: BranchProof; mine?: number; onAsk?: () => void };
 const GITHUB = 'https://github.com/pat/shop.git';
 const REAL_GIT = execFileSync('which', ['git']).toString().trim();
 
@@ -60,6 +60,7 @@ function setup(s: Setup = {}) {
   if (s.locks) writeFileSync(join(project, 'trimates.lock.json'), '{}');
   git(project, 'add', '-A');
   git(project, 'commit', '-q', '-am', 'Fix csp-missing in server.js:2');
+  for (let i = 0; i < (s.design ?? 0); i++) git(project, 'commit', '-q', '--allow-empty', '-m', `Fix label-loose in site.css:${i + 1}`);
   for (let i = 0; i < (s.offers ?? 0); i++) git(project, 'commit', '-q', '--allow-empty', '-m', `Take the offer for unbounded-query in api/list.js:${i + 1}`);
   for (let i = 0; i < (s.parts ?? 0); i++) git(project, 'commit', '-q', '--allow-empty', '-m', `Mend part of label-loose in site.css:${i + 1}`);
   if (s.locks) {
@@ -86,7 +87,7 @@ function setup(s: Setup = {}) {
     writeFileSync(join(bin, 'git'), `#!${process.execPath}\nconst args = process.argv.slice(2);\nconst a = args.includes('push') ? ['-c', ${JSON.stringify(`url.${origin}.pushInsteadOf=${GITHUB}`)}, ...args] : args;\nprocess.exitCode = require('node:child_process').spawnSync(${JSON.stringify(REAL_GIT)}, a, { stdio: 'inherit' }).status ?? 1;\n`, { mode: 0o755 });
   }
   const trimatesHome = join(home, '.trimates');
-  if (s.record !== false) expect(recordBranch(trimatesHome, { branch: BRANCH, commit: git(project, 'rev-parse', BRANCH), repo: project, ...(s.record === 'bare' ? {} : { proof: s.proof ?? 'proved', fixes: [CHECKED, ...Array.from({ length: s.offers ?? 0 }, (_, i) => ({ rule: 'unbounded-query', where: `api/list.js:${i + 1}`, checked: { routes: [], answers: [], read: 'erlang' as const }, offer: 'A list shows at most 200 rows.' }))], compared: COMPARED }) })).toBeUndefined();
+  if (s.record !== false) expect(recordBranch(trimatesHome, { branch: BRANCH, commit: git(project, 'rev-parse', BRANCH), repo: project, ...(s.record === 'bare' ? {} : { proof: s.proof ?? 'proved', fixes: [CHECKED, ...Array.from({ length: s.design ?? 0 }, (_, i) => ({ rule: 'label-loose', where: `site.css:${i + 1}`, checked: { routes: [], answers: [], measured: { pages: ['/'], widths: [390], beside: [] } } })), ...Array.from({ length: s.offers ?? 0 }, (_, i) => ({ rule: 'unbounded-query', where: `api/list.js:${i + 1}`, checked: { routes: [], answers: [], read: 'erlang' as const }, offer: 'A list shows at most 200 rows.' }))], compared: COMPARED }) })).toBeUndefined();
   const ghLog = join(temp('gh'), 'calls.jsonl');
   if (s.gh !== false) {
     writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), prompt: process.env.GH_PROMPT_DISABLED, repo: process.env.GH_REPO ?? null }) + '\\n');\nconsole.log('https://github.com/pat/shop/pull/7');\n`);
@@ -132,6 +133,13 @@ describe('merge_run', () => {
     const { argv } = ghCalls()[0]!;
     expect(argv[argv.indexOf('--title') + 1]).toBe(title);
     expect(argv.at(-1)).toContain(`These change what the app's users get, and each was offered and taken on its own:\n- unbounded-query at api/list.js:1: "A list shows at most 200 rows."`);
+  });
+
+  it('calls fixes security findings only where all of them are', async () => {
+    const { ctx, ghCalls } = setup({ design: 2 });
+    await merge(ctx, { branch: BRANCH });
+    const { argv } = ghCalls()[0]!;
+    expect(argv[argv.indexOf('--title') + 1]).toBe('Fix 3 findings');
   });
 
   it('names an edit that mends a part apart from the fixes in the title', async () => {

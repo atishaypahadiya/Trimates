@@ -318,7 +318,7 @@ describe('start_run', () => {
       expect(readFileSync(join(project, 'site.css'), 'utf8')).toBe(CSS);
       expect(git(project, 'status', '--porcelain')).toBe('');
       expect(git(project, 'rev-parse', 'HEAD')).toBe(head);
-      expect(forModel).toContain('/run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse. A fix that is your choice is never put in.');
+      expect(forModel).toContain('/run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse on the pages it opens. A fix that is your choice is never put in.');
       expect(forModel).not.toMatch(/16px|tan\b/);
       const id = readdirSync(join(home, '.trimates', 'runs'))[0]!;
       const record = JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8')) as RunRecord;

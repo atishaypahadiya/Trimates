@@ -95,7 +95,7 @@ export const mergeRun: Tool = {
     const parts = mends.filter((s) => s.startsWith(PART_SUBJECT)).length;
     const mended = fixes - offers - parts;
     const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
-    const said = [mended && `fix ${counted(mended, `${state.checked?.some((f) => f.checked.read) ? '' : 'security '}finding`)}`, parts && `mend part of ${parts}${mended ? ' more' : ` finding${parts === 1 ? '' : 's'}`}`, offers && `take ${counted(offers, 'offer')}`].filter((x): x is string => Boolean(x)).join(' and ');
+    const said = [mended && `fix ${counted(mended, `${state.checked?.some((f) => f.checked.read || f.checked.measured) ? '' : 'security '}finding`)}`, parts && `mend part of ${parts}${mended ? ' more' : ` finding${parts === 1 ? '' : 's'}`}`, offers && `take ${counted(offers, 'offer')}`].filter((x): x is string => Boolean(x)).join(' and ');
     const title = fixes <= 1 ? (mends[0] ?? subjects[0]!) : `${said[0]!.toUpperCase()}${said.slice(1)}`;
     const body = [checkedText(state), '', listed(state.fixes)].join('\n');
     const yes = await asked(
