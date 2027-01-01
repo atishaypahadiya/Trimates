@@ -74,3 +74,16 @@ export function lockedPackages(file, text) {
   }
   return null;
 }
+
+// What the package manager that wrote a lockfile calls adding a package, and
+// where it is told a version for a package that another one pulls in.
+const TOOLS = [
+  [/^(?:package-lock|npm-shrinkwrap)\.json$/, 'npm install', 'an overrides entry'],
+  [/^pnpm-lock\.yaml$/, 'pnpm add', 'an overrides entry for pnpm'],
+  [/^yarn\.lock$/, 'yarn add', 'a resolutions entry'],
+  [/^bun\.lockb?$/, 'bun add', 'an overrides entry'],
+];
+export function installing(file) {
+  const [, add, over] = TOOLS.find(([re]) => re.test(posix.basename(file))) ?? TOOLS[0];
+  return { add, over, npm: add === 'npm install' };
+}

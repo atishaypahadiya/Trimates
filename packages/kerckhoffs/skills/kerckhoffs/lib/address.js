@@ -119,3 +119,26 @@ export function ofMessage(tokens, i) {
 export function alsoInHeader(tokens, name) {
   return tokens.some((t, k) => isName(t, 'headers') && isPunct(tokens[k + 1], ':') && isPunct(tokens[k + 2], '{') && has(tokens, (x) => x?.type === 'name' && x.value === name, k + 3, closing(tokens, k + 2)));
 }
+
+// The line where a name is read from the query of the page's or the request's
+// own address, as const token = useSearchParams().get('token'), or null.
+export function fromAddress(tokens, i, name) {
+  const madeBy = (n, k0) => { const d = tokens.findLastIndex((t, k) => k < k0 && isName(t, n) && (isPunct(tokens[k + 1], '=') || isPunct(tokens[k - 1], '[') && isPunct(tokens[k + 1], ']') && isPunct(tokens[k + 2], '=') || isPunct(tokens[k - 1], '[') && isPunct(tokens[k + 1], ','))); return d < 0 ? null : tokens.slice(d + 1, endOf(tokens, d + 3) + 1); };
+  const d = tokens.findLastIndex((t, k) => k < i && isName(t, name) && isPunct(tokens[k + 1], '=') && isName(tokens[k - 1], ['const', 'let']));
+  if (d < 0) return null;
+  const end = endOf(tokens, d + 2);
+  const g = tokens.findIndex((t, k) => k > d && k <= end && isName(t, 'get') && isPunct(tokens[k - 1], '.') && isPunct(tokens[k + 1], '('));
+  // Nothing else may stand in its place: token = params.get('token') and no more.
+  if (g < 0 || closing(tokens, g + 1) !== end) return null;
+  const isQuery = (toks) => toks?.some((t) => isName(t, ['searchParams', 'useSearchParams', 'URLSearchParams']));
+  const from = tokens.slice(d + 2, g - 1);
+  return isQuery(from) || from.length === 1 && from[0].type === 'name' && isQuery(madeBy(from[0].value, d)) ? tokens[d].line : null;
+}
+
+// The name of a picture's address that token i sets a parameter of, or null.
+// A browser asks for a picture with no header of the page's own.
+const PICTURE = /^(?:img|image|thumb|thumbnail|avatar|poster|icon|cover)(?:_?(?:url|uri|src|link))$/i;
+export function ofPicture(tokens, i) {
+  const name = isName(tokens[i], 'searchParams') ? tokens[i - 2] : isPunct(tokens[i - 1], '=') || isPunct(tokens[i - 1], ':') ? tokens[i - 2] : null;
+  return name?.type === 'name' && PICTURE.test(name.value) ? name.value : null;
+}

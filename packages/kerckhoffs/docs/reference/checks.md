@@ -186,6 +186,8 @@ never erases it: such a write (create, update or delete) is an error
 whatever the brief declares, and such a read on a path the brief
 declares public or public-read is info; both quote the brief's access
 and reason.
+A grant that only reads, under a comment that says no more than that everyone
+may, is an error like the others, and the text quotes the comment.
 A Realtime Database grant also overrides every narrower rule below it,
 and the finding names them. A test-mode rule whose date has passed denies
 every client: it is a note, not a finding. So is an allow written directly
@@ -701,7 +703,8 @@ are this machine's, and a fresh clone's git add takes the file in.
 What counts as a secret:
   - in any text file: a key its issuer documents as secret (lib/keys.js:
     Stripe secret and restricted keys, Supabase secret keys, a
-    service_role JWT), error;
+    service_role JWT), error; a warning for a test-mode key, and for a
+    private key in an example file;
   - in an .env file, a file a compose file names as an env_file, or a
     compose service's environment: a variable whose name says secret (as
     in secret-public-prefix) with a value,
@@ -1215,7 +1218,8 @@ lib/headers.js: what each project's own configuration sets. Seven checks:
   frame-ancestors  HDR-03  a header CSP without frame-ancestors
                            (X-Frame-Options alone is not relied upon;
                            a meta CSP cannot carry it)
-  hsts             HDR-04  Strict-Transport-Security under a year
+  hsts             HDR-04  Strict-Transport-Security with no period or 0;
+                           a warning for one under a year
   nosniff          HDR-05  no X-Content-Type-Options: nosniff
   referrer-policy  HDR-06  none, or one weaker than
                            strict-origin-when-cross-origin
@@ -1565,7 +1569,7 @@ and leaves reachability to the owner (reference/07-dependencies.md).
 
 - **Check ids:** `dependency-advisory`.
 - **Rule ids in the source:** `DEP-01`.
-- **Severity values in the source:** `error`.
+- **Severity values in the source:** `warning`.
 
 ### Header comment
 
@@ -1583,6 +1587,10 @@ for those, and both checks may name the same advisory.
          11.x for CVE-2025-29927, which names the nearest fixed
          version). Each is critical or high on GitHub, and DEP-01 treats
          a known advisory as overdue.
+  warning  the same, where the project's own files show that no code that
+         runs loads the package (no import, or one in a comment, a test, a
+         script run by hand or of its types alone), or that what the
+         advisory needs is not there; the text says which.
 Whether the code reaches the vulnerable part is not judged. A lockfile
 that stands among a project's tests, or that package.json has left behind,
 is to be checked by hand.

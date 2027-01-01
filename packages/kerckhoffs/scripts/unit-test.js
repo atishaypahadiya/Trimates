@@ -3547,7 +3547,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const C = 'secret-fallback';
   const of = (line, more = {}) => ({ 'src/config.js': `${line}\n`, ...more });
   const jwt = "export const secret = process.env.JWT_SECRET || 'made-in-dev';";
-  for (const [name, value] of [['JWT_EXPIRES_IN', '7d'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45']]) says(C, `${name} is about a secret, which only its name says`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
+  says(C, 'JWT_EXPIRES_IN with a length of time is no secret', of("export const x = process.env.JWT_EXPIRES_IN || '7d';"), 'nothing');
+  for (const [name, value] of [['JWT_EXPIRES_IN', 'made-in-dev'], ['API_KEY_PREFIX', 'db_id_'], ['PASSWORD_RESET_TTL_MINUTES', '45']]) says(C, `${name} is about a secret, which only its name says`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
   for (const [name, value] of [['JWT_SECRET_ID', 'k3Jx9QpL2vTz'], ['JWT_SECRET_ID', '7'], ['API_KEY_PREFIX', 'k3Jx9QpL2vTz'], ['JWT_ISSUER', 'k3Jx9QpL2vTz'], ['SECRET_IN', 'made-in-dev'], ['JWT_ALG', 'k3Jx9QpL2vTz']]) says(C, `${name} with a value that its name does not fit`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
   for (const [name, value] of [['JWT_ISSUER', 'https://shop.example'], ['JWT_ALG', 'HS256'], ['JWT_EXPIRES_IN', '3600']]) says(C, `${name} with one that it fits`, of(`export const x = process.env.${name} || '${value}';`), 'by hand');
   says(C, 'a length of time under the name of a secret', of("export const x = process.env.JWT_REFRESH || '30 days';"), 'by hand');
@@ -3651,7 +3652,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   says(C, 'the same, said by the function', at("function unsubscribeUrl(token) { const u = new URL('/x', base); u.searchParams.set('token', token); return u; }"), 'by hand');
   says(C, 'the same, said by the address it is set on', at("function send(token) { const u = new URL('/alerts/verify', base); u.searchParams.set('token', token); return mail(u); }"), 'by hand');
   says(C, 'a token set on any other address', at("function send(token) { const u = new URL('/auth/callback', base); u.searchParams.set('token', token); return go(u); }"), 'problem');
-  says(C, 'a key to an API on such a path', at('const u = `${site}/verify?api_key=${apiKey}`;'), 'problem');
+  says(C, 'a key to an API on such a path', at('const u = `${site}/verify?api_key=${apiKey}`;\nconst r = fetch(base, { headers: { "x-api-key": apiKey } });'), 'problem');
+  says(C, 'the same, where no header was seen to do', at('const u = `${site}/verify?api_key=${apiKey}`;'), 'by hand');
   says(C, "a record's id called session", at('fetch(`/api/chats?sessionId=${sessionId}`);'), 'by hand');
   says(C, "the visitor's own session", at('const sessionId = req.cookies.sid;\nfetch(`/api/me?sessionId=${sessionId}`);'), 'problem');
   says(C, 'the session a sign-in just made', at('const session = await signIn(email, password);\nres.redirect(`/home?session_id=${session.sessionId}`);'), 'problem');
@@ -3936,13 +3938,83 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const clear = many[0]?.kerckhoffs.advisory.clearIn;
   ok(`${A} tells: several advisories of one pin are one place, and named`, many.length === 1 && /The table has \d+ more advisories for the same pin: GHSA-/.test(many[0].message) && !/more place|package-lock\.json:3.*package-lock\.json:3/.test(many[0].message) && many[0].where.locations.length === 1 && many[0].kerckhoffs.same.length > 1, many.map((f) => f.message).join(' | '));
   const table = readTable().rows.filter((r) => r.package === 'next');
-  ok(`${A} tells: the version to go to is one that no advisory covers`, clear && table.every((r) => advisoryCovers(r, clear) === null) && many[0].message.includes(`upgrade to ${clear} or later`) && many[0].kerckhoffs.fix.note.includes(`next@^${clear}`), `${clear}: ${many[0]?.message}`);
+  ok(`${A} tells: the version to go to is one that no advisory covers`, clear && table.every((r) => advisoryCovers(r, clear) === null) && many[0].message.includes(`upgrade to ${clear} or later`) && many[0].kerckhoffs.fix.note.includes(`next@${clear}`), `${clear}: ${many[0]?.message}`);
   ok(`${A} tells: a version one advisory is fixed in may be covered by another`, many[0].kerckhoffs.same.concat(many).some((f) => /other advisories in the table cover /.test(f.message)), many[0]?.message);
   const first = JSON.stringify({ lockfileVersion: 1, dependencies: { asks: { version: '1.0.0', requires: { jsonwebtoken: '^8.5.1' } }, jsonwebtoken: { version: '8.5.1' } } }, null, 2);
   tells(A, 'the line that pins a package, where another asks for it first', { 'package-lock.json': first }, new RegExp(`package-lock\\.json:${first.split('\n').findLastIndex((l) => l.includes('"jsonwebtoken"')) + 1} pins jsonwebtoken 8\\.5\\.1`));
   const pinned = { 'package-lock.json': lock({ 'node_modules/next': { version: '14.2.24' } }) };
   tells(A, 'a lockfile that package.json has left behind, beside one that answers it', { 'package.json': wants('^99.0.0'), ...pinned, 'pnpm-lock.yaml': "lockfileVersion: '9.0'\npackages:\n  next@99.0.1:\n    resolution: {}\n" }, /^info Check by hand: .*holds 14\.2\.24, so the lockfile is out of date, and pnpm-lock\.yaml beside it answers/, /^error/);
   tells(A, 'the same lockfile where package.json asks for what it holds', { 'package.json': wants('^14.2.0'), ...pinned }, /^error /, /out of date/);
+
+  {
+    const X = { 'package.json': '{"name":"told","private":true,"dependencies":{"axios":"^1.11.0"}}', 'package-lock.json': lock({ 'node_modules/axios': { version: '1.11.0' } }) };
+    const idle = (name, more, re) => tells(A, `axios, ${name}`, { ...X, ...more }, re);
+    idle('that a source imports', { 'src/a.js': "import axios from 'axios';\nexport const f = () => axios.get('https://a.example');\n" }, /^error .*is not judged/);
+    idle('that nothing imports', { 'src/a.js': 'export const f = 1;\n' }, /^warning .*A warning and not an error: no file of the project that was read loads it\./);
+    idle('in a folder that holds no code', {}, /^error /);
+    idle('with its import commented out', { 'src/a.ts': "export const f = 1;\n// import { isAxiosError } from 'axios'\n" }, /^warning .*its import at src\/a\.ts:2 is commented out/);
+    idle('with its types alone', { 'src/a.d.ts': "import type { AxiosResponse } from 'axios';\nexport type B = AxiosResponse;\n" }, /^warning .*src\/a\.d\.ts:1 imports only its types/);
+    idle('with a value beside the types', { 'src/a.ts': "import type { AxiosResponse } from 'axios';\nconst axios = require('axios');\n" }, /^error /);
+    idle('that is loaded as it runs', { 'src/a.js': "export const f = async () => (await import('axios')).default.get('/');\n" }, /^error /);
+    idle('that a test alone loads', { 'test/a.test.js': "import axios from 'axios';\n" }, /^warning .*only tests and tools .*test\/a\.test\.js:1/);
+    idle('that a script run by hand loads', { 'tools/seed.ts': "import axios from 'axios';\naxios.get('https://a.example');\n" }, /^warning .*only tools\/seed\.ts:1 loads it, by its name a script/);
+    idle('that such a script loads, where the app loads the script', { 'tools/seed.ts': "import axios from 'axios';\nexport const f = () => axios.get('https://a.example');\n", 'src/a.ts': "import { f } from '../tools/seed';\nf();\n" }, /^error /);
+    idle('named in a settings file', { 'build.config.json': '{"external":["axios"]}' }, /^error /);
+    idle('named in a page', { 'src/a.vue': "<script>\nimport axios from 'axios';\n</script>\n" }, /^error /);
+    const through = { ...X, 'package.json': '{"name":"told","private":true,"dependencies":{"sheets":"1.0.0"}}', 'package-lock.json': lock({ 'node_modules/axios': { version: '1.11.0' }, 'node_modules/sheets': { version: '1.0.0', dependencies: { axios: '^1.0.0' } } }) };
+    tells(A, 'axios, that a package the app loads asks for', { ...through, 'src/a.js': "import 'sheets';\n" }, /^error /);
+    tells(A, 'axios, that a package nothing loads asks for', { ...through, 'src/a.js': 'export const f = 1;\n' }, /^warning .*sheets, which asks for it too, is loaded by no code that runs either/);
+    const { askers } = await import('../lib/package-use.js');
+    const by = (file, text) => [...(askers(file, text).get('axios') ?? [])].join();
+    ok('package use: who asks for a package, in a lockfile of yarn and of pnpm', by('yarn.lock', 'axios@^1.0.0:\n  version "1.11.0"\n\n"@a/sheets@^1.0.0":\n  version "1.0.0"\n  dependencies:\n    axios "^1.0.0"\n') === '@a/sheets' && by('pnpm-lock.yaml', "packages:\n\n  axios@1.11.0:\n    resolution: {}\n\nsnapshots:\n\n  '@a/sheets@1.0.0':\n    dependencies:\n      axios: 1.11.0\n") === '@a/sheets');
+    tells(A, 'axios, in a lockfile of pnpm, that a loaded package asks for', { 'package.json': through['package.json'], 'pnpm-lock.yaml': "lockfileVersion: '9.0'\npackages:\n\n  axios@1.11.0:\n    resolution: {}\n\n  sheets@1.0.0:\n    resolution: {}\n\nsnapshots:\n\n  sheets@1.0.0:\n    dependencies:\n      axios: 1.11.0\n", 'src/a.js': "import 'sheets';\n" }, /^error /);
+
+    const J = (more) => ({ 'package.json': '{"name":"told","private":true,"dependencies":{"jsonwebtoken":"^8.5.1"}}', 'package-lock.json': lock({ 'node_modules/jsonwebtoken': { version: '8.5.1' } }), ...more });
+    const signs = "const jwt = require('jsonwebtoken');\nexports.f = (u) => jwt.sign({ id: u.id }, process.env.SECRET);\n";
+    tells(A, 'an advisory on pairs of keys, where a shared secret signs', J({ 'src/a.js': signs }), /^warning .*it only concerns tokens signed with a pair of keys.*tokens are handled at src\/a\.js:1/);
+    tells(A, 'the same advisory, where a pair of keys signs', J({ 'src/a.js': signs.replace('SECRET)', "SECRET, { algorithm: 'RS256' })") }), /^error /);
+    tells(A, 'the same advisory, where the key is a private one by its name', J({ 'src/a.js': signs, '.env.example': 'JWT_PRIVATE_KEY=\n' }), /^error /);
+
+    const desk = (pkg) => ({ 'package.json': JSON.stringify({ name: 'told', private: true, ...pkg }), 'package-lock.json': lock({ 'node_modules/next': { version: '14.2.24', dev: true } }) });
+    tells(A, 'next, that a desktop app is built with', desk({ main: 'electron/main.js', devDependencies: { next: '14.2.24', electron: '43.0.0' } }), /^warning .*package\.json lists next under devDependencies and starts a desktop app/);
+    tells(A, 'next under devDependencies of a site', desk({ main: 'index.js', devDependencies: { next: '14.2.24' } }), /^error /);
+    tells(A, 'next, that the desktop app ships', desk({ main: 'electron/main.js', dependencies: { next: '14.2.24' }, devDependencies: { electron: '43.0.0' } }), /^error /);
+  }
+
+  {
+    const R = 'secret-in-repo';
+    const { generateKeyPairSync } = await import('node:crypto');
+    const pem = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).trim().split('\n');
+    const url = (password, user = 'shop') => ({ 'config/db.js': `module.exports = 'mongodb+srv://${user}:${password}@shop.a1b2c.mongodb.net/shop';\n` });
+    ok(`${R} tells: nothing of an address whose password is a name in angle brackets`, !told(R, url('<password>', '<username>')).length);
+    tells(R, 'an address with a name in angle brackets beside a password', url('kR7xQ2mVb9Lp', '<username>'), /^error .*can connect to the database/);
+    tells(R, 'a password with angle brackets in it', url('kR7<x>Q2mVb9Lp'), /^error /);
+
+    const job = (name, run) => `  ${name}:\n    runs-on: ubuntu-latest\n    env:\n      SIGNING_KEY: |\n${pem.map((l) => `        ${l}`).join('\n')}\n    steps:\n      - name: Go\n        run: ${run}\n`;
+    const flow = (jobs) => ({ '.github/workflows/a.yml': `name: a\non: push\njobs:\n${jobs}` });
+    tells(R, 'a private key given to a job that runs tests', flow(job('check', 'npm test')), /^info Check by hand: .*given to the job check of a CI workflow, which runs tests \(\.github\/workflows\/a\.yml:13\)/);
+    tells(R, 'one given to a job that deploys, beside one that runs tests', flow(`${job('ship', './deploy.sh')}  check:\n    steps:\n      - run: npm test\n`), /^error /);
+    tells(R, 'one given to a job that runs tests and deploys', flow(job('ship', 'npm test && ./deploy.sh')), /^error /);
+
+    tells(R, 'one given to a job that tests and puts a report on GitHub Pages', flow(`${job('ship', 'npm test')}      - name: Publish the report to GitHub Pages\n        uses: a/pages-deploy-action@v4\n`), /^info .*which runs tests/);
+    tells(R, 'one given to a job that tests, puts a report on GitHub Pages and copies the app to a server', flow(`${job('ship', 'npm test')}      - uses: a/pages-deploy-action@v4\n      - run: scp -r dist a@shop.example.com:/srv # not GitHub Pages\n`), /^error /);
+    const env = (line) => ({ '.env': `${line}\n` });
+    ok(`${R} tells: nothing of a JDBC address with no password`, !told(R, env('DATABASE_URL=jdbc:postgresql://db.shop.example.com:5432/shop')).length);
+    tells(R, 'one with a password', env('DATABASE_URL=jdbc:postgresql://db.shop.example.com:5432/shop?user=a&password=kR7xQ2mVb9Lp'), /sets DATABASE_URL|connection string/);
+    tells(R, 'words that ask to be changed', env('JWT_SECRET=dev-jwt-secret-change-me-in-production'), /^info .*reads like one left there to be filled in/, /own machine/);
+    tells(R, 'random letters beside such words', env('JWT_SECRET=change-me-kR7xQ2mVb9Lp4'), /sets JWT_SECRET/, /left there to be filled in/);
+
+    const set = (value) => `SIGNING_KEY="${value}"\n`;
+    tells(R, 'a private key in an example file', { '.env.example': set(pem.join('\\n')) }, /^warning .*an example to copy.*Leave the value empty there/, /add the file to|git rm/);
+    tells(R, 'a private key in an environment file', { '.env.production': set(pem.join('\\n')) }, /^error /);
+    tells('live-key-in-tests', 'its own reason, where it is left to a person', { 'test/a.test.js': `const key = 'sk_live_${'aB3xK9'.repeat(4)}Zq';\n` }, /^info .*whether this one was ever issued was not seen/, /reports of this check/, { measured: true });
+    tells('dockerfile-copies-env', 'its own reason, where it is left to a person', { Dockerfile: 'FROM node:24\nCOPY . .\n', '.env.test': 'API_TOKEN=aB3xK9aB3xK9\n' }, /^info .*what the values in \.env\.test open/, /reports of this check/, { measured: true });
+    tells('auth-implicit-flow', 'that the code works in one browser only', { 'src/a.js': "import { createClient } from '@supabase/supabase-js';\nexport const s = createClient(u, k, { auth: { flowType: 'implicit' } });\n" }, /only in the browser that asked/);
+    const stripe = (mode) => `STRIPE_SECRET_KEY=sk_${mode}_KERCKHOFFSFIXTURENOTAKEY0123\n`;
+    tells(R, 'a test-mode key', { '.env': stripe('test') }, /^warning .*in the test account alone/);
+    tells(R, 'a live key', { '.env': stripe('live') }, /^error /, /test account/);
+    tells(R, 'a live key in an example file', { '.env.example': stripe('live') }, /^error .*leave the value empty in the example file/, /add the file to|git rm/);
+  }
 
   const H = 'csp-missing';
   const page = { 'pages/login.js': "export default () => fetch('/login', { method: 'POST' });\n" };
@@ -3985,10 +4057,78 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   ok("nosniff tells: nothing of a test's server, where the app's own settings send the header with all", !told('nosniff', all).length);
   tells('nosniff', "a test's server, where no code of the app does", stub, /The server at test\/stub\.test\.js:2 sets no X-Content-Type-Options, and no other file that was read sets one/, /The project sets no/);
 
+  {
+    const hsts = (value) => ({ 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Strict-Transport-Security', value }] }] }) });
+    tells('hsts', 'a period of one day', hsts('max-age=86400'), /^warning .*max-age=86400 \(1 day\), under the year .*Whoever comes back within that time is protected/, /1 days/);
+    tells('hsts', 'a period of nothing', hsts('max-age=0'), /^error .*tells browsers to forget/);
+    tells('hsts', 'no period', hsts('includeSubDomains'), /^error .*no max-age, so browsers ignore it/);
+
+    const W = 'view-bypasses-rls';
+    const view = (query) => ({ 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.notes (id uuid primary key, topic_id uuid, user_id uuid, status text, hidden boolean, email text, body text);\nalter table public.notes enable row level security;\ncreate view public.shown as ${query};\n` });
+    tells(W, 'totals for each group', view('select n.topic_id, (count(*))::integer as total from public.notes n group by n.topic_id'), /^error /);
+    tells(W, 'chosen rows', view("select id, body from public.notes n where ((n.status = 'published'::text) and (n.body is not null))"), /^error .*can read every row it returns: id, body, of the rows its own where lets through\. Where that is not meant for everyone, recreate/);
+    tells(W, 'chosen rows with all columns', view("select * from public.notes where status = 'published'"), /^error .*the columns its query selects, of the rows/);
+    tells(W, 'every row', view('select id, body from public.notes'), /^error /);
+    tells(W, 'a where inside a part of it alone', view('select id, (select count(*) from public.notes x where x.hidden) as n from public.notes'), /^error /);
+    tells(W, 'chosen rows and a union with all', view("select id, body from public.notes where status = 'published' union select id, body from public.notes"), /^error /);
+    tells(W, 'chosen accounts', view("select id, email from auth.users where email is not null"), /^error /);
+
+    const C = 'privilege-column-writable';
+    const grants = (asks) => ({ 'supabase/config.toml': '[auth]\nenable_signup = true\n', 'supabase/migrations/20260101000000_a.sql': `create table public.user_roles (id uuid primary key, user_id uuid, role text);\nalter table public.user_roles enable row level security;\ncreate function public.is_boss() returns boolean language sql security definer as $$ select exists (select 1 from public.user_roles where user_id = auth.uid() and role = 'super_admin'); $$;\ncreate function public.is_here() returns boolean language sql security definer as $$ select exists (select 1 from public.user_roles where user_id = auth.uid()); $$;\ncreate policy "give" on public.user_roles for insert to authenticated with check ((select ${asks}() as "${asks.split('.')[1]}"));\n` });
+    ok(`${C} tells: nothing where the policy asks for an admin by a call with a name given to its answer`, !told(C, grants('public.is_boss')).length);
+    tells(C, 'a call written the same way that asks for no right', grants('public.is_here'), /^error .*lets authenticated insert/);
+
+    const F = 'firebase-open-rules';
+    const poems = (comment, allow = 'read', path = 'poems/{id}') => ({ 'firestore.rules': `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /${path} {\n${comment}      allow ${allow}: if true;\n    }\n  }\n}\n` });
+    tells(F, 'a read under a comment that says everyone may', poems('      // Anyone can read poems.\n'), /^error .*The comment at firestore\.rules:5 says "Anyone can read poems\.", and a comment holds nobody back/);
+    tells(F, 'a read with no comment', poems(''), /^error /);
+    tells(F, 'a read under a comment of something else', poems('      // Poems, by id.\n'), /^error /);
+    tells(F, 'a read that is open for now', poems('      // Anyone can read, for now. TODO close this.\n'), /^error /);
+    for (const c of ['Anyone signed in can read.', 'Anyone can read if they are a member.', 'Only the owner. Anyone can read.', 'Anyone can read for now.']) tells(F, `a read under the comment: ${c}`, poems(`      // ${c}\n`), /^error /, /The comment at/);
+    tells(F, 'a read under two lines of comment', poems('      // Signed in users only.\n      // Anyone can read.\n'), /^error /, /The comment at/);
+    tells(F, 'a write under such a comment', poems('      // Anyone can read and write poems.\n', 'read, write'), /^error /);
+  }
+
+  {
+    const N = 'nosniff';
+    const own = (how, name = 'test/a.test.js') => ({ [name]: `import { createServer } from 'node:http';\nconst s = createServer((req, res) => res.end('{}'));\n${how}\n` });
+    const nothing = (check, name, files) => { const all = told(check, files); ok(`${check} tells: nothing of ${name}`, !all.length, all.map((f) => f.message).join(' | ')); };
+    nothing(N, 'a server inside a test, on a port the system picks', own('s.listen(0, () => {});'));
+    nothing(N, 'the same, with the port in an object', own('s.listen({ port: 0 });'));
+    nothing(N, 'a server inside a test, for this machine alone', own("s.listen(4100, '127.0.0.1');"));
+    nothing(N, 'a server inside a test that never listens', own(''));
+    tells(N, 'a server of a test that it hands on', own('export default s;'), /test\/a\.test\.js:2/);
+    tells(N, 'two servers of a test, one on a port of its own', own('s.listen(0); t.listen(3000);'), /test\/a\.test\.js:2/);
+    tells(N, 'the same server in the app', own('s.listen(0);', 'src/a.js'), /src\/a\.js:2/);
+    const both = (by) => ({ 'src/a.js': `import { request } from 'node:http';\nimport { createServer } from '${by}';\ncreateServer((c) => c.end()).listen(3000);\n` });
+    nothing(N, 'a server of plain sockets', both('node:net'));
+    tells(N, 'a server of HTTP, written the same way', both('node:https'), /src\/a\.js:3/);
+
+    const site = { 'public/index.html': '<html><form method="post" action="/login"></form></html>', 'src/a.js': node('') };
+    tells(H, 'a policy in the settings of SvelteKit', { ...site, 'svelte.config.js': "export default { kit: {\n  csp: { directives: { 'script-src': ['self'] } },\n} };\n" }, /^info .*svelte\.config\.js:2 sets one/);
+    tells(H, 'settings of SvelteKit without one', { ...site, 'svelte.config.js': 'export default { kit: {} };\n' }, /no other file that was read sets one/);
+    tells(H, 'a policy put in a table of headers by its name', { ...site, 'src/b.js': "export const add = (headers) => { headers['Content-Security-Policy'] = made(); };\n" }, /^info .*src\/b\.js:1 sets one/);
+
+    const list = (value, before = '') => ({ ...page, 'next.config.js': `${before}module.exports = {\n  async headers() { return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: ${value} }] }]; },\n};\n` });
+    tells(H, 'a policy of a joined list', list(`["default-src 'self'", "script-src 'self' 'unsafe-inline'"].join('; ')`), /^warning .*without object-src 'none' or base-uri 'none'/, /not written out/);
+    tells(H, 'the same under a name', list('POLICY', `const POLICY = ["default-src 'self'", "img-src *"].join('; ');\n`), /without object-src/, /not written out/);
+    tells(H, 'a list with a part that is not written out', list("[\"default-src 'self'\", more].join('; ')"), /^info .*to a value that is not written out there/);
+    tells(H, 'a name that is given two values', list('POLICY', "let POLICY = \"default-src 'self'\";\nPOLICY = more;\n"), /^info .*not written out there/);
+    nothing(H, 'a joined list that closes the page', list(`["default-src 'self'", "object-src 'none'", "base-uri 'none'"].join('; ')`));
+
+    const two = (more) => ({ ...site, 'src/a.js': `import express from 'express';\nconst app = express();\napp.use((req, res, next) => { res.setHeader('Content-Security-Policy', "script-src 'unsafe-inline'"); next(); });\n${more}` });
+    tells('csp-unsafe', 'a policy beside another', two("app.use((req, res, next) => { res.setHeader('Content-Security-Policy', \"default-src 'self'\"); next(); });\n"), /^info .*src\/a\.js:4 sets another policy/);
+    tells('csp-unsafe', 'a policy alone', two(''), /^warning /);
+
+    const kit = (call) => ({ 'src/a.js': `import { createServer } from 'node:http';\nexport class App {\n  start() { createServer((req, res) => this.page(req, res)).listen(3000); }\n  page(req, res) { res.type('text/html'); return ${call}; }\n}\n` });
+    tells(H, 'a library that sends the page its caller names', kit('this.render(path, res)'), /^info .*src\/a\.js:4 sends a page that its caller names/);
+    tells(H, 'an app that sends a page of its own', kit("res.render('home')"), /^warning /);
+  }
+
   const U = 'secret-in-url';
   const at = (text, more = {}) => ({ 'src/a.js': `${text}\n`, ...more });
   tells(U, 'a request that the server makes', at('export const ask = async (q) => { const r = await fetch(`https://a.example/v1?q=${q}&apikey=${process.env.MAPS_KEY}`); return r.json(); };'), /^info .*into the URL of a request.*takes a key in the address alone|^info .*take a key in the address alone/, /history|Referer/);
-  tells(U, 'the same with a secret that OAuth keeps out of addresses', at('export const ask = async (code) => { const r = await fetch(`https://a.example/token?code=${code}&client_secret=${process.env.OAUTH_SECRET}`); return r.json(); };'), /^error .*into the URL of a request/, /history|Referer/);
+  tells(U, 'the same with a secret that OAuth keeps out of addresses', at('export const ask = async (code) => { const r = await fetch(`https://a.example/token?code=${code}&client_secret=${process.env.OAUTH_SECRET}`); return r.json(); };'), /^warning .*into the URL of a request.*RFC 6749/, /history|Referer/);
   const asked = (variable) => given(`process.env.${variable}`);
   const given = (value) => at(`const API_KEY = ${value};\nexport const ask = async () => { const url = new URL('https://a.example/v1');\nurl.searchParams.set('key', API_KEY);\nreturn fetch(url); };`);
   tells(U, 'a key that the page has anyway', asked('NEXT_PUBLIC_MAPS_API_KEY'), /^info .*puts the value of API_KEY .*its variable NEXT_PUBLIC_MAPS_API_KEY has a prefix that builds it into the page/, /the secret in API_KEY/);
@@ -4002,6 +4142,23 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(U, 'a page the visitor is sent to', at("app.get('/cb', async (c) => { const { token } = await signIn(c); return c.redirect(`${site}/home?token=${token}`); });"), /^error .*line 1 sends the visitor's browser there.*history/, /Referer/);
   tells(U, 'a token made anew for one link', at("export function open(user) {\n  const token = randomBytes(24).toString('hex');\n  waiting.set(token, user.id);\n  return { url: `${site}/app/from-phone?token=${token}` };\n}"), /^info .*line 2 makes the token anew/);
   tells(U, 'a token that the file did not make', at("export function open(user) {\n  const token = user.token;\n  return { url: `${site}/app/from-phone?token=${token}` };\n}"), /^error /);
+  const keyed = (line) => at(`${line}\nexport const ask = (apiKey) => { const url = new URL(base);\nurl.searchParams.set('apikey', apiKey);\nreturn url; };`);
+  tells(U, 'a key in an address that a function gives back', keyed(''), /^info .*whether this one takes it another way cannot be read from the code/);
+  tells(U, 'the same key, which the file also sends in a header', keyed("export const other = (apiKey) => fetch(base, { headers: { 'x-api-key': apiKey } });"), /^error /);
+  tells(U, 'a key in the address of a POST', at("export const ask = (accessToken, body) => fetch(`${BASE}/v2/orders?access_token=${accessToken}`, { method: 'POST', body });"), /^info .*cannot be read from the code/);
+  tells(U, "a key in the address of the project's own server", at("export const ask = (accessToken) => fetch(`/api/orders?access_token=${accessToken}`, { method: 'POST' });"), /^error /);
+  const pass = (scheme) => at(`export const open = (token) => ({ url: \`\${${scheme}}://oauth?\${new URLSearchParams({ token })}\` });`);
+  tells(U, 'a pass in an address that begins with the scheme of an app', pass('APP_SCHEME'), /^info .*into an address that opens an app.*begins with APP_SCHEME/, /proxies write/);
+  tells(U, 'the same behind a protocol', pass('PROTOCOL'), /^error /);
+  const down = (line) => ({ 'src/Page.jsx': `export function Page() {\n  const [params] = useSearchParams();\n  ${line}\n  return fetch(\`/files?token=\${token}\`);\n}\n` });
+  tells(U, "a token that the page's own address brought", down("const token = params.get('token');"), /^info .*line 3 reads it from an address/);
+  tells('pii-in-url', "an email that the page's own address brought", { 'src/Page.jsx': down("const email = params.get('email');")['src/Page.jsx'].replace('token=${token}', 'email=${email}') }, /^info .*line 3 reads it from an address/);
+  tells('pii-in-url', 'an email from a form', { 'src/Page.jsx': down("const email = form.get('email');")['src/Page.jsx'].replace('token=${token}', 'email=${email}') }, /^warning /);
+  tells(U, 'a token from elsewhere', down("const token = params.get('token') ?? session.token;"), /^error /);
+  tells(U, 'a token that a store holds', down("const token = store.get('token');"), /^error /);
+  const seen = (name) => at(`export const show = (video, token) => { const ${name} = new URL(video.path, base);\n${name}.searchParams.set('token', token);\nreturn { ${name}: ${name}.toString() }; };`);
+  tells(U, 'a token in the address of a picture', seen('thumbnailUrl'), /^info .*added to thumbnailUrl, by its name the address of a picture/);
+  tells(U, 'a token in another address', seen('homeUrl'), /^error /);
   const none = (name, files) => { const all = told(U, files); ok(`${U} tells: nothing of ${name}`, !all.length, all.map((f) => f.message).join(' | ')); };
   tells(U, 'an otpauth address in two pieces', at("const uri = `otpauth://totp/${encodeURIComponent(label)}` + `?secret=${secret}` + `&digits=6`;"), /^info .*into an address that opens an app/, /proxies write|history/);
   none('a form that is the body of a request', at("fetch(url, { method: 'POST', body: `username=a&password=${PASSWORD}` });"));
@@ -4016,7 +4173,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   none('the params of a message', at("agent.send({ jsonrpc: '2.0', method: 'session/prompt', params: { sessionId, prompt } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }));
   tells(U, 'the params of a method, where a client that reads params is installed', at("bot.ask({ method: 'sendMessage', params: { token } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }), /^info .*no HTTP call was seen to take that object/);
   tells(U, 'params, where code of the project makes a query of such an object', at('ask({ params: { token } });', { 'src/ask.js': 'export const ask = ({ params }) => fetch(`/a?${new URLSearchParams(params)}`);\n' }), /src\/a\.js:1 puts .*in an object called params/);
-  tells(U, 'a path parameter', at('callRoute(getRoute, { params: { token } });'), /^info .*no HTTP call was seen to take that object/);
+  tells(U, 'a path parameter', at('callRoute(getRoute, { params: { token } });'), /^info .*no HTTP call was seen to take that object, which callRoute\(\) is given/);
   tells(U, 'the secret of an authenticator app in a form of its own', at('const params = new URLSearchParams({ secret, issuer });\nexport const uri = `otpauth://totp/a?${params.toString()}`;'), /^info .*into an address that opens an app/, /proxies write|history/);
   for (const [how, use] of [
     ['in its query', 'const img = `https://draw.example/?data=${encodeURIComponent(uri)}`;'],
@@ -4030,6 +4187,31 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells('pii-in-url', 'a page that asks for a code', at("app.post('/register', (c) => c.redirect(`/verify?email=${encodeURIComponent(email)}`));"), /name a step such as confirming an account/, /used once|Referer/);
   tells('pii-in-url', 'a request to another server', at('export const find = async (email) => { const r = await fetch(`${base}/people?email=${email}`); return r.json(); };'), /^warning .*the address of a request/, /history|Referer/);
   tells('known-vuln-dependency', 'what the table of its own covers', pinned, /only Kerckhoffs's own table was looked in\. It holds the critical and high advisories for axios, next.*other packages were not checked/);
+
+  const V = 'known-vuln-dependency';
+  const one = lock({ 'node_modules/left': { version: '1.0.0' } });
+  const pnpm = "lockfileVersion: '9.0'\npackages:\n  left@1.0.0:\n    resolution: {}\n";
+  tells(V, "npm's own command where npm wrote the lockfile", { 'package-lock.json': one }, /Run npm audit --json > audit\.json and name audit\.json in/, /osv-scanner/);
+  tells(V, 'the folder to run it in', { 'web/package.json': '{"name":"web"}', 'web/package-lock.json': one }, /Run npm audit --json > audit\.json in web\/ and name web\/audit\.json in/);
+  tells(V, 'no npm audit where pnpm wrote the only lockfile', { 'pnpm-lock.yaml': pnpm }, /Run osv-scanner --lockfile pnpm-lock\.yaml --format json > osv\.json and name osv\.json in/, /npm audit/);
+  tells(V, 'nor where yarn did', { 'yarn.lock': '# yarn lockfile v1\n\nleft@^1.0.0:\n  version "1.0.0"\n' }, /osv-scanner --lockfile yarn\.lock/, /npm audit/);
+  tells(V, 'nor where one of two is not of npm', { 'package-lock.json': one, 'api/pnpm-lock.yaml': pnpm }, /--lockfile package-lock\.json/, /npm audit/);
+  for (const [dir, as] of [['-web', './-web/pnpm-lock.yaml'], ['web', 'web/pnpm-lock.yaml']]) {
+    const all = told(V, { [`${dir}/pnpm-lock.yaml`]: pnpm });
+    ok(`${V} tells: the folder ${dir} in the command`, all[0]?.message.includes(`osv-scanner --lockfile ${as} --format json`) && all[0].kerckhoffs.fix.note.includes(`--lockfile ${as} `), all[0]?.message);
+  }
+  for (const dir of ['$(touch x)', '`id`', "it's", 'a b', 'a&calc', '%PATH%', '@web', 'a\nb']) {
+    const all = told(V, { [`${dir}/pnpm-lock.yaml`]: pnpm });
+    ok(`${V} tells: no command for the folder ${JSON.stringify(dir)}`, /no command is written out/.test(all[0]?.message) && !/--lockfile/.test(all[0].message + all[0].kerckhoffs.fix.note), all[0]?.message);
+  }
+  tells(V, "no command for a folder of npm's with a command in its name", { '$(touch x)/package-lock.json': one }, /no command is written out/, /npm audit/);
+  const bad = (name, to = '2.0.0') => told(V, { 'package-lock.json': lock({ [`node_modules/${name}`]: { version: '1.0.0' } }), 'audit.json': JSON.stringify({ advisories: { 1: { module_name: name, vulnerable_versions: '<2.0.0', patched_versions: `>=${to}`, severity: 'high', title: 'x', url: '', id: 1 } } }), 'kerckhoffs.config.json': '{"advisories":["audit.json"]}' })[0]?.kerckhoffs.fix.note ?? '';
+  ok(`${V} tells: a package at a version, in the command`, bad('left').includes('npm install left@2.0.0;'), bad('left'));
+  ok(`${V} tells: no command for a package whose name is none that npm allows`, bad('a$(touch x)').includes('with the package manager of the lockfile') && !bad('a$(touch x)').includes('npm install'), bad('a$(touch x)'));
+  const { packageAt } = await import('../lib/shell.js');
+  ok('shell: a package and a version are held to what npm allows', packageAt('@a/b', '1.2.3-rc.1') === '@a/b@1.2.3-rc.1' && packageAt('next') === 'next@latest' && [['a', '1.0.0&calc'], ['a', '$(id)'], ['--global', '1.0.0'], ['a b', '1.0.0'], ['@a', '1.0.0']].every(([n, v]) => packageAt(n, v) === null));
+  const how = (file, text) => told(A, { [file]: text })[0]?.kerckhoffs.fix.note;
+  ok(`${A} tells: the upgrade in the words of who wrote the lockfile`, /npm install next@/.test(how('package-lock.json', pinned['package-lock.json'])) && /\(pnpm add next@/.test(how('pnpm-lock.yaml', pnpm.replace('left@1.0.0', 'next@14.2.24'))) && /\(yarn add next@.*resolutions/.test(how('yarn.lock', '# yarn lockfile v1\n\nnext@^14.0.0:\n  version "14.2.24"\n')));
 
   const B = 'secret-build-arg';
   const image = (more) => ({ 'Dockerfile': `FROM postgres:17\nARG DB_PASSWORD\n${more}` });
@@ -4054,6 +4236,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(J, 'a file that a test names in a comment alone', { 'src/who.js': get, 'src/b.test.js': "import { it } from 'node:test';\n// import { GET } from './who.js'\n" }, /^error src\/who\.js:3/);
   tells(J, 'the same file, which the app imports too', { 'src/testing/who.js': fake, 'src/a.test.js': run, 'src/main.js': "import { who } from './testing/who.js';\nwho(x);\n" }, /\bsrc\/testing\/who\.js:1 reads a token's claims/);
   tells(J, 'a module of a server that takes no request', { 'src/idp.js': fake }, /^info Check by hand: .*never checks the signature\. Where nothing else has checked it.*no request was seen to bring this token/, /code of the page/);
+  tells(J, 'the line where a token of the same name is verified', { 'src/a.js': `app.get('/me', async (req, res) => {\n  const token = req.headers.authorization;\n  await jwtVerify(token, key);\n  res.json(${claims});\n});\n` }, /^info .*a token of the same name is verified at src\/a\.js:3/);
   tells(J, 'a handler that takes the token of a request', { 'src/a.js': `app.get('/me', (req, res) => {\n  const token = req.headers.authorization;\n  res.json(${claims});\n});\n` }, /^error .*anyone can sign in as anyone/);
 
   const F = 'function-definer-exposed';
@@ -4081,6 +4264,9 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     ['groups of one or more', 'select json_agg(owner) from (select owner from public.meals group by owner having count(*) > 0) x'],
   ]) tells(F, how, db('', 'json', q), /^error /);
   tells(F, 'the names of groups of three', db('', 'json', "select json_build_object('n', (select count(*) from public.meals), 'o', (select coalesce(json_agg(owner order by owner), '[]'::json) from (select owner from public.meals group by owner having count(*) >= 3) x))"), /^info .*answers with counts and sums/);
+  const helped = (guard) => ({ 'supabase/migrations/20260101000000_a.sql': `create table public.meals (id uuid primary key, owner uuid);\ncreate function public.is_boss() returns boolean language plpgsql security definer set search_path = '' as $$ begin return exists (select 1 from public.meals where owner = auth.uid()); end $$;\ncreate function public.f() returns setof public.meals language plpgsql security definer set search_path = '' as $$ begin ${guard} return query select * from public.meals; end $$;\n` });
+  const ofF = (files) => told(F, files).filter((f) => f.kerckhoffs.function === 'public.f').map((f) => f.message).join(' | ');
+  for (const [guard, re] of [['if not public.is_boss() then return; end if;', /returns with nothing, and whom that turns away was not judged/], ["if not public.is_boss() then raise exception 'no'; end if;", /raises an error, and whom that turns away was not judged/], ["if public.is_boss() then raise notice 'yes'; end if;", /whether that stops anyone was not followed/]]) ok(`${F} tells: whether a body turns anyone away: ${guard}`, re.test(ofF(helped(guard))), ofF(helped(guard)));
   tells(F, 'a row found by its number', db('p_id uuid', 'void', 'delete from public.meals m where m.id = p_id'), /^error .*can make it write to the tables/);
 
   const D = 'debug-mode';
@@ -4094,6 +4280,14 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(D, 'a site in development', starts('next dev', '{"next":"16.0.0"}'), /^warning .*shows stack traces and source to the browser/);
 
   tells('secret-fallback', "words where another company's key goes", { 'src/a.js': "export const key = process.env.DEEPGRAM_API_KEY ?? 'your-deepgram-key-here';\n" }, /^info .*a call to that company's API fails at its first use/, /is the secret/);
+  const falls = (name, value) => ({ 'src/a.js': `export const v = process.env.${name} || '${value}';\n` });
+  ok('secret-fallback tells: nothing of how long a token lasts', !told('secret-fallback', falls('JWT_EXPIRES_IN', '7d')).length);
+  tells('secret-fallback', 'a length of time where the secret goes', falls('JWT_SECRET', '7d'), /^info .*the value is a length of time/);
+  tells('secret-fallback', 'words under a name that says how long', falls('JWT_EXPIRES_IN', 'made-in-dev'), /^info .*about a secret/);
+  tells('secret-fallback', 'an API key, with its article', falls('API_KEY', 'made-in-dev'), /names an api key/i, /a api key/i);
+  const wants2 = (dir) => ({ 'apps/api/src/a.js': falls('JWT_SECRET', 'made-in-dev')['src/a.js'], [`apps/${dir}/src/env.js`]: "import { z } from 'zod';\nexport const env = z.object({\n  JWT_SECRET: z.string().min(32),\n}).parse(process.env);\n" });
+  tells('secret-fallback', 'the line of a schema that requires it', wants2('api'), /a schema at apps\/api\/src\/env\.js:3 requires JWT_SECRET/);
+  tells('secret-fallback', "the schema of another app", wants2('web'), /falls back to a literal/, /a schema at/);
   tells('secret-fallback', 'a secret that signs', { 'src/a.js': "export const key = process.env.JWT_SECRET ?? 'made-in-dev';\n" }, /the app runs with that literal, and anyone who reads the source has it/);
   const L = 'lockfile-missing';
   const needs = (kind, spec, dir = '') => ({ [`${dir}package.json`]: `{"name":"told","private":true,"scripts":{"start":"node a.js"},"${kind}":{"left":"${spec}"}}` });

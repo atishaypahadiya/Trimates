@@ -52,6 +52,7 @@ import { globMatcher } from '../lib/git.js';
 import { perFile, decode } from '../lib/isolate.js';
 import { stagesOf } from '../lib/stages.js';
 import { byHand } from '../lib/by-hand.js';
+import { keepReason } from '../lib/reasons.js';
 import { aside, proved } from '../lib/quiet.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -254,7 +255,7 @@ export function run(root) {
                 fix: { kind: 'guided', locations, note: byName ? `Take ${env} out of the ${op.op}; give the container its values at run time, and the build any it needs as a build secret.` : `Exclude environment files from the build context in ${ignoreFile ?? at('.dockerignore')}. If an image was already pushed with ${env} in it, rotate every secret the file holds.` },
               }, file),
             });
-            push(/\.exemple$/i.test(env) ? aside(f, 'by its name it is an example') : ships === 'yes' ? f : ships === 'unnamed' ? byHand(f, 'which file it is depends on a variable of the build, and it may be an example') : byHand(f, 'it is copied into a stage that the last stage does not take it from, and whether that stage is ever built and shipped on its own was not seen'));
+            push(/\.exemple$/i.test(env) ? aside(f, 'by its name it is an example') : ships === 'yes' ? keepReason(f, `what the values in ${env} open, and whether the image is given to anyone, was not seen`) : ships === 'unnamed' ? byHand(f, 'which file it is depends on a variable of the build, and it may be an example') : byHand(f, 'it is copied into a stage that the last stage does not take it from, and whether that stage is ever built and shipped on its own was not seen'));
           }
         }
       }

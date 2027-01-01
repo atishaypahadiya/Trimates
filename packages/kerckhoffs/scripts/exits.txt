@@ -351,6 +351,7 @@ secret-public-prefix.js	subject	key?.public
 secret-public-prefix.js	subject	!key && !token
 secret-public-prefix.js	subject	!frameworks.length
 secret-public-prefix.js	subject	!token
+security-headers.js	elsewhere	all.some((x) => x.value === null && !partly(x, p))
 security-headers.js	elsewhere	said.has(f.fingerprint)
 security-headers.js	subject	!anchor
 security-headers.js	elsewhere	!h

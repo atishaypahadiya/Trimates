@@ -27,9 +27,9 @@ import { IN_DEVELOPMENT, onlyInDevelopment } from '../lib/runs-when.js';
 import { byHand } from '../lib/by-hand.js';
 import { aside, proved } from '../lib/quiet.js';
 import { ASIDE, isAside } from '../lib/aside.js';
-import { handedTo, ofMessage } from '../lib/address.js';
+import { fromAddress, handedTo, ofMessage } from '../lib/address.js';
 import { MAY_BE_TEST, onlyTests } from '../lib/only-tests.js';
-import { indexOf, IN_TYPE, IN_MESSAGE, NOT_SEEN_SENT, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
+import { indexOf, IN_TYPE, IN_MESSAGE, notSeenSent, paramsIn, ONE_TIME, CODE, TESTY } from './secret-in-url.js';
 import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 
@@ -90,6 +90,7 @@ export function run(root) {
       const test = tested(file);
       const sign = dev ? DEV_BY_NAME : test ? MAY_BE_TEST(test) : flow(q.text ?? '', kind.replace(/^an? /, 'the '));
       const to = handedTo(tokens, i);
+      const read = /^\w+$/.test(expr) ? fromAddress(tokens, i, expr) : null;
       const kept = q.sent === false ? 'An HTTP client that takes such an object writes it into the address, which servers and proxies write to their logs.'
         : to?.to === 'call' ? `It is the address of a request, which the server that answers it, and any proxy on the way, may write to their logs, and the ${kind === 'an email address' ? 'email' : 'number'} with it.`
         : `${to ? `Line ${to.line} sends the visitor's browser there. ` : ''}A browser keeps the addresses it opens in its history, and servers, proxies and analytics write them down, so the ${kind === 'an email address' ? 'email' : 'number'} is kept in places made for no such thing.`;
@@ -113,7 +114,7 @@ export function run(root) {
           fix: { kind: 'guided', locations, note: `Take the ${kind === 'an email address' ? 'email address' : 'phone number'} out of the URL: send it in the body of a POST, or look the person up from the session or an opaque id on the server. A form that pre-fills it can keep it in memory or sessionStorage between pages.` },
         }, file),
       });
-      findings.push(sign || isAside(file) ? aside(said, sign || ASIDE) : q.sent === false ? byHand(said, NOT_SEEN_SENT) : said);
+      findings.push(sign || isAside(file) ? aside(said, sign || ASIDE) : q.sent === false ? byHand(said, notSeenSent(q.by)) : read ? byHand(said, `line ${read} reads it from an address, so it was in one before, and who put it there was not seen`) : said);
     }
   });
   return { findings, run: { notes }, incomplete: gaps };
