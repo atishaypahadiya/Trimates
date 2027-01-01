@@ -1,0 +1,6 @@
+/*! tailwindcss v3.4.0 */
+.text-serif{font:13px/20px Georgia,serif}
+.on-amber{background:#d97706;color:#fff}
+.tool{display:inline-block;border:1px solid transparent;font:14px/20px Arial,sans-serif;color:#fff;background:#6d28d9}
+.h-8{height:2rem}.h-9{height:2.25rem}.px-3{padding:0 .75rem}.px-4{padding:0 1rem}
+.text-sm{font-size:14px}.text-\[13px\]{font-size:13px}

@@ -40,6 +40,18 @@ const readBack = async (findings: unknown[], more: Record<string, unknown> = {})
 };
 
 describe('the findings a check hands to a run', () => {
+  it('bring both the edits and the offer of a design finding, and its words, where another check brings but the offer', async () => {
+    const home = temp();
+    const both: HandedFinding = { ...plain, inspector: 'itten', rule: 'faint-text', file: 'a.js', line: 2, ready: full.ready!, offer: { changes: 'it sets 2 places', may: [], edits: [{ file: 'a.js', line: 1, column: 1, length: 5, replace: 'begin' }] }, design: { head: 'Faint.', change: 'Darken it.', pages: ['/', '/orders'], rest: 'the footer' } };
+    write(home, [both, { ...both, inspector: 'erlang' }]);
+    const got = await readHanded(home, ID, commit, '');
+    if ('error' in got) throw new Error(got.error);
+    expect(got.offersRefused).toBeUndefined();
+    expect(got.findings.map((f) => [f.inspector, f.ready?.length, f.offer?.edits.length])).toEqual([['itten', 1, 1], ['erlang', undefined, 1]]);
+    expect(got.findings[0]!.design).toEqual(both.design);
+    expect((await readBack([{ ...plain, design: { head: 'x', change: 'y', pages: [], run: 'z' } }]) as { dropped: number }).dropped).toBe(1);
+  });
+
   it('are written for the user alone and read back whole, with edits that can be applied', async () => {
     const home = temp();
     expect(write(home, [full, plain])).toEqual({ written: 2, dropped: 0 });

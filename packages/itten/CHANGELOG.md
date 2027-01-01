@@ -13,10 +13,18 @@ Changed:
 - Text that ends in an ellipsis no longer spills, and text in a box that scrolls is not cut off.
 - `measure` counts a Chinese or Japanese character as two letters, and leaves alone a column the screen is too narrow for.
 - Text a box cuts off, a sheet parked beyond the edge of the screen and a motion that is over in 0.01 ms are no longer reported.
+- `font-fallback` no longer calls Arial, Helvetica, Courier New, Times New Roman or Georgia missing on Linux when their stand-ins with the same widths draw the text.
 
 Added:
 
 - `heading-divider` (CRF-02): a heading that starts right under the line above it.
+- `node inspector/app.js <url> <url> ... --out <dir> [--src <folder>]` reads several pages of one app at 390 and 1280 px, clicks nothing, and says at most ten things once for the whole app, each in one short sentence first: the sizes it uses, the strays, and the token, rule or class that sets them.
+- With `--src`, a finding of `app.js` brings the edits that settle it (`itten.fix`), where one shared place does. An edit that may also change what was fine is an offer (`itten.offer`), and a finding with neither says why (`itten.unready`).
+- `node inspector/pages.js <url> --out <dir> [--src <folder>] [--also <path>]...` reads a running app from one address on, at most ten pages: those the first one links to, then the paths given. An address that may change something is never opened, and `pages` in its report says what was left out.
+- `--files <list>` on `app.js` and `pages.js`: the files of `--src` that may be read. A file or folder that cannot be read is passed over and counted in the report's `unread`. Where git cannot say what it ignores, nothing is read.
+- `app.js` judges each cause of a finding by itself, so one colour that a library writes no longer holds back the edit of your own. What an edit leaves out stands in `itten.rest`, by name.
+- A size or a style that only one element has is edited where that element is written, when the place is certain: the app's other copies of the same classes stay. Labels get the id of their field, and a file is named only when it is surely the page's.
+- The edit of a colour reckons with a ground that is made of the same colour, and does not come when another pair of the app would become hard to read.
 
 Fixed:
 

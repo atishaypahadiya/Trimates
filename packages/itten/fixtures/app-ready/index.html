@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orders</title>
+<link rel="stylesheet" href="built.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main class="grid gap-6">
+<h1>Orders</h1>
+<div class="max-w-sm"><input class="h-9 w-full rounded border border-line bg-white px-3 text-sm" type="search" aria-label="Find" placeholder="Name"></div>
+<div class="flex gap-2"><span data-button="Add order"></span><span data-button="Print"></span><span data-button="Undo" data-size="small"></span></div>
+<div class="flex items-center gap-2"><button class="act">Copy</button><button class="act">Move</button><button class="act act-line">Rename</button></div>
+<div class="card" data-head="Links" data-right="New link"></div>
+<div class="card" data-head="Invitations" data-text="Send a link to each person you want here, and choose for how many days the link works before it ends by itself." data-right="Invite them"></div>
+<p class="text-xs text-faint">Changed 2 hours ago</p>
+<div class="border border-faint">Nothing else today</div>
+</main>
+<script src="build.js"></script>
+</body>
+</html>

@@ -10,6 +10,12 @@ Trimates now runs Kerckhoffs 0.9.0, which follows a value or a request through y
 
 The report has one note with every route whose code never asks who is calling, so you can say which are meant for everyone.
 
+### The design of the whole app
+
+`/run` now reads up to ten pages of your running app, and tells each fix with its file, line and change. It clicks nothing, signs in nowhere, and leaves out any address that looks like it may change something.
+
+Trimates doesn't put design fixes in yet, because it can't measure the page again with the fix in it.
+
 ### Starting an app
 
 An app that uses MongoDB now gets one in the VM, downloaded from MongoDB's own server and named in the question first.

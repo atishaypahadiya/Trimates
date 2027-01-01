@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account</title>
+<link rel="stylesheet" href="built.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main class="grid gap-6">
+<h1>Account</h1>
+<div class="max-w-md"><input class="h-9 w-full rounded border border-line bg-white px-3 text-sm" type="search" aria-label="Find" placeholder="Name"></div>
+<div class="card grid gap-3">
+<div><label class="label" for="a1">Street</label><input class="h-9 w-full rounded border border-line bg-white px-3 text-sm" id="a1"></div>
+<div><label class="label" for="a2">Phone</label><input class="h-9 w-full rounded border border-line bg-white px-3 text-sm" id="a2"></div>
+<div><label class="block font-serif text-[13px]" for="a3">Time zone</label><select class="h-9 w-full rounded border border-line bg-white px-3 text-sm" id="a3"><option>Paris</option></select></div>
+<label><input type="checkbox"> Send me news</label>
+<div data-button="Save account" data-wide data-middle></div>
+</div>
+<p class="hidden lg:flex">Last saved today</p>
+</main>
+<script src="build.js"></script>
+</body>
+</html>
