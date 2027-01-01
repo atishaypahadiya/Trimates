@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scan } from '../bin/kerckhoffs.js';
+import { judgeApps } from '../lib/app/judge.js';
 import { NoRoom } from '../lib/room.js';
 
 let failed = 0;
@@ -28,6 +29,18 @@ try {
   for (const p of parts) writeFileSync(join(dir, `part${p}.js`), `import { db, load } from './db.js';\nexport default async (app) => {\n${Array.from({ length: 6 }, (_, n) => route(p * 6 + n)).join('\n')}\n};\n`);
   writeFileSync(join(dir, 'app.js'), `import Fastify from 'fastify';\n${parts.map((p) => `import part${p} from './part${p}.js';`).join('\n')}\nconst app = Fastify();\n${parts.map((p) => `app.register(part${p});`).join('\n')}\napp.listen({ port: 3000 });\n`);
   writeFileSync(join(dir, 'db.js'), "import pg from 'pg';\nexport const db = new pg.Pool();\nexport const load = async (id) => (await db.query('select * from notes where id = $1', [id])).rows[0];\n");
+  let asked = 0;
+  const meta = { rule: 'AUZ-02', strength: 'MUST', cwe: ['CWE-862'], top10: ['A01:2025'] };
+  const tight = { CHECK: 'four', run: (root) => ({ findings: judgeApps(root, 'four', meta, 'anything', () => { if (++asked === 3) throw new NoRoom('it ran out of memory'); return false; }), run: {}, incomplete: [] }) };
+  const left = scan(dir, { modules: [tight] }).findings.find((f) => f.kerckhoffs.notJudged);
+  is('a check with no memory left asks of no further route', asked === 3, `${asked}`);
+  is('and names each that it left', /298/.test(left?.message) && left.kerckhoffs.notJudged.routes.every((q) => /memory/.test(q.why)), `${left?.kerckhoffs.notJudged.routes.length} ${JSON.stringify(left?.kerckhoffs.notJudged.routes.find((q) => !/memory/.test(q.why)))}`);
+  // The live probe follows the project, and the report after it follows it again.
+  const twice = `import { apps } from ${JSON.stringify(new URL('../lib/app/index.js', import.meta.url).href)}; import { enter, leave } from ${JSON.stringify(new URL('../lib/scope.js', import.meta.url).href)};
+    const read = () => { enter(${JSON.stringify(dir)}, []); try { const { routes } = apps(${JSON.stringify(dir)}); return routes.flatMap((r) => [new WeakRef(r), ...r.trace.events.flatMap((e) => [e, e.facts, ...(e.v ? [e.v] : [])].map((o) => new WeakRef(o)))]); } finally { leave(); } };
+    const first = read(); await new Promise((r) => setTimeout(r, 10)); read(); await new Promise((r) => setTimeout(r, 10)); gc(); console.log(first.filter((r) => r.deref()).length / first.length);`;
+  const again = spawnSync(process.execPath, ['--expose-gc', '--input-type=module', '-e', twice], { encoding: 'utf8', timeout: 300000 });
+  is('a first reading of the project is let go of before the second', again.status === 0 && Number(again.stdout) < 0.01, again.stdout + again.stderr.slice(0, 300));
   const go = `import { scan } from ${JSON.stringify(new URL('../bin/kerckhoffs.js', import.meta.url).href)}; const r = scan(${JSON.stringify(dir)}, { only: ['object-ownership'] }); console.log(JSON.stringify(r));`;
   const run = (most) => spawnSync(process.execPath, [`--max-old-space-size=${most}`, '--input-type=module', '-e', go], { encoding: 'utf8', timeout: 300000, maxBuffer: 1e9 });
   const [small, large] = [run(200), run(4000)];
