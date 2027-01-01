@@ -421,7 +421,7 @@ function settled(q, v, tokens, text, file) {
   if (web) return { safe: 'it is the web key of a Firebase app, which is public', line: web };
   const open = v.name && v.plain ? inThePage(tokens, i, v.name) : null;
   if (open) return { why: `its variable ${open} has a prefix that builds it into the page, so every visitor can have it already, and what it opens was not seen` };
-  if (MAPS.test(starts)) return { safe: "a map of Google's takes its key in the address, and in no other way", line: q.at.line };
+  if (MAPS.test(starts) && q.param === 'key') return { safe: "a map of Google's takes its key in the address, and in no other way", line: q.at.line };
   // username=a&password=b, with no address before it.
   if (/^[\w.-]+=/.test(starts) && !starts.includes('?')) {
     if (isPunct(tokens[i - 1], ':') && isName(tokens[i - 2], ['body', 'data']) && SENDS_BODY.test(givenTo(tokens, i - 2)?.name ?? '')) return { safe: 'it is written as a form and sent as the body of a request', line: q.at.line };

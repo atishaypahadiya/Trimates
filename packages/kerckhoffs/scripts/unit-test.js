@@ -3857,6 +3857,12 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(H, "plugins kept to the site by default-src 'self'", policy("default-src 'self'; base-uri 'self'"), /^info Check by hand: .*plugins load from this site alone, by its default-src/, /from elsewhere|<base>/);
   tells(H, 'plugins from anywhere', policy("script-src 'self'; base-uri 'self'"), /^warning .*a plugin that an injection adds can load from elsewhere/, /<base>/);
   const sent = (value) => ({ 'login.html': '<html><form method="post" action="/login"></form></html>', 'src/a.js': `import express from 'express';\nconst app = express();\napp.use((req, res, next) => { res.setHeader('Content-Security-Policy', ${value}); next(); });\napp.listen(3000);\n` });
+  const panel = (dir) => ({ [`${dir}/package.json`]: '{"dependencies":{"next":"^16.0.0"}}', [`${dir}/next.config.js`]: "module.exports = {\n  async rewrites() { return [{ source: '/api/:p*', destination: 'https://a.example/:p*' }]; },\n};\n", [`${dir}/pages/login.js`]: page['pages/login.js'] });
+  const off = { 'public/index.html': '<html><form method="post" action="/login"></form></html>', 'src/app.js': "import Fastify from 'fastify';\nimport helmet from '@fastify/helmet';\nconst app = Fastify();\napp.register(helmet, { contentSecurityPolicy: false });\napp.listen({ port: 3000 });\n" };
+  const apart = told(H, { ...off, ...panel('panel') }, { measured: true });
+  ok(`${H} tells: a config without a policy is not told as the same as helmet() told to send none`, apart.length === 2 && !apart.some((f) => /The same is so/.test(f.message)), apart.map((f) => f.message).join(' // '));
+  const both = told(H, { ...panel('panel'), ...panel('shop') }, { measured: true });
+  ok(`${H} tells: two configs without a policy are told as one`, both.length === 1 && /The same is so at 1 more place/.test(both[0].message), both.map((f) => f.message).join(' // '));
   tells(H, 'a policy of texts joined by +', sent(`"default-src 'self'; " + "script-src 'self' 'nonce-" + (req.nonce ?? '') + "'"`), /a <base> tag that an injection adds can point the scripts of the page at another site/, /a list of hosts only/);
   ok(`${H} tells: nothing of a joined policy whose last text closes it`, !told(H, sent(`"default-src 'self'; " + "object-src 'none'; base-uri 'none'"`)).length);
   tells(H, 'a policy with a part that is not written out', sent(`"default-src 'self'; " + more`), /^info .*to a value that is not written out there/, /without object-src/);
@@ -3879,6 +3885,8 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const named = { ...stub, 'src/site.js': "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/a', (c) => { c.header('X-Content-Type-Options', 'nosniff'); return c.text('a'); });\n" };
   tells('nosniff', "a test's server, where the app's own code sets the header on one answer", named, /^info /);
   const all = { ...stub, 'vercel.json': JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }] }] }) };
+  const beside = { ...stub, 'src/app.js': "import { Hono } from 'hono';\nconst app = new Hono();\napp.use('*', async (c, next) => { await next(); c.header('X-Content-Type-Options', 'nosniff'); });\nexport default app;\n" };
+  tells('nosniff', "a test's server, where the app's own middleware sets the header", beside, /test\/stub\.test\.js:2 sets no .* and src\/app\.js:3 sets one.*by its path it is a test/);
   ok("nosniff tells: nothing of a test's server, where the app's own settings send the header with all", !told('nosniff', all).length);
   tells('nosniff', "a test's server, where no code of the app does", stub, /The server at test\/stub\.test\.js:2 sets no X-Content-Type-Options, and no other file that was read sets one/, /The project sets no/);
 
@@ -3904,6 +3912,12 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   none('a form that is the body of a request', at("fetch(url, { method: 'POST', body: `username=a&password=${PASSWORD}` });"));
   tells(U, 'a form whose use is not seen', at('const form = { body: `username=a&password=${PASSWORD}` };'), /^info .*whether that is sent as a body or joined to an address was not followed/);
   none("the key of Google's map in a page", at('script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&loading=async`;'));
+  tells(U, "a session's token in the address of Google's map", at('script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&state=1&token=${sessionToken}`;'), /src\/a\.js:1 puts .*sessionToken/);
+  tells(U, "a key in the address of another service of Google's maps", at('export const find = (q) => fetch(`https://maps.googleapis.com/maps/api/geocode/json?address=${q}&key=${process.env.MAPS_API_KEY}`);'), /src\/a\.js:1 puts .*MAPS_API_KEY/);
+  tells(U, 'a form for a body that carries an address', at("fetch(url, { method: 'POST', body: `https://a.example/?password=${PASSWORD}` });"), /src\/a\.js:1 puts .*PASSWORD/);
+  const message = (kind) => at(`agent.send({ ${kind}method: 'ask', params: { email: user.email } });`, { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' });
+  ok('pii-in-url tells: nothing of the params of a message', !told('pii-in-url', message("jsonrpc: '2.0', ")).length);
+  tells('pii-in-url', 'the same object with no sign of a message', message(''), /^info .*src\/a\.js:1 /);
   none('the params of a message', at("agent.send({ jsonrpc: '2.0', method: 'session/prompt', params: { sessionId, prompt } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }));
   tells(U, 'the params of a method, where a client that reads params is installed', at("bot.ask({ method: 'sendMessage', params: { token } });", { 'package.json': '{"name":"told","dependencies":{"axios":"1.20.0"}}' }), /^info .*no HTTP call was seen to take that object/);
   tells(U, 'params, where code of the project makes a query of such an object', at('ask({ params: { token } });', { 'src/ask.js': 'export const ask = ({ params }) => fetch(`/a?${new URLSearchParams(params)}`);\n' }), /src\/a\.js:1 puts .*in an object called params/);
@@ -4003,6 +4017,7 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells(S, 'the port that the database of an address opens', compose('    ports:\n      - "5432:5432"\n', api), /compose\.yaml:11 sets DATABASE_URL.*The value is the address of a database, with a password in it\..*db, the service it opens, opens a port to other machines at compose\.yaml:7/, /only if that container/);
   tells(S, 'a database that opens none', compose('', api), /compose\.yaml:9 sets DATABASE_URL.*db, the service it opens, opens no port to other machines in this file/);
   tells(S, 'a value used where none is given', { 'compose.yaml': 'services:\n  api:\n    image: shop\n    environment:\n      JWT_SECRET: ${JWT_SECRET:-supersecret}\n' }, /to a value that is used where nothing else is given/);
+  for (const [name, value] of [['PRIVATE_UPLOAD_DIR', 'Kw7-pLx2vQz9'], ['DB_PASSWORD_FILE', 'Kw7-pLx2vQz9'], ['DB_PASSWORD', '/data/private']]) tells(S, `${name} set to what is no path, or a path under the name of a password`, { 'compose.yaml': `services:\n  api:\n    image: shop\n    environment:\n      ${name}: ${value}\n` }, /compose\.yaml:5 sets /, /Kw7/);
   ok(`${S} tells: nothing of the path of a folder`, !told(S, { 'compose.yaml': 'services:\n  api:\n    image: shop\n    environment:\n      PRIVATE_UPLOAD_DIR: /data/private\n' }).length);
   const hook = `whsec_${'aB3xK9'.repeat(5)}Zq`;
   tells(S, 'a text that a program looking for secrets passes over', { '.gitleaks.toml': `[allowlist]\nregexes = ['${hook}']\n` }, /^info .*holds a text in the form of .*If it was ever a real one/);

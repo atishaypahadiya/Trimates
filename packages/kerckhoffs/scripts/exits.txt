@@ -345,7 +345,6 @@ security-headers.js	subject	!anchor
 security-headers.js	elsewhere	!h
 security-headers.js	elsewhere	partly(h, p)
 security-headers.js	subject	h.value === null
-security-headers.js	elsewhere	absent(f) && served.has(f.fingerprint.split('|')[1])
 security-headers.js	elsewhere	testOnly(check, all[0].name)
 security-headers.js	subject	objectNone && baseNone
 service-key-in-request.js	subject	!isName(tokens[i], 'createClient')

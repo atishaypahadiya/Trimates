@@ -28,16 +28,20 @@ function pins(first, more) {
 
 // One check may find several faults: a token whose expiry is ignored, and one
 // that is never verified. Two reports are of one fault where most of what they
-// say is in the same words, as names and places are few among them.
+// say is in the same words, as names and places are few among them. Advice can be
+// long and the same for two faults, so what was seen, which comes first, counts by itself.
 const ALIKE = 0.6;
-const wordsOf = (f) => new Set(f.message.replace(/\S*[/\d_`]\S*/g, ' ').toLowerCase().match(/[a-z']{2,}/g) ?? []);
-const close = (a, b) => { const both = [...a].filter((w) => b.has(w)).length; return both >= ALIKE * (a.size + b.size - both); };
+const SEEN_ALIKE = 0.5;
+const seenIn = (message) => message.split(/(?<=[a-z)])[.:] (?=[A-Z])/)[0];
+const wordsOf = (message) => new Set(message.replace(/\S*[/\d_`]\S*/g, ' ').toLowerCase().match(/[a-z']{2,}/g) ?? []);
+const close = (a, b, least) => { const both = [...a].filter((w) => b.has(w)).length; return both >= least * (a.size + b.size - both); };
 function alike(all) {
   const out = [];
   for (const f of all) {
-    const words = wordsOf(f);
-    const one = out.find((g) => nameOf(f) || close(g.words, words));
-    if (one) one.all.push(f); else out.push({ words, all: [f] });
+    const words = wordsOf(f.message);
+    const seen = wordsOf(seenIn(f.message));
+    const one = out.find((g) => nameOf(f) || close(g.words, words, ALIKE) && close(g.seen, seen, SEEN_ALIKE));
+    if (one) one.all.push(f); else out.push({ words, seen, all: [f] });
   }
   return out.map((g) => g.all);
 }

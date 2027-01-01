@@ -103,12 +103,9 @@ export function run(root) {
   const projects = headersOf(root, gaps, perFile);
   judge(root, projects, notes, (f, doubt) => findings.push(doubt ? byHand(f, doubt) : f));
   const said = new Set(findings.map((f) => f.fingerprint));
-  // Of a project whose own server was judged, a test's server has nothing to add.
-  const served = new Set(projects.filter((p) => anchorOf(p)).map((p) => p.project));
-  const absent = (f) => /\|(?:none|some|other)$/.test(f.fingerprint);
   judge(root, headersOf(root, [], perFile, true), [], (f, doubt) => {
     const { file } = f.where.locations[0];
-    if (said.has(f.fingerprint) || absent(f) && served.has(f.fingerprint.split('|')[1])) return;
+    if (said.has(f.fingerprint)) return;
     if (isTest(file) || isTool(file)) findings.push(aside(f, 'by its path it is a test, a fixture or a tool that the repository carries, and whether anything serves people from there was not seen'));
     else findings.push(byHand(f, doubt ?? 'no server was read here but that of a test or a tool, so which answers carry this was not seen'));
   });
