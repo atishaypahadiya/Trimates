@@ -295,8 +295,8 @@ is('an address of the app itself is not shut out by the fix for strangers', /^Wh
 
 // What stands at a call that no check follows is told as it is written.
 const unjudged = (body, more = {}) => reported({ hono: '4.6.0', mssql: '11.0.0' }, { 'src/app.ts': `import { Hono } from 'hono';\nimport { keep } from './keep.js';\nconst app = new Hono();\napp.post('/quays/:id', async (c) => { const b = await c.req.json(); await keep(c.req.param('id'), b); return c.json({}); });\nexport default app;\n`, 'src/keep.ts': body, ...more }, 'routes-not-judged')[0]?.message ?? 'nothing';
-const sent = unjudged("import sql from 'mssql';\nconst pool = new sql.ConnectionPool('x');\nexport async function keep(id, b) { await pool.request().input('id', id).input('name', b.name).query('update quays set name = @name where id = @id'); }\n");
-is('a query that is written out is shown, and not called unknown', /request\(\) of mssql \(src\/keep\.ts:3\) sends `update quays set name = @name where id = @id`, and whether that holds the row to the caller is to be read there/.test(sent) && !/is not known here/.test(sent), sent);
+const sentHere = unjudged("import sql from 'mssql';\nconst pool = new sql.ConnectionPool('x');\nexport async function keep(id, b) { await pool.request().input('id', id).input('name', b.name).query('update quays set name = @name where id = @id'); }\n");
+is('a query that is written out is shown, and not called unknown', /request\(\) of mssql \(src\/keep\.ts:3\) sends `update quays set name = @name where id = @id`, and whether that holds the row to the caller is to be read there/.test(sentHere) && !/is not known here/.test(sentHere), sentHere);
 const joined = unjudged("import sql from 'mssql';\nconst pool = new sql.ConnectionPool('x');\nexport async function keep(id, b) { await pool.request().input('id', id).query(`update ${b.table} set name = 1 where id = @id`); }\n");
 is('a query that is put together is not shown as whole', !/sends `/.test(joined), joined);
 const wiped = (more = '', body = 'if (!plain(name)) { return; }\n  await wipe(name);') => unjudged(`import { unlink } from 'node:fs/promises';\nexport const plain = (n) => /^[a-z]+$/.test(n);\nasync function wipe(path) { await unlink(path); }\nexport async function keep(id, b) {\n  const name = String(id);\n  ${body}\n}\n${more}`);
@@ -307,9 +307,9 @@ is('a function that is handed on is not said to run at one place alone', /unlink
 
 // An amount: the end that is held, and the column it goes into.
 const amount = ({ put = "const { payload, error } = taken(b); if (error) return c.json({ error }, 400);", sql = 'create table dues (\n  id uuid primary key,\n  amount numeric(10,2) not null\n);\n', gate = 'body.amount !== undefined', later = '' } = {}) => reported({ hono: '4.6.0', postgres: '3.4.0' }, { 'db/001.sql': sql, 'db/002.sql': later, 'src/app.ts': `import { Hono } from 'hono';\nimport postgres from 'postgres';\nconst sql = postgres();\nconst app = new Hono();\nfunction taken(body) {\n  const payload = {};\n  if (${gate}) {\n    const amount = Number(body.amount);\n    if (Number.isNaN(amount) || amount < 0) return { error: 'not an amount' };\n    payload.amount = amount;\n  }\n  return { payload };\n}\napp.put('/dues/:id', async (c) => {\n  const b = await c.req.json();\n  ${put}\n  await sql\`\n    update dues set amount = \${payload.amount}\n    where id = \${c.req.param('id')}\n  \`;\n  return c.json({});\n});\nexport default app;\n` }, 'input-bounds')[0]?.message ?? 'nothing';
-const held = amount();
-is('the end that is held is said, and the size of the column the number goes into', /taken\(\), which the route calls at line 16, refuses it where `Number\.isNaN\(amount\) \|\| amount < 0` \(src\/app\.ts:9\), but no check of a highest/.test(held) && /the column amount of dues is NUMERIC\(10, 2\) \(db\/001\.sql:3\), so the database refuses 100000000 and more/.test(held), held);
-is('no whole number up to 99 is asked of money', !/99/.test(held), held);
+const heldHere = amount();
+is('the end that is held is said, and the size of the column the number goes into', /taken\(\), which the route calls at line 16, refuses it where `Number\.isNaN\(amount\) \|\| amount < 0` \(src\/app\.ts:9\), but no check of a highest/.test(heldHere) && /the column amount of dues is NUMERIC\(10, 2\) \(db\/001\.sql:3\), so the database refuses 100000000 and more/.test(heldHere), heldHere);
+is('no whole number up to 99 is asked of money', !/99/.test(heldHere), heldHere);
 const beside = amount({ gate: 'body.partly' });
 is('a check that is asked only sometimes is not said to refuse', /uses amount/.test(beside) && !/refuses it where/.test(beside), beside);
 const wider = amount({ later: 'alter table dues alter column amount type numeric(20,2);\n' });
