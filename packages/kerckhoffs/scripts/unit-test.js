@@ -1603,6 +1603,9 @@ const saysOf = (name, check, files, expected, wording = null) => {
   const order = (test) => lamps(`app.post('/orders', async (c) => {\n  const { quantity } = await c.req.json()\n  ${test}\n  await db.query('insert into orders (quantity) values ($1)', [quantity])\n  return c.json({ ok: true })\n})\n`);
   reads('that both ends are open', 'input-bounds', order(''), /no check of both a lowest and a highest value was found/);
   reads('only that the highest value is open where the lowest is held', 'input-bounds', order("if (typeof quantity !== 'number' || quantity < 1) return c.json({ error: 'no' }, 400)"), /no check of a highest value was found/, /-3/);
+  const elsewhere = (given) => order(`const { slip } = await c.req.json()\n  const told = look(${given})\n  if (!told.paid) return c.json({ error: 'no' }, 400)`);
+  reads('nothing of a refusal that is about something else', 'input-bounds', elsewhere('slip'), /no check of both a lowest and a highest value was found/, /answers 400/);
+  for (const given of ['slip, quantity', 'await c.req.json()', 'slip, c']) reads(`the refusal that may be about the number too (${given})`, 'input-bounds', elsewhere(given), /answers 400 before that: whether that is for a number/);
   const pays = (call) => lamps(`app.post('/orders/:id/paid', async (c) => {\n  ${call}\n  await db.query("update orders set status = 'paid' where id = $1", [c.req.param('id')])\n  return c.json({ ok: true })\n})\n`);
   const through = (call) => { const files = pays(call); return { ...files, 'src/index.ts': `import { gateway } from '@lamps/gateway'\n${files['src/index.ts']}` }; };
   reads('which call of the project said that it is paid', 'flow-order', through("const pix = await gateway.checkPix(c.req.param('id'))\n  if (pix.status !== 'PAID') return c.json({ error: 'no' }, 402)"), /marks something as paid .*what checkPix\(\) answers \(src\/index\.ts:\d+\) says that it is paid/, /no lookup of the payment/);
@@ -4433,6 +4436,11 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   const starts = (start, deps = '{}') => ({ 'package.json': `{"name":"told","private":true,"scripts":{"start":"${start}"},"dependencies":${deps}}` });
   tells(D, 'the command of a Procfile, without what else stands in its line', { 'Procfile': 'web: API_KEY=drawn-4173 npm run dev --token drawn-4173\n' }, /^warning .*runs the development command \(npm run dev\)/, /drawn-4173/);
   tells(D, 'a watcher', starts('nodemon src/a.js'), /^info .*the start script starts the app under a watcher.*A watcher is made for the developer/, /stack traces|source to the browser|in development mode \(/);
+  const two = (more, image = '') => ({ 'package.json': `{"name":"told","private":true,\n"scripts":{\n"start":"nodemon src/a.js",\n${more}\n}}`, ...(image ? { Dockerfile: image } : {}) });
+  tells(D, 'the script that is for production, and the image that runs it', two('"startprod":"node dist/a.js"', 'FROM node:24\nCMD ["npm", "run", "startprod"]\n'), /The script startprod \(line 4\) is by its name the one for production, and Dockerfile:2 runs it: see that/, /Start the production build/);
+  tells(D, 'the script that is for production where no image runs it', two('"start:prod":"node dist/a.js"', 'FROM node:24\nCMD ["npm", "start"]\n'), /The script start:prod \(line 4\) is by its name the one for production: see that/);
+  tells(D, 'a build for production, which starts nothing', two('"build:prod":"tsc"'), /Start the production build/, /by its name/);
+  tells(D, 'a script named for production that runs the watcher too', two('"prod":"nodemon src/a.js"'), /Start the production build/, /by its name/);
   for (const line of ['CMD ["npm", "--token", "drawn-4173", "run", "dev"]', 'CMD npm --token drawn-4173 run dev', 'CMD API_KEY=drawn-4173 npm run dev']) tells(D, `an image with a token in ${line.replace('drawn-4173', 'x')}`, { ...starts('node a.js'), Dockerfile: `FROM node:24\n${line}\n` }, /^(?:warning .*(?:npm run dev|a development command)\)|$)/, /drawn-4173/);
   tells(D, 'an image that runs pnpm after a token', { ...starts('node a.js'), Dockerfile: 'FROM node:24\nCMD npm config set token drawn-4173 && npm run dev\n' }, /^warning .*\(npm run dev\)/, /drawn-4173/);
   tells(D, 'an image that runs the development command', { ...starts('node a.js'), Dockerfile: 'FROM node:24\nCMD ["npm", "run", "dev"]\n' }, /\(npm run dev\)/);
@@ -4458,6 +4466,10 @@ const says = (check, name, files, want, only) => { const got = said(check, files
   tells('missing-package', 'a name that the lockfile does not have', { ...needs('dependencies', '^1.2.0'), 'package-lock.json': lock({ '': {} }) }, /package-lock\.json does not record it: the lockfile was not written again after the name was added, or/, /never resolved/);
   const tables = (rls) => ({ 'supabase/migrations/20260101000000_a.sql': `create table public.meals (id uuid primary key);\n${rls}` });
   tells('brief-missing', 'a brief that is not there', tables('alter table public.meals enable row level security;\n'), /there is no kerckhoffs\.brief\.json that says who may reach it/, /brief\.json does not say|row-level security is off/);
+  const ON = 'alter table public.meals enable row level security;\n';
+  tells('brief-missing', 'the policies that stand on the table, and whom each is for', tables(`${ON}create policy only_us on public.meals for all to service_role using (true);\n`), /was not judged\. Its row-level security is on, with one policy: "only_us" \(all, to service_role, supabase\/migrations\/20260101000000_a\.sql:3\)/, /no policy that/);
+  tells('brief-missing', 'a policy for everybody beside one for the service', tables(`${ON}create policy only_us on public.meals for all to service_role using (true);\ncreate policy reads on public.meals for select using (true);\n`), /with 2 policies: "only_us" \(all, to service_role, [^)]+\), "reads" \(select, to public, /);
+  tells('brief-missing', 'that a policy taken away again is not there', tables(`${ON}create policy only_us on public.meals for all to service_role using (true);\ndrop policy only_us on public.meals;\n`), /it has no policy that would let these roles/, /only_us/);
   tells('brief-missing', 'a table with no row-level security', tables(''), /Its row-level security is off/);
 
   const S = 'secret-in-repo';

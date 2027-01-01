@@ -40,6 +40,7 @@ import { finding, fingerprint } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { leftOpen, openParts, quoted } from '../lib/open-part.js';
 import { proved } from '../lib/quiet.js';
+import { conditionsAt } from '../lib/lets-through.js';
 import { CHANGED, Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { keepReason, settle } from '../lib/reasons.js';
@@ -264,7 +265,7 @@ const PASSES = /^(?:toString|trim|String|join|map|filter|stringify|concat|slice)
 function between(v, flow, see) {
   const calls = (v.parts ?? []).map((p) => ({ call: bare(p.node), f: p.f })).filter(({ call }) => isCall(call) && called(call) && !PASSES.test(called(call)));
   const through = [...new Set(calls.map(({ call }) => called(call)))];
-  const places = through.slice(0, 2).flatMap((n) => { const { call, f } = calls.find((c) => called(c.call) === n); const d = flow.def(bare(call.callee), f); const line = d?.node?.loc?.start.line; return line && d.f?.file ? [`${n}() is at ${d.f.file}:${line}`] : []; });
+  const places = through.slice(0, 2).flatMap((n) => { const { call, f } = calls.find((c) => called(c.call) === n); const d = flow.def(bare(call.callee), f); const line = d?.node?.loc?.start.line; return line && d.f?.file ? [`${n}() is at ${d.f.file}:${line}${asksOf(flow, see, { file: d.f.file, line })}`] : []; });
   const look = places.length ? ` (${places.join(', ')}: ${SEE[see] ?? 'see what it lets through'})` : '';
   if (through.length) return `it starts with ${v.from} and goes through ${through.slice(0, 2).map((n) => `${n}()`).join(' and ')}, and what ${through.length > 1 ? 'those let' : 'that lets'} through was not judged${look}${v.met}`;
   return v.met ? `it starts with ${v.from}${v.met}` : `it starts with ${v.from}, and ${/fills in/.test(v.from) ? 'who may fill that in was not followed' : 'not every step from there to here was judged'}`;
@@ -287,8 +288,19 @@ function lookNext(flow, kind, s, part) {
   const names = [...new Set([own, shown].filter(Boolean))];
   const said = names.map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).filter((q) => q.at);
   const guard = kind === 'html' && !names.some((n) => ESCAPES.test(n)) ? [...new Set((flow.text(s.file) ?? '').match(/\b[a-z]\w*(?=\()/g) ?? [])].filter((n) => ESCAPES.test(n)).map((n) => ({ n, at: writtenWhere(flow, s.file, n) })).find((q) => q.at) : null;
-  const list = [...said.slice(0, 2), ...(guard ? [guard] : [])].map(({ n, at }) => `${n}() is at ${at.file}:${at.line}`);
+  const list = [...said.slice(0, 2), ...(guard ? [guard] : [])].map(({ n, at }) => `${n}() is at ${at.file}:${at.line}${asksOf(flow, kind, at)}`);
   return list.length ? ` (${list.join(', ')}: ${SEE[kind] ?? 'see what it lets through'})` : '';
+}
+// What a function asks of an address, quoted from it: whether that is enough stays the question.
+const ABOUT = { away: /origin|host|protocol|startsWith|includes|has\(/, link: /protocol|https?:|startsWith/ };
+function asksOf(flow, kind, at, deep = true) {
+  if (!ABOUT[kind]) return '';
+  const { asks, calls } = conditionsAt(flow.root, at.file, at.line);
+  const asked = asks.filter((c) => ABOUT[kind].test(c.said)).slice(0, 3);
+  if (asked.length) return ` and asks ${asked.map((c) => `\`${c.said}\` (line ${c.line})`).join(', ')}`;
+  // One step further, where the function hands the address on to another one.
+  if (deep) for (const n of calls) { const to = writtenWhere(flow, at.file, n); const more = to && asksOf(flow, kind, to, false); if (more) return `, which calls ${n}() at ${to.file}:${to.line}, and that one${more.replace(/^ and/, '')}`; }
+  return '';
 }
 const VAGUE = /^(?:what holds it is passed on|it goes through more code)/;
 function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the value', see = kind) {
@@ -315,7 +327,7 @@ function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the
   const s = open.find((x) => x.checked) ?? open.find((x) => x.k !== 'unknown') ?? open.find((x) => !VAGUE.test(x.what)) ?? open[0];
   // Every word that was seen put there is the code's own: that is more than not knowing where it comes from.
   const handed = open.length < starts.length && open.every((x) => x.what === CHANGED);
-  const why = handed ? `every value that was seen put into ${part} is written in the code or made by it, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
+  const why = handed ? `every value that was seen put into ${part} is written in the code or made by it${named && !/ or kept elsewhere/.test(named.what) ? ` (${named.what}, ${says(named)})` : ''}, but what holds it is handed on at ${says(s)}, and whether other code changes it there was not followed`
     : s.k === 'unknown' ? `where ${part} comes from was followed no further than ${says(s)}: ${s.what}${lookNext(flow, see, s, part)}`
       : `${part} is, or is made from, ${s.what} at ${says(s)}, and ${s.k !== 'reply' ? 'who may write that' : / answers$/.test(s.what) ? 'what the server puts there' : 'where that gets it'} was not followed`;
   return { level: 'hand', checked: s.checked, why: s.checked ? why : why + met };

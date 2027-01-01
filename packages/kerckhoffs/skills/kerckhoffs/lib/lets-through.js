@@ -51,9 +51,25 @@ export function letsThrough(root, file, line) {
     look(fn, []);
   }
   const ways = [...on.values()].sort((a, b) => a.line - b.line);
-  return { cond, on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, set: test ? setBy(it, test) : null, ends: !at || endsThere(at, way) };
+  return { cond, on: ways.map((w) => w.line), ways, from: cond ? filledAt(fn, test, at) : null, fields: test ? fieldsOf(fn, test, at) : null, set: test ? setBy(it, test) : null, ends: !at || endsThere(at, way) };
 }
 
+// The conditions in the function that starts at a line, in the order they stand, and the functions it calls.
+export function conditionsAt(root, file, line) {
+  const it = read(root, file);
+  let fn = null;
+  const find = (n) => { if (!fn && isFn(n) && n.loc.start.line === line) fn = n; if (!fn) for (const c of children(n)) find(c); };
+  if (it) find(it.program);
+  const out = [];
+  const calls = new Set();
+  const look = (n) => {
+    if (n.type === 'CallExpression' && n.callee.type === 'Identifier') calls.add(n.callee.name);
+    if (/^(?:IfStatement|ConditionalExpression)$/.test(n.type)) { const said = short(it.text, n.test); if (said) out.push({ said, line: n.test.loc.start.line }); }
+    for (const c of children(n)) look(c);
+  };
+  if (fn) look(fn);
+  return { asks: out, calls: [...calls] };
+}
 const short = (text, n) => { const said = text.slice(n.start, n.end).replace(/\s+/g, ' '); return said.length <= 120 && !said.includes('`') && !MAY_BE_KEY.test(said) ? said : null; };
 const LEAVES = /^(?:Return|Throw)Statement$/;
 const leaves = (n) => LEAVES.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
@@ -141,6 +157,33 @@ function endsThere(at, way) {
   return leaves(at.consequent) || !!at.alternate || block?.type !== 'BlockStatement' || block.body.at(-1) === at;
 }
 // Where the name that the refusal turns on, !userId, gets its value in the same function.
+// The fields of a request that a condition is about, where it asks nothing but what one call made of them by
+// name: null wherever it may be about more, as when the whole body was handed on.
+const WHOLE = /^(?:body|query|params|data|payload|input|values|req|request|c|ctx|event)$/i;
+function fieldsOf(fn, test, at) {
+  const names = new Set();
+  const see = (n, held) => { if (n.type === 'Identifier' && !held) names.add(n.name); for (const c of children(n)) see(c, /MemberExpression$/.test(n.type) && !n.computed && c === n.property); };
+  see(test, false);
+  if (names.size !== 1) return null;
+  const [name] = names;
+  const made = [];
+  const taken = new Set();
+  const look = (n) => {
+    if (n.type === 'VariableDeclarator' && n.start < at.start) {
+      if (n.id.type === 'Identifier' && n.id.name === name) made.push(n.init);
+      if (n.id.type === 'ObjectPattern') for (const p of n.id.properties) if (p.value?.type === 'Identifier' && !p.computed) taken.add(p.value.name);
+    }
+    if (n.type === 'AssignmentExpression' && n.left.name === name) made.push(null);
+    for (const c of children(n)) look(c);
+  };
+  look(fn);
+  let call = made.length === 1 && made[0] ? bare(made[0]) : null;
+  if (call?.type === 'AwaitExpression') call = bare(call.argument);
+  if (call?.type !== 'CallExpression') return null;
+  const field = (a) => { const q = bare(a); if (/MemberExpression$/.test(q.type) && !q.computed) return WHOLE.test(q.property.name) ? null : q.property.name; return q.type === 'Identifier' && taken.has(q.name) && !WHOLE.test(q.name) ? q.name : null; };
+  const fields = call.arguments.map(field);
+  return fields.length && fields.every(Boolean) ? fields : null;
+}
 function filledAt(fn, test, at) {
   const q = bare(test);
   const name = q.type === 'UnaryExpression' && q.operator === '!' && bare(q.argument).type === 'Identifier' ? bare(q.argument).name : null;

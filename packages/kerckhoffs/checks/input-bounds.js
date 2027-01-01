@@ -42,6 +42,7 @@ import { schemaOf, writtenAs } from '../lib/app/schema.js';
 import { specOf } from '../lib/app/known.js';
 import { isTally, oneServer, ofBinding } from '../lib/app/left.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
+import { letsThrough } from '../lib/lets-through.js';
 import { UNDEF, alts, settled, unfold } from '../lib/app/values.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, servesOtherwise, weigh } from '../lib/app/weigh.js';
@@ -623,7 +624,9 @@ export function run(root) {
   const gaps = [];
   // sides: the end that is held for every one of them, where that was read. What
   // refuses it is then known, and it is not named as something open.
-  const report = (r, names, use, locations, why = null, sides = {}, turned = null) => findings.push(((f) => (why ? byHand(f, why) : keepReason(f, PLAIN[CHECK])))(weigh(r.framework, finding({
+  // A refusal that asks only about other fields by name is not where the number is held.
+  const ofThem = (turned, names) => { const at = /(\S+):(\d+) answers/.exec(turned?.says ?? ''); const fields = at && letsThrough(root, at[1], Number(at[2]))?.fields; return !fields || fields.some((f) => names.some((n) => n.split('.').includes(f))) ? turned : null; };
+  const report = (r, names, use, locations, why = null, sides = {}, said = null, turned = ofThem(said, names)) => findings.push(((f) => (why ? byHand(f, why) : keepReason(f, PLAIN[CHECK])))(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
