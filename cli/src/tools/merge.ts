@@ -1,4 +1,4 @@
-import { LOCK_FILE, SAYS_SUBJECT } from '../run/lock.js';
+import { DESIGN_SUBJECT, LOCK_FILE, SAYS_SUBJECT } from '../run/lock.js';
 import { statSync } from 'node:fs';
 import { OFFER_SUBJECT, PART_SUBJECT } from '../run/change.js';
 import { branchState, checkedText, type Commits, FIX_BRANCH, mergeEnv, mergeLocally, openPullRequest, pushBranch } from '../run/merge.js';
@@ -89,7 +89,7 @@ export const mergeRun: Tool = {
     const gh = findProgram('gh', ctx.env, [repo.root, root, ctx.cwd]);
     if (!gh) return fail('gh, the GitHub command line, is not installed, so no pull request can be opened. The user can install it (brew install gh) and sign in with gh auth login, or merge locally instead.');
     const remote = { ...state.remote, repo: state.remote.repo };
-    const mends = subjects.filter((s) => s !== SAYS_SUBJECT);
+    const mends = subjects.filter((s) => s !== SAYS_SUBJECT && s !== DESIGN_SUBJECT);
     const fixes = state.fixes.count - (subjects.length - mends.length);
     const offers = mends.filter((s) => s.startsWith(OFFER_SUBJECT)).length;
     const parts = mends.filter((s) => s.startsWith(PART_SUBJECT)).length;

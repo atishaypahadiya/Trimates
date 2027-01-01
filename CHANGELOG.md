@@ -16,6 +16,8 @@ The report has one note with every route whose code never asks who is calling, s
 
 `/run fix` now tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse. A fix that is your choice is never put in.
 
+Three kinds of design fix can now be locked: field text on a phone, labels joined to their fields, and the colour of checkboxes. `trimates check` says when one is back. An older Trimates refuses a `trimates.lock.json` that holds such a lock.
+
 ### Starting an app
 
 An app that uses MongoDB now gets one in the VM, downloaded from MongoDB's own server and named in the question first.

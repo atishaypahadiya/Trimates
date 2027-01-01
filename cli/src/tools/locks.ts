@@ -55,23 +55,13 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
   const open = o.changes.filter((c) => c.held && c.commit && !c.lock && o.chain.includes(c.commit));
   if (!open.length) return same();
   const opts = { home: o.ctx.home, signal: o.ctx.signal };
-  const path = o.rel ? `${o.rel}/${LOCK_FILE}` : LOCK_FILE;
-  const touched = await changedSince(o.wt, o.base, opts);
   // A lock this run did not write was judged by nobody. One carried from the run it continues was.
-  const carried = o.changes.some((c) => c.lock);
-  const own = 'error' in touched ? undefined : touched.files.find((f) => isLockPath(f) && !(carried && f === path));
-  if ('error' in touched || own !== undefined) return same(`No lock was written: ${'error' in touched ? touched.error : `a fix changed ${asData(own!)} itself`}.`);
-  // By its exact path in the commit: the file system could open another file under this name.
-  const files = commitFiles(o.wt.path, o.head);
-  const near = files?.files.find((f) => f !== path && `${foldName(f)}/`.startsWith(`${foldName(path)}/`));
-  if (!files || near !== undefined) return same(`No lock was written: ${near === undefined ? 'git could not give the files of the commit' : `${asData(near)} stands where ${path} goes`}.`);
-  if (!files.files.includes(path) && lstatSync(join(o.own, LOCK_FILE), { throwIfNoEntry: false })) return same(`No lock was written: ${path} is in the folder and not in the commit.`);
-  const there = files.files.includes(path) ? (files.read(path) ?? 'unread') : undefined;
-  const had = there === undefined ? undefined : there === 'unread' ? { wrong: 'git could not give it' } : await readLock(there);
-  if (had && 'wrong' in had) return same(`${path} is wrong: ${had.wrong}. No lock was written, and the file was left as it is.`);
+  const room = await roomForLocks(o, o.changes.some((c) => c.lock));
+  if ('why' in room) return same(room.why);
+  const { path, files, had } = room;
 
   const read = await readLocks(open, o);
-  const tried = await tryLocks(open, had?.lock.tries ?? [], o);
+  const tried = await tryLocks(open, had?.tries ?? [], o);
   const changes = o.changes.map((c) => {
     const [r, t] = [read.get(c), tried.said.get(c)];
     return r !== undefined || t !== undefined ? { ...c, lock: { ...(r !== undefined ? { read: r.said } : {}), ...(t !== undefined ? { try: t } : {}) } } : c;
@@ -107,7 +97,7 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
     opts,
   );
   const whole = 'error' in sealed ? undefined : await readLock(commitFiles(o.wt.path, sealed.head)?.read(path) ?? '');
-  if ('error' in sealed || !whole || 'wrong' in whole || !keepsAll(had?.lock, whole.lock)) {
+  if ('error' in sealed || !whole || 'wrong' in whole || !keepsAll(had, whole.lock)) {
     const why = 'error' in sealed ? sealed.error : whole && 'wrong' in whole ? `the file came out wrong: ${whole.wrong}` : 'a lock that was there would have been lost';
     const lost = (l: NonNullable<RecordChange['lock']>) => ({ ...(l.read !== undefined ? { read: l.read === true ? why : l.read } : {}), ...(l.try !== undefined ? { try: l.try === true ? why : l.try } : {}) });
     return { ...same(...refused, `No lock was written: ${why}. The fixes stay as they were.${await back()}`), changes: changes.map((c) => (c.lock && open.some((x) => x.commit === c.commit) ? { ...c, lock: lost(c.lock) } : c)) };
@@ -123,9 +113,29 @@ export async function lockFixes(o: Asked): Promise<LocksPut> {
   };
 }
 
+// Where the lock file goes and what it holds already, or why nothing is to be written there. carried: whether one that
+// changed since base may be this run's own.
+export async function roomForLocks(o: Pick<Asked, 'wt' | 'base' | 'head' | 'own' | 'rel' | 'ctx'>, carried: boolean): Promise<{ path: string; files: CommitFiles; had?: Lock } | { why: string }> {
+  const path = o.rel ? `${o.rel}/${LOCK_FILE}` : LOCK_FILE;
+  const opts = { home: o.ctx.home, signal: o.ctx.signal };
+  const not = (why: string) => ({ why });
+  const touched = await changedSince(o.wt, o.base, opts);
+  const own = 'error' in touched ? undefined : touched.files.find((f) => isLockPath(f) && !(carried && f === path));
+  if ('error' in touched || own !== undefined) return not(`No lock was written: ${'error' in touched ? touched.error : `a fix changed ${asData(own!)} itself`}.`);
+  // By its exact path in the commit: the file system could open another file under this name.
+  const files = commitFiles(o.wt.path, o.head);
+  const near = files?.files.find((f) => f !== path && `${foldName(f)}/`.startsWith(`${foldName(path)}/`));
+  if (!files || near !== undefined) return not(`No lock was written: ${near === undefined ? 'git could not give the files of the commit' : `${asData(near)} stands where ${path} goes`}.`);
+  if (!files.files.includes(path) && lstatSync(join(o.own, LOCK_FILE), { throwIfNoEntry: false })) return not(`No lock was written: ${path} is in the folder and not in the commit.`);
+  const there = files.files.includes(path) ? (files.read(path) ?? 'unread') : undefined;
+  const had = there === undefined ? undefined : there === 'unread' ? { wrong: 'git could not give it' } : await readLock(there);
+  if (had && 'wrong' in had) return not(`${path} is wrong: ${had.wrong}. No lock was written, and the file was left as it is.`);
+  return { path, files, ...(had ? { had: had.lock } : {}) };
+}
+
 // Where other coding agents are told of the locks: AGENTS.md, made where there is none, and a CLAUDE.md only where the
 // commit has one.
-function saysIn(files: CommitFiles, o: Asked): { says: string[]; untracked?: string } {
+export function saysIn(files: CommitFiles, o: Pick<Asked, 'rel' | 'folder' | 'own'>): { says: string[]; untracked?: string } {
   const top = o.rel ? `${o.rel}/` : '';
   let untracked: string | undefined;
   const says = ['AGENTS.md', 'CLAUDE.md'].flatMap((name) => {

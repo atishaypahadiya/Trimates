@@ -49,6 +49,7 @@ import { putDesignIn } from './design-on-branch.js';
 import { lookAtApp, type OnPages } from './app-pages.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { blockers, checksOf, COMMAND, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
+import { lockDesign } from './design-locks.js';
 import { lockFixes } from './locks.js';
 import { LOCK_FILE } from '../run/lock.js';
 import { alteredNothing, askOffers, asTaken, keySeenSaid, type Offered, offeredIn, offersSaid, openSaid } from './offers.js';
@@ -239,7 +240,7 @@ async function fixerFor(input: Record<string, unknown>, root: string, id: string
   return { agent, name, path, who, branch: fixBranch(id), patches: join(ctx.agents.trimatesHome, 'runs', id, 'patches') };
 }
 
-function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, shown: string, ctx: ToolContext, onReport?: (judge: Judge) => void, on?: OnPages): Promise<InspectorResult> {
+function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, shown: string, ctx: ToolContext, onReport?: (judge: Judge) => void, on?: Omit<OnPages, 'url'> & { url?: string; locks?: readonly { check: string; file: string }[] }): Promise<InspectorResult> {
   const { done } = ctx.inspectors!.runs.inspect(
     {
       adapter: on?.adapter ?? part.adapter,
@@ -249,6 +250,7 @@ function inspectIn(part: Part, folder: string, wt: RunWorktree | undefined, show
       ...(on?.send ? { send: on.send } : {}),
       ...(on?.also?.length ? { also: on.also } : {}),
       ...(on?.files ? { files: on.files } : {}),
+      ...(on?.locks ? { locks: on.locks } : {}),
       ...(wt && (!part.page || inside(folder, real(wt.path))) ? { worktree: { path: wt.path, gitDir: wt.gitDir, commonDir: wt.commonDir } } : {}),
       env: ctx.env,
       home: ctx.home,
@@ -1330,6 +1332,7 @@ export const startRun: Tool = {
             // Last, so that what is measured is the branch as it ends.
             const baselinesThen = reuse?.control?.baselines ?? (proved.control ? readBaselines(proved.control) : undefined);
             const toMeasure = fixed && fixWt && !ctx.signal.aborted ? designed() : [];
+            const measuredFrom = fixHead ?? repo!.head;
             const design = toMeasure.length
               ? await putDesignIn({
                   findings: toMeasure,
@@ -1337,7 +1340,7 @@ export const startRun: Tool = {
                   script: lookScript!,
                   look: (on, signal) => inspectIn(itten!, on.folder, wt, on.url, { ...ctx, signal: AbortSignal.any([ctx.signal, signal]) }, undefined, on),
                   proving,
-                  wt: { ...wt, head: fixHead ?? repo!.head },
+                  wt: { ...wt, head: measuredFrom },
                   folder: inCheckout!,
                   rel: repo!.rel,
                   located,
@@ -1350,6 +1353,20 @@ export const startRun: Tool = {
               fixHead = design.head;
               compared ??= mergeCompared(design.compared ? [design.compared] : [], beside);
               alsoBy({ model: false, edits: true });
+              const locked = await lockDesign({
+                findings: results.get('itten')!.findings.filter((f) => toMeasure.some((m) => m.rule === f.rule && m.ready === f.ready)),
+                wt: { ...wt, head: measuredFrom },
+                before: measuredFrom,
+                head: design.head,
+                folder: inCheckout!,
+                own: target,
+                rel: repo!.rel,
+                itten: itten!.path!,
+                read: (r, onReport) => inspectIn({ ...itten!, adapter: r.adapter, page: undefined }, r.folder, wt, 'the code for the locks', ctx, onReport, r),
+                ctx,
+              });
+              fixHead = locked.head;
+              fixNotes.push(...locked.notes);
             }
             const tipProof: BranchProof = !design?.head ? (codeProof ?? 'not-reproved') : codeProof ? worstProof(codeProof, design.proof!) : branchProofOf([design.proof!], beside);
             if (fixed && fixHead) {
