@@ -31,7 +31,7 @@ const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function listed(rows) {
   const files = [...Map.groupBy(rows, (r) => r.file)];
-  const lines = files.slice(0, FILES).map(([file, own]) => `${file}: ${own.map((r) => `${r.name} (line ${r.line})`).join(', ')}`);
+  const lines = files.slice(0, FILES).map(([file, own]) => `${file}: ${own.map((r) => `${r.name} (line ${r.line}${r.turns ? `; ${r.turns}` : ''})`).join(', ')}`);
   if (files.length > FILES) lines.push(`and ${count(files.slice(FILES).flatMap(([, own]) => own).length, 'route', 'routes')} in ${count(files.length - FILES, 'more file', 'more files')}, all in this note's locations`);
   return lines.map((l) => `\n  ${l}`).join('');
 }
@@ -59,7 +59,7 @@ export function run(root) {
       if (got.says === 'checked') { seen.push({ route: row.name, file, line: r.line, check: `${got.seen.file}:${got.seen.line}` }); continue; }
       const p = projectOf(root, file) ?? '.';
       if (!projects.has(p)) projects.set(p, []);
-      projects.get(p).push({ ...row, says: got.says });
+      projects.get(p).push({ ...row, says: got.says, turns: got.turns });
     }
   });
   const findings = [...projects].map(([project, rows]) => {
@@ -67,10 +67,9 @@ export function run(root) {
     const open = rows.filter((r) => r.says === 'open' && !sounds.includes(r));
     const unsure = rows.filter((r) => r.says === 'unsure');
     const said = [
-      open.length && `${count(open.length, 'route never asks', 'routes never ask')} who is calling:${listed(open)}`,
+      open.length && `No check of who is calling was found on ${count(open.length, 'route', 'routes')}:${listed(open)}`,
       unsure.length && `For ${count(unsure.length, 'route', 'routes')} it could not be told whether a stranger is turned away:${listed(unsure)}`,
-      sounds.length && `${count(sounds.length, 'route asks nobody, and sounds', 'routes ask nobody, and sound')} by name like ${sounds.length === 1 ? 'one' : 'ones'} for everyone:${listed(sounds)}`,
-      'Routes that change nothing, spend nothing and read nothing that is stored are not in this list.',
+      sounds.length && `No check of who is calling was found on ${count(sounds.length, 'route', 'routes')} whose ${sounds.length === 1 ? 'name sounds' : 'names sound'} as if meant for everyone:${listed(sounds)}`,
     ].filter(Boolean).join('\n') + '\n';
     const locations = [...open, ...unsure, ...sounds].map(({ file, line }) => ({ file, line }));
     return byHand(finding({

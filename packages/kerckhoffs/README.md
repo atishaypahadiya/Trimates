@@ -44,9 +44,8 @@ error   jwt-unverified  server/session.js:23  server/session.js:23 verifies a to
 error   jwt-unverified  server/session.js:9  server/session.js:9 reads a token's claims with jwt.decode, which never checks the signature: the claims (the user id, the role) are whatever the client wrote, and anyone can sign in as anyone. Verify the token first, against your key and with an allow-list of algorithms (jwt.verify(token, key, { algorithms: ['HS256'] }), or jose's jwtVerify), and read the claims from what it returns. The same is so at 1 more place: server/session.js:18.
 info    route-callers  server.js:7  Check by hand: For 1 route it could not be told whether a stranger is turned away:
   server.js: GET /api/me (line 7)
-1 route asks nobody, and sounds by name like one for everyone:
+No check of who is calling was found on 1 route whose name sounds as if meant for everyone:
   server.js: POST /api/session/refresh (line 8)
-Routes that change nothing, spend nothing and read nothing that is stored are not in this list.
  This is not counted as a problem: whether each is meant for everyone is yours to say.
 complete: 3 finding(s), 1 of them info, which do not fail the run. Report: dist/reports/vulnerable/report.json
 ```

@@ -275,7 +275,7 @@ function leads(to, set, from) {
       if (lost && find(lost, (w) => SENT.has(w.src?.in))) return { why: `the address ${lost.name ?? 'a function'}() makes could not be followed` };
       // fetch(hook.url): whoever saved the row chose it.
       const row = find(part, (w) => w.call && dataOp(w), settledOn);
-      if (row) return { why: `the host is read from ${dataOp(row).table || 'a table'}, and who may write it there could not be told` };
+      if (row) return { why: `the address is made with something read from the store${row.file && row.line ? ` at ${row.file}:${row.line}` : ''}, and whether that picks the server it asks, and who may write it there, could not be told` };
     }
   }
   return null;

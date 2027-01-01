@@ -270,6 +270,13 @@ const asksElsewhere = (follow, reach) => reach.lost.some((c) => c.name === 'fetc
     return !!def?.range && callsIn(def.ctx.tokens, ...def.range).some((x) => x.chain.length === 2 && SENDS.test(x.chain[0]) && /^(?:create|extend)$/.test(x.name));
   }));
 
+const refusalIn = (reach) => {
+  for (const { ctx, range } of reach.bodies) for (const t of ctx.tokens.slice(range[0], range[1] + 1)) {
+    if (t.type === 'num' && /^40[13]$/.test(t.value) || t.type === 'name' && /^(?:Unauthorized|Forbidden)(?:Exception|Error)$/.test(t.value)) return `${ctx.file}:${t.line} answers ${/^(?:401|Un)/.test(t.value) ? 401 : 403}`;
+  }
+  return null;
+};
+
 export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   let h = handlerOf(r, ctx.file, tokens, flow);
   if (!h && !r.kind && !serves(ctx, r)) return null;
@@ -325,6 +332,10 @@ export function callersOf({ follow, flow, ctx, tokens, uses }, r) {
   // Something it is sent may be what lets the caller in, and the refusal another's to throw.
   const may = r.kind === 'nest' && closed === null ? mayTurnAway(follow, ctx, r) : null;
   if (may) return answer({ says: 'unsure', why: may });
-  if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : answer({ says: 'open' });
+  if (closed === null) return !does.size && asksElsewhere(follow, follow.reach(own, [from, to])) ? answer({ says: 'unsure', why: 'it hands the request to another server, which may be the one that asks' }) : (() => {
+    // It turns some away, if not for who they are as far as could be seen.
+    const turns = refusalIn(follow.reach(own, [from, to]));
+    return answer(turns ? { says: 'unsure', turns, why: `${turns}, and whom it turns away was not judged` } : { says: 'open' });
+  })();
   return answer({ says: 'unsure', why: closed || (named(r, uses) ? `${named(r, uses)} runs before it, and that it turns a stranger away was not followed` : 'something turns callers away before it, and where was not found') });
 }

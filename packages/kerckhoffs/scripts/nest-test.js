@@ -194,7 +194,7 @@ is('ssrf', 'and not one whose address is written there', web("@Post('test') test
   const all = app(LOGIN, ADD);
   const f = all.find((x) => x.check === 'unauthenticated-write');
   is('unauthenticated-write', 'what is left to a person does not say that nobody asks', /whether something on the way turns strangers away was not told/.test(f?.message) && !/nothing on the way/.test(f.message), true);
-  is('route-callers', 'one that is sent a token is not said to ask nobody', !/never ask/.test(all.find((x) => x.check === 'route-callers')?.message ?? ''), true);
+  is('route-callers', 'one that is sent a token is not said to ask nobody', !/No check of who/.test(all.find((x) => x.check === 'route-callers')?.message ?? ''), true);
   const parts = app(`${PLAIN} @UseGuards(AuthGuard) @Post('b') b(@Tenant() of: string, @Body() dto: NoteDto) { return this.notes.add(dto); }`, ADD).find((x) => x.check === 'ssrf');
   is('ssrf', 'counts the routes that were not read among all of them', /^Of the 2 NestJS routes in this project, 1 was not read whole/.test(parts?.message), true);
 }
