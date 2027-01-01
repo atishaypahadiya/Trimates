@@ -637,7 +637,7 @@ describe('a finding made by reading, which nobody proved', () => {
   describe('that counting rows proved', () => {
     const AGAIN = { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } };
     const held = { state: 'fixed' as const, on: ['GET /orders'], counted: AGAIN };
-    const other: ReadFinding = { ...TIMEOUT, file: 'api/ship.js', rule: 'retry-policy' };
+    const other: ReadFinding = { ...TIMEOUT, file: 'api/ship.js', rule: 'retry-policy', ready: edits('retry-policy', 'fix') };
     // said: what the count with the change in says; undefined where it says nothing of it.
     const counted = async (said: AgainSaid | undefined, over: Parameters<typeof world>[1] = {}, reading = [TIMEOUT]) => {
       const w = world({ 'no-timeout': ['none', 'none', 'none'] }, { reads, partly: () => 'two files could not be read', ...over });
@@ -647,13 +647,18 @@ describe('a finding made by reading, which nobody proved', () => {
       return loop(w, readyFor('fix', 'fix'), reading);
     };
     it('is fixed by the count, where only part of the code could be read', async () => {
-      expect((await counted(held)).outcomes[2]).toMatchObject({ state: 'fixed', checked: [{ routes: ['GET /orders'], counted: AGAIN }] });
+      expect((await counted(held)).outcomes[2]).toMatchObject({ state: 'fixed', checked: { routes: ['GET /orders'], counted: AGAIN } });
     });
     it.each<[string, AgainSaid | undefined]>([['says nothing', undefined], ['cannot tell', { state: 'unsure', reason: 'x' }], ['still sees it', { state: 'still', reason: 'x' }]])('is not fixed when the count %s', async (_, said) => {
       expect((await counted(said)).outcomes[2]!.state).toBe('open');
     });
     it('is not fixed when what was read shows something new', async () => {
       expect((await counted(held, { reads: (c) => (gone(c) ? [other] : [TIMEOUT]) })).outcomes[2]!.state).toBe('open');
+    });
+    it('stays open where its one change is also for something that was only read', async () => {
+      const same = { ...other, ready: TIMEOUT.ready! };
+      const r = await counted(held, { reads: (c) => [...reads(c), same] }, [TIMEOUT, same]);
+      expect(r.outcomes.slice(2).map((o) => o.state)).toEqual(['open', 'open']);
     });
     it('leaves what was only read beside it open', async () => {
       const r = await counted(held, { reads: (c) => [...reads(c), other] }, [TIMEOUT, other]);
