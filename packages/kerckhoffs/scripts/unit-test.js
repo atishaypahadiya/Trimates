@@ -1509,6 +1509,29 @@ const saysOf = (name, check, files, expected, wording = null) => {
   const corsWith = (origin, more = '') => ({ 'package.json': '{"name":"x"}', 'src/serve.ts': `import cors from 'cors';\nimport express from 'express';\nconst app = express();\napp.use(cors({ origin: ${origin}, credentials: true }));\n${more}` });
   saysOf('every origin only where it is not production', 'cors-origin', corsWith("process.env.NODE_ENV === 'production' ? false : true"), '');
   saysOf('every origin in production', 'cors-origin', corsWith("process.env.NODE_ENV === 'production' ? true : false || true"), 'hand src/serve.ts:4');
+  for (const [what, origin, expected] of [
+    ['closed by a list in production', "process.env.NODE_ENV === 'production' ? ['https://app.example'] : true", ''],
+    ['a list in production that a setting fills', "process.env.NODE_ENV === 'production' ? [process.env.ORIGIN] : true", 'hand src/serve.ts:4'],
+    ['production asked beside something else', "process.env.LOCKED && process.env.NODE_ENV === 'production' ? false : true", 'hand src/serve.ts:4'],
+    ['one question inside another', "process.env.OPEN ? true : process.env.NODE_ENV === 'production' ? false : true", 'hand src/serve.ts:4'],
+    ['a name that only ends like it', "settings.MY.NODE_ENV === 'production' ? false : true", 'hand src/serve.ts:4'],
+  ]) saysOf(`every origin, ${what}`, 'cors-origin', corsWith(origin), expected);
+  const laxly = (cookie, more = '', options = "{ sameSite: 'lax', httpOnly: true, secure: true }") => corsWith('true', `${more}app.post('/enter', (req, res) => { res.cookie('${cookie}', make(), ${options}); res.end(); });\n`);
+  const whyHeld = (files) => saidOf('cors-origin', files, (f) => f.kerckhoffs?.byHand?.why ?? 'a problem');
+  for (const [what, files, held] of [
+    ['the cookie of the sign-in', laxly('session'), true],
+    ['a cookie that is something else', laxly('last_visit'), false],
+    ['a session library whose SameSite is not set', laxly('session', "import session from 'express-session';\napp.use(session({ secret: process.env.SECRET }));\n"), false],
+    ['a cookie for every subdomain', laxly('session', '', "{ sameSite: 'lax', httpOnly: true, secure: true, domain: '.app.example' }"), false],
+    ['a subdomain for each customer', laxly('session', "app.use((req, res, next) => { req.tenant = req.hostname.split('.')[0]; next(); });\n"), false],
+  ]) ok(`cors-origin: a Lax cookie holds other sites back, ${what}`, /SameSite=Lax/.test(whyHeld(files)) === held, whyHeld(files));
+  const branch = (test) => whole(`  const origin = ${test} ? req.headers.origin : '';\n${SENT}`, ': string[]');
+  saysOf('the Origin where there is one', 'cors-origin', branch('req.headers.origin'), '');
+  saysOf('the Origin where something else is so', 'cors-origin', branch('req.query.open'), 'hand src/serve.ts:4');
+  saysOf('cookie options a spread may take back', 'cookie-flags', cookieFrom("{ sameSite: 'lax', ...base(9) }", "export const base = (long) => ({ sameSite: false, maxAge: long });\nexport const kept = {};\n"), 'problem src/login.ts:3');
+  saysOf('the same the other way round', 'cookie-flags', cookieFrom("{ ...base(9), sameSite: 'lax' }", "export const base = (long) => ({ sameSite: false, maxAge: long });\nexport const kept = {};\n"), '');
+  saysOf('cookie options a spread that was not read may take back', 'cookie-flags', cookieFrom("{ sameSite: 'lax', ...given }", LAXLY), 'hand src/login.ts:3');
+  saysOf('a function that gives back one of two', 'cookie-flags', cookieFrom('base(9)', "const plain = { path: '/' };\nexport const base = (long) => { if (long) return plain; return { sameSite: 'lax' }; };\nexport const kept = {};\n"), 'hand src/login.ts:3');
   saysOf('a Map of this scope is no cookie jar', 'cookie-flags', app("export function keep() {\n  const cookies = new Map();\n  cookies.set('session', 'v');\n}\n"), '');
   saysOf('a Map of another function by the same name', 'cookie-flags', app("function keep() {\n  const cookieStore = new Map();\n  return cookieStore;\n}\nexport async function login() {\n  cookieStore.set('session', 'v');\n}\n"), 'problem src/login.js:6');
   saysOf('the cookies of an answer, beside a Map of that name', 'cookie-flags', app("const cookies = new Map();\nexport function login(response) {\n  response.cookies.set('session', 'v');\n}\n"), 'problem src/login.js:3');

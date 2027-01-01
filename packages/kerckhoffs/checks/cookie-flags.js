@@ -57,15 +57,16 @@ const literal = (t) => (t?.type === 'str' ? t.value : t?.type === 'tpl' && !t.ho
 
 // The keys of an object literal: Map(key → { value: true | false |
 // string | 'expr', at }), its partial the place of a spread that may hold more.
-function objectAt(tokens, open, consts) {
+function objectAt(tokens, open, consts, read = () => null) {
   const close = closing(tokens, open);
   if (close < 0) return null;
   const out = new Map();
   for (const [a, b] of parts(tokens, open, close)) {
     if (isPunct(tokens[a], '...')) {
       const inner = tokens[a + 1]?.type === 'name' && a + 1 === b ? consts.get(tokens[a + 1].value) : null;
-      const spread = inner !== undefined && inner !== null ? objectAt(tokens, inner, consts) : null;
-      if (!spread) { out.partial = a + 1; continue; }
+      const spread = inner !== undefined && inner !== null ? objectAt(tokens, inner, consts, read) : read([a + 1, b]);
+      // What it holds goes over the keys before it.
+      if (!spread) { if (out.size) return null; out.partial = a + 1; continue; }
       if (spread.partial !== undefined) out.partial = a + 1;
       for (const [k, v] of spread) out.set(k, v);
       continue;
@@ -101,19 +102,28 @@ function constsOf(tokens) {
 }
 
 // An options argument [a, b]: Map, or null when not readable.
-function ownOptions(tokens, arg, consts) {
+function ownOptions(tokens, arg, consts, read) {
   if (!arg) return new Map();
   const [a, b] = arg;
-  if (isPunct(tokens[a], '{')) return objectAt(tokens, a, consts.objects);
+  if (isPunct(tokens[a], '{')) return objectAt(tokens, a, consts.objects, read);
   if (a === b && tokens[a].type === 'name' && consts.objects.has(tokens[a].value)) return objectAt(tokens, consts.objects.get(tokens[a].value), consts.objects);
   return null;
 }
 
-// What a function at tokens a..b gives back as an object literal: its open brace, or -1.
+// What a function at tokens a..b gives back where that is one object literal: its open brace, or -1.
 function givenBack(tokens, a, b) {
   const all = [];
-  for (let i = a; i <= b; i++) if ((isName(tokens[i], 'return') || isPunct(tokens[i], '=>') && isPunct(tokens[i + 1], '(')) && isPunct(tokens[i + (isPunct(tokens[i], '=>') ? 2 : 1)], '{')) all.push(i + (isPunct(tokens[i], '=>') ? 2 : 1));
-  return all.length === 1 ? all[0] : -1;
+  for (let i = a; i <= b; i++) {
+    const at = isName(tokens[i], 'return') && !isPunct(tokens[i - 1], '.') ? i + 1 : isPunct(tokens[i], '=>') && !isPunct(tokens[i + 1], '{') ? i + (isPunct(tokens[i + 1], '(') ? 2 : 1) : -1;
+    if (at > 0) all.push(at);
+  }
+  return all.length === 1 && isPunct(tokens[all[0]], '{') ? all[0] : -1;
+}
+// Whether the name at i stands in an import: then what it is was for follow() to say.
+function importedHere(tokens, i) {
+  let k = i;
+  while (k > 0 && i - k < 60 && !isPunct(tokens[k], ';') && !isPunct(tokens[k], ')') && !isName(tokens[k], ['import', 'const', 'from'])) k--;
+  return isName(tokens[k], 'import');
 }
 // The body of the one function or method of a name in a project, for a call
 // of something handed over, whose own code is not told by an import.
@@ -145,7 +155,7 @@ function builtElsewhere(follow, project, ctx, arg, depth = 0) {
   const { tokens } = ctx;
   const [a, b] = arg;
   const call = callsIn(tokens, a, b).find((c) => c.start === a);
-  const def = a === b && tokens[a].type === 'name' ? follow.define(ctx, tokens[a].value) : call ? [follow.target(ctx, call)].find((d) => d?.range) ?? onlyOne(follow, project, call.name) : null;
+  const def = a === b && tokens[a].type === 'name' ? follow.define(ctx, tokens[a].value) : call ? [follow.target(ctx, call)].find((d) => d?.range) ?? (call.chain.length === 1 && !tokens.some((t, i) => t.type === 'name' && t.value === call.name && importedHere(tokens, i)) ? onlyOne(follow, project, call.name) : null) : null;
   if (!def?.range) return null;
   const [x, y] = def.range;
   const at = def.ctx.tokens;
@@ -198,14 +208,7 @@ const RESPONSE = /^(?:res|response|reply|resp|ctx|c)$/;
 // The cookies the file sets: [{ at, name, lib, secure, httpOnly, sameSite, credential, unreadable }].
 function cookiesIn(tokens, text, base = null, file = '', read = () => null) {
   const consts = constsOf(tokens);
-  const optionsOf = (_, arg) => {
-    const own = ownOptions(tokens, arg, consts) ?? read(arg);
-    if (own?.partial === undefined || !isPunct(tokens[arg?.[0]], '{')) return own;
-    // { ...base(), maxAge }: what the spread holds, with the keys beside it over it.
-    const spread = parts(tokens, arg[0], closing(tokens, arg[0])).filter(([a]) => isPunct(tokens[a], '...')).map(([a, b]) => ownOptions(tokens, [a + 1, b], consts) ?? read([a + 1, b]));
-    if (spread.some((m) => !m || m.partial !== undefined)) return own;
-    return new Map([...spread.flatMap((m) => [...m]), ...own]);
-  };
+  const optionsOf = (_, arg) => ownOptions(tokens, arg, consts, read) ?? read(arg);
   const out = [];
   const imported = (pkg) => {
     const names = new Set();
@@ -271,11 +274,14 @@ function cookiesIn(tokens, text, base = null, file = '', read = () => null) {
     const args = parts(tokens, i + 1, close);
     const dotted = isPunct(tokens[i - 1], '.') || isPunct(tokens[i - 1], '?.');
     // res.cookie(name, value, opts), reply.setCookie(...)
-    if (dotted && ['cookie', 'setCookie'].includes(t.value) && args.length >= 2 && args.length < 5) {
+    if (dotted && ['cookie', 'setCookie'].includes(t.value) && args.length >= 2) {
       // sessions.setCookie(res, token): a helper, judged where it sets it.
       if (args[0][0] === args[0][1] && tokens[args[0][0]].type === 'name' && RESPONSE.test(tokens[args[0][0]].value) ) doubt = 'it is given a response, as a helper is that sets the cookie elsewhere, and that helper was not followed';
       else if (/jar$/i.test(tokens[i - 2]?.value ?? '')) doubt = "by its name it is a client's own store of cookies, which no browser gets";
-      fromOpts(i, nameOf(tokens, args[0], consts), `${t.value}()`, optionsOf(tokens, args[2], consts), t.value === 'setCookie' ? start : NONE, null, args[2]);
+      // setCookie(request, reply, NAME, value, { ... }): what it adds of its own was not read.
+      if (args.length > 4) doubt = 'it is given more than a cookie is made of, as a helper is that sets the cookie elsewhere, and that helper was not followed';
+      const given = args.length > 4 ? args.at(-1) : args[2];
+      fromOpts(i, nameOf(tokens, args[0], consts), `${t.value}()`, optionsOf(tokens, given, consts), t.value === 'setCookie' ? start : NONE, null, given);
       continue;
     }
     // cookies().set(...), response.cookies.set(...), cookieStore.set(...)

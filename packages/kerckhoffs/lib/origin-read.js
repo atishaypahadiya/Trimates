@@ -51,8 +51,13 @@ class Reading {
     }
     if (n.type === 'NewExpression') return n.arguments.some(next) ? 'derived' : null;
     if (n.type === 'LogicalExpression' && n.operator !== '&&' && next(n.left)) return nothing(bare(n.right)) ? next(n.left) : 'derived';
-    // typeof o === 'string' ? o : ''
-    if (n.type === 'ConditionalExpression' && (nothing(bare(n.alternate)) || nothing(bare(n.consequent)))) return next(nothing(bare(n.alternate)) ? n.consequent : n.alternate);
+    // typeof o === 'string' ? o : '', o ? o : '': nothing is left out but that there is none.
+    if (n.type === 'ConditionalExpression' && nothing(bare(n.alternate))) {
+      const test = bare(n.test);
+      const typed = test.type === 'BinaryExpression' && /^===?$/.test(test.operator) && test.left.type === 'UnaryExpression' && test.left.operator === 'typeof' && test.right.value === 'string' ? bare(test.left.argument) : null;
+      const same = (q) => next(q) === 'direct' && q.type === bare(n.consequent).type && (q.type !== 'Identifier' || q.name === bare(n.consequent).name);
+      return next(n.consequent) && (same(typed ?? test) ? next(n.consequent) : 'derived');
+    }
     if (n.type === 'TemplateLiteral' || n.type === 'BinaryExpression' && n.operator === '+') return some(n, (k) => k !== n && !!next(k)) ? 'derived' : null;
     return null;
   }

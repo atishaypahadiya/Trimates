@@ -42,7 +42,8 @@ import { holdsOrigin } from '../lib/origin-pattern.js';
 import { parseText } from '../lib/parse.js';
 import { projectOf } from '../lib/refs.js';
 import { follower } from '../lib/follow.js';
-import { cookieSite } from '../lib/cookie-site.js';
+import { cookieSite, sharesDomain } from '../lib/cookie-site.js';
+import { sameSiteOf } from '../lib/guards.js';
 
 export const CHECK = 'cors-origin';
 // 'http://localhost:' ends the host, so nothing longer can follow it.
@@ -84,6 +85,8 @@ const readsOrigin = (tokens, a, b) => {
   return false;
 };
 
+const fixedOrigin = (t) => t?.type === 'str' && !['*', 'null', ''].includes(t.value);
+
 // How a cors origin option admits origins: 'any', 'loose', 'null', or null when exact.
 function originOption(tokens, a, b) {
   const v = tokens[a];
@@ -116,9 +119,13 @@ function originOption(tokens, a, b) {
     unsure ??= by;
   }
   // NODE_ENV === 'production' ? false : true is open where it is developed, and only there.
-  const asks = range.findLastIndex((t) => isPunct(t, '?'));
-  if (!isFn && isName(range.at(-1), 'true') && isPunct(range.at(-2), ':') && asks > 3 && range[asks - 1].value === 'production' && ['===', '=='].some((p) => isPunct(range[asks - 2], p)) && isName(range[asks - 3], 'NODE_ENV')) return null;
-  if (!isFn && a !== b && isName(range.at(-1), 'true') && ['||', '??', ':'].some((p) => isPunct(range.at(-2), p))) return { how: 'any', why: 'origin falls back to true, which reflects every origin', doubt: 'it reflects every origin only where a setting is missing, and whether it is missing where this runs was not seen' };
+  const asks = range.findIndex((t) => isPunct(t, '?'));
+  const test = range.slice(0, Math.max(0, asks)).map((t) => (t.type === 'str' ? `'${t.value}'` : t.value)).join('');
+  const inProduction = range.slice(asks + 1, -2);
+  const closed = inProduction.length === 1 && (isName(inProduction[0], 'false') || fixedOrigin(inProduction[0]))
+    || isPunct(inProduction[0], '[') && closing(inProduction, 0) === inProduction.length - 1 && inProduction.slice(1, -1).every((t) => fixedOrigin(t) || isPunct(t, ','));
+  if (!isFn && isName(range.at(-1), 'true') && isPunct(range.at(-2), ':') && closed && /^(?:process\.env\.)?NODE_ENV===?'production'$/.test(test)) return null;
+  if (!isFn && a !== b && isName(range.at(-1), 'true') && ['||', '??', ':'].some((p) => isPunct(range.at(-2), p))) return { how: 'any', why: 'origin falls back to true, which reflects every origin', doubt: 'it reflects every origin only where what stands before that does not hold, and how it is where this runs was not seen' };
   if (!isFn) return unsure;
   let suffix = null;
   for (let k = 0; k < range.length; k++) {
@@ -321,10 +328,13 @@ export function run(root) {
     findings.push(isAside(file) ? aside(f, ASIDE) : doubt ? byHand(f, doubt) : f);
   };
   const FIX = "Allow an exact list of origins: cors({ origin: ['https://app.example'], credentials: true }), or compare the request's Origin with a Set of full origins and set Access-Control-Allow-Origin only on a match, with Vary: Origin. Never echo the Origin unchecked, never allow 'null', never match by prefix, suffix or substring.";
-  // A page of another site cannot fetch with a cookie that is Lax or Strict.
+  // A page of another site cannot fetch with a cookie that is Lax or Strict:
+  // said only where each cookie the code sets is, one that signs in is among them,
+  // and no page of someone else's is the same site.
   const heldBack = (file) => {
-    const set = cookieSite(follower(root), projectOf(root, file) ?? '.');
-    return /^(?:lax|strict)$/.test(set?.site) ? `the code sets its cookies to SameSite=${set.site === 'lax' ? 'Lax' : 'Strict'} (${set.file}:${set.line}), and what another site fetches does not carry such a cookie` : null;
+    const [follow, project] = [follower(root), projectOf(root, file) ?? '.'];
+    const set = cookieSite(follow, project);
+    return /^(?:lax|strict)$/.test(set?.site) && sameSiteOf(follow, project) === set.site && !sharesDomain(follow, project) ? `the code sets its cookies to SameSite=${set.site === 'lax' ? 'Lax' : 'Strict'} (${set.file}:${set.line}), and what another site fetches does not carry such a cookie` : null;
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

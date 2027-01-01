@@ -71,7 +71,7 @@ import { needs } from '../lib/app/schema.js';
 import { alts, chain, isStr, keepEither, reaches, settled, SIGN_IN } from '../lib/app/values.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { TEST as TESTS, apps } from '../lib/app/index.js';
-import { cookieSite } from '../lib/cookie-site.js';
+import { cookieSite, hostPerCustomer, sharesDomain } from '../lib/cookie-site.js';
 import { checked } from '../lib/extension.js';
 import { section as suffixSection, wildcardRuleOver } from '../lib/psl.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -256,8 +256,6 @@ function sitesOf(e) {
     return alts(settled(same)).map((a) => { const w = settled(a.v); return isStr(w) && /^(?:none|lax|strict)$/i.test(w.v) ? w.v.toLowerCase() : w.k !== 'c' ? 'unknown' : w.v === true ? 'strict' : w.v ? 'unknown' : 'absent'; });
   });
 }
-const HOST = /headers?\s*(?:\.\s*get\s*)?(?:\.|\(\s*['"`]|\[\s*['"`])(?:x-forwarded-)?host\b|\.hostname\b|\breq(?:uest)?\.host\b/i;
-const TENANT = /\.split\(\s*['"`]\.['"`]\s*\)|sub_?domain|tenant|custom_?domain/i;
 const NO_NAME = { k: 'c', v: null };
 // domain: '.example.com': sent to every host under it.
 const widened = (e) => alts(settled((e.args ?? []).slice(3).at(-1) ?? NO_NAME)).some(({ v }) => { const d = settled(v).k === 'obj' && settled(v).props.get('domain'); return !!d && alts(settled(d)).some((a) => a.v.k !== 'c' || !!a.v.v); });
@@ -626,7 +624,7 @@ export function run(root) {
   for (const file of files) if (!TEST.test(file)) perFile(gaps, file, () => {
     const text = decode(readFileSync(join(root, file)));
     if (/['"`]set-cookie['"`]/i.test(text)) byHand = true;
-    if (HOST.test(text) && TENANT.test(text)) shared = true;
+    if (hostPerCustomer(text)) shared = true;
     const read = /sameSite/.test(text) && readJs(root, file, notes);
     const at = read && wideIn(read.tokens);
     if (at && !wide.has(projectOf(root, file) ?? '.')) wide.set(projectOf(root, file) ?? '.', { file, line: at.line });
@@ -637,7 +635,7 @@ export function run(root) {
   // @fastify/multipart leaves the body empty unless it is told to fill it, and
   // an empty one does not pass a schema that asks for something.
   const filesApart = (r) => { const all = textsOf(follow, projectOf(root, r.file) ?? '.'); return r.framework === 'Fastify' && all.some(({ text }) => text.includes('@fastify/multipart')) && !all.some(({ text }) => /attachFieldsToBody|addContentTypeParser|formbody|urlencoded/i.test(text)); };
-  const oneSite = (facts) => shared || parent.has(null) || namesOf(facts).some((name) => parent.has(name));
+  const oneSite = (project, facts) => shared || sharesDomain(follow, project) || parent.has(null) || namesOf(facts).some((name) => parent.has(name));
   const cookies = new Map();
   // { site, at }: 'none', 'absent', 'lax' or 'strict', and where the
   // code says so; says: what every SameSite in the code is, where that the
@@ -653,7 +651,7 @@ export function run(root) {
       if (!ways && library && wide.has(project)) return { site: 'none', at: wide.get(project), library };
       if (ways?.every((w) => w === 'strict' || w === 'lax') && (told || !set.has(null) && !wide.size && !byHand)) return { site: ways.includes('lax') ? 'lax' : 'strict', at: cookieAt(facts) };
       if (ways) return null;
-      if (told && !told.site.startsWith('says')) return { site: told.site, at: told };
+      if (told && !told.site.startsWith('says') && name && told.names.has(name)) return { site: told.site, at: told };
       return library && !told && sameSiteOf(follow, project) === 'library' && !acrossHosts(project) ? { site: 'lax', at: a.by.file ? a.by : null, library } : null;
     });
     if (all.length && all[0] && all.every((w) => w?.site === all[0].site)) return all[0];
@@ -674,7 +672,7 @@ export function run(root) {
         if (refused) { on.safe('refuses-others', shownIn(trace, refused)); continue; }
         // A link brings a Lax cookie along, and a socket opened from another site does not.
         const { site, at } = siteOf(r, e.facts);
-        if ((site === 'strict' || site === 'lax' && opensSocket(r)) && !oneSite(e.facts)) { on.safe(`${site}-cookie`, at); continue; }
+        if ((site === 'strict' || site === 'lax' && opensSocket(r)) && !oneSite(projectOf(root, r.file) ?? '.', e.facts)) { on.safe(`${site}-cookie`, at); continue; }
         if (PROTOCOL.test(r.path) || BOOKKEEPING.test(op.table ?? '') && !lessons(op)) {
           if (signsIn(trace.events)) on.safe('signs-in', e); else on.unsure(`it changes ${op.table ?? 'something'} on a GET (${e.file}:${e.line}): whether that is a part of signing in could not be told`);
           continue;
@@ -707,7 +705,7 @@ export function run(root) {
       if (refused) { if (refused.type) on.safe('read-as-json', restsOn(refused) ? refused : r); else on.safe('refuses-others', shownIn(trace, refused)); continue; }
       const { site, at, says } = siteOf(r, e.facts);
       // A route for every method answers a link as well, and a link brings a Lax cookie along.
-      if (site === 'strict' || site === 'lax' && r.method !== 'ALL') { if (!oneSite(e.facts)) { on.safe(`${site}-cookie`, at); continue; } }
+      if (site === 'strict' || site === 'lax' && r.method !== 'ALL') { if (!oneSite(projectOf(root, r.file) ?? '.', e.facts)) { on.safe(`${site}-cookie`, at); continue; } }
       if (at || says) cookies.set(r, { site: site ?? `says ${says.site}`, ...placeOf(at ?? says.at) });
       if ((site === 'none' || site === 'absent') && r.method === 'POST' && ownWrites(trace).some(({ op }) => !touch(op) && !cached(op))) sure.add(r);
       if (!byApp.has(r.core)) byApp.set(r.core, []);

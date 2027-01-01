@@ -1312,3 +1312,61 @@ app.register(async (kilns) => {
 })
 async function removeKiln(kiln: { id: string }) { await prisma.kiln.delete({ where: { id: kiln.id } }) }
 app.listen({ port: 3000 })
+@@ app lax-cookie-for-every-subdomain | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { deleteCookie } from 'hono/cookie'
+import { sidCookie } from './cookie-text'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  c.header('Set-Cookie', sidCookie(id))
+  return c.json({ ok: true })
+}).post('/out', async (c) => {
+  deleteCookie(c, 'sid')
+  return c.json({ ok: true })
+})
+@@ file src/cookie-text.ts
+const flags = (on: boolean) => `Path=/; HttpOnly; SameSite=Lax; Domain=garden.example${on ? '; Secure' : ''}`
+export const sidCookie = (id: string) => `sid=${id}; ${flags(true)}; Max-Age=86400`
+@@ app lax-cookie-that-is-another | csrf
+@@ file package.json = rh
+@@ file src/db.ts = rdb
+@@ file src/schema.ts = rsc
+@@ file src/garden.ts = rcs
+@@ file src/index.ts = rin
+@@ file src/sign-in.ts
+import { Hono } from 'hono'
+import { deleteCookie } from 'hono/cookie'
+import { sidCookie } from './cookie-text'
+import { compare } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { db } from './db'
+import { sessions, users } from './schema'
+export const signIn = new Hono().post('/', async (c) => {
+  const { email, password } = await c.req.json()
+  const [user] = await db.select().from(users).where(eq(users.email, String(email))).limit(1)
+  if (!user || !(await compare(String(password), user.passwordHash))) return c.json({ error: 'no' }, 401)
+  const id = crypto.randomUUID()
+  await db.insert(sessions).values({ id, userId: user.id, expiresAt: Date.now() + 864e5 })
+  c.header('Set-Cookie', sidCookie(id))
+  return c.json({ ok: true })
+}).post('/out', async (c) => {
+  deleteCookie(c, 'sid')
+  return c.json({ ok: true })
+})
+@@ file src/cookie-text.ts
+const flags = (on: boolean) => `Path=/; HttpOnly; SameSite=Lax${on ? '; Secure' : ''}`
+export const sidCookie = (id: string) => `seen=${id}; ${flags(true)}; Max-Age=86400`
