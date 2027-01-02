@@ -67,7 +67,8 @@ export function readFinding(v: unknown, shape?: Shape): Finding | undefined {
   if (!rule || !severity || !message || !place) return undefined;
   const routes = routesOf(f.where, place.file);
   const print = printOf(f.fingerprint);
-  const read = { rule, severity, ...place, ...(print ? { print } : {}), message, ...(routes.length ? { routes } : {}) };
+  const project = projectOf(f, place.file);
+  const read = { rule, severity, ...place, ...(print ? { print } : {}), ...(project ? { project } : {}), message, ...(routes.length ? { routes } : {}) };
   const says = saysOf(f);
   const header = headerOf(f);
   const harm = HARMS.find((h) => h === ownOf(f)?.harm);
@@ -75,6 +76,13 @@ export function readFinding(v: unknown, shape?: Shape): Finding | undefined {
   return shape ? shape(f, said) : said;
 }
 
+// nosniff|. is about the project at the top, wherever it is told; auth-rate-limit|.|api/login.js|POST /login is about its file.
+function projectOf(f: Record<string, unknown>, file: string): string | undefined {
+  if (typeof f.fingerprint !== 'string') return undefined;
+  const parts = f.fingerprint.split(/[|#]/);
+  const about = parts[1] === '<project>' ? '.' : parts[1];
+  return about && /^[\w@.-]+(?:\/[\w@.-]+)*$/.test(about) && about.length <= 300 && !parts.includes(file) ? about : undefined;
+}
 function ownOf(f: Record<string, unknown>): Record<string, unknown> | undefined {
   return typeof f.specialist === 'string' && Object.hasOwn(f, f.specialist) ? (f[f.specialist] as Record<string, unknown> | undefined) : undefined;
 }

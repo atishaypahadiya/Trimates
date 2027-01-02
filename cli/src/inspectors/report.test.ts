@@ -13,3 +13,9 @@ it('takes the kind of harm a report names, and no other word', () => {
   expect(['data', 'down', 'money', 'slower', 'practice', 'none'].map(read)).toEqual(['data', 'down', 'money', 'slower', 'practice', 'none']);
   expect([read('terrible'), read(['data']), read(undefined)]).toEqual([undefined, undefined, undefined]);
 });
+
+it('takes the project a report is about from its fingerprint, unless that names the file it stands in', () => {
+  const read = (fingerprint: unknown) => readFinding({ specialist: 'kerckhoffs', check: 'nosniff', fingerprint, severity: 'error', message: 'm', where: { locations: [{ file: 'examples/a.js', line: 2 }] } })?.project;
+  expect(['nosniff|.', 'csp-missing|<project>', 'nosniff|apps/web#1'].map(read)).toEqual(['.', '.', 'apps/web']);
+  expect(['auth-rate-limit|.|examples/a.js|POST /login', 'sql|examples/a.js', 'csp|GET /', 'nosniff', undefined].map(read)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+});

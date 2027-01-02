@@ -56,6 +56,11 @@ describe('what always counts as the app', () => {
     for (const rule of ['secret-in-repo', 'secret-in-history', 'secret-in-bundle', 'live-key-in-tests', 'google-api-key', 'secret-public-prefix']) expect([rule, judge(files, 'fixtures/a.js', { rule })]).toEqual([rule, undefined]);
     expect(judge(files, 'fixtures/a.js', { rule: 'some-new-check', secret: true })).toBeUndefined();
   });
+  it('is what a whole project lacks, though it is told at a line of an example', () => {
+    const where = { ...files, 'apps/web/src/a.js': '', 'examples/shop/a.js': '' };
+    for (const project of ['.', 'apps/web']) expect([project, judge(where, 'fixtures/a.js', { project })]).toEqual([project, undefined]);
+    for (const project of ['examples/shop', 'fixtures', 'no/folder', 'GET /a']) expect([project, judge(where, 'fixtures/a.js', { project })]).toEqual([project, 'test']);
+  });
   it('is what the running app showed', () => {
     expect(judge(files, 'fixtures/a.js', { proof: { state: 'proved' } })).toBeUndefined();
     expect(judge(files, 'fixtures/a.js', { proof: { state: 'couldnt-test', reason: 'r', saw: true } })).toBeUndefined();

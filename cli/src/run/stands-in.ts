@@ -81,10 +81,16 @@ export function standingIn(files: Files, rel: string, started: string[]): (f: Pr
     }
     return out;
   };
+  const ofTheApp = (project: string) => {
+    const dir = posix.join(rel, project).replace(/^\.$/, '');
+    return files.files.some((f) => inside(f, dir)) && !byPath(within(`${dir}/x`));
+  };
   return (f) => {
     if (f.notRun || f.secret || SECRET_CHECKS.has(f.rule)) return undefined;
     // The running app showed it, so it is the app's wherever its code stands.
     if (f.proof.state === 'proved' || (f.proof.state === 'couldnt-test' && f.proof.saw) || f.seen?.length) return undefined;
+    // What a project lacks as a whole is told at one line of some file, which may be one of its examples.
+    if (f.project !== undefined && ofTheApp(f.project)) return undefined;
     known ??= learn();
     return known.get(rel ? `${rel}/${f.file}` : f.file);
   };

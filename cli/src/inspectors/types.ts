@@ -47,6 +47,8 @@ export type Finding = {
   // own, since what was seen at one place says nothing of the others; only the counts take them as one.
   joined?: string;
   snippet?: string;
+  // What the report says it is about in place of its file: for one about a whole project, that project's folder.
+  project?: string;
   // It is about a key or a password in the code.
   secret?: true;
   // The routes it is on, as METHOD /route, when the report gives them beside a file: a fix run checks them
