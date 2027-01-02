@@ -36,7 +36,6 @@ const clean = (s: string, text: (s: string) => string, max = 300) => text(printa
 const strings = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : undefined);
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-
 // A sighting of several routes names a line for each, and a finding stands at one: the others are told in its words.
 function linesAfterFirst(at: unknown[], first: Finding, text: (s: string) => string): string {
   const nameOf = (file: string, line: unknown) => (Number.isInteger(line) ? `${file}:${line}` : file);
@@ -298,7 +297,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     const { look: _, joined: _j, ...rest } = h;
     const severity = [h.severity, seen.finding.severity].sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!;
     const on = seen.routes[0]!;
-    const several = MORE_PLACES.test(h.message) || entries.some((e) => !onlyLive(e) && e.several && samePlace(e.place, h));
+    const several = !!h.says?.others || entries.some((e) => !onlyLive(e) && e.several && samePlace(e.place, h));
     const place = atRoute(seen) ? '' : `${seen.place.file}${seen.place.line === undefined ? '' : `:${seen.place.line}`}`;
     const others = seen.cut ? Math.max(seen.routes.length - 1, 1) : seen.routes.length - 1;
     const where = !place ? on : others ? `${on} and ${seen.cut ? 'at least ' : ''}${others} more route${others === 1 ? '' : 's'} (in the code: ${place})` : `${on} (${place})`;

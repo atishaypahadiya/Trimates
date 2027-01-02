@@ -299,6 +299,13 @@ describe('proving Kerckhoffs findings from its live report', () => {
     if ('error' in out) throw new Error(out.error);
     expect(out.findings.map((f) => [f.line, f.proof.state, f.message])).toEqual([[2, 'proved', "Seen on GET /orders/:id: Seen. Trimates read this line and others for it, and can't tell whether the fault on GET /orders/:id comes from one of them: Read."]]);
   });
+  it('speaks of one of several lines also where only the report read on this Mac names the others', () => {
+    const json = report([{ check: 'error-detail', detection: ['static'], file: 'a.js', message: 'Read.' }, { check: 'error-detail', detection: ['live'], endpoints: GET, message: 'Seen.' }]);
+    const here = hostOf(json).map((f) => ({ ...f, says: { plain: 'Read.', others: ' The same is so at 2 more places: b.js:1, c.js:2.' } }));
+    const out = proveLive(json, 1, here);
+    if ('error' in out) throw new Error(out.error);
+    expect(out.findings[0]!.message).toContain('comes from one of them: ');
+  });
   it('proves no report by a sighting that may be of another, and leaves no sighting out', () => {
     const check = 'error-detail';
     const two = proveLive(report([{ check, detection: ['static'], file: 'a.js' }, { check, detection: ['static'], file: 'b.js' }, { check, detection: ['live'], endpoints: GET }]), 1);
