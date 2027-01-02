@@ -4213,6 +4213,21 @@ const says = (check, name, files, want, only) => { const got = said(check, files
     tells(R, 'one given to a job that runs tests and deploys', flow(job('ship', 'npm test && ./deploy.sh')), /^error /);
 
     tells(R, 'one given to a job that tests and puts a report on GitHub Pages', flow(`${job('ship', 'npm test')}      - name: Publish the report to GitHub Pages\n        uses: a/pages-deploy-action@v4\n`), /^info .*which runs tests/);
+    // A key whose random letters happen to spell ssh or scp, which is about four in a thousand.
+    const fresh = () => generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).trim().split('\n');
+    let spells = fresh();
+    while (!/ssh|scp/i.test(spells[1])) spells = fresh();
+    const spelt = (run, { key = spells.map((l) => `        ${l}`).join('\n'), beside = '' } = {}) => flow(`  check:\n    runs-on: ubuntu-latest\n    env:\n      SIGNING_KEY: |\n${key}\n${beside}    steps:\n      - name: Go\n        run: ${run}\n`);
+    tells(R, 'a key that spells a word of shipping, given to a job that only tests', spelt('npm test'), /^info .*which runs tests/);
+    tells(R, 'the same key, given to a job that tests and copies the app over ssh', spelt('npm test && ssh shop.example.com ./start'), /^error /);
+    tells(R, 'the same key, with the word in the line after it', spelt('npm test', { beside: '      SSH_HOST: shop.example.com\n' }), /^error /);
+    tells(R, 'the same key, with the word in a remark between its lines', spelt('npm test', { key: [spells[0], '# the key for ssh', ...spells.slice(1)].map((l) => `        ${l}`).join('\n') }), /^error /);
+    tells(R, 'the same key on one line, given to a job that only tests', spelt('npm test', { key: `        ${spells.join('\\n')}` }), /^info .*which runs tests/);
+    tells(R, 'the same key on one line, with the word beside it', spelt('npm test', { key: `        ${spells.join('\\n')} # for ssh` }), /^error /);
+    // The first key never ends, so what stands after it is no part of it.
+    const plain = (() => { let k = fresh(); while (/ssh|scp/i.test(k[1])) k = fresh(); return k; })();
+    const open = plain.slice(0, -1).map((l) => `        ${l}`).join('\n');
+    tells(R, 'a key with no end, before a step that deploys and a second key', flow(`  check:\n    runs-on: ubuntu-latest\n    env:\n      SIGNING_KEY: |\n${open}\n    steps:\n      - run: npm test\n      - run: |\n          deploy\n        env:\n          OTHER: |\n${plain.map((l) => `            ${l}`).join('\n')}\n`), /^error /);
     tells(R, 'one given to a job that tests, puts a report on GitHub Pages and copies the app to a server', flow(`${job('ship', 'npm test')}      - uses: a/pages-deploy-action@v4\n      - run: scp -r dist a@shop.example.com:/srv # not GitHub Pages\n`), /^error /);
     const env = (line) => ({ '.env': `${line}\n` });
     ok(`${R} tells: nothing of a JDBC address with no password`, !told(R, env('DATABASE_URL=jdbc:postgresql://db.shop.example.com:5432/shop')).length);
