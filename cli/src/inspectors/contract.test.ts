@@ -89,14 +89,15 @@ describe('finding the inspectors', () => {
 describe('reading report/1', () => {
   it('takes each finding with its rule, severity, place and message, wherever the place is', () => {
     const r = readReport(JSON.stringify(FINDINGS));
+    const print = expect.stringMatching(/^[0-9a-f]{16}$/);
     expect(r).toEqual({
       status: 'complete',
       unread: 0,
       findings: [
-        { rule: 'brief-missing', severity: 'medium', file: 'supabase/migrations/001.sql', line: 2, message: 'public.payouts has no entry in the brief.' },
-        { rule: 'rls-disabled', severity: 'high', file: 'supabase/migrations/001.sql', line: 2, message: 'Row-level security is off on public.payouts.' },
-        { rule: 'csrf', severity: 'high', file: 'POST /orders', message: 'A cross-site form can post to it with the session cookie.' },
-        { rule: 'firebase-rules-permissive', severity: 'info', file: 'table storage/{all=**}', message: 'Reads only.' },
+        { rule: 'brief-missing', severity: 'medium', file: 'supabase/migrations/001.sql', line: 2, print, message: 'public.payouts has no entry in the brief.' },
+        { rule: 'rls-disabled', severity: 'high', file: 'supabase/migrations/001.sql', line: 2, print, message: 'Row-level security is off on public.payouts.' },
+        { rule: 'csrf', severity: 'high', file: 'POST /orders', print, message: 'A cross-site form can post to it with the session cookie.' },
+        { rule: 'firebase-rules-permissive', severity: 'info', file: 'table storage/{all=**}', print, message: 'Reads only.' },
       ],
     });
   });

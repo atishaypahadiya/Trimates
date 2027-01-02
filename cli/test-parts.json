@@ -87,6 +87,7 @@
     "src/run/mail.test.ts",
     "src/run/mongo-guest.test.ts",
     "src/run/node-major.test.ts",
+    "src/run/one-of-two.test.ts",
     "src/run/offers.test.ts",
     "src/run/page-loads.test.ts",
     "src/run/plan-files.test.ts",

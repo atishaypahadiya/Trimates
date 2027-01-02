@@ -1,6 +1,7 @@
 import { answerSaid } from './answered.js';
 import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
+import { tellApart } from '../inspectors/print.js';
 import { readFinding } from '../inspectors/report.js';
 import { type Finding, SEVERITIES, type Severity } from '../inspectors/types.js';
 import { type Beside, type Changes, type Checked, checkedOf, judgeControl, MAX_ENDPOINTS, type Plan, policyCheck, POLICY_RULES } from './control.js';
@@ -21,7 +22,7 @@ export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthentic
 // cut: the report names an endpoint that could not be read or kept, so routes is not every one.
 // also: the words for the lines a sighting names after its first.
 // place: rule, file and line as the Mac's run writes them, to find the same finding by; finding is what is shown.
-type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[]; cut?: true; several?: true; also?: string };
+type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line' | 'print'>; detection: string[]; routes: string[]; cut?: true; several?: true; also?: string };
 
 // The report came out of a VM that ran someone else's code: its free text is cut short before any pattern runs on
 // it, and loses what is not printable before it is hidden, so a secret split by an invisible character is whole
@@ -56,11 +57,26 @@ function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   const { endpoints: eps, locations: at } = record(record(v).where);
   const routes = Array.isArray(eps) ? eps.slice(0, MAX_ENDPOINTS).flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' && (record(e).route as string).length <= MAX_ROUTE ? [`${clean(record(e).method as string, text, 20)} ${clean(record(e).route as string, text)}`] : [])) : [];
   const also = detection.every((d) => d === 'live') && Array.isArray(at) ? linesAfterFirst(at, finding, text) : '';
-  return { finding: also ? { ...finding, message: finding.message + also } : finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}), ...(Array.isArray(at) && at.length > 1 || MORE_PLACES.test(read.message) ? { several: true as const } : {}), ...(also ? { also } : {}) };
+  return { finding: also ? { ...finding, message: finding.message + also } : finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line, ...(read.print ? { print: read.print } : {}) }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}), ...(Array.isArray(at) && at.length > 1 || MORE_PLACES.test(read.message) ? { several: true as const } : {}), ...(also ? { also } : {}) };
 }
 
 const onlyLive = (e: Entry) => e.detection.every((d) => d === 'live');
 const samePlace = (a: Entry['place'], b: Finding) => a.rule === b.rule && a.file === b.file && a.line === b.line;
+
+// Two reports of one check can stand on one line, and what was seen of one is no proof of the other. host: the reports h is
+// one of, where they are at hand.
+const readAt = (entries: Entry[], h: Finding) => entries.filter((e) => !onlyLive(e) && samePlace(e.place, h));
+const severalAt = (entries: Entry[], h: Finding, host: Finding[] = []) => readAt(entries, h).length > 1 || host.filter((x) => samePlace(x, h)).length > 1;
+function ownEntry(entries: Entry[], h: Finding, host?: Finding[]): Entry | undefined {
+  const here = readAt(entries, h);
+  return severalAt(entries, h, host) ? here.find((e) => h.print !== undefined && e.place.print === h.print) : here[0];
+}
+// What the probe saw by itself at the place of h: where several reports stand there, only on a route that h is on.
+function sightingsAt(entries: Entry[], h: Finding, host?: Finding[]): Entry[] {
+  const here = entries.filter((e) => onlyLive(e) && h.line !== undefined && samePlace(e.place, h));
+  const on = ownEntry(entries, h, host)?.routes ?? [];
+  return severalAt(entries, h, host) ? here.filter((e) => e.routes.some((r) => on.includes(r))) : here;
+}
 
 // Kerckhoffs ran in the VM on the same commit, its static checks and its live probe together, and wrote one
 // report: a static finding the probe confirmed carries detection "live", and what the probe saw on its own
@@ -94,6 +110,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     if (e) entries.push(e);
     else unread++;
   }
+  tellApart(entries.map((e) => e.place)).forEach((place, i) => (entries[i]!.place = place));
   const probed = Array.isArray(live.probed)
     ? live.probed.slice(0, 5000).flatMap((v): Probed[] => {
         const p = record(v);
@@ -229,7 +246,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   const proofOf = (h: Finding): ProofState => {
     const elsewhere = otherApp(h, scope);
     if (elsewhere) return { state: 'couldnt-test', reason: elsewhere };
-    const own = entries.find((e) => !onlyLive(e) && samePlace(e.place, h));
+    const own = ownEntry(entries, h, host);
     if (!own) return { state: 'couldnt-test', reason: 'the copy in the VM has no git history or .env files, and Trimates did not find it there' };
     if (own.detection.includes('live')) {
       levelOf.set(h, own.finding.severity);
@@ -250,7 +267,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       levelOf.set(h, live.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
       return { state: 'proved' };
     }
-    const here = live.filter((e) => h.line !== undefined && samePlace(e.place, h));
+    const here = sightingsAt(entries, h, host);
     if (here.length) {
       here.forEach((e) => confirming.add(e));
       seenOf.set(h, [...new Set(here.flatMap((e) => e.routes))]);
@@ -296,7 +313,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     const proof = proofOf(h);
     const seen = seenOf.get(h);
     const said = proof.state === 'proved' ? noLongerInDoubt(h, levelOf.get(h)!) : h;
-    const also = entries.filter((e) => onlyLive(e) && e.also && h.line !== undefined && samePlace(e.place, h)).map((e) => e.also).join('');
+    const also = sightingsAt(entries, h, host).map((e) => e.also ?? '').join('');
     return { ...said, ...(also ? { message: said.message + also } : {}), inspector: 'kerckhoffs', proof, ...(seen?.length ? { seen } : {}) };
   });
   // Joined to another app's code, a sighting is still the started app's: its route is known, and that place is not its own.
@@ -308,7 +325,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   const findings: ProvedFinding[] = [
     ...fromHost,
     // Seen at a place of the code that no report here starts at, as one of several under one doubt: it is told by itself.
-    ...entries.filter((e) => e.detection.includes('live') && (onlyLive(e) || !host.some((h) => samePlace(e.place, h))) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...told(e), inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
+    ...entries.filter((e) => e.detection.includes('live') && (onlyLive(e) || !host.some((h) => ownEntry(entries, h, host) === e)) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...told(e), inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
   ];
   const said = [...(partial ? [partial] : []), ...(unread ? [`${unread} finding${unread === 1 ? '' : 's'} in the live report could not be read`] : [])];
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };
@@ -322,7 +339,7 @@ export type Reproof = { state: 'fixed'; checked: Checked } | { state: 'still'; r
 // the same check on no route, or undefined when the report does not say, or not all of them.
 function provedAt(was: Live, t: Finding): string[] | undefined {
   const seenLive = (e: Entry) => e.detection.includes('live');
-  const own = was.entries.find((e) => !onlyLive(e) && samePlace(e.place, t));
+  const own = ownEntry(was.entries, t);
   // One line may answer at several addresses, each seen by itself: what was said of it tells them apart, and where it
   // does not, a fix is to hold at all of them.
   const here = was.entries.filter((e) => onlyLive(e) && samePlace(e.place, t));
@@ -330,7 +347,7 @@ function provedAt(was: Live, t: Finding): string[] | undefined {
   const alone = said.length ? said : here;
   // A static finding the probe proved by seeing its check live elsewhere is on the routes it saw it on.
   const sameCheck = was.entries.filter((e) => onlyLive(e) && e.place.rule === t.rule);
-  const from = own && seenLive(own) ? [own] : own && sameCheck.length ? sameCheck : alone;
+  const from = own && seenLive(own) ? [own] : own && severalAt(was.entries, t) ? sightingsAt(was.entries, t) : own && sameCheck.length ? sameCheck : alone;
   return !from.length || from.some((e) => e.cut) ? undefined : [...new Set(from.flatMap((e) => e.routes))];
 }
 

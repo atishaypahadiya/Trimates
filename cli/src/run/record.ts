@@ -1,5 +1,6 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PRINT } from '../inspectors/print.js';
 import { type DesignSaid, SEVERITIES, type Severity, type ToldEdit } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
@@ -20,7 +21,7 @@ export type RunState = 'running' | 'finished' | 'stopped' | 'continued';
 // patch and patches name files under ~/.trimates/runs, as <run id>/fixes/… or <run id>/patches/….
 export type RecordFix = { state: 'fixed' | 'open'; attempts: number; reason?: string; reasons?: string[]; commit?: string; patch?: string; patches?: string[]; checked?: Checked };
 // live: seen only by the probe in the VM, so a read on this Mac does not find it again.
-export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; counted?: CountProof; fix?: RecordFix; design?: RecordDesign };
+export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; print?: string; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; counted?: CountProof; fix?: RecordFix; design?: RecordDesign };
 // What a design finding asks for, as the person was told it: none of it went in.
 export type RecordDesign = Omit<DesignSaid, 'head' | 'pages'>;
 // The same measurement before a change and after it. how: Kerckhoffs' probe on a running copy, or the code read again.
@@ -34,7 +35,7 @@ export type LockSaid = { read?: true | string; try?: true | string };
 // was not asked. check: the check that handed it over, at whose commit alone it can be asked again.
 export const ANSWERS = ['taken', 'left', 'not-asked'] as const;
 export type OfferSaid = { changes: string; why: string; answer: (typeof ANSWERS)[number]; reason?: string; check?: string };
-export type RecordChange = { kind: 'fix' | 'offer'; held: boolean; mends: { inspector: Inspector; rule: string; file: string; line?: number; app?: string }[]; commit?: string; patch?: string; before: Measure; after?: Measure; may?: Beside[]; lock?: LockSaid; offer?: OfferSaid };
+export type RecordChange = { kind: 'fix' | 'offer'; held: boolean; mends: { inspector: Inspector; rule: string; file: string; line?: number; print?: string; app?: string }[]; commit?: string; patch?: string; before: Measure; after?: Measure; may?: Beside[]; lock?: LockSaid; offer?: OfferSaid };
 // proved: the VM's proof finished, so its findings' proof can be reused. control: what a fix run's reproofs
 // compare against, recorded by the proving VM. chain: the commits of the fixes that held, in order, and
 // fixHead the last of them, whether or not a branch was made.
@@ -86,7 +87,7 @@ const MAX_LINES = 2000;
 
 export const recordFile = (home: string, id: string) => join(home, 'runs', id, 'record.json');
 // app: with several apps, two can each have the same live finding on GET /, with no line to tell them apart.
-export const findingKey = (f: { rule: string; file: string; line?: number; app?: string }) => `${f.rule}\u0000${f.file}\u0000${f.line ?? ''}\u0000${f.app ?? ''}`;
+export const findingKey = (f: { rule: string; file: string; line?: number; print?: string; app?: string }) => `${f.rule}\u0000${f.file}\u0000${f.line ?? ''}\u0000${f.app ?? ''}\u0000${f.print ?? ''}`;
 
 const cap = (s: string, max: number) => s.slice(0, max);
 // Every route or none: a proof kept with some of its routes would be reproved on those alone.
@@ -228,6 +229,8 @@ function offerSaidOf(v: unknown): OfferSaid | undefined {
   return changes && why && answer ? { changes, why, answer, ...(reason ? { reason } : {}), ...(typeof o.check === 'string' && RUN_ID.test(o.check) ? { check: o.check } : {}) } : undefined;
 }
 
+const printIn = (o: Record<string, unknown>) => (typeof o.print === 'string' && PRINT.test(o.print) ? { print: o.print } : {});
+
 function changeOf(v: unknown): RecordChange | undefined {
   const c = obj(v);
   const offer = offerSaidOf(c.offer);
@@ -239,7 +242,7 @@ function changeOf(v: unknown): RecordChange | undefined {
   const mends = Array.isArray(c.mends) ? c.mends.slice(0, MAX_FINDINGS).flatMap((m) => {
     const x = obj(m);
     const [rule, file] = [said(x.rule, 200), said(x.file, 500)];
-    return rule && file && typeof x.inspector === 'string' && Object.hasOwn(INSPECTORS, x.inspector) ? [{ inspector: x.inspector as Inspector, rule, file, ...(count(x.line) && x.line > 0 ? { line: x.line } : {}), ...(typeof x.app === 'string' && APP_DIR.test(x.app) ? { app: x.app } : {}) }] : [];
+    return rule && file && typeof x.inspector === 'string' && Object.hasOwn(INSPECTORS, x.inspector) ? [{ inspector: x.inspector as Inspector, rule, file, ...(count(x.line) && x.line > 0 ? { line: x.line } : {}), ...printIn(x), ...(typeof x.app === 'string' && APP_DIR.test(x.app) ? { app: x.app } : {}) }] : [];
   }) : [];
   if ((c.kind !== 'fix' && c.kind !== 'offer') || typeof c.held !== 'boolean' || !mends.length || !before || (c.after !== undefined && !after)) return undefined;
   if (c.may !== undefined && !(Array.isArray(c.may) && c.may.every(isBeside))) return undefined;
@@ -296,6 +299,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
     severity: f.severity as Severity,
     file,
     ...(Number.isInteger(f.line) && (f.line as number) > 0 ? { line: f.line as number } : {}),
+    ...printIn(f),
     ...(typeof f.app === 'string' && APP_DIR.test(f.app) ? { app: f.app } : {}),
     message: said(f.message, MAX_MESSAGE) ?? '',
     ...(list ? { routes: list } : {}),
@@ -423,6 +427,7 @@ export function reuseProof(read: PartResult, rec: RunRecord, fixing: boolean, ch
   if (fixing && !rec.control) return { why: rec.fix ? `run ${rec.id} kept no record of how the app answered before any fix, so the findings are proved again with one` : `run ${rec.id} was report-only, so it kept no record of how the app answered before any fix, and the findings are proved again with one` };
   if (fixing && checks !== undefined && rec.control?.checks?.key !== checks) return { why: `run ${rec.id} kept no record of how the project's own checks ran before any fix, so the findings are proved again with one` };
   const mine = rec.findings.filter((f) => f.inspector === 'kerckhoffs');
+  if (read.findings.some((f) => f.print) && mine.some((f) => !f.live && !f.print)) return { why: `run ${rec.id} did not keep what tells its findings apart, so they are proved again` };
   const pool = new Map<string, RecordFinding[]>();
   for (const f of mine.filter((x) => !x.live)) pool.set(findingKey(f), [...(pool.get(findingKey(f)) ?? []), f]);
   const matched: RecordFinding[] = [];
@@ -444,7 +449,7 @@ export function reuseProof(read: PartResult, rec: RunRecord, fixing: boolean, ch
   const withFix = (r: RecordFinding) => (carried && r.fix?.state === 'fixed' ? { fix: { state: 'fixed' as const, ...(r.fix.checked ? { checked: r.fix.checked } : {}) } } : {});
   const findings: ProvedFinding[] = [
     ...read.findings.map((f, i) => ({ ...(matched[i]!.proof.state === 'proved' ? noLongerInDoubt(f, matched[i]!.severity) : f), proof: matched[i]!.proof, ...withFix(matched[i]!) })),
-    ...live.map((r): ProvedFinding => ({ inspector: 'kerckhoffs', rule: r.rule, severity: r.severity, file: r.file, ...(r.line ? { line: r.line } : {}), message: r.message, ...(r.routes ? { routes: r.routes } : {}), proof: r.proof, ...withFix(r) })),
+    ...live.map((r): ProvedFinding => ({ inspector: 'kerckhoffs', rule: r.rule, severity: r.severity, file: r.file, ...(r.line ? { line: r.line } : {}), ...(r.print ? { print: r.print } : {}), message: r.message, ...(r.routes ? { routes: r.routes } : {}), proof: r.proof, ...withFix(r) })),
   ];
   const partial = [read.partial, rec.partial].filter(Boolean).join('; ');
   return { part: { ...read, findings, ...(partial ? { partial } : {}) }, seen: all.map((f) => f.seen), ...(rec.control ? { control: rec.control } : {}), chain: carried ? chain : [] };
@@ -469,7 +474,7 @@ export function recordedFindings(parts: PartResult[], trail: (f: ProvedFinding) 
             ...(t.patches?.length ? { patches: t.patches } : {}),
           };
           const { head: _h, pages: _p, ...design } = f.design ?? { head: '', pages: [], change: '' };
-          return { inspector: f.inspector, rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(f.counted ? { counted: f.counted } : {}), ...(fix ? { fix } : {}), ...(f.design ? { design } : {}) };
+          return { inspector: f.inspector, rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.print ? { print: f.print } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(f.counted ? { counted: f.counted } : {}), ...(fix ? { fix } : {}), ...(f.design ? { design } : {}) };
         }),
   );
 }

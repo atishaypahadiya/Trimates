@@ -100,7 +100,7 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
     async read() {
       const found = over.reads?.(chain) ?? [];
       const partial = over.partly?.(chain);
-      return typeof found === 'string' ? { error: found } : { found, ...(partial ? { partial } : {}), ...(over.unread ? { unread: over.unread(chain) } : {}) };
+      return typeof found === 'string' ? { error: found } : { found, was: (_, line) => line, ...(partial ? { partial } : {}), ...(over.unread ? { unread: over.unread(chain) } : {}) };
     },
     async commit(message) {
       if (!made) return { unchanged: true };

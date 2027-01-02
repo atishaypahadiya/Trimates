@@ -4,6 +4,7 @@ import { SECRET_CHECKS } from '../inspectors/kerckhoffs.js';
 import type { Located } from '../inspectors/types.js';
 import { accountsFor, accountsIn } from '../run/accounts.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
+import { oneOf } from '../run/one-of.js';
 import { type Reading, type ReadFinding, readingOf, tallyKey } from '../run/fix-loop.js';
 import type { Judge } from '../run/held.js';
 import type { HandedFinding } from '../run/handed.js';
@@ -47,7 +48,7 @@ type Asked = {
 };
 export type LocksPut = { head: string; moved: Map<string, string>; changes: RecordChange[]; notes: string[] };
 
-export const planOf = (m: Mend, handed: HandedFinding[]): LockPlan | undefined => handed.find((h) => h.plan && h.inspector === m.inspector && h.rule === m.rule && h.file === m.file && h.line === m.line)?.plan;
+export const planOf = (m: Mend, handed: HandedFinding[]): LockPlan | undefined => oneOf(handed.filter((h) => !h.print || !m.print || h.print === m.print), m, [])?.plan;
 
 // Each fix that held gets its lock, in its own commit, once the lock was seen to tell the code without the fix from the code
 // with it. Whatever stands in the way costs the lock, and never the fix.
