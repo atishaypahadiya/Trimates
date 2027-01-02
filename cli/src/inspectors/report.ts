@@ -1,5 +1,5 @@
 import { printOf, tellApart } from './print.js';
-import { type Finding, type Severity } from './types.js';
+import { HARMS, type Finding, type Severity } from './types.js';
 
 // report/1 and finding/1: the one format Itten, Kerckhoffs and Erlang all write, defined by Itten's schemas
 // (pinned by Kerckhoffs 0.6.0 at Itten v0.3.5; read 2026-12-18). A report has status complete, partial or
@@ -70,7 +70,8 @@ export function readFinding(v: unknown, shape?: Shape): Finding | undefined {
   const read = { rule, severity, ...place, ...(print ? { print } : {}), message, ...(routes.length ? { routes } : {}) };
   const says = saysOf(f);
   const header = headerOf(f);
-  const said = { ...read, ...(says ? { says } : {}), ...(header ? { header } : {}) };
+  const harm = HARMS.find((h) => h === ownOf(f)?.harm);
+  const said = { ...read, ...(harm ? { harm } : {}), ...(says ? { says } : {}), ...(header ? { header } : {}) };
   return shape ? shape(f, said) : said;
 }
 

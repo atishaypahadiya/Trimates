@@ -34,7 +34,11 @@ import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
-import { scan as scanned } from '../bin/kerckhoffs.js';
+import { CHECKS as EVERY_CHECK, namesOf, scan as scanned } from '../bin/kerckhoffs.js';
+import { LIVE_CHECKS } from '../checks/live.js';
+import { CHECK as WORD_CHECK } from '../lib/word.js';
+import { CHECK as NOTES_CHECK } from '../lib/app/notes.js';
+import { harmOf, KINDS } from '../lib/harm.js';
 import { add, doubted, partsOf, put, reword, say, spoken, swap } from '../lib/said.js';
 import { aside } from '../lib/quiet.js';
 import { MEASURED, TURNED_DOWN, turnDown } from '../lib/turned-down.js';
@@ -674,6 +678,21 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
 }
 
 // ---- lib/git.js ----
+{
+  // A check that is added needs a kind of harm, or whoever orders reports has nowhere to put its own.
+  const all = [...new Set([...EVERY_CHECK.flatMap(namesOf), ...LIVE_CHECKS, WORD_CHECK, NOTES_CHECK])];
+  const none = all.filter((check) => !KINDS.includes(harmOf({ check })));
+  ok('harm: every check has a kind', all.length > 60 && !none.length, none.join(', '));
+  const app = (extra) => ({ 'package.json': '{"type":"module","dependencies":{"express":"4.21.0","rate-limiter-flexible":"5.0.0","bcrypt":"5.1.1"}}', 'server.js': `import express from 'express';\nimport bcrypt from 'bcrypt';\nimport { RateLimiterMemory } from 'rate-limiter-flexible';\nconst app = express();\nconst limiter = new RateLimiterMemory({ points: 5, duration: 60 });\napp.post('/${extra}', async (req, res) => { await limiter.consume(req.headers['x-forwarded-for']); res.json({}); });\napp.listen(3000);\n` });
+  for (const [path, want] of [['login', 'data'], ['herons', 'down']]) {
+    const dir = join(UNIT, `harm-${path}`);
+    mkdirSync(dir, { recursive: true });
+    for (const [f, text] of Object.entries(app(path))) writeFileSync(join(dir, f), text);
+    const f = scanned(dir).findings.find((x) => x.check === 'limiter-spoofable-key');
+    ok(`harm: a limit that a caller gets around is worth what stands behind it: /${path}`, f?.kerckhoffs.harm === want, JSON.stringify(f?.kerckhoffs));
+  }
+  for (const [what, ext, want] of [['a key for tests', { secret: { test: true } }, 'practice'], ['a key nothing is known of', {}, 'data'], ['what was not judged', { notJudged: { what: 'routes' } }, 'none']]) ok(`harm: ${what}`, harmOf({ check: 'secret-in-repo', kerckhoffs: ext }) === want);
+}
 {
   // The parts of a report stay what they are when a later look changes its words in one place.
   const made = () => doubted(say({ message: '' }, [['what', 'The heron stands. It waits.']]), 'nobody asked');

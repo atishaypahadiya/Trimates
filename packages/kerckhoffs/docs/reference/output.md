@@ -103,9 +103,20 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `word.name` | `string` | no |  |
 | `word.why` | `string` | no |  |
 | `word.checks` | array of `string` | no | The checks that would have reported the route. |
+| `harm` | `"data"`, `"down"`, `"money"`, `"slower"`, `"practice"`, `"none"` | no | What it would mean if the report is right. data: people, their data or their accounts. down: the app stops answering or loses data. money: it costs the owner money. slower: it takes longer or is in the way. practice: good practice. none: no harm is told, since it says what was not read or not judged. |
+| `says` | `object` | no | The message in its parts, where it holds more than what was found. It is there for a program, which then looks for no words. |
+| `says.plain` | `string` | yes | What was found, without the doubt around it and without what is said of other places. |
+| `says.others` | `string` | no | What is said of the other places, as it stands at the end of the message. |
+| `says.live` | `string` | no | What was seen on the running app. |
+| `stands` | `"committed"`, `"uncommitted"`, `"uncovered"`, `"this-machine"` | no | For secret-in-repo: how the file stands to the repository. committed: it is in the index. uncommitted: it is not, and no .gitignore rule keeps it out. uncovered: there is no index to read, and no rule covers it. this-machine: only an ignore setting of this machine keeps it out. |
+| `onEveryAnswer` | `true` | no | For a header check: what it says holds for every answer of the app, so any one answer can show that it does not. |
+| `setAt` | `object` | no | For a header check: where something read sets that header, though whether it does for every answer was not seen. |
+| `setAt.file` | `string` | yes |  |
+| `setAt.line` | `integer` | yes |  |
 | `same` | array of `object` | no | The other places of the project with the same fault, which are one report with this one: each as it would have been reported alone. |
 | `same[].fingerprint` | `string` | yes |  |
 | `same[].message` | `string` | yes |  |
+| `same[].says` | `object` | no | As says above, for this place. |
 | `same[].locations` | array of `object` | yes |  |
 | `same[].fix` | `object` | no | As fix below, for this place. |
 | `strength` | `"MUST"`, `"SHOULD"`, `"MAY"` | yes | From the rule, as written in reference/. A waiver can lower severity; it cannot change strength. |

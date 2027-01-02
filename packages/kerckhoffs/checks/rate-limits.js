@@ -59,6 +59,7 @@ import { refusedBefore, refusedIn } from '../lib/refusal.js';
 import { Quiet, aside } from '../lib/quiet.js';
 import { stagesOf } from '../lib/nest-handlers.js';
 import { adminFor, eachFrom, everyPlace, limitFor, limitIn, bestOf, programFor } from '../lib/proofs.js';
+import { meansFor } from '../lib/harm.js';
 
 // Where a password or a code is first tried, or the end of the handler.
 const firstTry = (tokens, from, to) => callsIn(tokens, from, to).find((c) => /^(?:compare(?:Sync)?|verify\w*|sign_?in\w*|sign_?up\w*|log_?in\w*|authenticate\w*|send\w*)$/i.test(c.name))?.at ?? to;
@@ -815,9 +816,14 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
     if (!all.length || all.includes(`${at.file}:${at.line}`)) return '';
     return all.length === 1 ? `; that header is named at ${all[0]}` : `; that header is named at ${all.slice(0, 3).join(', ')}${all.length > 3 ? ` and ${all.length - 3} more places` : ''}, and which of them it goes by was not told`;
   };
-  const tell = ({ r, k, h, at, once, turned = k.at ? refusedBefore(r.trace, k.at.index ?? -1, [400, 403, 401]) : null }, doubt = null) => told.set(once, push('limiter-spoofable-key', [r.file, `${r.method} ${r.path}`, k.name], projectAt(r.file), place(at),
+  // One limiter on several routes means the worst of what stands behind them.
+  const WORST = ['data', 'money', 'down'];
+  const behind = (r) => (isAuth(r) ? 'data' : r.trace.events.some((e) => e.type === 'call' && !!costs(e.v)) ? 'money' : 'down');
+  const worst = new Map();
+  const worth = (r, f) => { const kind = behind(r); if (WORST.indexOf(kind) < WORST.indexOf(worst.get(f) ?? 'down') || !worst.has(f)) { worst.set(f, kind); meansFor(f, kind); } return f; };
+  const tell = ({ r, k, h, at, once, turned = k.at ? refusedBefore(r.trace, k.at.index ?? -1, [400, 403, 401]) : null }, doubt = null) => told.set(once, worth(r, push('limiter-spoofable-key', [r.file, `${r.method} ${r.path}`, k.name], projectAt(r.file), place(at),
     byChosen(r, `${h.field ? '' : 'the header '}${h.name}`, `${k.name}, ${k.name === 'its own count' ? 'which turns away at ' : ''}${at.file}:${at.line}${readAt(at, h)}`, h.field, [h.trusted ? `It counts by request.ip, which is the first entry of that header because trustProxy is on${trustAt(r)}.` : '', h.gate ? `It reads the header only where ${h.gate} is set.` : '', turned ? `${turned.says.replace(/ before that$/, ' before it')}, and whether that is for a made-up value was not judged.` : ''].filter(Boolean).join(' ')),
-    h.field ? FIELD_FIX : addressFix(r, onCloudflare(root, r.file)), [endpointOf(r)], [], r.framework, doubt ?? (h.gate ? `whether ${h.gate} is set where this runs, and whether a proxy there writes the header anew or only adds to it, is not in the code` : PLAIN[h.field ? 'limiter-spoofable-key/field' : 'limiter-spoofable-key'])));
+    h.field ? FIELD_FIX : addressFix(r, onCloudflare(root, r.file)), [endpointOf(r)], [], r.framework, doubt ?? (h.gate ? `whether ${h.gate} is set where this runs, and whether a proxy there writes the header anew or only adds to it, is not in the code` : PLAIN[h.field ? 'limiter-spoofable-key/field' : 'limiter-spoofable-key']))));
   // trustProxy, where the project sets it in one place.
   const trustAt = (r) => {
     const all = jsFiles(root).filter((f) => projectAt(f) === projectAt(r.file) && !TESTS.test(f)).flatMap((f) => (readJs(root, f, [])?.tokens ?? []).filter((t, i, l) => isName(t, 'trustProxy') && isPunct(l[i + 1], ':')).map((t) => `${f}:${t.line}`));
@@ -872,7 +878,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
       const good = answers(r.trace).filter((a) => !refusesWith(a.v.status));
       if (!isAuth(r) && good.length && adminAt(meetAll(good.map((a) => a.facts)))) { desk.push({ r, k, h, at, once }); return on.hit(true); }
       // One limiter is one finding, which names each route it runs on.
-      if (told.has(once)) { const { endpoints } = told.get(once).where; const to = endpointOf(r); if (!endpoints.some((q) => q.method === to.method && q.route === to.route)) endpoints.push(to); return on.hit(true); }
+      if (told.has(once)) { worth(r, told.get(once)); const { endpoints } = told.get(once).where; const to = endpointOf(r); if (!endpoints.some((q) => q.method === to.method && q.route === to.route)) endpoints.push(to); return on.hit(true); }
       tell({ r, k, h, at, once });
       return on.hit(true);
     }
@@ -1355,12 +1361,14 @@ export function run(root, { only = null } = {}) {
         const named = (header ?? '').toLowerCase();
         const set = setByHost(root, file, named);
         const after = provedByProgram(follow, home, from, c.at);
-        const guards = (r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(saysFor(r))) || !!costlyIn(tokens, from, to);
+        const signs = r.kind === 'action' ? AUTH_ACTION.test(r.handler.name ?? '') : AUTH_PATH.test(saysFor(r));
+        const guards = signs || !!costlyIn(tokens, from, to);
         const said = push('limiter-spoofable-key', [file, `${r.method} ${r.path}`, c.name], project, { file, line: tokens[at].line, column: tokens[at].column },
           byChosen(r, `the header ${header}`, `read at ${file}:${tokens[at].line}, passed to ${c.name} at line ${tokens[c.at].line}`, false, ((q) => (q ? `${q.says.replace(/ before that$/, ' before it')}, and whether that is for a made-up value was not judged.` : ''))(refusedIn(follow, home, [from, c.at], [400, 403, 401]))),
           'Pass the address the server sees (req.socket.remoteAddress, or req.ip with trust proxy set to the number of proxies) and, as a second key, the account or normalized email.', [{ method: r.method === 'ALL' ? 'POST' : r.method, route: r.path }], tokens[c.at].line !== tokens[at].line ? [{ file, line: tokens[c.at].line, column: tokens[c.at].column }] : []);
         // What a fresh allowance buys on any other route is more of the same requests.
         if (!guards) said.severity = 'warning';
+        if (!signs) meansFor(said, guards ? 'money' : 'down');
         if (set) byHand(said, `the host this project is set up for writes ${named} itself, over what the client sent; it is wrong wherever else the same code runs`);
         else if (after) byHand(said, 'a secret or a signature is asked for before the limit, so only a program that has it picks the key');
       }

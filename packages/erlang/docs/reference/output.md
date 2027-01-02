@@ -61,6 +61,7 @@ finding/1, Erlang's extension. The erlang object of a finding/1 written by Erlan
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `harm` | "down", "slower", "practice" | no | What it would mean if the report is right. down: the app stops answering. slower: it takes longer. practice: good practice. |
 | `says` | object | no | The message in its parts, where it holds more than what was found. It is there for a program, which then looks for no words. |
 | `says.plain` | string | yes | What was found, without the doubt around it and without what is said of other places. |
 | `says.others` | string | no | What is said of the other places, as it stands at the end of the message. |

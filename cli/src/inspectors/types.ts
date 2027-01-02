@@ -12,6 +12,14 @@ export const SEVERITIES: readonly Severity[] = ['critical', 'high', 'medium', 'l
 
 export type Counts = Record<Severity, number>;
 
+// data: people, their data or their accounts. down: the app stops answering or loses data. none: no harm is told.
+export const HARMS = ['data', 'down', 'money', 'slower', 'practice', 'none'] as const;
+export type Harm = (typeof HARMS)[number];
+
+// One request and its answer, in nothing but these: never a body, a header, a cookie or a value. route: as the code
+// writes it, so no id is in it. as: nobody signed in, or one of the two people made up for the copy.
+export type Asked = { method: string; route: string; as: 'anonymous' | 'a' | 'b'; status: number; got: 'let-in' | 'refused' | 'not-found' | 'failed' | 'held-back' | 'unclear' };
+
 export type Finding = {
   // The check, as the inspector names it.
   rule: string;
@@ -26,6 +34,10 @@ export type Finding = {
   // The message in its parts, where it holds more than what was found: plain without a doubt around it, others for what it says
   // of other places, live for what a running app showed.
   says?: { plain: string; others?: string; live?: string };
+  // What it would mean if it is right, by the rule and by what was seen. It says nothing of how sure the report is.
+  harm?: Harm;
+  // Room for the security request that showed it, before and after a fix. Nothing fills it yet.
+  asked?: { before?: Asked; after?: Asked };
   // Of a header that is missing: no answer has it, so any one answer can show that; and where the project may set it all the same.
   header?: { onEveryAnswer?: true; setAt?: string };
   // Set on the places an inspector reports as one fault, alike on each of them. Each is proved and fixed on its

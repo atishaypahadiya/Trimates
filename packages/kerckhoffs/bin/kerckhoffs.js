@@ -43,6 +43,7 @@ import { atStake } from '../lib/stake.js';
 import { ownComputer } from '../lib/own-computer.js';
 import { unused } from '../lib/unused.js';
 import { gathered } from '../lib/gathered.js';
+import { harmOf } from '../lib/harm.js';
 import { gather } from '../lib/app/notes.js';
 import { aside, takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
@@ -107,7 +108,7 @@ export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
 export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, googleApiKey, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, unauthenticatedRead, passwordHashSent, mailRelay, signInUnproven, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretInHistory, secretFallback, secretInUrl, piiInUrl, dockerfile, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency, dependencyAdvisory, authConfig, views, functions, privilegeColumns, routeCallers];
-const namesOf = (c) => c.CHECKS ?? [c.CHECK];
+export const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working
 // directory, so a report never carries the owner's home directory.
@@ -244,7 +245,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   if (measured) { enter(root, scope.exclude, scope.word, asked); try { sayDone(root, noted); } finally { leave(); } }
   // What a probe saw is proved place by place.
   const said = measured && !live && !liveDb ? gathered(noted) : noted;
-  for (const f of said) { const says = spoken(f); if (says && f.kerckhoffs) f.kerckhoffs.says = says; }
+  for (const f of said) if (f.kerckhoffs) { const says = spoken(f); const harm = harmOf(f); f.kerckhoffs = { ...f.kerckhoffs, ...(says ? { says } : {}), ...(harm ? { harm } : {}) }; }
   // A route at no known address cannot be told from the others by whoever reads this, so then the list is not whole.
   if (left.said.length) {
     const named = new Map(left.routes.filter(Boolean).map((r) => [`${r.method} ${r.path}`, r]));
