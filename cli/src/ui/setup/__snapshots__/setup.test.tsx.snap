@@ -7,6 +7,7 @@ exports[`connecting with an API key > asks how to connect when no brain is set u
   ❯ 1. Sign in with ChatGPT  uses your ChatGPT plan
     2. API key  Anthropic, OpenAI, xAI, Google
     3. Local model  talks; fixes need one of the above
+    4. Continue without a model  Reports work. Fixes and chat need a model.
 
   ↑↓ or a number to choose · enter to confirm"
 `;

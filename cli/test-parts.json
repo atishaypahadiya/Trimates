@@ -203,6 +203,7 @@
     "src/ui/trust.test.tsx",
     "src/ui/typing-ahead.test.tsx",
     "src/ui/window.test.ts",
-    "src/inspectors/design-secrets.test.ts"
+    "src/inspectors/design-secrets.test.ts",
+    "src/ui/setup/no-model.test.tsx"
   ]
 }

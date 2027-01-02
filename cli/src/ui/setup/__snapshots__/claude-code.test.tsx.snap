@@ -8,6 +8,7 @@ exports[`running on Claude Code > offers a signed-in Claude Code first, and Ente
     2. Sign in with ChatGPT  uses your ChatGPT plan
     3. API key  Anthropic, OpenAI, xAI, Google
     4. Local model  talks; fixes need one of the above
+    5. Continue without a model  Reports work. Fixes and chat need a model.
 
   ↑↓ or a number to choose · enter to confirm"
 `;
