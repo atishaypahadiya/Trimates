@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { scan, scanLive } from '../bin/kerckhoffs.js';
 import { apps } from '../lib/app/index.js';
 import { changes } from '../lib/app/change.js';
+import { changeAsAnother } from '../checks/live-change.js';
 
 let failed = 0;
 const is = (name, ok, more = '') => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  ${more}`}`); };
@@ -171,6 +172,19 @@ app.listen({ port: 3000 });
   scan(dir, { handOver: (t) => { text = t; } });
   is('it is handed on with the rest, as names and kinds alone', /"change":\{"param":"id"/.test(text) && !/200/.test(JSON.stringify(JSON.parse(text).routes.find((r) => r.method === 'PUT').change)), text.slice(0, 300));
 } finally { rmSync(top, { recursive: true, force: true }); }
+
+{
+  const rows = [];
+  const plans = Array.from({ length: 42 }, (_, i) => ({ r: { method: 'PUT', path: `/t${i}/:id` }, plan: { param: 'id', change: { send: [] }, make: { send: [], path: `/t${i}` }, list: null, read: `/t${i}/:id` } }));
+  let asked = 0;
+  const left = await changeAsAnother(plans, {
+    send: async () => { throw new Error('the time is over'); },
+    each: async (label, fn) => { if (asked++ < 1) try { await fn(); } catch {} },
+    told: (r, outcome, why) => rows.push([r.path, outcome, why]), seen: () => rows.push(['seen']),
+  });
+  const of = (i) => rows.filter(([p]) => p === `/t${i}/:id`);
+  is('every route that was not reached has a row that says so, and they are counted', left === 41 && rows.length === 42 && of(0)[0][1] === 'unclear' && of(1)[0][1] === 'skipped' && /no time was left/.test(of(1)[0][2]) && /only 40 routes/.test(of(41)[0][2]), JSON.stringify([left, rows.length, of(0), of(1), of(41)]));
+}
 
 if (failed) { console.error(`change-test: ${failed} failed`); process.exit(1); }
 console.log('change-test: all passed');

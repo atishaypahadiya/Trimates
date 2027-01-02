@@ -1128,11 +1128,12 @@ export async function probe(root, { target, live = null, env = process.env, only
   for (const r of changed) if (r.change.why) ran('object-ownership', r.method, r.path, 'skipped', r.change.why);
   const tried = changed.filter((r) => !r.change.why);
   if (unfollowed === 'leave') for (const r of tried) ran('object-ownership', r.method, r.path, 'skipped', 'it changes a record on purpose, so a write to it is asked last, after everything else');
-  else if (tried.length) await tryRun('object-ownership', () => {
+  else if (tried.length) await tryRun('object-ownership', async () => {
     const reads = (path) => { const q = path && routes.find((x) => x.method === 'GET' && x.path === path); return !!q && !(q.app && q.may('read', true)); };
     const plans = tried.map((r) => ({ r, plan: { ...r.change, list: reads(r.change.list) ? r.change.list : null, read: reads(r.change.read) ? r.change.read : null } }));
     for (const { r, plan } of plans) if (!plan.list && !plan.read) ran('object-ownership', r.method, r.path, 'skipped', 'no route that may be asked reads such a record back');
-    return changeAsAnother(plans.filter(({ plan }) => plan.list || plan.read), { send, each,
+    const asked = plans.filter(({ plan }) => plan.list || plan.read);
+    const left = await changeAsAnother(asked, { send, each,
       told: (r, outcome, why) => { ran('object-ownership', r.method, r.path, outcome, why); if (why) notes.push(`live object-ownership: ${r.method} ${r.path}: ${why}`); },
       seen: (r, requests, whose) => {
         ran('object-ownership', r.method, r.path);
@@ -1140,6 +1141,7 @@ export async function probe(root, { target, live = null, env = process.env, only
           message: `${r.method} ${r.path}: test account b changed a record that test account a had just made. Read again as a, the record holds what b sent. A second record of a's stayed as it was, and ${whose}. The route changes the record by the id in the path without checking whose it is.`,
           note: 'Put the caller into the condition of the change (where id is $1 and user_id is $2), or compare the owner of the record with the caller first, and answer 404.' });
       } });
+    if (left) notes.push(`live: ${left} of ${asked.length} routes were not reached when Kerckhoffs tried a change as another person`);
   });
 
   // ---- Last of all: writes to made-up ids on routes whose code is not followed ----
