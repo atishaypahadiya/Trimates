@@ -709,7 +709,7 @@ describe('start_run proving on a copy', () => {
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
       const { findings } = outcome.run!.parts[0]!;
       expect(findings.some((f) => f.proof.state === 'proved')).toBe(false);
-      expect(JSON.stringify(findings)).toContain('seen on the copy, but its GATEKEEPER is from .env.example');
+      expect(JSON.stringify(findings)).toContain('This setting was taken from .env.example: GATEKEEPER. Whether yours stops it');
     });
 
     describe('with a switch from a sample file', () => {
@@ -736,7 +736,7 @@ describe('start_run proving on a copy', () => {
         expect(JSON.stringify(other.findings)).toContain('seen on the copy with GATEKEEPER=true, but not with GATEKEEPER=false');
         const dead = await go(probed('seen'), down('it needs A'));
         expect(dead.findings.some((f) => f.proof.state === 'proved')).toBe(false);
-        expect(JSON.stringify(dead.findings)).toContain('its GATEKEEPER is from .env.example');
+        expect(JSON.stringify(dead.findings)).toContain('This setting was taken from .env.example: GATEKEEPER');
         expect(dead.seen).toHaveLength(3);
       });
     });

@@ -561,7 +561,7 @@ async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exc
     const k = asked.findIndex((a) => a.i === i);
     const s = k < 0 ? undefined : said[k];
     if (!s) return f;
-    return s.held ? { ...seen[i]!, proof: { ...seen[i]!.proof, state: 'proved' as const, ...(proving.unset ? { unset: true as const } : {}), turned: s.said } } : { ...f, proof: { state: 'couldnt-test' as const, reason: s.said } };
+    return s.held ? { ...seen[i]!, proof: { ...seen[i]!.proof, state: 'proved' as const, ...(proving.unset ? { unset: true as const } : {}), turned: s.said } } : { ...f, proof: { state: 'couldnt-test' as const, saw: true as const, reason: s.said } };
   });
 }
 

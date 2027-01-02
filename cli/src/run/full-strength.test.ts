@@ -201,9 +201,29 @@ describe('what was seen on a copy that may not be at full strength', () => {
   const judge = (f: ProvedFinding, o: { files?: typeof GUARDED; doubts?: typeof doubt; production?: boolean } = {}) => atFullStrength([f], () => ['GET /a'], heldBack(o.files ?? GUARDED, o.doubts ?? [], o.production ?? true))[0]!.proof;
 
   it('is for the person when a setting in doubt may have had a part, seen or not seen', () => {
-    expect(judge(finding('object-ownership'), { doubts: doubt })).toEqual({ state: 'couldnt-test', reason: "seen on the copy, but its GATEKEEPER is from .env.example, not from the project's production files or its code, and src/app.js:1 reads it, which may be on the way of that request; check it by hand" });
-    expect(judge(finding('csp-missing', 'not-reproducible'), { doubts: doubt })).toMatchObject({ state: 'couldnt-test', reason: expect.stringMatching(/^not seen/) });
+    expect(judge(finding('object-ownership'), { doubts: doubt })).toEqual({ state: 'couldnt-test', saw: true, reason: "Seen on the copy: GET /a gave one account another account's record. This setting was taken from .env.example: GATEKEEPER. Whether yours stops it, Trimates can't tell." });
     expect(judge(finding('object-ownership'))).toEqual({ state: 'proved' });
+  });
+
+  const told = (code: string, names: string[], production = true) => judge(finding('ssrf'), { files: at(code), doubts: names.map((name) => ({ name, from: 'made up by Trimates' })), production });
+  it('is told as seen, with every setting that was made up, and is no proof', () => {
+    expect(told("if (process.env.OPEN === 'no') app.use(guard);\nif (process.env.STRICT) app.use(guard);\napp.get('/a', h);", ['OPEN', 'STRICT'])).toEqual({ state: 'couldnt-test', saw: true, reason: "Seen on the copy: GET /a fetched an address that the request named. These settings were made up there: OPEN, STRICT. Whether yours stop it, Trimates can't tell." });
+  });
+  it('is a proof where nothing was made up, and where nothing that was made up is read on the way', () => {
+    expect(told("app.get('/a', h);", [])).toEqual({ state: 'proved' });
+  });
+  it('names one that it cannot follow like any other', () => {
+    expect(told("const env = schema.parse(process.env);\nconst hosts = env.HOSTS.split(',');\napp.get('/a', h);", ['HOSTS'])).toEqual({ state: 'couldnt-test', saw: true, reason: "Seen on the copy: GET /a fetched an address that the request named. This setting was made up there: HOSTS. Whether yours stops it, Trimates can't tell." });
+  });
+  it('is not told as seen where the copy did not show it', () => {
+    const proof = judge(finding('csp-missing', 'not-reproducible'), { doubts: doubt });
+    expect(proof).toMatchObject({ state: 'couldnt-test', reason: expect.stringMatching(/^not seen/) });
+    expect(proof).not.toHaveProperty('saw');
+  });
+  it('says the mode the copy ran in, apart from what was made up', () => {
+    const code = "if (process.env.NODE_ENV === 'production') app.use(guard);\nif (process.env.OPEN) app.use(guard);\napp.get('/a', h);";
+    expect(told(code, [], false)).toMatchObject({ saw: true, reason: "Seen on the copy: GET /a fetched an address that the request named. The copy ran without NODE_ENV=production. Whether your live app does the same, Trimates can't tell." });
+    expect(told(code, ['OPEN'], false)).toMatchObject({ reason: "Seen on the copy: GET /a fetched an address that the request named. This setting was made up there: OPEN. The copy ran without NODE_ENV=production. Whether yours stops it, Trimates can't tell." });
   });
 
   it('is for the person without production where the code asks for it, and always for what an error says', () => {
