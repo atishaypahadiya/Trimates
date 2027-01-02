@@ -178,6 +178,37 @@ describe('ready edits put into a checkout', () => {
     expect([applyReady(q.root, top), applyReady(q.root, color), q.read('b.css')]).toEqual([{ files: ['b.css'] }, { files: ['b.css'] }, '.a { color: black; top: 2px; }\n.b { left: 0; }\n']);
   });
 
+  it('go in after another of the same reading whose place is in the same line, where its text alone no longer tells it', () => {
+    // src/views/admin/smtp.ejs of by-wave, where the field of the label in line 2 has no name for who cannot see it.
+    const label = (of: string, more = '') => `  <label class="block"><%= t("${of}") %>${more}</label>\n`;
+    const SMTP = `${label('user')}${label('pass', ' <span class="text-xs text-slate-400">Keep</span>')}  <input name="smtpPass" type="password">\n${label('from')}`;
+    const at = SMTP.split('\n')[1]!.indexOf('400') + 1;
+    const p = project({ 'smtp.ejs': SMTP });
+    const faint = p.beside([swap('smtp.ejs', 2, at, 3, '500')])!;
+    const loose = p.beside([swap('smtp.ejs', 2, 9, 0, ' for="pass"'), swap('smtp.ejs', 3, 9, 0, ' id="pass"'), swap('smtp.ejs', 4, 9, 0, ' for="from"')])!;
+    const both = SMTP.replace('400', '500').replace('<label class="block"><%= t("pass")', '<label for="pass" class="block"><%= t("pass")').replace('<input', '<input id="pass"').replace('<label class="block"><%= t("from")', '<label for="from" class="block"><%= t("from")');
+    const read = () => SMTP;
+    applyReady(p.root, faint);
+    expect(applyReady(p.root, loose)).toMatchObject({ refused: expect.stringContaining('cannot be told any more') });
+    expect(applyReady(p.root, loose, { read, edits: faint })).toEqual({ files: ['smtp.ejs'] });
+    expect(p.read('smtp.ejs')).toBe(both);
+    // The other way round, and a third on top of both.
+    p.write('smtp.ejs', SMTP);
+    applyReady(p.root, loose);
+    expect(applyReady(p.root, faint, { read, edits: loose })).toEqual({ files: ['smtp.ejs'] });
+    expect(p.read('smtp.ejs')).toBe(both);
+    const third = p.beside([swap('smtp.ejs', 2, 17, 5, 'inline')])!;
+    expect(applyReady(p.root, third, { read, edits: [...loose, ...faint] })).toEqual({ files: ['smtp.ejs'] });
+    expect(p.read('smtp.ejs')).toBe(both.replace('for="pass" class="block"', 'for="pass" class="inline"'));
+    // Where the two meet, or the file is not what the first left, nothing is guessed.
+    p.write('smtp.ejs', SMTP);
+    applyReady(p.root, faint);
+    const same = p.beside([swap('smtp.ejs', 2, at, 3, '600')])!;
+    expect(applyReady(p.root, same, { read, edits: faint })).toMatchObject({ refused: expect.stringContaining('cannot be told any more') });
+    p.write('smtp.ejs', p.read('smtp.ejs').replace('Keep', 'Left'));
+    expect(applyReady(p.root, loose, { read, edits: faint })).toMatchObject({ refused: expect.stringContaining('cannot be told any more') });
+  });
+
   it('add to the end of a file that an earlier fix added to', () => {
     const text = 'a { color: red; }\n';
     const p = project({ 'a.css': text });

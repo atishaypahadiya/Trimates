@@ -140,9 +140,33 @@ function besideAnother(text: string, e: Extract<ReadyEdit, { file: string }>): {
   return undefined;
 }
 
+type Span = { from: number; to: number; replace: string };
+const inOrder = (spans: Span[]) => spans.sort((a, b) => a.from - b.from || a.to - b.to);
+const meet = (spans: Span[]) => spans.some((s, i) => i > 0 && (s.from < spans[i - 1]!.to || (s.from === spans[i - 1]!.from && s.to === s.from)));
+const withSpans = (text: string, spans: Span[]) => spans.reduceRight((t, s) => t.slice(0, s.from) + s.replace + t.slice(s.to), text);
+
+// What is already in the checkout of this run, and how a file was before it.
+export type Before = { read: (path: string) => string | undefined; edits: ReadyEdit[] };
+
+// The places of edits in a file that other edits of this run have changed, worked out from how it was before them. Only
+// where those edits alone make the file what it is now, and none of them meets one of these.
+function afterOthers(text: string, path: string, list: Extract<ReadyEdit, { file: string }>[], before: Before): Span[] | undefined {
+  const was = before.read(path);
+  if (was === undefined) return undefined;
+  const spansOf = (edits: Extract<ReadyEdit, { file: string }>[]) => {
+    const at = edits.map((e) => ({ now: placeNow(was, e), replace: e.replace }));
+    return at.every((s) => s.now) ? inOrder(at.map((s) => ({ ...s.now!, replace: s.replace }))) : undefined;
+  };
+  const others = spansOf([...new Map(before.edits.flatMap((e) => ('file' in e && e.file === path ? [[JSON.stringify(e), e] as const] : []))).values()]);
+  const own = spansOf(list);
+  if (!others || !own || meet(others) || withSpans(was, others) !== text || meet(inOrder([...others, ...own]))) return undefined;
+  const moved = (at: number) => at + others.filter((s) => s.to <= at).reduce((n, s) => n + s.replace.length - (s.to - s.from), 0);
+  return own.map((s) => ({ from: moved(s.from), to: moved(s.from) + s.to - s.from, replace: s.replace }));
+}
+
 // Every edit of one finding in folder, which is in the run's checkout, or none and why. Everything is checked before
 // anything is written.
-export function applyReady(folder: string, edits: ReadyEdit[]): { files: string[] } | Refused {
+export function applyReady(folder: string, edits: ReadyEdit[], earlier?: Before): { files: string[] } | Refused {
   const root = realpathSync.native(folder);
   const checked = editsOf(edits);
   if (!checked) return { refused: 'its edits are not ones Trimates can read, or are more than it takes' };
@@ -173,15 +197,13 @@ export function applyReady(folder: string, edits: ReadyEdit[]): { files: string[
       writes.push({ path, at, before });
       continue;
     }
-    const spans: { from: number; to: number; replace: string }[] = [];
-    for (const e of list as Extract<ReadyEdit, { file: string }>[]) {
-      const now = placeNow(text, e) ?? besideAnother(text, e);
-      if (!now) return { refused: `${shown} has changed since it was read, and the place to edit cannot be told any more` };
-      spans.push({ ...now, replace: e.replace });
-    }
-    spans.sort((a, b) => a.from - b.from || a.to - b.to);
-    if (spans.some((s, i) => i > 0 && (s.from < spans[i - 1]!.to || (s.from === spans[i - 1]!.from && s.to === s.from)))) return { refused: `two edits of ${shown} meet in one place` };
-    writes.push({ path, at, before, after: spans.reduceRight((t, s) => t.slice(0, s.from) + s.replace + t.slice(s.to), text) });
+    const changes = list as Extract<ReadyEdit, { file: string }>[];
+    const found = changes.map((e) => ({ now: placeNow(text, e) ?? besideAnother(text, e), replace: e.replace }));
+    const spans = found.every((s) => s.now) ? found.map((s) => ({ ...s.now!, replace: s.replace })) : earlier && afterOthers(text, path, changes, earlier);
+    if (!spans) return { refused: `${shown} has changed since it was read, and the place to edit cannot be told any more` };
+    inOrder(spans);
+    if (meet(spans)) return { refused: `two edits of ${shown} meet in one place` };
+    writes.push({ path, at, before, after: withSpans(text, spans) });
   }
   const undo: (() => void)[] = [];
   try {
