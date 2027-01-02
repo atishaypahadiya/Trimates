@@ -572,8 +572,11 @@ function verdict(report: RunReport): Seg[] | undefined {
   }
   const n = faultsIn(confirmed);
   if (n) return [{ text: s(n, 'confirmed issue'), bold: true }, ...(confirmed.every((f) => f.harm) ? [{ text: ', none that puts people or their data at risk' }] : [])];
-  if (parts.every((p) => p.couldntTest || p.unproved)) return [{ text: 'Nothing could be confirmed', bold: true }];
-  return [{ text: 'No confirmed issues', bold: true }, ...(parts.some((p) => p.couldntTest || p.unproved || p.unfinished || p.partial) ? [{ text: ', but not everything was checked' }] : [])];
+  if (parts.every((p) => p.couldntTest || p.unproved)) return [{ text: "Trimates couldn't test your app, so nothing is confirmed.", bold: true }];
+  const less = parts.some((p) => p.couldntTest || p.unproved || p.unfinished || p.partial) ? ', but not everything was checked' : '';
+  const left = (...secs: Section[]) => faultsIn(found.filter((f) => secs.includes(sectionOf(f))));
+  const [review, byHand] = [left('To review', 'In a closer look at the first page', 'Seen on a copy', 'Still open'), left('Check by hand')];
+  return [{ text: 'No confirmed issues', bold: true }, { text: `${less}${review ? ` · ${review} to review` : ''}${byHand ? ` · ${byHand} to check by hand` : ''}` }];
 }
 
 export function reportLines(report: RunReport, width: number, expanded = false): Line[] {

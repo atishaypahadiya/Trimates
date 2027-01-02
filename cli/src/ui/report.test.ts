@@ -75,7 +75,14 @@ describe("a run's report", () => {
     });
     it('goes by no other: none in tests, none ruled out, none left to a person, and none that says little', () => {
       const read = k({ rule: 'ssrf', severity: 'high', file: 'a.ts', harm: 'data' });
-      for (const f of [{ ...read, standsIn: 'test' as const }, { ...read, proof: { state: 'not-reproducible' as const } }, { ...read, look: 'by-hand' as const }, { ...read, severity: 'info' as const }, { ...read, harm: 'slower' as const }, { ...read, harm: undefined }]) expect(said([f])).toBe('No confirmed issues');
+      for (const f of [{ ...read, standsIn: 'test' as const }, { ...read, proof: { state: 'not-reproducible' as const } }, { ...read, look: 'by-hand' as const }, { ...read, severity: 'info' as const }, { ...read, harm: 'slower' as const }, { ...read, harm: undefined }]) expect(said([f])).toMatch(/^No confirmed issues/);
+    });
+    it('says with no confirmed one how many are left to look at, as the first lines do', () => {
+      const slow = k({ rule: 'n-plus-one', file: 'a.ts', harm: 'slower' });
+      expect(said([])).toBe('No confirmed issues');
+      expect(said([slow, { ...slow, file: 'b.ts' }])).toBe('No confirmed issues · 2 to review');
+      expect(said([{ ...slow, look: 'by-hand' }])).toBe('No confirmed issues · 1 to check by hand');
+      expect(said([slow, { ...slow, look: 'by-hand' }, { ...slow, standsIn: 'test' }, { ...slow, proof: { state: 'not-reproducible' } }], { unfinished: 'the time ran out' })).toBe('No confirmed issues, but not everything was checked · 1 to review · 1 to check by hand');
     });
     it('says of confirmed ones that put nobody at risk that they do not, unless nobody has said of one what it would do', () => {
       const slow = k({ rule: 'n-plus-one', file: 'a.ts', harm: 'slower', proof: proved });
@@ -83,8 +90,8 @@ describe("a run's report", () => {
       expect(said([slow, { ...slow, harm: undefined }])).toBe('2 confirmed issues');
     });
     it('promises nothing where the app was not tried, or a part is missing, or the run was stopped', () => {
-      expect(said([], { unproved: 'the VM did not start' })).toBe('Nothing could be confirmed');
-      expect(said([], { couldntTest: 'it ended' })).toBe('Nothing could be confirmed');
+      expect(said([], { unproved: 'the VM did not start' })).toBe("Trimates couldn't test your app, so nothing is confirmed.");
+      expect(said([], { couldntTest: 'it ended' })).toBe("Trimates couldn't test your app, so nothing is confirmed.");
       expect(said([], { unfinished: 'the time ran out' })).toBe('No confirmed issues, but not everything was checked');
       expect(said([risk], { unfinished: 'the time ran out' })).toMatch(/^Don't ship yet .* risk$/);
       expect(said([risk], {}, { stopped: { phase: 'prove', vms: [] } })).toMatch(/^Stopped before proving/);
@@ -187,7 +194,7 @@ describe("a run's report", () => {
           "",
           "  Nothing in your folder changed.",
           "",
-          "  No confirmed issues",
+          "  No confirmed issues · 4 to review",
         ]
       `);
     });
@@ -342,7 +349,7 @@ describe("a run's report", () => {
       '',
       '  Nothing in your folder changed.',
       '',
-      '  No confirmed issues',
+      '  No confirmed issues · 3 to review',
     ]);
   });
 
