@@ -243,6 +243,8 @@ const req = (r, extra = {}) => ({ method: r.method, path: r.path, as: r.as, stat
 // The rate-limit probe's request budget: five routes at their most.
 export const RATE_BUDGET = 5 * ROUTE_MOST;
 
+class TimeOver extends Error {}
+
 export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false, interfaces = networkInterfaces, isPrivate = privateAddress } = {}) {
   const gaps = [];
   const notes = [];
@@ -271,12 +273,15 @@ export async function probe(root, { target, live = null, env = process.env, only
   const ran = (check, method, route, outcome = null, reason = null) => {
     if (wants(check) && !probed.some((p) => p.check === check && p.method === method && p.route === route)) probed.push({ check, method, route, ...(outcome ? { outcome } : {}), ...(reason ? { reason } : {}) });
   };
+  const found = (p) => out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route));
   // The checks about limits are there to reach them, and so are not held back.
   let paced = true;
   const limit = pace({ may: (ms) => timeFor(PROBING, ms), say: (n) => notes.push(`live: the app's answers said that its limit on requests was used up, and Kerckhoffs waited ${n} s before it asked more`) });
   const send = async (opts) => {
     const at = `${opts.method ?? 'GET'} ${(opts.path ?? '/').split('?')[0]}`;
     if (paced) await limit.room(at);
+    // One route may be asked many times, and a slow one would outlast the run.
+    if (noTime(PROBING)) throw new TimeOver('no time was left');
     const r = await http.request(opts);
     // Somebody else's count says nothing of what is left for the probe's own address.
     if (!opts.beside) limit.heard(at, r.status, r.headers);
@@ -357,7 +362,15 @@ export async function probe(root, { target, live = null, env = process.env, only
   // Once the time for requests is over nothing more is asked, and how much was left is said once.
   const late = [];
   let left = null;
-  const each = async (label, fn) => { if (noTime(PROBING)) { late.push(label); return; } try { await fn(); } catch (e) { gaps.push(`live ${label}: no usable answer (${why(e)}), so it is not judged`); } };
+  const each = async (label, fn) => {
+    if (noTime(PROBING)) { late.push(label); return; }
+    const from = probed.length;
+    try { await fn(); } catch (e) {
+      if (e instanceof TimeOver) late.push(label); else gaps.push(`live ${label}: no usable answer (${why(e)}), so it is not judged`);
+      // Broken off halfway, what it did not come to see is not ruled out.
+      for (const p of probed.slice(from)) if (!p.outcome && !found(p)) Object.assign(p, { outcome: 'unclear', reason: e instanceof TimeOver ? 'the time for requests was over before it was asked to the end' : 'an answer could not be read before it was asked to the end' });
+    }
+  };
 
   // Sessions for the two test accounts, when the brief names them.
   const sessions = {};
@@ -1010,7 +1023,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   const PAGE_CHECKS = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff', 'stack-headers', 'cookie-flags']);
   for (const p of probed) {
     if (p.outcome) continue;
-    if (out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route))) { p.outcome = 'seen'; continue; }
+    if (found(p)) { p.outcome = 'seen'; continue; }
     p.outcome = 'not-seen';
     // For the two checks about limits a 429 is the answer.
     if (PART[p.check] === 'rate limits') continue;

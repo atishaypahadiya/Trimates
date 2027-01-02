@@ -53,6 +53,7 @@ import { covers as advisoryCovers, readTable } from '../checks/dependency-adviso
 import { createServer } from 'node:http';
 import { besideLoopback, privateAddress, parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
 import { pace } from '../lib/pace.js';
+import { giveTime } from '../lib/room.js';
 import { lacksFormToken } from '../lib/form-token.js';
 import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
 import { csp } from '../lib/headers.js';
@@ -925,6 +926,29 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       ['<form><input type="hidden" name="_csrf" value="expired"><p>Invalid password</p></form>', false], ['<meta name="csrf-token" content="missing"><p>Sign in</p>', false],
       ['<script>window.csrf = "x"; var invalid = 1</script><p>Wrong password</p>', false], ['<p>Invalid password.</p><p>This page is protected by CSRF tokens.</p>', false], ['{"error":"Invalid or expired token"}', false],
     ]) ok(`live: a refusal for the form token is told from an answer that only holds one (${text.slice(0, 50)})`, lacksFormToken({ status: 403, text }) === want);
+  }
+  {
+    // A sign-in that is slow, or breaks off, while its many attempts are under way.
+    const dir = join(UNIT, 'live-slow');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.post('/login', (req, res) => res.json({}));\napp.listen(3000);\n");
+    const ask = async (seconds, answer) => {
+      let n = 0;
+      const app = createServer((q, r) => { q.resume(); if (q.url !== '/login') { r.writeHead(404); r.end(); return; } n++; answer(q, r, n); });
+      await new Promise((up) => app.listen(0, '127.0.0.1', up));
+      if (seconds) giveTime(seconds, performance.now(), true);
+      try { const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], env: {} }); return { p, n }; } finally { giveTime(null); app.closeAllConnections(); await new Promise((down) => app.close(down)); }
+    };
+    const slow = await ask(1, (q, r) => setTimeout(() => { r.writeHead(401); r.end(); }, 100));
+    ok('live: a slow sign-in under way when the time is over is left, and named', slow.n < 15 && slow.p.left?.routes.some((x) => x.method === 'POST' && x.path === '/login') && !slow.p.findings.length, `${slow.n} ${JSON.stringify([slow.p.left, slow.p.gaps])}`);
+    ok('live: and nothing is said to be judged there', !slow.p.probed.some((x) => ['seen', 'not-seen'].includes(x.outcome)), JSON.stringify(slow.p.probed));
+    const counted = (then) => (q, r, n) => { if (q.headers['x-forwarded-for']) { then(r); return; } r.writeHead(401, { 'x-ratelimit-limit': '50', 'x-ratelimit-remaining': String(50 - n), 'x-ratelimit-reset': '900' }); r.end(); };
+    for (const [what, seconds, then] of [['the time is over', 1, (r) => setTimeout(() => { r.writeHead(401); r.end(); }, 1100)], ['the app breaks off', null, (r) => r.destroy()]]) {
+      const half = await ask(seconds, counted(then));
+      const row = half.p.probed.find((x) => x.check === 'limiter-spoofable-key');
+      ok(`live: a limiter asked only halfway since ${what} is not said to be fine`, row?.outcome === 'unclear' && !!row.reason, JSON.stringify(half.p.probed));
+    }
   }
   {
     // Two projects with routes under one directory: which the target
