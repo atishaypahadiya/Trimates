@@ -110,7 +110,7 @@ function narrowed(places, ask, same) {
   return got.length && got.every((g) => g && same(g[0], got[0][0])) ? [...got[0], false] : null;
 }
 
-const one = (name) => `${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name}`;
+const one = (name) => `${/^(?:[AEIOU]|H(?:TTP|ttp))/.test(name) ? 'an' : 'a'} ${name}`;
 const STATUS_ASKED = /(\S+) is used on these routes, and whether an error of it that has a status can get here was not followed\. If an error of a database or a library gets here it is a problem: its text can name tables, files or queries\. Log that on the server, and answer with a message of your own\./;
 const FIELD_ASKED = /what ((\S+)\.(\w+)) says was not seen\. If it repeats what a database or a library said, it is a problem: that can name tables, files or queries\. Log that on the server, and answer with a message of your own\./;
 
