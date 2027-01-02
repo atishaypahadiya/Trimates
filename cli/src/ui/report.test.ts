@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ComparedSummary } from '../run/control.js';
 import type { PartResult, ProvedFinding, RunPlan } from '../run/types.js';
 import { type Line, lineText } from './lines.js';
-import { progressLine, reportLines, whatYouCanDo } from './report.js';
+import { progressLine, reportLines, type RunReport, whatYouCanDo } from './report.js';
 import { AMBER, ERROR, SUCCESS } from './theme.js';
 
 const text = (lines: Line[]) => lines.map((l) => lineText(l).trimEnd());
@@ -51,6 +51,44 @@ describe("a run's report", () => {
     const places = ['f.ts', 'e.ts', 'd.ts', 'b.ts', 'g.ts', 'a.ts', 'c.ts'].map((f) => said.indexOf(f));
     expect(places.every((n) => n > 0)).toBe(true);
     expect(places).toEqual([...places].sort((a, b) => a - b));
+  });
+
+  describe('ends with what it means for shipping', () => {
+    const proved = { state: 'proved' } as const;
+    const last = (findings: ProvedFinding[], more: Partial<PartResult> = {}, report: Partial<RunReport> = {}) => reportLines({ parts: [{ inspector: 'kerckhoffs', findings, ...more }], plan: PLAN, ...report }, 400).at(-1)!;
+    const said = (...a: Parameters<typeof last>) => lineText(last(...a)).trim();
+    const risk = k({ rule: 'object-ownership', severity: 'high', file: 'a.ts', harm: 'data', proof: proved });
+
+    it('in red only for one that was confirmed and puts people, the app or its money at risk, also once it is fixed', () => {
+      for (const harm of ['data', 'body', 'down', 'money'] as const) expect(said([{ ...risk, harm }])).toBe("Don't ship yet · 1 confirmed issue puts people, their data or your app at risk");
+      expect(said([risk, { ...risk, file: 'b.ts' }, k({ rule: 'nosniff', file: 'c.ts', harm: 'practice', proof: proved })])).toBe("Don't ship yet · 2 confirmed issues put people, their data or your app at risk");
+      expect(said([{ ...risk, fix: { state: 'fixed', checked: { routes: [], answers: [] } } }])).toMatch(/^Don't ship yet/);
+      expect(last([risk]).find((x) => x.text.startsWith("Don't"))!.color).toBe(ERROR);
+    });
+    it('without red for one that was only seen in testing or found in the code', () => {
+      const read = k({ rule: 'ssrf', severity: 'high', file: 'a.ts', harm: 'data' });
+      expect(said([read])).toBe('Check this before you ship · 1 issue found in your code could put people, their data or your app at risk');
+      const seen: ProvedFinding = { ...read, file: 'b.ts', proof: { state: 'couldnt-test', saw: true, reason: 'x' } };
+      expect(said([seen])).toBe('Check this before you ship · 1 issue seen in testing could put people, their data or your app at risk');
+      expect(said([read, seen])).toBe('Check this before you ship · 2 issues seen in testing or found in your code could put people, their data or your app at risk');
+      expect(last([read]).some((x) => x.color === ERROR)).toBe(false);
+    });
+    it('goes by no other: none in tests, none ruled out, none left to a person, and none that says little', () => {
+      const read = k({ rule: 'ssrf', severity: 'high', file: 'a.ts', harm: 'data' });
+      for (const f of [{ ...read, standsIn: 'test' as const }, { ...read, proof: { state: 'not-reproducible' as const } }, { ...read, look: 'by-hand' as const }, { ...read, severity: 'info' as const }, { ...read, harm: 'slower' as const }, { ...read, harm: undefined }]) expect(said([f])).toBe('No confirmed issues');
+    });
+    it('says of confirmed ones that put nobody at risk that they do not, unless nobody has said of one what it would do', () => {
+      const slow = k({ rule: 'n-plus-one', file: 'a.ts', harm: 'slower', proof: proved });
+      expect(said([slow])).toBe('1 confirmed issue, none that puts people or their data at risk');
+      expect(said([slow, { ...slow, harm: undefined }])).toBe('2 confirmed issues');
+    });
+    it('promises nothing where the app was not tried, or a part is missing, or the run was stopped', () => {
+      expect(said([], { unproved: 'the VM did not start' })).toBe('Nothing could be confirmed');
+      expect(said([], { couldntTest: 'it ended' })).toBe('Nothing could be confirmed');
+      expect(said([], { unfinished: 'the time ran out' })).toBe('No confirmed issues, but not everything was checked');
+      expect(said([risk], { unfinished: 'the time ran out' })).toMatch(/^Don't ship yet .* risk$/);
+      expect(said([risk], {}, { stopped: { phase: 'prove', vms: [] } })).toMatch(/^Stopped before proving/);
+    });
   });
 
   it('places a row by the worst in it', () => {
@@ -148,6 +186,8 @@ describe("a run's report", () => {
           "  /run fix tries each ready design fix in a VM, and keeps it only if it helps and makes nothing worse on the pages it opens. A fix that is your choice goes in only on your word.",
           "",
           "  Nothing in your folder changed.",
+          "",
+          "  No confirmed issues",
         ]
       `);
     });
@@ -212,6 +252,8 @@ describe("a run's report", () => {
       '    4 routes that change data, after the fix   no example request to compare',
       '',
       '  Saved on trimates/kerckhoffs/fqsfd23p. Nothing in your folder changed.',
+      '',
+      '  1 confirmed issue',
     ]);
   });
 
@@ -299,6 +341,8 @@ describe("a run's report", () => {
       '          not tested: Kerckhoffs has no live probe for it',
       '',
       '  Nothing in your folder changed.',
+      '',
+      '  No confirmed issues',
     ]);
   });
 
@@ -455,6 +499,8 @@ describe("a run's report", () => {
       '          3 attempts: the live probe still sees it',
       '',
       '  No fix held, so no branch was made. Nothing in your folder changed.',
+      '',
+      '  1 confirmed issue',
     ]);
   });
 
@@ -608,7 +654,7 @@ describe("a run's report", () => {
 
   it('ends a part whose app did not start with why, and the one thing to do only when Trimates knows it', () => {
     const shown = text(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140));
-    expect(shown.slice(-6, -2)).toEqual([
+    expect(shown.slice(-8, -4)).toEqual([
       '',
       '  Why it didn’t start   the top-level package did not answer in the VM after npm start: [lurker] fatal: LURKER_APNS_KEY must be a value',
       '                        starting with -----BEGIN',
@@ -660,7 +706,7 @@ describe("a run's report", () => {
 
   it('says when TRIMATES.md was saved, so “nothing changed” is never said of a folder that did change', () => {
     const lines = reportLines({ parts: [GROSHER], plan: PLAN, compared: COMPARED, savedStart: true }, 102);
-    expect(flat(lines)).toMatch(/Saved on trimates\/kerckhoffs\/fqsfd23p\. In your folder, only TRIMATES\.md changed: it now holds the start command\.$/);
+    expect(flat(lines)).toMatch(/Saved on trimates\/kerckhoffs\/fqsfd23p\. In your folder, only TRIMATES\.md changed: it now holds the start command\.\s+1 confirmed issue$/);
     expect(flat(lines)).not.toContain('Nothing in your folder changed');
   });
 });

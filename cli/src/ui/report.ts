@@ -554,6 +554,28 @@ function closing(report: RunReport): string | undefined {
   return branch ? `Saved on ${printable(branch)}. ${folder}` : `No fix held, so no branch was made. ${folder}`;
 }
 
+// Said last, where the eye is when a report ends. Red is kept for what was confirmed, and stays once it is fixed: the fix
+// is on a branch that nobody has merged. That something is safe to ship is never said.
+function verdict(report: RunReport): Seg[] | undefined {
+  const parts = report.parts.filter((p) => !p.nothing);
+  if (!report.plan || report.stopped || !parts.length) return undefined;
+  const found = parts.flatMap((p) => p.findings).filter((f) => !f.notRun && !f.standsIn);
+  const confirmed = found.filter((f) => f.proof.state === 'proved');
+  const atRisk = (list: ProvedFinding[]) => list.filter((f) => f.harm && STEP[f.harm] <= 2);
+  const risk = faultsIn(atRisk(confirmed));
+  if (risk) return [{ text: "Don't ship yet", bold: true, color: ERROR }, { text: ` · ${s(risk, 'confirmed issue')} ${risk === 1 ? 'puts' : 'put'} people, their data or your app at risk` }];
+  const maybe = atRisk(found).filter((f) => f.proof.state === 'couldnt-test' && f.severity !== 'info' && !f.look);
+  if (maybe.length) {
+    const saw = maybe.filter(sawIt).length;
+    const how = saw === maybe.length ? 'seen in testing' : saw ? 'seen in testing or found in your code' : 'found in your code';
+    return [{ text: 'Check this before you ship', bold: true }, { text: ` · ${s(faultsIn(maybe), 'issue')} ${how} could put people, their data or your app at risk` }];
+  }
+  const n = faultsIn(confirmed);
+  if (n) return [{ text: s(n, 'confirmed issue'), bold: true }, ...(confirmed.every((f) => f.harm) ? [{ text: ', none that puts people or their data at risk' }] : [])];
+  if (parts.every((p) => p.couldntTest || p.unproved)) return [{ text: 'Nothing could be confirmed', bold: true }];
+  return [{ text: 'No confirmed issues', bold: true }, ...(parts.some((p) => p.couldntTest || p.unproved || p.unfinished || p.partial) ? [{ text: ', but not everything was checked' }] : [])];
+}
+
 export function reportLines(report: RunReport, width: number, expanded = false): Line[] {
   const out: Line[] = [];
   report.parts.forEach((p, i) => out.push(...(i ? [[]] : []), ...partLines(p, report, width, expanded)));
@@ -561,6 +583,8 @@ export function reportLines(report: RunReport, width: number, expanded = false):
   if (sourcesSaid(report) === SEEN_AND_READ) out.push([], ...wrap([{ text: SEEN_AND_READ }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
   const end = closing(report);
   if (end) out.push([], ...wrap([{ text: end }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
+  const last = verdict(report);
+  if (last) out.push([], ...wrap(last, Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
   return out;
 }
 
