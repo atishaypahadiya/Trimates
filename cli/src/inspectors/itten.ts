@@ -158,6 +158,8 @@ function sizesOf(json: string | undefined): AppSizes {
   return { ...Object.fromEntries(SIZES.flatMap((k) => ((xs) => (xs.length ? [[k, xs]] : []))(list(m[k], plain)))), ...((xs) => (xs.length ? { textColours: xs } : {}))(list(m.textColours, (x): x is string => typeof x === 'string' && COLOUR.test(x))) };
 }
 
+const UNHELD = 'it would leave some of its places open, and Itten did not name each one, so the edit could not be held to what it says';
+
 const takeDesign: Shape = (written, read) => {
   const i = obj(written.itten);
   const f = takeReady('itten')(written, read);
@@ -167,7 +169,11 @@ const takeDesign: Shape = (written, read) => {
   const size = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 100_000;
   const what = MEASURED.find((m) => m === s.what);
   const shown = s.kind === 'page' && what && size(s.value) && Array.isArray(s.scale) && s.scale.length > 0 && s.scale.length <= 60 && s.scale.every(size) ? { kind: 'page' as const, what, value: s.value, scale: s.scale } : undefined;
-  const edits = note ? editsOf(obj(i.offer).edits) : undefined;
+  const put = note ? editsOf(obj(i.offer).edits) : undefined;
+  const named = put && !f.ready ? namedPlaces(obj(i.offer)) : {};
+  // One that leaves something open and names none of it could pass as a part whatever it left.
+  const loose = Boolean(put && !f.ready && rest && !named.mends);
+  const edits = loose ? undefined : put;
   const seen = obj(i.seen);
   const { elements } = obj(written.where);
   const spots = spotsOf(i);
@@ -179,7 +185,7 @@ const takeDesign: Shape = (written, read) => {
     ...(shown ? { shown } : {}),
     ...(line(cause.file, 500) && Number.isInteger(cause.line) && (cause.line as number) > 0 ? { cause: { file: line(cause.file, 500)!, line: cause.line as number } } : {}),
     ...(edits && !edits.some((e) => 'was' in e) ? { offer: { changes: note!, may: [], edits } } : {}),
-    ...(head ? { design: { head, change: change ?? '', pages: lines(i.pages, PAGES_MOST), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}), ...(places && f.ready ? { places } : {}), ...(edits && !f.ready ? namedPlaces(obj(i.offer)) : {}) } } : {}),
+    ...(head ? { design: { head, change: change ?? '', pages: lines(i.pages, PAGES_MOST), ...(rest ? { rest } : {}), ...(unready ? { unready } : loose ? { unready: UNHELD } : {}), ...(places && f.ready ? { places } : {}), ...named } } : {}),
     ...(spots ? { work: { spots, sizes: {} } } : {}),
     ...(on.length ? { on } : {}),
     ...('dark' in seen && Object.keys(seen).length === 1 ? { dark: true as const } : {}),

@@ -104,6 +104,24 @@ describe('what a point without an edit is about', () => {
   });
 });
 
+describe('an offer that leaves places open', () => {
+  const offer = { edits: [{ file: 'site.css', line: 2, column: 1, length: 3, replace: 'tan' }], note: 'it sets 2 places' };
+  const named = { mends: [{ page: '/', words: 'Name' }], leaves: [{ page: '/help', words: 'Search' }] };
+  const read = async (name: string, itten: object) => {
+    const point = { schema: 'finding/1', specialist: 'itten', check: 'field-outline', severity: 'warning', fingerprint: 'x', message: 'm.', measured: [], floor: null, detection: ['rendered'], where: { locations: [{ file: 'site.css', line: 2 }] }, itten: { head: 'h.', pages: ['/'], change: 'c.', ...itten } };
+    const fake = fakeItten(join(root, name), { pages: { report: { ...ittenReport([]), findings: [point], pages: { read: ['/'], door: [], failed: [], left: { acts: 0, more: 0, time: 0 } } }, exit: 1 } });
+    const folder = join(root, `${name}-app`);
+    mkdirSync(folder);
+    return (await inspect({ adapter: ITTEN_PAGES, path: besideInspect(fake.program, 'pages.js')!, target: folder, url: 'http://127.0.0.1:4173/', env: { PATH: fake.path }, home: root, trimatesHome: join(root, '.trimates') }).done).findings[0]!;
+  };
+  it('is made only when it names them, and the report says why it is not', async () => {
+    const loose = await read('loose', { offer, rest: '1 of these fields has an edge of another colour' });
+    expect([loose.offer, loose.design!.unready]).toEqual([undefined, expect.stringContaining('could not be held to')]);
+    expect(await read('named', { offer: { ...offer, ...named }, rest: '1 of these fields has an edge of another colour' })).toMatchObject({ offer: { changes: offer.note }, design: named });
+    expect((await read('whole', { offer })).offer).toMatchObject({ changes: offer.note });
+  });
+});
+
 describe('a look whose page eats memory', () => {
   it('is ended with all it started over its limit, and says so', async () => {
     const at = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-memory-')));
