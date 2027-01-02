@@ -173,7 +173,7 @@ export function run(root) {
   const report = (file, key, how, open, locations, doubt = null) => {
     const turned = open.filter((r) => turnsAt(r));
     const turns = turned.length ? ` On ${turned.length === open.length ? turned.length === 1 ? 'it' : 'each of them' : `${turned.length} of them`} something does refuse some requests, and whether that is for want of a sign-in was not judged (${turned.slice(0, 3).map((r) => `${r.method} ${r.path}: ${turnsAt(r)}`).join(', ')}).` : '';
-    const listed = open.slice(0, 5).map((r) => { const made = joinsStaff(r); return `${r.method} ${r.path} (line ${r.line}${made ? `: ${adds(made)}` : ''})`; }).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
+    const listed = open.slice(0, 5).map((r) => { const made = joinsStaff(r); return `${r.method} ${r.path} (${r.file === file ? 'line ' : `${r.file}:`}${r.line}${made ? `: ${adds(made)}` : ''})`; }).join(', ') + (open.length > 5 ? `, and ${open.length - 5} more` : '');
   findings.push(weigh(open[0].framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
