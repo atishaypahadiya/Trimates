@@ -2,6 +2,8 @@
 // reader who has judged the first has judged them all. Each place keeps its own
 // words and its own fix, under same.
 
+import { add, sameParts, spoken } from './said.js';
+
 const TOLD = 8;
 
 const spot = (f) => { const l = f.where.locations[0]; return l.line ? `${l.file}:${l.line}` : l.file; };
@@ -58,12 +60,11 @@ export function gathered(findings) {
     if (all.length < 2) continue;
     const [first, ...more] = [...all].sort(worst);
     const told = more.slice(0, TOLD).map(spot).join(', ');
-    const whole = {
+    const whole = add(sameParts(first, {
       ...first,
-      message: nameOf(first) ? `${first.message}${pins(first, more)}` : `${first.message} The same is so at ${more.length} more ${more.length === 1 ? 'place' : 'places'}: ${told}${more.length > TOLD ? ' and others, each named with this report' : ''}.`,
       where: { ...first.where, locations: nameOf(first) ? [...new Map([first, ...more].map((f) => [placeOf(f.where.locations[0]), f.where.locations[0]])).values()] : [...first.where.locations, ...more.map((f) => f.where.locations[0])] },
-      kerckhoffs: { ...first.kerckhoffs, same: more.map((f) => ({ fingerprint: f.fingerprint, message: f.message, locations: f.where.locations, ...(f.kerckhoffs.fix ? { fix: f.kerckhoffs.fix } : {}) })) },
-    };
+      kerckhoffs: { ...first.kerckhoffs, same: more.map((f) => ({ fingerprint: f.fingerprint, message: f.message, ...(spoken(f) ? { says: spoken(f) } : {}), locations: f.where.locations, ...(f.kerckhoffs.fix ? { fix: f.kerckhoffs.fix } : {}) })) },
+    }), nameOf(first) ? pins(first, more) : ` The same is so at ${more.length} more ${more.length === 1 ? 'place' : 'places'}: ${told}${more.length > TOLD ? ' and others, each named with this report' : ''}.`, 'others');
     for (const f of all) instead.set(f, f === first ? whole : null);
   }
   return findings.flatMap((f) => (instead.has(f) ? instead.get(f) ?? [] : [f]));

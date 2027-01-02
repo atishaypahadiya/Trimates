@@ -68,23 +68,50 @@ export function readFinding(v: unknown, shape?: Shape): Finding | undefined {
   const routes = routesOf(f.where, place.file);
   const print = printOf(f.fingerprint);
   const read = { rule, severity, ...place, ...(print ? { print } : {}), message, ...(routes.length ? { routes } : {}) };
-  return shape ? shape(f, read) : read;
+  const says = saysOf(f);
+  const header = headerOf(f);
+  const said = { ...read, ...(says ? { says } : {}), ...(header ? { header } : {}) };
+  return shape ? shape(f, said) : said;
 }
+
+function ownOf(f: Record<string, unknown>): Record<string, unknown> | undefined {
+  return typeof f.specialist === 'string' && Object.hasOwn(f, f.specialist) ? (f[f.specialist] as Record<string, unknown> | undefined) : undefined;
+}
+function headerOf(f: Record<string, unknown>): Finding['header'] {
+  const { onEveryAnswer, setAt } = ownOf(f) ?? {};
+  const { file, line } = (setAt ?? {}) as Record<string, unknown>;
+  const at = typeof file === 'string' && file.length <= 300 && Number.isInteger(line) ? `${file}:${line as number}` : undefined;
+  return onEveryAnswer === true || at ? { ...(onEveryAnswer === true ? { onEveryAnswer: true as const } : {}), ...(at ? { setAt: at } : {}) } : undefined;
+}
+function saysOf(f: Record<string, unknown>): Finding['says'] {
+  const s = ownOf(f)?.says;
+  if (!s || typeof s !== 'object') return undefined;
+  const { plain, others, live } = s as Record<string, unknown>;
+  const [p, o, l] = [plain, others, live].map((v) => text(v));
+  return p ? { plain: p, ...(o ? { others: o } : {}), ...(l ? { live: l } : {}) } : undefined;
+}
+
+// Whatever is hidden in a message is hidden in what stands beside it as well.
+export const cleanParts = (f: Finding, clean: (s: string) => string): Pick<Finding, 'says' | 'header'> => ({
+  ...(f.says ? { says: Object.fromEntries(Object.entries(f.says).map(([k, v]) => [k, clean(v)])) as Finding['says'] } : {}),
+  ...(f.header ? { header: { ...f.header, ...(f.header.setAt ? { setAt: clean(f.header.setAt) } : {}) } } : {}),
+});
 
 // Kerckhoffs and Erlang make one finding of the same fault in many places, the others under same. Here each is
 // a finding of its own, in the words it was found with.
 const MAX_PLACES = 500;
 function apart(v: unknown): unknown[] {
   const f = (v ?? {}) as Record<string, unknown>;
-  const ext = typeof f.specialist === 'string' && Object.hasOwn(f, f.specialist) ? (f[f.specialist] as Record<string, unknown> | undefined) : undefined;
+  const ext = ownOf(f);
   if (!ext || !Array.isArray(ext.same) || typeof f.message !== 'string') return [v];
-  const { same, ...own } = ext;
+  const { same, says: whole, ...own } = ext;
+  const { others, ...alone } = (whole ?? {}) as { others?: string };
   return [
-    { ...f, message: f.message.replace(/ (?:The same is so at \d+ more places?: |The table has \d+ more advisor(?:y|ies) for the same pin: |The table also covers )[^]*$/, ''), [f.specialist as string]: own },
+    { ...f, message: others && f.message.endsWith(others) ? f.message.slice(0, -others.length) : f.message, [f.specialist as string]: { ...own, ...(Object.keys(alone).length ? { says: alone } : {}) } },
     ...(same as unknown[]).slice(0, MAX_PLACES).map((x) => {
-      const { fingerprint, message, locations, endpoints, fix } = (x ?? {}) as Record<string, unknown>;
+      const { fingerprint, message, says, locations, endpoints, fix } = (x ?? {}) as Record<string, unknown>;
       const { fix: _, ...rest } = own;
-      return { ...f, fingerprint, message, where: { locations, ...(endpoints ? { endpoints } : {}) }, [f.specialist as string]: { ...rest, ...(fix ? { fix } : {}) } };
+      return { ...f, fingerprint, message, where: { locations, ...(endpoints ? { endpoints } : {}) }, [f.specialist as string]: { ...rest, ...(says ? { says } : {}), ...(fix ? { fix } : {}) } };
     }),
   ];
 }

@@ -11,12 +11,12 @@ import { relOf } from './program.js';
 
 export function byHand(f, why) {
   if (f.severity === 'info') return f;
-  return { ...f, severity: 'info', message: `Check by hand: ${f.message} This is not counted as a problem: ${why}.`, erlang: { ...f.erlang, byHand: { why } } };
+  return { ...f, severity: 'info', message: `Check by hand: ${f.message} This is not counted as a problem: ${why}.`, erlang: { ...f.erlang, byHand: { why }, says: { plain: f.message } } };
 }
 
 // Worth doing, and nobody is harmed today where it is not done.
 export const PRACTICE = new Set(['no-load-shedding', 'dynamic-page', 'cold-start']);
-export const practice = (f) => (f.severity === 'info' ? f : { ...f, severity: 'info', message: `Good practice, not a problem: ${f.message}`, erlang: { ...f.erlang, goodPractice: true } });
+export const practice = (f) => (f.severity === 'info' ? f : { ...f, severity: 'info', message: `Good practice, not a problem: ${f.message}`, erlang: { ...f.erlang, goodPractice: true, says: { plain: f.message } } });
 
 // Checks whose reports readers found true and yet never worth acting on: what
 // decides is not in the code. One leaves this list when a set nobody tuned on

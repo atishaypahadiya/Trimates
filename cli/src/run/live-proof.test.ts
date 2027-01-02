@@ -12,12 +12,13 @@ import { LIVE, proveLive as prove, reproveLive, routesProved } from './live-proo
 import { productionOf } from './production-headers.js';
 import type { AppScope } from './started-app.js';
 
-type Raw = { check: string; severity?: string; detection: string[]; endpoints?: { method: string; route: string }[]; file?: string; message?: string };
+type Raw = { check: string; severity?: string; detection: string[]; endpoints?: { method: string; route: string }[]; file?: string; message?: string; kerckhoffs?: object };
 const raw = (f: Raw) => ({
   check: f.check,
   severity: f.severity ?? 'warning',
   message: f.message ?? `${f.check} found`,
   detection: f.detection,
+  ...(f.kerckhoffs ? { specialist: 'kerckhoffs', kerckhoffs: f.kerckhoffs } : {}),
   where: { ...(f.endpoints ? { endpoints: f.endpoints } : {}), ...(f.file || !f.endpoints ? { locations: [{ file: f.file ?? 'server.js', line: 2 }] } : {}) },
 });
 const report = (findings: Raw[], over: { status?: string; reason?: string; live?: unknown } = {}) =>
@@ -47,16 +48,17 @@ const RAN = (check: string) => ({ target: 'http://127.0.0.1:3000', requests: 7, 
 const ONE_APP: AppScope = { started: '', ownerOf: () => '' };
 const proveLive = (json: string, exit: number | null, host = hostOf(json), scope = ONE_APP) => prove(json, exit, host, TEXT, scope);
 const GET = [{ method: 'GET', route: '/orders/:id' }];
+const EVERY = { onEveryAnswer: true };
 const states = (out: ReturnType<typeof proveLive>) => ('error' in out ? out.error : out.findings.map((f) => `${f.rule} ${f.proof.state}${f.proof.state === 'couldnt-test' ? `: ${f.proof.reason}` : ''}`));
 
 describe('a header report the live probe has no answer to', () => {
-  const said = (check: string, message: string, file = 'server.js') => states(proveLive(report([{ check, detection: ['config'], message, file }], { live: RAN(check) }), 0))[0];
+  const said = (check: string, message: string, file = 'server.js', kerckhoffs = {}) => states(proveLive(report([{ check, detection: ['config'], message, file, kerckhoffs }], { live: RAN(check) }), 0))[0];
 
   it('is not ruled out by a policy being there, when it is about what the policy says or about one page', () => {
     expect(said('csp-missing', "server.js:2 sets a Content-Security-Policy without object-src 'none', the minimum ASVS 3.4.3 asks for.")).toMatch(/^csp-missing couldnt-test: the live probe sees only whether/);
     expect(said('csp-missing', 'server.js:2 sets the Content-Security-Policy to a value that the code puts together, so what it says was not judged.')).toMatch(/couldnt-test/);
     expect(said('csp-missing', 'public/old.html is a page with no Content-Security-Policy: it has none of its own.')).toMatch(/couldnt-test/);
-    expect(said('csp-missing', 'The project serves HTML, and server.js:2 tells helmet() to send no Content-Security-Policy.')).toBe('csp-missing not-reproducible');
+    expect(said('csp-missing', 'The project serves HTML, and server.js:2 tells helmet() to send no Content-Security-Policy.', 'server.js', EVERY)).toBe('csp-missing not-reproducible');
   });
 
   it('is not ruled out when its line is in a file only the host reads', () => {
@@ -65,8 +67,8 @@ describe('a header report the live probe has no answer to', () => {
     const line = 'the live probe saw only the answers it asked for, and this report is of what next.config.js:2 sends, which may be on others';
     expect(said('csp-unsafe', "next.config.js:2 allows 'unsafe-inline' for scripts.", 'next.config.js')).toBe(`csp-unsafe couldnt-test: ${line}`);
     expect(said('nosniff', 'next.config.js:2 sets X-Content-Type-Options for /docs/:path*, and nothing that was read sets it for all.', 'next.config.js')).toBe(`nosniff couldnt-test: ${line}`);
-    expect(said('nosniff', 'The project sets no X-Content-Type-Options (looked in next.config.js:2).', 'next.config.js')).toBe('nosniff not-reproducible');
-    expect(said('stack-headers', 'next.config.js:2 creates an Express app that sends X-Powered-By: Express on every response, since nothing turns it off.', 'next.config.js')).toBe('stack-headers not-reproducible');
+    expect(said('nosniff', 'The project sets no X-Content-Type-Options (looked in next.config.js:2).', 'next.config.js', EVERY)).toBe('nosniff not-reproducible');
+    expect(said('stack-headers', 'next.config.js:2 creates an Express app that sends X-Powered-By: Express on every response, since nothing turns it off.', 'next.config.js', EVERY)).toBe('stack-headers not-reproducible');
   });
 });
 
@@ -108,7 +110,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('calls a finding left to a person a problem once the VM saw it, in its own words and at the severity it was seen at', () => {
-    const byHand = (check: string, at: Partial<Finding> = {}): Finding => ({ rule: check, severity: 'info', file: 'server.js', line: 2, message: `Check by hand: ${check} found. This is not counted as a problem: 9 of 10 were wrong.`, look: 'by-hand', ...at });
+    const byHand = (check: string, at: Partial<Finding> = {}): Finding => ({ rule: check, severity: 'info', file: 'server.js', line: 2, message: `Check by hand: ${check} found. This is not counted as a problem: 9 of 10 were wrong.`, says: { plain: `${check} found.` }, look: 'by-hand', ...at });
     const json = report([
       { check: 'csrf', severity: 'error', detection: ['static', 'live'], message: 'csrf found. Confirmed live: seen.' },
       { check: 'csp-missing', severity: 'info', detection: ['static'] },
@@ -147,7 +149,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(lines([at(4)])).toEqual(['4 couldnt-test', '6 proved']);
   });
   it('names no place in an app that was not started, and tells what was seen by its route', () => {
-    const json = JSON.parse(report(['y', 'x'].map((app, i) => ({ check: 'mass-assignment', detection: i ? ['static'] : ['static', 'live'], endpoints: [{ method: 'POST', route: '/orders' }], message: i ? 'x reads it.' : 'apps/y/server.js:3 reads it. Confirmed live: POST /orders took it.' }))));
+    const json = JSON.parse(report(['y', 'x'].map((app, i) => ({ check: 'mass-assignment', detection: i ? ['static'] : ['static', 'live'], endpoints: [{ method: 'POST', route: '/orders' }], message: i ? 'x reads it.' : 'apps/y/server.js:3 reads it. Confirmed live: POST /orders took it.', ...(i ? {} : { kerckhoffs: { says: { plain: 'apps/y/server.js:3 reads it.', live: 'POST /orders took it.' } } }) }))));
     json.findings.forEach((f: { where: object }, i: number) => (f.where = { ...f.where, locations: [{ file: `apps/${'yx'[i]}/server.js`, line: 3 }] }));
     const at = (app: string): Finding => ({ rule: 'mass-assignment', severity: 'medium', file: `apps/${app}/server.js`, line: 3, message: 'm' });
     const told = (started: string) => { const out = proveLive(JSON.stringify(json), 1, [at('x')], { started, ownerOf: (f) => f.split('/').slice(0, 2).join('/') }); return 'error' in out ? out.error : out.findings.slice(1).map((f) => [f.file, f.line, f.proof.state, f.message]); };
@@ -155,7 +157,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(told('apps/y')).toEqual([['apps/y/server.js', 3, 'proved', 'apps/y/server.js:3 reads it. Confirmed live: POST /orders took it.']]);
   });
   it('keeps the other places of a doubt named once the first is proved', () => {
-    const f: Finding = { rule: 'csrf', severity: 'info', file: 'server.js', line: 2, message: 'Check by hand: a is open. This is not counted as a problem: b was not followed. The same is so at 2 more places: x.js:1, y.js:2.', look: 'by-hand' };
+    const f: Finding = { rule: 'csrf', severity: 'info', file: 'server.js', line: 2, message: 'Check by hand: a is open. This is not counted as a problem: b was not followed. The same is so at 2 more places: x.js:1, y.js:2.', says: { plain: 'a is open.', others: ' The same is so at 2 more places: x.js:1, y.js:2.' }, look: 'by-hand' };
     const out = proveLive(report([{ check: 'csrf', severity: 'error', detection: ['static', 'live'] }]), 1, [f]);
     expect('error' in out ? out : out.findings[0]!.message).toBe('a is open. The same is so at 2 more places: x.js:1, y.js:2. Each of those is still to be looked at by itself.');
   });
@@ -318,7 +320,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
 
   // GPT review of 097691c6, finding 13: a check the probe skipped was shown as ruled out.
   it('rules nothing out by a check the probe did not run and judge, or by a partial report that gives no reason', () => {
-    const of = (probed: unknown, over: object = {}) => states(proveLive(report([{ check: 'nosniff', detection: ['config'], message: 'The project sets no X-Content-Type-Options (looked in server.js:2).' }], { live: { target: 'x', requests: 1, notes: [], ...(probed === undefined ? {} : { probed }) }, ...over }), 0));
+    const of = (probed: unknown, over: object = {}) => states(proveLive(report([{ check: 'nosniff', detection: ['config'], message: 'The project sets no X-Content-Type-Options (looked in server.js:2).', kerckhoffs: EVERY }], { live: { target: 'x', requests: 1, notes: [], ...(probed === undefined ? {} : { probed }) }, ...over }), 0));
     const row = (outcome: string, check = 'nosniff') => ({ check, method: 'GET', route: '/', outcome });
     expect(of([row('not-seen')])).toEqual(['nosniff not-reproducible']);
     expect(of([{ ...row('skipped'), reason: 'no page answered' }])).toEqual(['nosniff couldnt-test: the live probe did not judge nosniff on GET /: no page answered']);
@@ -333,7 +335,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('rules out a header finding with no route that a complete live probe did not see', () => {
-    expect(states(proveLive(report([{ check: 'csp-missing', detection: ['config'], message: 'The project serves HTML, and its header configuration sets no Content-Security-Policy (looked in server.js).' }], { live: RAN('csp-missing') }), 0))).toEqual(['csp-missing not-reproducible']);
+    expect(states(proveLive(report([{ check: 'csp-missing', detection: ['config'], message: 'The project serves HTML, and its header configuration sets no Content-Security-Policy (looked in server.js).', kerckhoffs: EVERY }], { live: RAN('csp-missing') }), 0))).toEqual(['csp-missing not-reproducible']);
   });
 
   it('does not rule out a finding on a route, which depends on what was probed and as whom', () => {
@@ -439,7 +441,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
   });
 
   it('never calls a finding not reproducible when part of the report could not be read', () => {
-    const whole = report([{ check: 'nosniff', detection: ['static'], message: 'The project sets no X-Content-Type-Options (looked in server.js:2).' }], { live: RAN('nosniff') });
+    const whole = report([{ check: 'nosniff', detection: ['static'], message: 'The project sets no X-Content-Type-Options (looked in server.js:2).', kerckhoffs: EVERY }], { live: RAN('nosniff') });
     expect(states(proveLive(whole, 0))).toEqual(['nosniff not-reproducible']);
     const torn = JSON.stringify({ ...JSON.parse(whole), findings: [...JSON.parse(whole).findings, { check: 'nosniff' }] });
     expect(states(proveLive(torn, 0, hostOf(whole)))).toEqual(['nosniff couldnt-test: 1 finding in the live report could not be read']);
@@ -674,7 +676,7 @@ describe('a header finding only the dev server shows', () => {
   // andrediashexa/prisma-web: Caddy, the only port open to the internet, sets nosniff; the VM starts the app without it.
   it('takes no proof that a header is missing when what stands in front of the app may set it', () => {
     const both = (why: string) => {
-      const one = { check: 'nosniff', severity: 'info', message: `Check by hand: web sets none. This is not counted as a problem: ${why}.`, detection: ['config'], file: 'apps/web/next.config.ts' };
+      const one = { check: 'nosniff', severity: 'info', message: `Check by hand: web sets none. This is not counted as a problem: ${why}.`, detection: ['config'], file: 'apps/web/next.config.ts', kerckhoffs: { byHand: { why }, setAt: { file: why.split(':')[0], line: Number(/:(\d+)/.exec(why)![1]) } } };
       const r = report([one, { check: 'nosniff', detection: ['live'], endpoints: ON_HOME }]);
       return said(prove(r, 1, hostOf(r), TEXT, ONE_APP, productionOf(appWith({}), 'apps/web', 'next start')))[0];
     };

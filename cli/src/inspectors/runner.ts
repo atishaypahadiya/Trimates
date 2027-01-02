@@ -12,6 +12,7 @@ import { holdsSecrets, isSecret, projectRoot, tidy } from '../tools/paths.js';
 import { envFileValues, exampleValues, hiding, hidingShapes, locatedValues, unchanged } from './env-examples.js';
 import { offerTexts } from '../run/offers.js';
 import { textsOf } from './ready.js';
+import { cleanParts } from './report.js';
 import { type SecretSources, secretSources, withSecretSources } from './secret-sources.js';
 import { cleanPages, type Finding, type InspectorAdapter, type InspectorResult, noCounts, type Parsed } from './types.js';
 import { capital, theCheck } from '../ui/theme.js';
@@ -334,7 +335,7 @@ function inspectOnce(request: InspectRequest, sources?: SecretSources): Inspecti
     const clean = cleanWith(hideAll);
     // An edit with a value in it cannot be hidden in part and still be the same edit.
     const safe = (s: string) => redact(hideAll(s), request.env) === s;
-    const findings: Finding[] = judged.findings.map(({ ready, offer, ...f }) => ({ ...f, ...(ready && textsOf(ready).every(safe) ? { ready } : {}), ...(offer && offerTexts(offer).every(safe) ? { offer } : {}), rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}), ...(f.design ? { design: { ...f.design, head: clean(f.design.head), change: clean(f.design.change), pages: f.design.pages.map(clean), ...(f.design.rest ? { rest: clean(f.design.rest) } : {}), ...(f.design.unready ? { unready: clean(f.design.unready) } : {}) } } : {}) }));
+    const findings: Finding[] = judged.findings.map(({ ready, offer, ...f }) => ({ ...f, ...(ready && textsOf(ready).every(safe) ? { ready } : {}), ...(offer && offerTexts(offer).every(safe) ? { offer } : {}), rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...cleanParts(f, clean), ...(f.snippet ? { snippet: clean(f.snippet) } : {}), ...(f.design ? { design: { ...f.design, head: clean(f.design.head), change: clean(f.design.change), pages: f.design.pages.map(clean), ...(f.design.rest ? { rest: clean(f.design.rest) } : {}), ...(f.design.unready ? { unready: clean(f.design.unready) } : {}) } } : {}) }));
     return {
       ...judged,
       findings,

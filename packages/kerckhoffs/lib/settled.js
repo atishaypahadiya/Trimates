@@ -8,6 +8,7 @@ import { sayWhichErrors } from './gets-here.js';
 import { decode } from './isolate.js';
 import { read } from './lets-through.js';
 import { jsFiles } from './routes.js';
+import { partsOf, say } from './said.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -18,7 +19,7 @@ const nameIn = (k) => k?.name ?? k?.value;
 const leaves = (n) => /^(?:Return|Throw)Statement$/.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
 
 export function nothingToDo(f, what) {
-  f.message = `Nothing to do here: ${what}. Why it was looked at: ${f.message.replace(/^Check by hand: /, '')}`;
+  say(f, [['done', `Nothing to do here: ${what}. Why it was looked at: `], ...partsOf(f).filter(([name]) => name !== 'lead')]);
   f.kerckhoffs.settled = { why: what };
   if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = 'Nothing to change.';
   return f;

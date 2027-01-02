@@ -46,13 +46,13 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,99}$/;
 const PREFIX = /^[A-Za-z0-9_:/ -]{1,40}$/;
 const MAX_LENGTH = 1_000_000;
 
-// What Kerckhoffs says of the file, read for these fixed phrases alone, so none of its other words go on.
-const STATES: [RegExp, string][] = [
-  [/\bthe file is committed\b/, 'The file is committed.'],
-  [/\bnot committed yet\b/, 'The file is not committed yet, and no .gitignore rule keeps it out.'],
-  [/\bnot covered by any \.gitignore rule\b/, 'No .gitignore rule covers the file.'],
-  [/\bkept out of commits only by\b/, "Only this computer's own ignore settings keep the file out of commits."],
-];
+// How the file stands to the repository, by Kerckhoffs' own field for it.
+const STANDS = new Map([
+  ['committed', 'The file is committed.'],
+  ['uncommitted', 'The file is not committed yet, and no .gitignore rule keeps it out.'],
+  ['uncovered', 'No .gitignore rule covers the file.'],
+  ['this-machine', "Only this computer's own ignore settings keep the file out of commits."],
+]);
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const length = (v: unknown) => (Number.isInteger(v) && (v as number) >= 8 && (v as number) <= MAX_LENGTH ? (v as number) : undefined);
@@ -71,6 +71,14 @@ const told = new WeakSet<Finding>();
 
 // A finding about a secret in Trimates' words: where, what kind, the masked fingerprint and what is known of
 // the file. Kerckhoffs' message is dropped: only fields that hold no part of the value are read.
+// Where there is no report, a printed line is all there is, and it has no fields: read for these fixed phrases only.
+const STATES: [RegExp, string][] = [
+  [/\bthe file is committed\b/, 'The file is committed.'],
+  [/\bnot committed yet\b/, 'The file is not committed yet, and no .gitignore rule keeps it out.'],
+  [/\bnot covered by any \.gitignore rule\b/, 'No .gitignore rule covers the file.'],
+  [/\bkept out of commits only by\b/, "Only this computer's own ignore settings keep the file out of commits."],
+];
+
 function tell(rule: string, severity: Finding['severity'], written: Record<string, unknown>, ext: Record<string, unknown>): string {
   const secret = record(ext.secret);
   const kind = typeof secret.kind === 'string' && KIND.test(secret.kind) ? secret.kind : undefined;
@@ -80,8 +88,7 @@ function tell(rule: string, severity: Finding['severity'], written: Record<strin
   const what = kind ? `${/^([aeiou]|RSA|EC |SSH)/i.test(kind) ? 'an' : 'a'} ${kind}${issuer ? ` (${issuer})` : ''}${secret.test === true ? ', a test key' : ''}` : 'a secret';
   const opening = ext.basis === 'name' && !kind ? `Sets ${variable ?? 'a variable'}, whose name says it is secret, to a value` : `Holds ${what}${variable ? ` in ${variable}` : ''}`;
   const masked = fp.length ? `: ${fp.prefix ?? ''}… (${fp.length} characters)` : '';
-  const message = typeof written.message === 'string' ? written.message : '';
-  const state = rule === 'secret-in-history' ? "It is in the repository's history." : rule === 'secret-in-bundle' ? 'It is in a built file.' : (STATES.find(([re]) => re.test(message))?.[1] ?? '');
+  const state = rule === 'secret-in-history' ? "It is in the repository's history." : rule === 'secret-in-bundle' ? 'It is in a built file.' : (STANDS.get(ext.stands as string) ?? (typeof written.printed === 'string' ? STATES.find(([re]) => re.test(written.printed as string))?.[1] : undefined) ?? '');
   const advice = severity === 'info' ? '' : 'Rotate it, then keep it out of the repository.';
   return [`${opening}${masked}.`, state, advice].filter(Boolean).join(' ');
 }
@@ -109,7 +116,9 @@ export function shapeSecret(written: Record<string, unknown>, read: Finding): Fi
   const look = read.severity !== 'info' ? undefined : ext.byHand ? ('by-hand' as const) : ext.word ? ('owner-word' as const) : ext.goodPractice ? ('good-practice' as const) : undefined;
   const f = notRun ? { ...read, notRun } : look ? { ...read, look } : read;
   if (!isSecret(f.rule, ext)) return f;
-  const out = { ...f, message: tell(f.rule, f.severity, written, ext) };
+  // Kerckhoffs' own words go with its message.
+  const { says: _, ...rest } = f;
+  const out = { ...rest, message: tell(f.rule, f.severity, written, ext) };
   told.add(out);
   return out;
 }
@@ -212,7 +221,7 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
     // What it printed still says what it found; the exit code says whether that is all of it.
     const findings = findingsFromOutput(run.lines).map((f) => {
       if (!SECRET_CHECKS.has(f.rule)) return f;
-      const out = { ...f, message: tell(f.rule, f.severity, { message: f.message }, {}) };
+      const out = { ...f, message: tell(f.rule, f.severity, { printed: f.message }, {}) };
       told.add(out);
       return out;
     });

@@ -248,7 +248,7 @@ describe('reusing what a run proved', () => {
 
   it('keeps a finding left to a person a problem when a kept proof saw it running', () => {
     const now = read([['csp-missing', 'server.js', 2], ['rls-disabled', 'api/db.sql', 2]]);
-    now.findings = now.findings.map((f) => ({ ...f, severity: 'info', look: 'by-hand', message: `Check by hand: ${f.rule}. This is not counted as a problem: unsure.` }));
+    now.findings = now.findings.map((f) => ({ ...f, severity: 'info', look: 'by-hand', message: `Check by hand: ${f.rule}. This is not counted as a problem: unsure.`, says: { plain: `${f.rule}.` } }));
     const r = reuseProof(now, base(), true);
     if ('why' in r) throw new Error(r.why);
     expect(r.part.findings.slice(0, 2).map((f) => [f.rule, f.severity, f.look, f.message])).toEqual([

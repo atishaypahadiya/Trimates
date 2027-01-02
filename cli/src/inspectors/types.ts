@@ -23,6 +23,11 @@ export type Finding = {
   // Tells it from another report of its check on the same line (print.ts).
   print?: string;
   message: string;
+  // The message in its parts, where it holds more than what was found: plain without a doubt around it, others for what it says
+  // of other places, live for what a running app showed.
+  says?: { plain: string; others?: string; live?: string };
+  // Of a header that is missing: no answer has it, so any one answer can show that; and where the project may set it all the same.
+  header?: { onEveryAnswer?: true; setAt?: string };
   // Set on the places an inspector reports as one fault, alike on each of them. Each is proved and fixed on its
   // own, since what was seen at one place says nothing of the others; only the counts take them as one.
   joined?: string;
