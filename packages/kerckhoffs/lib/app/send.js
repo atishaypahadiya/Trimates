@@ -160,4 +160,29 @@ export function unsafe(trace, what, { signedIn = false, copy = false } = {}) {
   return why && what !== 'read' ? `what it does could not be followed (${why})` : null;
 }
 
+// Whether all a route changes is the row its path names: null, or why that is not shown. Every effect counts, behind a
+// sign-in or not and in middleware too, since here the request is meant to get through.
+const ONE_UPDATE = new RegExp(`^\\s*update\\s+${IDENT}(?:\\.${IDENT})?\\s+set\\s+[^;()]*\\bwhere\\b[^;()]*;?\\s*$`, 'i');
+const ownFields = (op) => {
+  const prisma = !/^(?:drizzle-orm|knex|kysely)\b/.test(op.spec ?? '');
+  const rows = op.rows.map(settled).filter((v) => !declared(v));
+  // A query builder takes an object as columns; Prisma reads one as writes to other tables.
+  return rows.length > 0 && rows.every((r) => r.k === 'obj' ? !r.spread.length && [...r.props.values()].every((v) => plainField(v, prisma)) : !prisma && !find(r, foreign));
+};
+export function holdsToItsRow(trace) {
+  let changes = 0;
+  for (const { e, op } of operations(trace)) {
+    const at = `at ${e.file}:${e.line}`;
+    if (!op) { const c = costs(e.v); const does = c ? `it ${c.what}` : unknownEffect(e.v); if (does) return `${does} ${at}`; continue; }
+    if (!op.write) continue;
+    if (!/^(?:update|patch)(?!Many)/i.test(op.verb)) return `it does more than change a record ${at}`;
+    if (!pinned(op, NAMES.id)) return `nothing shows that the change ${at} is held to the id in the path`;
+    if (op.sql ? op.queries?.length !== 1 || !ONE_UPDATE.test(op.sql) : !ownFields(op)) return `the change ${at} may reach other records`;
+    changes++;
+  }
+  const lost = trace.spent || trace.opaque;
+  if (lost) return `what it does could not be followed (${lost})`;
+  return changes ? null : 'nothing shows that it changes a record';
+}
+
 export const limitsIn = (trace) => limiterCalls(trace).length + trace.events.filter((e) => [...e.facts].some((f) => f.is === 'limit')).length;
