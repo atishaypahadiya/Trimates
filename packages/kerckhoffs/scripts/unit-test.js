@@ -814,6 +814,22 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   const me = await c.request({ path: '/', as: 'a' });
   ok('live: an account signs in with credentials from the variables the brief names, and its cookie goes back', s.ok && me.json?.cookie === 'session=s1');
   {
+    // A page that is left alone is named, with a page that was read in its place where there is one.
+    const dir = join(UNIT, 'live-page-left');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28"}}\n');
+    writeFileSync(join(dir, 'index.js'), "import { Hono } from 'hono';\nconst app = new Hono();\napp.get('/about', (c) => c.html('<p>about</p>'));\napp.get('/news', async (c) => { await fetch('https://stats.example.com/hit', { method: 'POST' }); return c.html('<p>news</p>'); });\nexport default app;\n");
+    for (const [what, type, want] of [['a page that was read', 'text/html', / The headers that the app sets for every page show on GET \/, which was read\.$/], ['nothing where none was', 'application/json', /may change something is sent at index\.js:4, whatever the request names$/]]) {
+      const came = [];
+      const app = createServer((q, r) => { came.push(q.url); r.writeHead(200, { 'content-type': type }); r.end('<p>x</p>'); });
+      await new Promise((up) => app.listen(0, '127.0.0.1', up));
+      const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['csp-missing'], env: {} });
+      await new Promise((down) => app.close(down));
+      const said = p.notes.filter((n) => n.startsWith('live headers: GET /news is not read'));
+      ok(`live: a page left alone names ${what}`, !came.includes('/news') && said.length === 1 && want.test(said[0]), JSON.stringify([came, said]));
+    }
+  }
+  {
     // Two projects with routes under one directory: which the target
     // serves is unknown, so no route is probed (a 404 from the other
     // project's route would read as a finding).

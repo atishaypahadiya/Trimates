@@ -366,7 +366,6 @@ export async function probe(root, { target, live = null, env = process.env, only
 
   // ---- Headers on pages (k20-k22, k24-k26) ----
   const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/' && !(r.app && r.may('read', false))).map((r) => r.path)])];
-  for (const r of routes) if (r.app && r.method === 'GET' && !r.path.includes(':') && r.may('read', false)) notes.push(`live headers: GET ${r.path} is not read: ${r.may('read', false)}`);
   const pages = allPages.slice(0, 20);
   if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
   const pageResponses = [];
@@ -377,6 +376,10 @@ export async function probe(root, { target, live = null, env = process.env, only
   };
   const served = pageResponses.filter((r) => r.status < 300);
   const html = served.filter(isHtml);
+  for (const r of routes) {
+    const why = r.app && r.method === 'GET' && !r.path.includes(':') && r.may('read', false);
+    if (why) notes.push(`live headers: GET ${r.path} is not read: ${why}${html.length ? `. The headers that the app sets for every page show on GET ${html[0].path}, which was read.` : ''}`);
+  }
   // What a redirect lacks says nothing of the page it leads to, and no redirect is followed.
   for (const r of pageResponses) if (moved(r.status)) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', `it answered ${r.status}, which sends the caller elsewhere, so no page was read`);
   const policyOf = (r) => [r.headers['content-security-policy']].flat().filter(Boolean).join(', ');
