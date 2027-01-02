@@ -513,8 +513,8 @@ for (const [name, files, want] of [
 // A function asked on the way is named as the check only where it may look at the value.
 const reportOf = (files) => { const root = join(base, String(++count)); for (const [f, text] of Object.entries({ 'package.json': '{"name":"t"}', ...files })) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); } return run(root).findings; };
 const ASKED = (helper, { call = 'sameForm(body)', more = '' } = {}) => reportOf(LINK(`const body = load(req); if (!${call}) return res.end(); ${more} res.redirect(body.to);`, `import { load } from './gone';\nconst KEY = 'form';\n${helper}`))[0];
-const NAMED = /it goes by sameForm\(\), and what that lets through was not worked out \(sameForm\(\) is at src\/a\.js:\d+/;
-const PASSED = /was followed no further than src\/a\.js:\d+: what is asked there is not about it, and whether something else on the way looks at it was not followed\. It is one if/;
+const STILL_NAMED = /it goes by sameForm\(\), and what that lets through was not worked out \(sameForm\(\) is at src\/a\.js:\d+/;
+const SAID_APART = /was followed no further than src\/a\.js:\d+: what is asked there is not about it, and whether something else on the way looks at it was not followed\. It is one if/;
 for (const [name, helper, more] of [
   ['another field of the body', 'function sameForm(b) { return b.form === kept; }'],
   ['another field, by a name that is written above', 'function sameForm(b) { const all = b ?? {}; return all[KEY] === kept; }'],
@@ -522,7 +522,7 @@ for (const [name, helper, more] of [
   ['another field, in a function further on', 'const held = (x) => x.form;\nfunction sameForm(b) { return held(b) === kept; }'],
   ['only whether the address is there', 'function sameForm(b) { return !!b.to; }'],
   ['another field, beside a second thing it is given', 'function sameForm(b, c) { return b.form === c.kept; }', { call: 'sameForm(body, req)' }],
-]) { const f = ASKED(helper, more); say(f?.severity === 'info' && PASSED.test(f.message) && !/sameForm\(\)/.test(f.message), `asked about ${name}: not named as the check`, f?.message); }
+]) { const f = ASKED(helper, more); say(f?.severity === 'info' && SAID_APART.test(f.message) && !/sameForm\(\)/.test(f.message), `asked about ${name}: not named as the check`, f?.message); }
 for (const [name, helper, more] of [
   ['what the address begins with, which lets another site through', "function sameForm(b) { return b.to.includes('reeds.example'); }"],
   ['the address, taken out of it first', 'function sameForm({ to }) { return seen(to); }'],
@@ -531,7 +531,27 @@ for (const [name, helper, more] of [
   ['the address, in a function further on', 'const held = (x) => seen(x.to);\nfunction sameForm(b) { return held(b); }'],
   ['the address, by the second thing it is given', 'function sameForm(b, c) { return b.form === kept && seen(c.body.to); }', { call: 'sameForm(body, req)' }],
   ['a field that is picked as it runs', 'function sameForm(b, k) { return seen(b[k]); }', { call: "sameForm(body, 'to')" }],
-]) { const f = ASKED(helper, more); say(f?.severity === 'info' && NAMED.test(f.message), `asked about ${name}: still named`, f?.message); }
+]) { const f = ASKED(helper, more); say(f?.severity === 'info' && STILL_NAMED.test(f.message), `asked about ${name}: still named`, f?.message); }
+// On a request the same address stands under several names, and a function can have it without being handed it.
+const OF_REQUEST = (helper, { inside = '', from = 'req.query.to', call = 'sameForm(req)' } = {}) => reportOf(LINK(`${inside} if (!${call}) return res.end(); res.redirect(${from});`, helper))[0];
+for (const [name, helper, more] of [
+  ['its whole address', "function sameForm(r) { return seen(new URL(r.url, 'http://x').searchParams.get('to')); }"],
+  ['its address under the other name', 'function sameForm(r) { return seen(r.originalUrl); }'],
+  ['the same, taken out of it', 'function sameForm({ originalUrl }) { return seen(originalUrl); }'],
+  ['a method of it', "function sameForm(r) { return seen(r.param('to')); }"],
+  ['a method of it that gives a header', "function sameForm(r) { return seen(r.get('x-to')); }", { from: "req.headers['x-to']" }],
+  ['its cookies, written in a header', 'function sameForm(r) { return seen(r.headers.cookie); }', { from: 'req.cookies.to' }],
+  ['what it is handed, without the name', 'function sameForm(r) { return r.headers.form === kept && seen(arguments[0].query.to); }'],
+  ['a name of the function around it', '', { inside: 'const b = req.body; const sameForm = (r) => r.headers.form === kept && seen(b.to);', from: 'b.to' }],
+  ['a name that is written as the app runs', 'let last;\nfunction sameForm(r) { return r.headers.form === kept && seen(last); }', { inside: 'last = req.query.to;' }],
+  ['what a call without a word gives', "import { current } from './gone';\nfunction sameForm(r) { return r.headers.form === kept && seen(current()); }"],
+  ['the request that its answer knows', 'function sameForm(b, r) { return b.form === kept && seen(r.req.originalUrl); }', { inside: 'const b = req.query;', call: 'sameForm(b, res)', from: 'b.to' }],
+  ['the request, handed on beside it', "import { seen } from './gone';\nfunction sameForm(b, r) { return b.form === kept && seen(r); }", { inside: 'const b = req.query;', call: 'sameForm(b, req)', from: 'b.to' }],
+]) { const f = OF_REQUEST(helper, more); say(!!f && !/is not about it/.test(f.message), `a request asked about ${name}: not said to be about something else`, f?.message); }
+for (const [name, helper, more] of [
+  ['a header', 'function sameForm(r) { return r.headers.form === kept; }'],
+  ['a field of its body', 'function sameForm(r) { const b = r.body ?? {}; return b[KEY] === kept; }\nconst KEY = \'form\';'],
+]) { const f = OF_REQUEST(helper, more); say(f?.severity === 'info' && SAID_APART.test(f.message), `a request asked about ${name}: not named as the check`, f?.message); }
 {
   const f = ASKED('function sameForm(b) { return b.form === kept; }\nfunction knownPlace(b) { return seen(b.to); }', { more: 'if (!knownPlace(body)) return res.end();' });
   say(/it goes by knownPlace\(\)/.test(f?.message) && !/sameForm\(\)/.test(f.message), 'of two that are asked, the one that looks at the address is named', f?.message);

@@ -7,6 +7,12 @@ const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
 const isMember = (n) => /^(?:Optional)?MemberExpression$/.test(n?.type ?? '');
 const every = (n, f) => { f(n); for (const c of children(n)) every(c, f); };
 const NAME = /^[A-Za-z_$][\w$]*$/;
+// On a request the same value stands under several names, so there only these count as something else. Elsewhere the
+// names under which a thing keeps the request, or its whole address, do not.
+const REQUEST = /^(?:query|body|params|headers|cookies|searchParams|url|originalUrl)$/;
+const APART = { query: /^(?:body|params|headers|cookies|method|ip|session|user|log)$/, body: /^(?:query|params|headers|cookies|method|ip|session|user|log|url|originalUrl)$/, params: /^(?:query|body|headers|cookies|method|ip|session|user|log)$/, headers: /^(?:query|body|params|method|ip|session|user|log)$/, cookies: /^(?:query|body|params|method|ip|session|user|log)$/ };
+const WHOLE = /^(?:url|href|search|searchParams|originalUrl|_parsedUrl|rawHeaders|rawBody|raw|req|request|nativeEvent|event)$/;
+const another = (key, wanted) => (REQUEST.test(wanted) ? !!APART[wanted]?.test(key) : !WHOLE.test(key));
 const SAME_KEY = (a, b) => a === b || b === '*' && /^\d+$/.test(a);
 
 // call: the call that is asked, and at: the places of its arguments that hold the value, which stands in them under path.
@@ -26,14 +32,42 @@ function names(flow, d, word, seen = new Set()) {
   seen.add(d.node);
   if (seen.size > 12 || d.f.text.slice(d.node.start, d.node.end).toLowerCase().includes(word.toLowerCase())) return true;
   let found = false;
-  every(d.node, (n) => { if (found || !isCall(n)) return; const to = flow.def(n.callee, d.f); if (isFn(to?.node) && to.node !== d.node) found = !to.f.file || names(flow, to, word, seen); });
+  const params = new Set(d.node.params.flatMap((p) => { const all = []; every(p, (n) => { if (n.type === 'Identifier') all.push(n.name); }); return all; }));
+  every(d.node, (n) => {
+    if (found) return;
+    if (isMember(n) && WHOLE.test(n.property.name ?? '')) { found = true; return; }
+    if (!isCall(n)) return;
+    const to = flow.def(n.callee, d.f);
+    // Handed on to code that is not read, or asked of the thing itself.
+    if (!isFn(to?.node) && (n.arguments.some((a) => params.has(bare(a).name)) || isMember(bare(n.callee)) && params.has(bare(bare(n.callee).object).name))) { found = true; return; }
+ if (isFn(to?.node) && to.node !== d.node) found = !to.f.file || names(flow, to, word, seen); });
   return found;
 }
 
 function unread(flow, d, index, path, depth) {
   const p = d.node.params[index];
-  if (!p) return !/\barguments\b/.test(d.f.text.slice(d.node.start, d.node.end)) && d.node.params.at(-1)?.type !== 'RestElement';
+  if (reachesOut(flow, d)) return false;
+  if (!p) return d.node.params.at(-1)?.type !== 'RestElement';
   return taken(flow, d, p, path, depth);
+}
+
+// Whether a function may have the value without being handed it: from a function around it, from what it belongs to, from
+// a name that is written again as the app runs, or from a call that is given nothing.
+function reachesOut(flow, { node, f }) {
+  let out = false;
+  every(node, (n) => {
+    if (out) return;
+    if (n.type === 'ThisExpression' || n.type === 'Identifier' && n.name === 'arguments') { out = true; return; }
+    if (isCall(n) && !n.arguments.length && (bare(n.callee).type === 'Identifier' || /store|context|request/i.test(bare(n.callee).property?.name ?? ''))) { out = true; return; }
+    if (n.type !== 'Identifier') return;
+    const up = f.parent.get(n);
+    if (isMember(up) && up.property === n && !up.computed) return;
+    for (let s = flow.scopeOf(f, n), inside = true; s; s = s.up) {
+      if (s === f.scope.get(node)?.up) inside = false;
+      if (s.names.has(n.name)) { if (!inside && (s !== f.top || s.names.get(n.name).writes?.length)) out = true; break; }
+    }
+  });
+  return out;
 }
 
 // A name, or names taken out of it, that hold the value under path from here on.
@@ -44,7 +78,7 @@ function taken(flow, d, to, path, depth) {
   for (const p of n.properties) {
     if (p.type === 'RestElement') { if (!n.properties.some((q) => q.key && keyOf(flow, d.f, q.key, q.computed) === path[0]) && !taken(flow, d, p.argument, path, depth)) return false; continue; }
     const key = keyOf(flow, d.f, p.key, p.computed);
-    if (key === null || SAME_KEY(key, path[0]) && !taken(flow, d, p.value, path.slice(1), depth)) return false;
+    if (key === null || (SAME_KEY(key, path[0]) ? !taken(flow, d, p.value, path.slice(1), depth) : !another(key, path[0]))) return false;
   }
   return true;
 }
@@ -82,7 +116,11 @@ function harmless(flow, d, from, path, depth) {
       if (!rest.length) return false;
       const key = keyOf(flow, f, up.property, up.computed);
       if (key === null || rest[0] === '*' && !/^(?:\d+|length)$/.test(key)) return false;
-      if (!SAME_KEY(key, rest[0])) return true;
+      if (!SAME_KEY(key, rest[0])) {
+        // A method of the thing can reach all that is in it.
+        const on = f.parent.get(up);
+        return another(key, rest[0]) && !(isCall(on) && on.callee === up);
+      }
       rest = rest.slice(1);
       continue;
     }
