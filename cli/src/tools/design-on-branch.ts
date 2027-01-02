@@ -281,7 +281,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   for (const c of changes) {
     const out = r.outcomes.get(c)!;
     for (const f of c.findings) {
-      const measured = { ...checked.measured!, ...(f.design?.places ? { places: f.design.places } : {}) };
+      const measured = { ...checked.measured!, ...(f.design?.places ? { places: f.design.places } : {}), ...(out.kept && out.ratio ? { ratio: out.ratio } : {}) };
       const part = { ...checked, measured: { ...measured, part: true as const } };
       fixes.set(f, out.kept ? (mendsPart(f) ? { state: 'open', attempts: 0, reason: PART_SAID, part } : { state: 'fixed', checked: { ...checked, measured } }) : { state: 'open', attempts: 0, reason: `its edit was put back: ${out.reason}` });
     }

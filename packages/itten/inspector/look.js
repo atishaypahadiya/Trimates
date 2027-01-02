@@ -15,11 +15,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { app, filesIn, unreadSaid } from './app.js';
 import { collect } from './collect.js';
+import { brief, fieldPlace, placeOf } from './ready.js';
 import { patience } from './patience.js';
 import { readArgs, inputFolder, outputPath, startedAsCommand, failureText, exitCode, bad, EXIT } from './usage.js';
 
 const SMALL = 24, EDGE = 3, MOST = 2000;
-const brief = (t) => { const s = (t || '').replace(/\s+/g, ' ').trim(); return s.length > 60 ? `${s.slice(0, 59)}…` : s; };
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 
@@ -102,11 +102,13 @@ async function more(page, facts) {
     rows: facts.rows.map((r) => [facts.controls[r.a], facts.controls[r.b]]).filter((ab) => named(ab).length === 2).map(([a, b]) => ({ a: known[a.sel].who, b: known[b.sel].who, by: r1(Math.abs(a.h - b.h)) })),
     lines,
   };
+  // What an offer has to make better: how far each text, and each edge of a field, stands out. least: what it needs.
+  const ratios = [...facts.texts.filter((t) => t.contrast).map((t) => ({ of: 'text', words: brief(t.text), has: t.contrast, least: t.large ? 3 : 4.5 })), ...facts.controls.filter((c) => c.edge && c.kind !== 'button').map((c) => ({ of: 'edge', ...(({ page: _, ...named }) => named)(placeOf(fieldPlace(c))), has: c.edge, least: EDGE }))];
   // Measured in part, a page with more faults than these could call an edit harmless.
   const over = Object.entries(measured).find(([, list]) => list.length > MOST);
   if (over) throw new Error(`it has more than ${MOST} ${over[0]}`);
   // Without them only an edit that has to be held against them is not judged on this page.
-  return { ...measured, ...(texts.length <= MOST ? { texts } : {}) };
+  return { ...measured, ...(texts.length <= MOST ? { texts } : {}), ...(ratios.length <= MOST ? { ratios } : {}) };
 }
 
 export async function looks(url, { paths = [], src = null, only = null, quiet = false, send = null } = {}) {
@@ -120,7 +122,7 @@ export async function looks(url, { paths = [], src = null, only = null, quiet = 
     const turnedAway = report.turnedAway ? { turnedAway: report.turnedAway } : {};
     if (report.status === 'refused' && !report.turnedAway) return { ...report, looks: [] };
     missed.push(...(report.missed ?? [report.reason].filter(Boolean)));
-    got.push({ seen, ...turnedAway, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, ...(f.places?.length <= MOST ? { places: f.places.map(brief), stays: f.stays.map(brief) } : {}), ...(f.itten.spots ? { own: f.itten.spots.flatMap((x) => [x.words, x.beside?.words ?? '']).filter(Boolean).map(brief) } : {}), pages: f.itten.pages })) });
+    got.push({ seen, ...turnedAway, found: report.findings.map((f) => ({ check: f.check, cause: f.itten.cause ? `${f.itten.cause.kind}|${f.itten.cause.name}` : '', ...(f.itten.cause?.file ? { file: f.itten.cause.file } : {}), head: f.itten.head, ...(f.on?.length <= MOST ? { on: f.on.map(placeOf) } : {}), ...(f.places?.length <= MOST ? { places: f.places.map(brief), stays: f.stays.map(brief) } : {}), ...(f.itten.spots ? { own: f.itten.spots.flatMap((x) => [x.words, x.beside?.words ?? '']).filter(Boolean).map(brief) } : {}), pages: f.itten.pages })) });
   }
   const { blocked, reason, ...rest } = report, away = [...new Set(got.flatMap((l) => l.turnedAway ?? []))];
   const why = [...new Set(missed), ...(report.unread ? [unreadSaid(report.unread)] : [])];

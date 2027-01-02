@@ -2850,6 +2850,45 @@ describe('start_run fixing what it proves', () => {
         expect([got.vms.length, got.fakes.calls().length]).toEqual([2, 0]);
       });
 
+      describe('that names its places', () => {
+        const [one, two, other] = [{ page: '/', words: 'Name' }, { page: '/orders', words: 'Code' }, { page: '/orders', words: 'Search' }];
+        const NAMED = (leaves: object[]) => finding('field-outline', 1, { offer: { edits: [edit(1, 21, 4, '18px')], note: 'it takes your --s-500, in 1 place', mends: [one, two], leaves }, ...(leaves.length ? { rest: '1 of these fields has an edge of another colour' } : {}) });
+        const measured = (on: { page: string; words: string }[], has: Record<string, number>) => {
+          const l = looksAt(on.length ? ['field-outline'] : []);
+          return { ...l, looks: l.looks.map((x) => ({ seen: x.seen.map((p) => ({ ...p, ratios: [one, two, other].filter((q) => q.page === p.page).map((q) => ({ of: 'edge', words: q.words, has: has[q.words], least: 3 })) })), found: x.found.map((f) => ({ ...f, on })) })) };
+        };
+        const go3 = async (after: ReturnType<typeof measured>, leaves: object[] = [other]) => {
+          const made = designSetup([NAMED(leaves)], { report: measured([one, two, ...(leaves.length ? [other] : [])], { Name: 1.23, Code: 1.3, Search: 1.4 }), then: { file: 'site.css', has: '18px', report: after } }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET } });
+          const offered = answering(made.ctx, ['take']);
+          const { outcome, forModel } = await go(made.ctx);
+          return { ...made, offered, outcome, forModel, fix: outcome.run!.parts[1]!.findings[0]!.fix! };
+        };
+
+        it('says before it is taken how many it mends, and each it leaves by its page', async () => {
+          const got = await go3(measured([other], { Name: 4.76, Code: 4.8, Search: 1.4 }));
+          expect(got.offered[0]!.facts).toContainEqual(['Mends', '2 of the 3 places measured']);
+          expect(got.offered[0]!.facts).toContainEqual(['Leaves open', "'Search' on /orders"]);
+          const whole = await go3(measured([], { Name: 4.76, Code: 4.8, Search: 1.4 }), []);
+          expect(whole.offered[0]!.facts).toContainEqual(['Mends', 'both places measured']);
+          expect(whole.offered[0]!.facts.map(([k]) => k)).not.toContain('Leaves open');
+          expect(whole.fix).toMatchObject({ state: 'fixed', checked: { measured: { ratio: { was: 1.23, now: 4.76 } } } });
+        });
+
+        it('stays as a part, with what was measured and what is open, and never as the whole', async () => {
+          const got = await go3(measured([other], { Name: 4.76, Code: 4.8, Search: 1.4 }));
+          expect(got.fix).toMatchObject({ state: 'open', part: { measured: { part: true, ratio: { was: 1.23, now: 4.76 } } } });
+          expect(git(got.project, 'show', `${got.branch()}:site.css`)).toContain('18px');
+          expect(got.forModel).not.toMatch(/Search|Code/);
+        });
+
+        it('goes back where more is open than it named, or one it named is no better', async () => {
+          for (const after of [measured([two, other], { Name: 4.76, Code: 1.3, Search: 1.4 }), measured([other], { Name: 4.76, Code: 2.1, Search: 1.4 }), measured([], { Name: 4.76, Code: 4.8, Search: 4.7 })]) {
+            const got = await go3(after);
+            expect([got.branch(), got.fix.state]).toEqual(['', 'open']);
+          }
+        });
+      });
+
       it('takes one back that makes a page worse', async () => {
         const got = await run(['take'], looksAt([], true));
         expect(got.branch()).toBe('');

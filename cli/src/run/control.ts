@@ -587,7 +587,15 @@ export type Checked = { routes: string[]; answers: { route: string; status: numb
 // by: whose model wrote the edit, when Trimates did not.
 // did: what that edit changed, where it is short enough to say; the code's words, so only the person is told.
 // part: the edit is for some of its point only. It is kept here so that no text made from it can leave that out.
-export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[]; part?: true; by?: string; did?: ToldEdit; places?: PlacesSaid };
+export type MeasuredOn = { pages: string[]; widths: number[]; beside: string[]; part?: true; by?: string; did?: ToldEdit; places?: PlacesSaid; ratio?: Ratio };
+// How far the places of an offer stood out from their ground at least, before it and with it, as 2.45 for 2.45:1.
+export type Ratio = { was: number; now: number };
+const ratioOf = (v: unknown): { ratio?: Ratio } => {
+  const r = (v ?? {}) as Partial<Ratio>;
+  const is = (n: unknown): n is number => typeof n === 'number' && n >= 1 && n <= 21;
+  return is(r.was) && is(r.now) ? { ratio: { was: r.was, now: r.now } } : {};
+};
+export const ratioSaid = ({ was, now }: Ratio) => `Measured contrast: ${was}:1 before, ${now}:1 with it.`;
 // As much of an edit as is said in the line of its point.
 export const DID_MOST = 160;
 export const didOf = (v: unknown): ToldEdit | undefined => {
@@ -604,7 +612,7 @@ export function measuredOf(v: unknown): MeasuredOn | undefined {
   const did = didOf(m.did);
   if (m.part !== undefined && m.part !== true) return undefined;
   if (m.by !== undefined && !(typeof m.by === 'string' && WRITER.test(m.by))) return undefined;
-  return { pages: m.pages, widths: m.widths, beside: m.beside, ...(m.part ? { part: true } : {}), ...(m.by ? { by: m.by } : {}), ...(m.by && did ? { did } : {}), ...(placesOf(m.places) ? { places: placesOf(m.places)! } : {}) };
+  return { pages: m.pages, widths: m.widths, beside: m.beside, ...(m.part ? { part: true } : {}), ...(m.by ? { by: m.by } : {}), ...(m.by && did ? { did } : {}), ...(placesOf(m.places) ? { places: placesOf(m.places)! } : {}), ...ratioOf(m.ratio) };
 }
 // It goes into commits and pull requests, so a name that could be more than a name there is not said.
 const WRITER = /^[\p{L}\p{N}][\p{L}\p{N} ._+()-]{0,59}$/u;
@@ -622,7 +630,7 @@ export function placesSaid({ all, seen, forms }: PlacesSaid): string {
 export function measuredSaid(m: MeasuredOn): string {
   const n = m.beside.length;
   const what = m.part ? 'it mends a part, and the rest is still open. The places its edit is for were mended' : 'what it was made for was gone';
-  return `${what} on ${plainly(m.pages)} at ${inWords(m.widths)} px, and nothing measured there got worse.${n ? ` ${n === 1 ? 'One other thing' : `${n} other things`} changed there, and the run's report names ${n === 1 ? 'it' : 'them'}.` : ''}${m.by ? ` ${writtenSaid(m.by)}` : ''}${m.places && placesSaid(m.places) ? ` ${placesSaid(m.places)}` : ''}`;
+  return `${what} on ${plainly(m.pages)} at ${inWords(m.widths)} px, and nothing measured there got worse.${n ? ` ${n === 1 ? 'One other thing' : `${n} other things`} changed there, and the run's report names ${n === 1 ? 'it' : 'them'}.` : ''}${m.by ? ` ${writtenSaid(m.by)}` : ''}${m.places && placesSaid(m.places) ? ` ${placesSaid(m.places)}` : ''}${m.ratio ? ` ${ratioSaid(m.ratio)}` : ''}`;
 }
 const inWords = (list: (string | number)[]) => (list.length < 2 ? String(list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 // A path is the app's own writing too: in a commit or a pull request it could be a link, an image or a name to notify.

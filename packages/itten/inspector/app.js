@@ -14,7 +14,7 @@ import { measures } from './measures.js';
 import { patience, turnedAwaySaid, TurnedAway, watch } from './patience.js';
 import { shared } from './shared.js';
 import { openSource } from './source.js';
-import { fieldText, edgeStep, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours, joins } from './ready.js';
+import { fieldPlace, fieldText, edgeStep, heights, widths as widthEdits, labels as labelEdits, outlines, centred, headRow, level, accentColour, colours, joins } from './ready.js';
 import { attach } from './locate.js';
 import { EVERYWHERE, everywhere } from './everywhere.js';
 import { decodePng } from './png.js';
@@ -25,6 +25,8 @@ import { badInput, inputJSON, readArgs, inputFolder, outputPath, startedAsComman
 const PHONE = 390;
 export const DESK = 1280;
 const MOST = 10;
+// An offer names all its places or none.
+const MOST_NAMED = 200;
 // Two sizes this near do not read as two steps: a reader sees a miss, not a choice.
 const NEAR = 2;
 // Up to here a size used seldom is taken for the one beside it.
@@ -320,7 +322,7 @@ export function judge(pages, code = null) {
     const pair = (t) => (check === 'faint-colour' ? `${named(t.xs[0].colour)} on ${hex(t.ground)}` : named(t.xs[0].colour));
     const others = rest.slice(0, 4).map((t) => `${pair(t)} (${t.xs.length}, ${where(t.xs)}, ${t.worst}:1)`);
     const fix = code && colours(tools, lot, { faint, fine: texts.filter((t) => !faint.includes(t)), every: everyText }, settled), turned = fix?.turned?.find((x) => x.texts.includes(xs[0]));
-    say(check, first.widget ? 40 : check === 'faint-text' ? 85 : 84, { head: check === 'faint-text' ? `The gray of ${called(xs[0].text, '', 3)} is too faint to read.` : `The words ${called(xs[0].text, '', 3)} are too faint on their colour.`, count: lot.length, places: lot.map((t) => t.text), pages: pagesOf(lot), elements: elements(told.flatMap((t) => t.xs.slice(0, 3))), cause: turned?.cause ?? main.cause, shown: { kind: 'page', what: 'contrast', value: worst, scale: [4.5] },
+    say(check, first.widget ? 40 : check === 'faint-text' ? 85 : 84, { head: check === 'faint-text' ? `The gray of ${called(xs[0].text, '', 3)} is too faint to read.` : `The words ${called(xs[0].text, '', 3)} are too faint on their colour.`, count: lot.length, places: lot.map((t) => t.text), on: lot, pages: pagesOf(lot), elements: elements(told.flatMap((t) => t.xs.slice(0, 3))), cause: turned?.cause ?? main.cause, shown: { kind: 'page', what: 'contrast', value: worst, scale: [4.5] },
       message: `${check === 'faint-text' ? `The gray ${named(colour)}` : `${pair(first)}`} is in ${plural(xs.length, 'text')} ${where(xs)}, ${sizesOf[0]}${sizesOf.length > 1 ? ` to ${sizesOf.at(-1)}` : ''} px: ${worst}:1${check === 'faint-text' ? ` on ${hex(ground)}` : ''}, where text needs 4.5:1.${others.length ? ` Also too faint: ${and(others)}${rest.length > 4 ? `, and ${rest.length - 4} more` : ''}.` : ''}`,
       change: turned ? 'Change the ground until the words on it have 4.5:1.' : next ? `Your ${named(next.c)}, used in ${plural(next.n, 'text')}, has ${Math.round(next.r * 10) / 10}:1 on the same ground.` : 'Darken the text or its ground until it has 4.5:1.', fix });
   }
@@ -469,7 +471,7 @@ export function judge(pages, code = null) {
 
   // --- fields nobody can see the edge of
   const outlined = uniq(all('controls').filter((c) => c.edge && c.kind !== 'button'), (c) => c.page + c.sel), dim = outlined.filter((c) => c.edge < FAINT_EDGE);
-  if (dim.length) say('field-outline', 38, { severity: 'info', head: `The edge of ${called(dim[0].name, 'a field')} is hardly visible.`, count: dim.length, pages: pagesOf(dim), elements: elements(dim),
+  if (dim.length) say('field-outline', 38, { severity: 'info', head: `The edge of ${called(dim[0].name, 'a field')} is hardly visible.`, count: dim.length, on: dim.map(fieldPlace), pages: pagesOf(dim), elements: elements(dim),
     message: `The edge of ${plural(dim.length, 'field')} has ${Math.min(...dim.map((c) => c.edge))}:1 against the page, ${where(dim)}, where 3:1 is asked for. An empty field is hard to find.`,
     change: 'Darken the outline of fields.', fix: code && edgeStep(tools, dim) });
 
@@ -505,7 +507,7 @@ export function written(f, n) {
     seen: { light: `${PHONE}, ${DESK}` }, first: 'app', title: TITLES[check], rule: 'The app\'s own measures', crops: [], head, pages, change,
     ...(cause ? { cause: Object.fromEntries(['kind', 'name', 'file', 'line', 'places', 'share', 'others'].filter((k) => cause[k] !== undefined).map((k) => [k, cause[k]])) } : {}),
     ...(shown ? { shown } : {}), ...(n >= MOST ? { below: true } : {}),
-    ...(fix?.edits ? { fix: { kind: 'auto', edits: fix.edits } } : {}), ...(fix?.offer ? { offer: { edits: fix.offer, note: fix.note } } : {}), ...(fix?.rest ? { rest: fix.rest } : {}), ...(fix?.places ? { everywhere: { places: fix.places.length, seen: fix.places.filter((p) => p.seen).length, forms: fix.places.filter((p) => p.forms).length, left: fix.left.slice(0, 50) } } : {}), ...(fix?.none ? { unready: fix.none, open: fix.open, ...(fix.open === 'work' && f.spots?.length ? { spots: f.spots.slice(0, SPOTS) } : {}) } : {}),
+    ...(fix?.edits ? { fix: { kind: 'auto', edits: fix.edits } } : {}), ...(fix?.offer ? { offer: { edits: fix.offer, note: fix.note, ...(fix.mends?.length && fix.mends.length + fix.leaves.length <= MOST_NAMED ? { mends: fix.mends, leaves: fix.leaves } : {}) } } : {}), ...(fix?.rest ? { rest: fix.rest } : {}), ...(fix?.places ? { everywhere: { places: fix.places.length, seen: fix.places.filter((p) => p.seen).length, forms: fix.places.filter((p) => p.forms).length, left: fix.left.slice(0, 50) } } : {}), ...(fix?.none ? { unready: fix.none, open: fix.open, ...(fix.open === 'work' && f.spots?.length ? { spots: f.spots.slice(0, SPOTS) } : {}) } : {}),
   }, at ?? pages[0]);
   if (cause?.file) out.where = { locations: [{ file: cause.file, line: cause.line }], ...out.where };
   return out;
@@ -583,7 +585,7 @@ export async function app(urls, o = {}) {
     const why = [...missed, ...(unread ? [unreadSaid(unread)] : [])];
     report = {
       schema: REPORT, specialist: 'itten', version: VERSION, status: why.length ? 'partial' : 'complete', ...(why.length ? { reason: why.join('; ') } : {}), ...(missed.length ? { missed } : {}), ...turnedAway, ...(unread ? { unread } : {}),
-      subject, started, read: [...new Set(pages.map((p) => p.path))], findings: found.map((f, n) => { const w = written(f, n); return o.more && f.places ? { ...w, places: f.places, stays: f.fix?.stays ?? [] } : w; }), measures: own,
+      subject, started, read: [...new Set(pages.map((p) => p.path))], findings: found.map((f, n) => { const w = written(f, n); return o.more ? { ...w, ...(f.places ? { places: f.places, stays: f.fix?.stays ?? [] } : {}), ...(f.on ? { on: f.on } : {}) } : w; }), measures: own,
     };
   }
   Object.assign(report, care.allowance());

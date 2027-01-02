@@ -100,6 +100,23 @@ const CASES = {
       [!unlike.all.length, `TWIN: a text is edited though its place is not sure: ${JSON.stringify(unlike.all)}`],
     ];
   },
+  'faint: an offer names each measured place it mends and each it leaves'() {
+    const css = ':root {\n  --c-slate-400: 148 163 184;\n  --c-slate-500: 100 116 139;\n}\n.soft { color: rgb(var(--c-slate-400)); opacity: 1; }\n';
+    const t = (words, classes, why, o = {}) => text(words, [148, 163, 184, 1], [248, 250, 252], 2.45, { classes, why, ...o });
+    const cl = (words, classes) => t(words, classes, cls('text-slate-400', 'rgb(var(--c-slate-400) / 1)', 'color', el('p', classes)));
+    const go = (extra) => bring({ 'a.css': css, 'a.html': '<a class="foot text-slate-400">Home</a>\n<p class="text-slate-500">Said</p>\n' }, [page('/a', { texts: [cl('Home', 'foot text-slate-400')] }), page('/b', { texts: extra })])('faint-text');
+    const part = go([cl('Note', 'from-a-library text-slate-400 wide')]), whole = go([]);
+    return [
+      [JSON.stringify([part.mends, part.leaves]) === JSON.stringify([[{ page: '/a', words: 'Home' }], [{ page: '/b', words: 'Note' }]]), `not each by page and words: ${JSON.stringify([part.mends, part.leaves, part.rest, part.none])}`],
+      [JSON.stringify([whole.mends, whole.leaves]) === JSON.stringify([[{ page: '/a', words: 'Home' }], []]), `TWIN: one that leaves nothing says so: ${JSON.stringify([whole.mends, whole.leaves])}`],
+    ];
+  },
+  'field edges: an offer names the fields whose edge has another colour'() {
+    const css = ':root {\n  --s-300: 203 213 225;\n  --s-500: 100 116 139;\n}\n.in { border: 1px solid rgb(var(--s-300)); }\n.two { border: 1px solid #ddd; }\n';
+    const f = (name, c, value) => control('field', el('input', c), { name, outline: [203, 213, 225, 1], edge: 1.48, out: [255, 255, 255], why: { outline: { selector: `.${c}`, value, prop: 'border-top-color', important: false } } });
+    const got = bring({ 'a.css': css, 'a.html': '<input class="in"><input class="two">' }, [page('/a', { controls: [f('Name', 'in', 'rgb(var(--s-300))')] }), page('/b', { controls: [f('Code', 'two', '#ddd')] })])('field-outline');
+    return [[JSON.stringify([got.mends, got.leaves]) === JSON.stringify([[{ page: '/a', words: 'Name' }], [{ page: '/b', words: 'Code' }]]), `not by page and name: ${JSON.stringify([got.mends, got.leaves, got.rest, got.none])}`]];
+  },
   'field edges: the next step of the same scale that reaches 3:1 is on offer, and named'() {
     const scale = ':root {\n  --s-200: 226 232 240;\n  --s-300: 203 213 225;\n  --s-400: 148 163 184;\n  --s-500: 100 116 139;\n}\n';
     const field = (e, value, o = {}) => control('field', e, { name: 'Name', outline: [203, 213, 225, 1], edge: 1.48, out: [255, 255, 255], why: { outline: { selector: '.in', value, prop: 'border-top-color', important: false } }, ...o });

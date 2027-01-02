@@ -38,6 +38,17 @@ const at = (c: RecordChange) => {
 export const nobody = (ctx: ToolContext): string | undefined =>
   ctx.signal.aborted ? 'the run was stopped' : !ctx.permit?.offer ? 'nobody was here to ask' : ctx.permit.rules.mode !== 'ask' ? 'offers are asked about only in the mode that asks before it writes' : undefined;
 
+// Of the places that were measured: how many the offer mends, and each that stays open.
+function placesFacts(findings: ProvedFinding[], said: (text: string, most?: number) => string): [string, string][] {
+  const { mends = [], leaves = [] } = findings.find((f) => f.design?.mends)?.design ?? {};
+  if (!mends.length) return [];
+  const all = mends.length + leaves.length;
+  return [
+    ['Mends', leaves.length ? `${mends.length} of the ${all} places measured` : all === 1 ? 'the one place measured' : all === 2 ? 'both places measured' : `all ${all} places measured`],
+    ...(leaves.length ? [['Leaves open', said(leaves.map((p) => `'${p.words}' on ${p.page}`).join(', '), Infinity)] as [string, string]] : []),
+  ];
+}
+
 function factsOf(o: Offered, diff: DiffFile[], hide: (s: string) => string): [string, string][] {
   const { changes, why, check } = o.change.offer;
   // Hidden before it is cut: half a secret is no longer known for one.
@@ -46,6 +57,7 @@ function factsOf(o: Offered, diff: DiffFile[], hide: (s: string) => string): [st
   const cut = diff.reduce((n, d) => n + d.hunks.reduce((m, h) => m + h.lines.length, 0), 0) >= MAX_LINES;
   return [
     ['Changes', said(changes, MAX_SAID)],
+    ...placesFacts(o.findings, said),
     ['Why', said(why, MAX_SAID)],
     ['Files', names(files.length > 5 ? [...files.slice(0, 5), `${files.length - 5} more`] : files)],
     ...(o.offer.may.length ? [['May alter', said(besideList(o.offer.may), 300)] as [string, string]] : []),

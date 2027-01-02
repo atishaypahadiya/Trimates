@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { type DesignSaid, placesOf, SEVERITIES, type Severity, type ToldEdit } from '../inspectors/types.js';
+import { type DesignSaid, namedPlaces, placesOf, SEVERITIES, type Severity, type ToldEdit } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
@@ -144,7 +144,7 @@ function designOf(v: unknown): RecordDesign | undefined {
   const d = obj(v);
   const change = said(d.change, MAX_REASON);
   const [edits, offered, choice, rest, unready] = [told(d.edits), told(d.offered), said(d.choice, MAX_SAID), said(d.rest, MAX_REASON), said(d.unready, MAX_REASON)];
-  return change === undefined ? undefined : { change, ...(edits ? { edits } : {}), ...(choice && offered ? { choice, offered } : {}), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}), ...(placesOf(d.places) ? { places: placesOf(d.places)! } : {}) };
+  return change === undefined ? undefined : { change, ...(edits ? { edits } : {}), ...(choice && offered ? { choice, offered } : {}), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}), ...(placesOf(d.places) ? { places: placesOf(d.places)! } : {}), ...namedPlaces(d) };
 }
 
 // Read back as data from disk: each field checked, text made printable on one line and cut to size.

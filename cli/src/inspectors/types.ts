@@ -67,7 +67,18 @@ export type OpenWork = { spots: Spot[]; sizes: AppSizes };
 // pages: where it was seen. rest: what of it the edits beside it leave as it is; unready: why there are none. edits and
 // offered are those of ready and offer in the words a person reads, which is all of an edit a screen or a record gets;
 // choice: why the offered ones are the person's to choose.
-export type DesignSaid = { head: string; change: string; pages: string[]; edits?: ToldEdit[]; choice?: string; offered?: ToldEdit[]; rest?: string; unready?: string; places?: PlacesSaid };
+export type DesignSaid = { head: string; change: string; pages: string[]; edits?: ToldEdit[]; choice?: string; offered?: ToldEdit[]; rest?: string; unready?: string; places?: PlacesSaid; mends?: PlaceNamed[]; leaves?: PlaceNamed[] };
+// One measured place of a finding. mends and leaves: those its offer is for, and those it says it leaves open.
+// field: the name a field sends its value under.
+export type PlaceNamed = { page: string; words: string; field?: string };
+const PLACES_NAMED = 200;
+// All of them or none: a place that is left out would not be held against the offer. clean: what takes secrets out of each.
+export function namedPlaces(design: { mends?: unknown; leaves?: unknown }, clean = (s: string) => s): Pick<DesignSaid, 'mends' | 'leaves'> {
+  const text = (s: unknown, most: number): s is string => typeof s === 'string' && s.length <= most && !/[\p{C}\p{Zl}\p{Zp}]/u.test(s);
+  const list = (v: unknown) => (Array.isArray(v) && v.length <= PLACES_NAMED && v.every((p: Partial<PlaceNamed> | null) => text(p?.page, 2000) && p.page && text(p.words, 60) && (p.field === undefined || text(p.field, 200))) ? (v as PlaceNamed[]).map((p) => ({ page: clean(p.page), words: clean(p.words), ...(p.field === undefined ? {} : { field: clean(p.field) }) })) : undefined);
+  const [mends, leaves] = [list(design.mends), list(design.leaves)];
+  return mends?.length && leaves ? { mends, leaves } : {};
+}
 // How many places the edits mend, by the code. seen: those on a page that was opened; forms: of those, the ones that can look
 // otherwise where another part asks for it.
 export type PlacesSaid = { all: number; seen: number; forms: number };

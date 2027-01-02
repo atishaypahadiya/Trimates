@@ -158,6 +158,14 @@ Title: finding/1, Itten's extension. The "itten" object of a finding/1 that Itte
 | `offer.edits[].length` | integer | yes | minimum 0 |  |
 | `offer.edits[].replace` | string | yes |  |  |
 | `offer.note` | string | yes |  |  |
+| `offer.mends` | array of object |  | minItems 1; maxItems 200 | The measured places these edits are for, each by its page and its words. |
+| `offer.mends[].page` | string | yes |  |  |
+| `offer.mends[].words` | string | yes |  |  |
+| `offer.mends[].field` | string |  |  |  |
+| `offer.leaves` | array of object |  | maxItems 200 | The measured places of the finding that stay as they are. With mends, every place of the finding is in one of the two. |
+| `offer.leaves[].page` | string | yes |  |  |
+| `offer.leaves[].words` | string | yes |  |  |
+| `offer.leaves[].field` | string |  |  |  |
 | `rest` | string |  |  | On a finding about a whole app, beside fix or offer: what of it they do not settle, by name, and why. |
 | `everywhere` | object |  |  | On a finding about a whole app, beside fix: the edits mend the mistake at every place where the code surely has it, and not only on the opened pages. |
 | `everywhere.places` | integer | yes | minimum 1 | How many places the edits mend. |

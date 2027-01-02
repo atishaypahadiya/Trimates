@@ -1,9 +1,9 @@
 import stringWidth from 'string-width';
 import { PAGES_MOST } from '../inspectors/itten.js';
-import type { PagesRead, Severity, ToldEdit } from '../inspectors/types.js';
+import type { PagesRead, PlaceNamed, Severity, ToldEdit } from '../inspectors/types.js';
 import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { notPutIn } from '../run/design.js';
-import { type ComparedSummary, leftToCheck, type Left, besideSaid, notReadSaid, measuredAt, ON_ONE, placesSaid, refusedSaid, routesSaid, unprobedSaid, unsafeSaid, writtenSaid } from '../run/control.js';
+import { type ComparedSummary, leftToCheck, type Left, besideSaid, notReadSaid, measuredAt, ON_ONE, placesSaid, ratioSaid, refusedSaid, routesSaid, unprobedSaid, unsafeSaid, writtenSaid } from '../run/control.js';
 import { againSaid, countedSaid } from '../run/count-again.js';
 import { sizesSaid } from '../run/sizes.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
@@ -96,9 +96,16 @@ function editsSaid(edits: ToldEdit[], expanded: boolean): string {
 
 const didSaid = ({ file, line, from, to }: ToldEdit) => `In ${printable(file)}:${line}, ${!from ? `“${printable(to)}” was added` : !to ? `“${printable(from)}” was taken out` : `“${printable(from)}” became “${printable(to)}”`}.`;
 
+// Each place an offer leaves, so that anybody can look: a few unless opened.
+function leavesSaid(leaves: PlaceNamed[], expanded: boolean): string {
+  const shown = expanded ? leaves : leaves.slice(0, 3);
+  const more = leaves.length - shown.length;
+  return `${shown.map((p) => `“${printable(p.words)}” on ${printable(p.page)}`).join(', ')}${more ? ` and ${more} more` : ''}`;
+}
+
 // What a design finding asks for, each part a paragraph of its own once opened: nothing of it goes in by itself.
 function designSaid(f: ProvedFinding, expanded: boolean): string[] {
-  const { change, edits: ready, choice, offered, rest, unready } = f.design!;
+  const { change, edits: ready, choice, offered, rest, unready, leaves } = f.design!;
   const tried = f.fix?.state === 'fixed' || Boolean(f.fix?.attempts);
   const lines = (edits: ToldEdit[]) => (expanded ? edits.flatMap((e) => [...linesOf(e.from).map((l) => `- ${l}`), ...linesOf(e.to).map((l) => `+ ${l}`)]) : []);
   const until = (s: string) => `${printable(s)}${/[.!?]$/.test(s) ? '' : '.'}`;
@@ -110,6 +117,7 @@ function designSaid(f: ProvedFinding, expanded: boolean): string[] {
     ...(ready ? [editsSaid(ready, expanded), ...lines(ready)] : []),
     ...(offered ? [`Your choice, since ${until(choice ?? '')} ${editsSaid(offered, expanded)}`, ...lines(offered)] : []),
     ...(rest ? [`Left without an edit: ${until(rest)}`] : []),
+    ...(leaves?.length ? [`${f.fix?.state === 'open' && f.fix.part ? 'Still open' : 'It leaves open'}: ${leavesSaid(leaves, expanded)}.`] : []),
     ...(unready && !tried ? [`No edit is ready: ${until(unready)}`] : []),
   ];
 }
@@ -129,11 +137,13 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
   if (f.design && f.fix) {
     const edit = expanded ? '' : ` ${designSaid(f, false).join(' ')}`;
     const partly = f.fix.state === 'open' ? f.fix.part?.measured?.places : undefined;
-    if (f.fix.state === 'open') return FROM_THE_STOP.test(f.fix.reason) ? 'not checked: the run was stopped' : `${printable(f.fix.reason)}.${partly && placesSaid(partly) ? ` ${placesSaid(partly)}` : ''}${edit}${f.fix.part ? ownSaid(f.fix.part.own, expanded) : ''}`;
+    const ratio = (f.fix.state === 'open' ? f.fix.part : f.fix.checked)?.measured?.ratio;
+    const stands = ratio ? ` ${ratioSaid(ratio)}` : '';
+    if (f.fix.state === 'open') return FROM_THE_STOP.test(f.fix.reason) ? 'not checked: the run was stopped' : `${printable(f.fix.reason)}.${partly && placesSaid(partly) ? ` ${placesSaid(partly)}` : ''}${stands}${edit}${f.fix.part ? ownSaid(f.fix.part.own, expanded) : ''}`;
     const own = f.fix.checked?.own;
     const by = f.fix.checked?.measured?.by;
     const places = f.fix.checked?.measured?.places;
-    return `${by ? ` ${printable(writtenSaid(by))}` : ''}${places && placesSaid(places) ? ` ${placesSaid(places)}` : ''}${edit}${own?.passed ? ` The project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it.` : ''}${ownSaid(own, expanded)}`.trim() || undefined;
+    return `${by ? ` ${printable(writtenSaid(by))}` : ''}${places && placesSaid(places) ? ` ${placesSaid(places)}` : ''}${stands}${edit}${own?.passed ? ` The project's own ${s(own.passed, 'check')} ${own.passed === 1 ? 'passes' : 'pass'} after it.` : ''}${ownSaid(own, expanded)}`.trim() || undefined;
   }
   const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `Trimates found it by reading the code and no longer finds it there; the app answers as before${f.fix.checked.onOne ? `; ${ON_ONE}` : ''}` : undefined;
   if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}${f.fix.checked?.sizes ? `.${sizesSaid(f.fix.checked.sizes).replace(/\.$/, '')}` : ''}${f.fix.checked?.notRead ? `.${printable(notReadSaid(f.fix.checked))}` : ''}`;

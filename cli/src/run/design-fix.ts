@@ -1,5 +1,5 @@
 import type { Finding } from '../inspectors/types.js';
-import { awayBefore, awayIn, awaySaid, changedElsewhere, compareLooks, type Looks, type LooksCompared, movedTo, ownWords, pointOf } from './design-looks.js';
+import { awayBefore, awayIn, awaySaid, changedElsewhere, compareLooks, type Looks, type LooksCompared, movedTo, ownWords, pointOf, ratiosOf } from './design-looks.js';
 
 // Which ready design edits stay on the fix branch: each set is measured in a fresh VM beside the same pages without it.
 export const MAX_ROUNDS = 4;
@@ -34,7 +34,8 @@ export type Sorted = { looks: Looks; tried: Map<DesignChange, { looks: Looks } |
 export type Wrote = { change: DesignChange } | { reason: string; retry: string; wrote?: true; last?: true; stop?: true };
 // settled: no edit of its own was needed. tries: how often the model was asked. wrote: its last try was an edit, that went back.
 export type PointOutcome = { kept: true; settled?: true } | { kept: false; tries: number; wrote?: true; reason: string };
-export type DesignOutcome = { kept: true } | { kept: false; reason: string };
+// ratio: what was measured at the places an offer names.
+export type DesignOutcome = { kept: true; ratio?: { was: number; now: number } } | { kept: false; reason: string };
 // told: what changed beside the edits that stayed, and is no fault. apart: why a VM of its own was taken for each round.
 export type DesignResult = { outcomes: Map<DesignChange, DesignOutcome>; head?: string; pages: string[]; widths: number[]; told: string[]; rounds: number; points: Map<Finding, PointOutcome>; apart?: string };
 
@@ -240,6 +241,9 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
   }
   const [then, now] = [awayIn(...before.looks), awayIn(...kept.looks)];
   const notSeen = [...(then.length ? [awaySaid(then, 'without it')] : []), ...(now.length ? [awaySaid(now, 'with it')] : [])];
-  for (const c of kept.changes) outcomes.set(c, { kept: true });
+  for (const c of kept.changes) {
+    const ratio = c.findings.map((f) => ratiosOf(f, before.looks, kept!.looks)).find(Boolean);
+    outcomes.set(c, { kept: true, ...(ratio ? { ratio } : {}) });
+  }
   return { outcomes, points, head: (last as { head: string }).head, pages: kept.compared.pages.filter((p) => !kept!.compared.blind.includes(p)), widths: kept.compared.widths, told: [...kept.compared.told, ...beside, ...notSeen], rounds, ...(apart ? { apart } : {}) };
 }

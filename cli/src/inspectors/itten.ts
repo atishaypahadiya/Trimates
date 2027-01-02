@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { FAULTS, type Look, type Looks, type SeenPage, type Who } from '../run/design-looks.js';
 import { editsOf, takeReady } from './ready.js';
 import { readReport, type Shape } from './report.js';
-import { type AppSizes, countOf, type InspectorAdapter, type InspectorResult, MEASURED, noCounts, type PagesRead, placesOf, type RunOutput, SIZES, type Spot } from './types.js';
+import { type AppSizes, countOf, type InspectorAdapter, type InspectorResult, MEASURED, namedPlaces, noCounts, type PagesRead, placesOf, type RunOutput, SIZES, type Spot } from './types.js';
 
 // Itten 0.5.3, read at its v0.5.3 commit (a2b199f) in packages/itten (inspector/inspect.js, inspector/usage.js,
 // docs/CONTRACT.md, the schemas) and run inside Trimates' fence on a page served on 127.0.0.1, 2026-12-18.
@@ -179,7 +179,7 @@ const takeDesign: Shape = (written, read) => {
     ...(shown ? { shown } : {}),
     ...(line(cause.file, 500) && Number.isInteger(cause.line) && (cause.line as number) > 0 ? { cause: { file: line(cause.file, 500)!, line: cause.line as number } } : {}),
     ...(edits && !edits.some((e) => 'was' in e) ? { offer: { changes: note!, may: [], edits } } : {}),
-    ...(head ? { design: { head, change: change ?? '', pages: lines(i.pages, PAGES_MOST), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}), ...(places && f.ready ? { places } : {}) } } : {}),
+    ...(head ? { design: { head, change: change ?? '', pages: lines(i.pages, PAGES_MOST), ...(rest ? { rest } : {}), ...(unready ? { unready } : {}), ...(places && f.ready ? { places } : {}), ...(edits && !f.ready ? namedPlaces(obj(i.offer)) : {}) } } : {}),
     ...(spots ? { work: { spots, sizes: {} } } : {}),
     ...(on.length ? { on } : {}),
     ...('dark' in seen && Object.keys(seen).length === 1 ? { dark: true as const } : {}),
@@ -221,12 +221,13 @@ const isPage = (v: unknown): v is SeenPage => {
     && all(p.controls, (c) => isWho(c.who) && size(c.w) && size(c.h) && typeof c.focus === 'boolean' && (c.boxed === undefined || typeof c.boxed === 'boolean') && (c.look === undefined || text(c.look)))
     && all(p.rows, (r) => isWho(r.a) && isWho(r.b) && size(r.by))
     && all(p.lines, (l) => isWho(l.who) && size(l.chars))
-    && (p.texts === undefined || all(p.texts, (t) => isWho(t.who) && text(t.look)));
+    && (p.texts === undefined || all(p.texts, (t) => isWho(t.who) && text(t.look)))
+    && (p.ratios === undefined || all(p.ratios, (r) => (r.of === 'text' || r.of === 'edge') && text(r.words, 60) && (r.field === undefined || text(r.field, 200)) && size(r.has) && size(r.least)));
 };
 const isLook = (v: unknown): v is Look => {
   const l = obj(v);
   return Array.isArray(l.seen) && l.seen.every(isPage) && (l.turnedAway === undefined || (Array.isArray(l.turnedAway) && l.turnedAway.length <= LOOK_MOST && l.turnedAway.every((p) => text(p, 2000))))
-    && all(l.found, (f) => text(f.check, 100) && text(f.cause, 10_000) && (f.file === undefined || text(f.file)) && text(f.head) && Array.isArray(f.pages) && f.pages.every((p) => text(p, 2000)) && [f.places, f.stays, f.own].every((w) => w === undefined || (Array.isArray(w) && w.length <= LOOK_MOST && w.every((x) => text(x, 60)))));
+    && all(l.found, (f) => text(f.check, 100) && text(f.cause, 10_000) && (f.file === undefined || text(f.file)) && text(f.head) && Array.isArray(f.pages) && f.pages.every((p) => text(p, 2000)) && (f.on === undefined || all(f.on, (p) => text(p.page, 2000) && text(p.words, 60) && (p.field === undefined || text(p.field, 200)))) && [f.places, f.stays, f.own].every((w) => w === undefined || (Array.isArray(w) && w.length <= LOOK_MOST && w.every((x) => text(x, 60)))));
 };
 
 // One part that is not what it writes, and none of it is taken: half a measurement would call an edit harmless.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanLooks, changedElsewhere, compareLooks, type Look, pointOf, type SeenPage, type Who, movedTo } from './design-looks.js';
+import { cleanLooks, changedElsewhere, compareLooks, type Look, mendsPart, movedTo, pointOf, ratiosOf, type SeenPage, type Who } from './design-looks.js';
 
 const who = (words: string, classes = '', tag = 'button'): Who => ({ tag, classes, words });
 const page = (o: Partial<SeenPage> = {}): SeenPage => ({ page: '/', width: 1280, landed: '/', status: 200, faults: [], controls: [], rows: [], lines: [], ...o });
@@ -236,6 +236,55 @@ describe('an edit that mends a part', () => {
 
   it('is never asked of one that is for the whole point', () => {
     expect(pointOf({ rule: 'faint-text', cause: finding.cause }, before, twice(at(['Draft'])))).toBe('there');
+  });
+});
+
+describe('an offer that names the places it mends and those it leaves', () => {
+  type Place = { page: string; words: string };
+  const [home, login, help]: Place[] = [{ page: '/', words: 'Home' }, { page: '/login', words: 'Or' }, { page: '/help', words: 'No phone' }] as Place[];
+  const offer = (mends: Place[], leaves: Place[]) => ({ rule: 'faint-text', cause: { file: 'a.css', line: 1 }, design: { head: 'h', change: 'c', pages: [], mends, leaves } });
+  const at = (on: Place[], ratios: [Place, number][], o: { cause?: string } = {}) => ({
+    seen: ['/', '/login', '/help'].map((page) => ({ ...look({ page, landed: page }).seen[0]!, ratios: ratios.filter(([p]) => p.page === page).map(([p, has]) => ({ of: 'text' as const, words: p.words, has, least: 4.5 })) })),
+    found: on.length ? [{ check: 'faint-text', cause: o.cause ?? 'token|--gray', file: 'a.css', head: 'Faint.', pages: [...new Set(on.map((p) => p.page))], on }] : [],
+  });
+  const before = twice(at([home!, login!, help!], [[home!, 2.45], [login!, 2.56], [help!, 2.45]]));
+  const part = offer([home!, login!], [help!]);
+
+  it('has done its part when each place it named for itself measures better and the others alone are open', () => {
+    const after = twice(at([help!], [[home!, 4.55], [login!, 4.76], [help!, 2.45]]));
+    expect(pointOf(part, before, after)).toBe('gone');
+    expect(mendsPart(part)).toBe(true);
+    expect(ratiosOf(part, before, after)).toEqual({ was: 2.45, now: 4.55 });
+    const whole = offer([home!, login!, help!], []);
+    expect([pointOf(whole, before, twice(at([], [[home!, 4.55], [login!, 4.76], [help!, 4.55]]))), mendsPart(whole)]).toEqual(['gone', false]);
+  });
+
+  it('has not when a place it named is open still, was hardly moved, or what stays open is not what it named', () => {
+    expect(pointOf(part, before, twice(at([login!, help!], [[home!, 4.55], [login!, 2.56], [help!, 2.45]])))).toBe('there');
+    // Too little for who reads it, though the check no longer tells it.
+    expect(pointOf(part, before, twice(at([help!], [[home!, 4.55], [login!, 3.1], [help!, 2.45]])))).toBe('there');
+    expect(pointOf(part, before, [at([help!], [[home!, 4.55], [login!, 4.76], [help!, 2.45]]), at([help!], [[home!, 4.55], [login!, 2.56], [help!, 2.45]])])).toBe('there');
+    expect(pointOf(part, before, twice(at([], [[home!, 4.55], [login!, 4.76], [help!, 4.55]])))).toBe('there');
+    expect(pointOf(part, before, twice(at([help!, { page: '/', words: 'New' }], [[home!, 4.55], [login!, 4.76], [help!, 2.45]])))).toBe('there');
+    // The same words on another page are another place, also under another cause.
+    expect(pointOf(part, before, twice(at([{ page: '/login', words: 'No phone' }], [[home!, 4.55], [login!, 4.76], [help!, 2.45]], { cause: 'rule|.x' })))).toBe('there');
+  });
+
+  it('knows a field again that an edit beside it gave a label, by the name it sends its value under', () => {
+    const field = (words: string, name: string) => ({ page: '/', words, field: name });
+    const edges = (list: [ReturnType<typeof field>, number][], open: ReturnType<typeof field>[]): Look => ({ seen: [page({ ratios: list.map(([p, has]) => ({ of: 'edge' as const, words: p.words, field: p.field, has, least: 3 })) })], found: [{ check: 'field-outline', cause: '', head: 'Edge.', pages: ['/'], on: open }] });
+    const [lang, mail, labelled] = [field('Language', 'locale'), field('email', 'email'), field('Your mail', 'email')];
+    const edge = { rule: 'field-outline', design: { head: 'h', change: 'c', pages: [], mends: [lang], leaves: [mail] } };
+    const was = twice(edges([[lang, 1.23], [mail, 1.48]], [lang, mail]));
+    expect(pointOf(edge, was, twice(edges([[lang, 4.76], [labelled, 1.48]], [labelled])))).toBe('gone');
+    expect(pointOf(edge, was, twice(edges([[lang, 4.76], [field('email', 'other'), 1.48]], [field('email', 'other')])))).toBe('there');
+  });
+
+  it('cannot be told where the copy shows other places than it named, or a place has no measure', () => {
+    const after = twice(at([help!], [[home!, 4.55], [login!, 4.76], [help!, 2.45]]));
+    expect(pointOf(part, twice(at([home!, login!], [[home!, 2.45], [login!, 2.56]])), after)).toBe('unseen');
+    expect(pointOf(offer([home!], [help!]), before, after)).toBe('unseen');
+    expect(pointOf(part, before, twice(at([help!], [[home!, 4.55], [help!, 2.45]])))).toBe('unseen');
   });
 });
 

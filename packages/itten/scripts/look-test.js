@@ -94,6 +94,10 @@ export async function run() {
     const [part] = (await looks(servers[0].url, { paths: ['/part'], src: dir, only: ['site.css'], quiet: true })).looks[0].found.filter((f) => f.check === 'faint-text');
     is('the places of a finding, and those its edit leaves', [[...(part?.places ?? [])].sort(), part?.stays], [['A first word', 'A second word', 'A third word'], ['A third word']]);
 
+    is('each place of a finding by its page', [...(part?.on ?? [])].map((p) => `${p.page} ${p.words}`).sort(), ['/part A first word', '/part A second word', '/part A third word']);
+    const [held] = (await looks(servers[0].url, { paths: ['/part'], quiet: true })).looks[0].seen, [first] = held.ratios.filter((r) => r.words === 'A first word');
+    is('how far a text stands out, and what it needs', [first?.of, first?.has, first?.least], ['text', 2.85, 4.5]);
+
     const hidden = async (i) => (await looks(servers[i].url, { paths: ['/hidden'], quiet: true })).looks[0].seen.find((p) => p.width === 1280);
     const [all, left] = [await hidden(0), await hidden(1)], words = (p) => p.texts.map((t) => t.who.words).filter((w) => /^Word/.test(w));
     is('every text a reader sees', words(all), Object.keys(HIDDEN).map((n) => `Word ${n}`));

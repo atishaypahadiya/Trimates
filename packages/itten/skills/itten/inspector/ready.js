@@ -396,7 +396,7 @@ const MOVES = 'its ground is a tint of the same colour and would move with it';
 // ------------------------------------------------- one step further on the app's own scale
 // The scale stays as it is, and what stands too faint takes the next of its steps that does: uses: what does, each with
 // where its colour comes from and the ground it stands on. least: the contrast it needs. rest: what stands in the same
-// colour and is fine, which has to stay so.
+// colour and is fine, which has to stay so. mends, left: of uses, those an edit was made for, and those none was.
 export function nextStep({ code, classIn, setters }, uses, { prop, token, rest = [] }) {
   const own = code.token(token), now = own && colourIn(own.value), stem = /^(--.*?-)\d+$/.exec(token)?.[1];
   if (!now || now.a < 1 || !stem) return none('its colour is on no scale of yours', 'choice');
@@ -417,15 +417,15 @@ export function nextStep({ code, classIn, setters }, uses, { prop, token, rest =
     const way = Math.sign(lum(b.c) - lum(a.c)), print = key.startsWith('print '), other = /dark|light|night/i.test(key) || !key.endsWith('|1');
     if (way && way === (print ? 1 : other ? base : -base)) return none('the next step would be fainter in another theme of yours', 'choice');
   }
-  const edits = new Map(), places = new Map(), left = [];
+  const edits = new Map(), places = new Map(), left = [], missed = (u, why) => left.push({ ...u, why });
   const put = (e, at, seen) => { const k = `${e.file}:${e.line}:${e.column}`; edits.set(k, e); places.set(`${at.file}:${at.line}`, seen || places.get(`${at.file}:${at.line}`) || false); };
   for (const u of uses) {
     const w = u.why, name = new RegExp(`var\\(\\s*${token}(?![\\w-])`, 'g');
-    if (!w || w.important || w.selector === null) { left.push({ text: u.text, why: 'no line of yours sets its colour' }); continue; }
+    if (!w || w.important || w.selector === null) { missed(u, 'no line of yours sets its colour'); continue; }
     const rule = code.rule(w.selector, setters(prop))?.decl;
     if (rule && rule.prop !== '@apply') {
-      if ((rule.value.match(name) ?? []).length !== 1) { left.push({ text: u.text, why: 'its line does not name the step itself' }); continue; }
-      if (rest.some((t) => against(to.c.c, t.under) < Math.min(t.least, against(now.c, t.under)))) { left.push({ text: u.text, why: 'the same line may set what can be seen now and would no longer be' }); continue; }
+      if ((rule.value.match(name) ?? []).length !== 1) { missed(u, 'its line does not name the step itself'); continue; }
+      if (rest.some((t) => against(to.c.c, t.under) < Math.min(t.least, against(now.c, t.under)))) { missed(u, 'the same line may set what can be seen now and would no longer be'); continue; }
       const e = valueEdit(rule, rule.value.replace(name, `var(${to.name}`));
       put(e, e, true);
       continue;
@@ -434,28 +434,34 @@ export function nextStep({ code, classIn, setters }, uses, { prop, token, rest =
     // A class the app uses nowhere may be one its build does not make. Tailwind makes each that it finds, where its scale
     // has the step, as another of its classes shows.
     const step = to.name.replace(/^--(color-|c-)?/, ''), known = code.made && other?.endsWith(`-${step}`) && code.uses(new RegExp(`(^|:)(text|bg|border|ring|fill|stroke|outline|divide|placeholder)-${step}(/\\d+)?$`));
-    if (!other || !(known || code.holding(other).length)) { left.push({ text: u.text, why: other ? `the app uses ${other} nowhere yet` : 'its class does not name the step' }); continue; }
+    if (!other || !(known || code.holding(other).length)) { missed(u, other ? `the app uses ${other} nowhere yet` : 'its class does not name the step'); continue; }
     const at = code.classes(w.inherited ? w.classes ?? '' : u.classes, cls, u.page);
-    if (!at) { left.push({ text: u.text, why: 'where it is written was not found' }); continue; }
+    if (!at) { missed(u, 'where it is written was not found'); continue; }
     const same = code.alike(at.spot);
-    if (at.places > same.length || (same.length > 1 && at.spot.tokens.length < 2)) { left.push({ text: u.text, why: manyTimes(at.places) }); continue; }
+    if (at.places > same.length || (same.length > 1 && at.spot.tokens.length < 2)) { missed(u, manyTimes(at.places)); continue; }
     for (const spot of same) { const e = tokenEdit(spot, cls, other); put(e, e, spot === at.spot || code.shows(u.page, spot.file)); }
   }
   if (!edits.size) return choice(sayRest(left));
   const n = places.size, seen = [...places.values()].filter(Boolean).length, worst = Math.min(...uses.map((u) => against(to.c.c, u.under)));
   const hexed = `#${to.c.c.map((v) => v.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
-  return { offer: [...edits.values()], note: `it takes your ${to.name}, the next step of that scale to stand out enough (${hexed}, ${Math.round(worst * 100) / 100}:1), in ${n} place${n === 1 ? '' : 's'}${seen < n ? `, ${n - seen} not on the pages opened` : ''}`, ...(left.length ? { rest: sayRest(left) } : {}) };
+  return { offer: [...edits.values()], note: `it takes your ${to.name}, the next step of that scale to stand out enough (${hexed}, ${Math.round(worst * 100) / 100}:1), in ${n} place${n === 1 ? '' : 's'}${seen < n ? `, ${n - seen} not on the pages opened` : ''}`, mends: uses.filter((u) => !left.some((x) => x.text === u.text && x.page === u.page && x.field === u.field)).map(placeOf), leaves: left.map(placeOf), ...(left.length ? { rest: sayRest(left) } : {}) };
 }
+// How a place is named to who measures it again.
+export const brief = (t) => { const s = (t || '').replace(/\s+/g, ' ').trim(); return s.length > 60 ? `${s.slice(0, 59)}…` : s; };
+export const placeOf = ({ page, text, field }) => ({ page, words: brief(text), ...(field ? { field } : {}) });
+// A label that is joined to a field gives it other words, so a field is known by the name it sends its value under too.
+export const fieldPlace = (c) => ({ page: c.page, text: fieldName(c), ...(c.attrs?.name && c.attrs.name.length <= 200 ? { field: c.attrs.name } : {}) });
 
+export const fieldName = (c) => c.name || c.text || 'a field';
 // Fields whose edge is hardly visible. Each colour of theirs is a question of its own, so the one most fields have is asked.
 export function edgeStep(tools, dim) {
   const lots = new Map();
   for (const c of dim) { const token = /var\(\s*(--[\w-]+)/.exec(c.why?.outline?.value ?? '')?.[1]; if (token && c.out) lots.set(token, [...(lots.get(token) ?? []), c]); }
   const [first, ...others] = [...lots].sort((a, b) => b[1].length - a[1].length);
   if (!first) return none('the colour of their edge is on no scale of yours', 'choice');
-  const got = nextStep(tools, first[1].map((c) => ({ text: c.name || c.text || 'a field', why: c.why.outline, classes: c.classes, page: c.page, under: c.out, least: 3 })), { prop: 'border-top-color', token: first[0] });
-  const left = dim.length - first[1].length;
-  return got.none || !left ? got : { ...got, rest: [got.rest, `${left} of these fields ${left === 1 ? 'has' : 'have'} ${others.length ? 'an edge of another colour' : 'no colour of a scale'}`].filter(Boolean).join('; ') };
+  const got = nextStep(tools, first[1].map((c) => ({ ...fieldPlace(c), why: c.why.outline, classes: c.classes, under: c.out, least: 3 })), { prop: 'border-top-color', token: first[0] });
+  const beside = dim.filter((c) => !first[1].includes(c)), left = beside.length;
+  return got.none || !left ? got : { ...got, leaves: [...got.leaves, ...beside.map((c) => placeOf(fieldPlace(c)))], rest: [got.rest, `${left} of these fields ${left === 1 ? 'has' : 'have'} ${others.length ? 'an edge of another colour' : 'no colour of a scale'}`].filter(Boolean).join('; ') };
 }
 
 // One colour of the source, and the texts it has to serve: as their own colour, as their ground, or as both.
@@ -522,6 +528,8 @@ function beside(decl, now, to) {
   return m ? [replaceAt(decl, decl.to + m.index + m[1].length, 7, hex(to[0]))] : [];
 }
 
+// The places of all that are not among some, each as often as it is there.
+const without = (all, some) => { const key = (p) => JSON.stringify([p.page, p.words]), n = new Map(); for (const p of some) n.set(key(p), (n.get(key(p)) ?? 0) + 1); return all.filter((p) => { const k = key(p), had = n.get(k) ?? 0; n.set(k, had - 1); return had <= 0; }); };
 // lot: the texts of this finding. faint: all that are too faint, every: all there are, fine: those that can be read, each
 // once. settled: what the findings before it have edited, since one colour is changed once.
 export function colours({ code, causeOf, classIn, setters }, lot, { faint, fine, every }, settled) {
@@ -553,7 +561,7 @@ export function colours({ code, causeOf, classIn, setters }, lot, { faint, fine,
     if (!lots.has(from.key)) lots.set(from.key, { ...from, texts: [] });
     lots.get(from.key).texts.push({ t, role: from.role, ground: from.ground });
   }
-  const edits = [], offers = [], notes = [], turned = [], offered = [], steps = [];
+  const edits = [], offers = [], notes = [], turned = [], offered = [], steps = [], mends = [];
   for (const [k, one] of lots) {
     const here = one.texts.filter(({ t }) => mine.has(t));
     if (!here.length) continue;
@@ -566,6 +574,7 @@ export function colours({ code, causeOf, classIn, setters }, lot, { faint, fine,
       if (next.none) { left.push(...here.map(({ t }) => ({ text: t.text, why: `${got.none}, and ${next.none}` }))); continue; }
       offers.push(...next.offer);
       offered.push(...here.map(({ t }) => t.text));
+      mends.push(...next.mends);
       steps.push(next);
       continue;
     }
@@ -587,9 +596,10 @@ export function colours({ code, causeOf, classIn, setters }, lot, { faint, fine,
     if (!told.length) { edits.push(...got.edits); continue; }
     offers.push(...got.edits);
     offered.push(...here.map(({ t }) => t.text));
+    mends.push(...here.map(({ t }) => placeOf(t)));
     notes.push({ name: cause.name ?? 'it', told: told.join(', and it ') });
   }
   // Which other of its colours a text gets is a matter of taste.
   if (!edits.length && !offers.length) return choice(new Set(left.map((x) => x.why)).size === 1 ? left[0].why : sayRest(left));
-  return { turned, ...(edits.length ? { edits } : {}), ...(offers.length ? { offer: offers, note: [...notes.map((x) => `${notes.length > 1 ? x.name : 'it'} ${x.told}`), ...steps.map((x) => x.note)].join('; ') } : {}), ...(left.length || steps.some((x) => x.rest) ? { rest: [left.length && sayRest(left), ...steps.map((x) => x.rest)].filter(Boolean).join('; ') } : {}), stays: [...left.map((x) => x.text), ...offered] };
+  return { turned, ...(edits.length ? { edits } : {}), ...(offers.length ? { offer: offers, note: [...notes.map((x) => `${notes.length > 1 ? x.name : 'it'} ${x.told}`), ...steps.map((x) => x.note)].join('; ') } : {}), ...(left.length || steps.some((x) => x.rest) ? { rest: [left.length && sayRest(left), ...steps.map((x) => x.rest)].filter(Boolean).join('; ') } : {}), stays: [...left.map((x) => x.text), ...offered], ...(offers.length && !edits.length ? { mends, leaves: without(lot.map(placeOf), mends) } : {}) };
 }

@@ -1,4 +1,4 @@
-import type { Finding } from '../inspectors/types.js';
+import type { Finding, PlaceNamed } from '../inspectors/types.js';
 
 // Whether a design edit made a page worse, from two looks at a copy without it and two at a copy with it
 // (packages/itten/inspector/look.js). What the two looks at one copy do not share is the page's own unrest.
@@ -23,11 +23,14 @@ export type SeenPage = {
   lines: { who: Who; chars: number }[];
   // Every text a reader can see, by its own words; left out where there are more than a look may hold.
   texts?: { who: Who; look: string }[];
+  // How far each text, or each edge of a field, stands out from its ground, and what it needs.
+  ratios?: { of: 'text' | 'edge'; words: string; field?: string; has: number; least: number }[];
 };
 // found: the findings about the whole app, each with what causes it. places: the words of each place one is on, and stays:
 // of those its ready edit leaves, where its check can say them. own: the words of what a finding without an edit is about.
+// on: each place by its page and its words.
 // turnedAway: the pages the app refused to give for a while, so nothing is known of them.
-export type Look = { seen: SeenPage[]; found: { check: string; cause: string; file?: string; head: string; pages: string[]; places?: string[]; stays?: string[]; own?: string[] }[]; turnedAway?: string[] };
+export type Look = { seen: SeenPage[]; found: { check: string; cause: string; file?: string; head: string; pages: string[]; places?: string[]; stays?: string[]; own?: string[]; on?: PlaceNamed[] }[]; turnedAway?: string[] };
 export type Looks = readonly [Look, Look];
 
 // Every string in it, as the pages and the code wrote them. The same words come many times, and hiding is slow.
@@ -223,7 +226,7 @@ export function compareLooks(before: Looks, after: Looks): LooksCompared {
 }
 
 // An edit that leaves some of its point, or only offers to mend it: known from the finding, before anything is measured.
-export const mendsPart = (f: Pick<Finding, 'design'>): boolean => Boolean(f.design?.rest || f.design?.offered);
+export const mendsPart = (f: Pick<Finding, 'design'>): boolean => (f.design?.mends ? Boolean(f.design.leaves?.length) : Boolean(f.design?.rest || f.design?.offered));
 
 const counted = (list: string[]) => list.reduce((m, x) => m.set(x, (m.get(x) ?? 0) + 1), new Map<string, number>());
 // Whether every place such an edit is for is gone. What is on the pages with it in must be among what it leaves, so that
@@ -242,6 +245,50 @@ function partOf(had: [Look['found'][number], Look['found'][number]][], rule: str
   return all ? 'gone' : 'there';
 }
 
+// An edit beside it may give a field another label, and never another name to send its value under.
+const isOne = (a: Pick<PlaceNamed, 'words' | 'field'>, b: Pick<PlaceNamed, 'words' | 'field'>) => (a.field !== undefined || b.field !== undefined ? a.field === b.field : a.words === b.words);
+const placeKey = (p: PlaceNamed) => JSON.stringify(p.field === undefined ? [p.page, p.words] : [p.page, '', p.field]);
+// The least that any of these places stands out in one look, and whether each has what it needs there. undefined: one was not measured.
+function standing(rule: string, places: PlaceNamed[], look: Look): { by: Map<string, number>; enough: boolean } | undefined {
+  const by = new Map<string, number>();
+  let enough = true;
+  for (const p of places) {
+    const mine = look.seen.filter((s) => s.landed === p.page).flatMap((s) => (s.ratios ?? []).filter((r) => isOne(r, p) && (r.of === 'edge') === (rule === 'field-outline')));
+    if (!mine.length) return undefined;
+    by.set(placeKey(p), Math.min(...mine.map((r) => r.has)));
+    enough &&= mine.every((r) => r.has >= r.least - 0.05);
+  }
+  return { by, enough };
+}
+
+// An offer that names its places is held to them: each it mends measures better and is no longer told, and what is still
+// open is what it said it leaves, no place more and none fewer.
+function offerOf(rule: string, { mends, leaves }: { mends: PlaceNamed[]; leaves: PlaceNamed[] }, had: [Look['found'][number], Look['found'][number]][], before: Looks, after: Looks): 'gone' | 'there' | 'unseen' {
+  const same = (a: PlaceNamed[], b: PlaceNamed[]) => JSON.stringify(a.map(placeKey).sort()) === JSON.stringify(b.map(placeKey).sort());
+  if (([0, 1] as const).some((i) => !same(had.flatMap((pair) => pair[i].on ?? []), [...mends, ...leaves]))) return 'unseen';
+  const known = new Set(before.flatMap((l) => l.found.filter((f) => f.check === rule).flatMap((f) => (f.on ?? []).map(placeKey))));
+  const own = new Set([...mends, ...leaves].map(placeKey));
+  for (const look of after) {
+    const found = look.found.filter((f) => f.check === rule);
+    if (found.some((f) => !f.on)) return 'there';
+    const open = found.flatMap((f) => f.on!);
+    if (open.some((p) => !known.has(placeKey(p))) || !same(open.filter((p) => own.has(placeKey(p))), leaves)) return 'there';
+  }
+  const [was, now] = [before, after].map((looks) => looks.map((l) => standing(rule, mends, l)));
+  if ([...was!, ...now!].some((s) => !s)) return 'unseen';
+  return now!.every((s) => s!.enough && [...s!.by].every(([k, n]) => was!.every((w) => n > w!.by.get(k)!))) ? 'gone' : 'there';
+}
+
+// How far the places an offer mends stood out at least before it, and with it.
+export function ratiosOf(finding: Pick<Finding, 'rule' | 'design'>, before: Looks, after: Looks): { was: number; now: number } | undefined {
+  const mends = finding.design?.mends;
+  if (!mends?.length) return undefined;
+  const [was, now] = [before, after].map((looks) => looks.map((l) => standing(finding.rule, mends, l)));
+  if ([...was!, ...now!].some((s) => !s)) return undefined;
+  const least = (of: typeof was) => Math.min(...of!.flatMap((s) => [...s!.by.values()]));
+  return { was: least(was), now: least(now) };
+}
+
 // Whether what an edit was made for is gone. Fewer places is not gone, and what the copy never showed cannot be told.
 export function pointOf(finding: Pick<Finding, 'rule' | 'cause' | 'design'>, before: Looks, after: Looks): 'gone' | 'there' | 'unseen' {
   const [one, two] = before.map((l) => l.found.filter((f) => f.check === finding.rule && (!finding.cause || !f.file || f.file === finding.cause.file)));
@@ -251,6 +298,8 @@ export function pointOf(finding: Pick<Finding, 'rule' | 'cause' | 'design'>, bef
   const still = after.some((l) => l.found.some((f) => f.check === finding.rule && had.some((h) => h.cause === f.cause && f.pages.some((p) => h.pages.has(p)))));
   // A page of it that was turned away can hold it still.
   if (awayIn(...after).some((p) => had.some((h) => h.pages.has(p)))) return still && !mendsPart(finding) ? 'there' : 'unseen';
+  const { mends, leaves = [] } = finding.design ?? {};
+  if (mends) return offerOf(finding.rule, { mends, leaves }, pairs, before, after);
   const part = mendsPart(finding) ? partOf(pairs, finding.rule, before, after) : undefined;
   if (part) return part;
   return still ? 'there' : 'gone';
