@@ -194,6 +194,29 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(of(one, [{ file: 'b.js' }])).toEqual([['a.js', 2, 'couldnt-test', 'Read.'], ['b.js', undefined, 'proved', 'Seen.']]);
     expect(of(group, [{ file: 'a.js', line: 6 }])).toEqual([['a.js', 2, 'couldnt-test', 'Read.'], ['a.js', 6, 'proved', 'Seen.']]);
   });
+  it('makes one report of the one cors() line that was read and the route it was seen on, and names both places', () => {
+    const check = 'cors-origin';
+    const read = (line: number, more = {}) => ({ check, detection: ['static'], file: 'a.js', message: 'Read.', lines: [line], ...more });
+    const seen = (lines: number[], more = {}) => ({ check, detection: ['live'], endpoints: GET, message: 'Seen.', lines, ...more });
+    const of = (...findings: (Parameters<typeof report>[0][number] & { lines: number[] })[]) => {
+      const json = JSON.parse(report(findings));
+      findings.forEach((f, i) => (json.findings[i].where.locations = f.lines.map((line) => ({ file: 'a.js', line }))));
+      const text = JSON.stringify(json);
+      const out = proveLive(text, 1);
+      if ('error' in out) throw new Error(out.error);
+      return { told: out.findings.map((f) => [f.line, f.proof.state, f.message]), routes: routesProved(text, out.findings, TEXT) };
+    };
+    const end = "Trimates read this line for it, and can't tell whether the fault on GET /orders/:id comes from here: Read.";
+    expect(of(read(2), seen([4]))).toEqual({ told: [[2, 'proved', `Seen on GET /orders/:id (a.js:4): Seen. ${end}`]], routes: [['GET /orders/:id']] });
+    expect(of(read(2), seen([4, 6])).told).toEqual([[2, 'proved', `Seen on GET /orders/:id (a.js:4): Seen. It was seen at a.js:6 as well. ${end}`]]);
+    const more = of(read(2), seen([4], { endpoints: [...GET, { method: 'GET', route: '/b' }] }));
+    expect(more).toEqual({ told: [[2, 'proved', `Seen on GET /orders/:id and 1 more route (in the code: a.js:4): Seen. ${end}`]], routes: [['GET /orders/:id', 'GET /b']] });
+    const apart = [[2, 'couldnt-test', 'Read.'], [3, 'couldnt-test', 'Read.'], [4, 'proved', 'Seen.']];
+    expect(of(read(2), read(3), seen([4])).told).toEqual(apart);
+    expect(of(read(2), seen([4]), seen([6])).told).toEqual([[2, 'couldnt-test', 'Read.'], [4, 'proved', 'Seen.'], [6, 'proved', 'Seen.']]);
+    expect(of(read(2, { endpoints: [{ method: 'GET', route: '/b' }] }), seen([4])).told.map((f) => f.slice(0, 2))).toEqual([[2, 'couldnt-test'], [4, 'proved']]);
+    expect(of(read(4), seen([4])).told).toEqual([[4, 'proved', 'Read.']]);
+  });
   it('names the other lines of a sighting of several routes, also where a report stands at the first', () => {
     const at = (...lines: number[]) => lines.map((line) => ({ file: 'a.js', line }));
     const of = (read: object[], seen: object[]) => {
@@ -205,7 +228,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
       expect(routesProved(JSON.stringify(json), out.findings, TEXT).at(-1)).toEqual(['GET /orders/:id']);
       return out.findings.map((f) => [f.line, f.proof.state, f.message]);
     };
-    expect(of(at(2), at(4, 6, 6, 9))).toEqual([[2, 'couldnt-test', 'Read.'], [4, 'proved', 'Seen. It was seen at a.js:6 and a.js:9 as well.']]);
+    expect(of(at(2), at(4, 6, 6, 9))).toEqual([[2, 'proved', "Seen on GET /orders/:id (a.js:4): Seen. It was seen at a.js:6 and a.js:9 as well. Trimates read this line for it, and can't tell whether the fault on GET /orders/:id comes from here: Read."]]);
     expect(of(at(4), at(4, 6))).toEqual([[4, 'proved', 'Read. It was seen at a.js:6 as well.']]);
   });
   it('names every line that was seen, and proves no line that was not, over made-up reports and sightings', () => {
@@ -219,7 +242,7 @@ describe('proving Kerckhoffs findings from its live report', () => {
       const used = new Set<string>();
       const place = () => ({ file: one(['a.js', 'b.js', 'c.js']), ...(upTo(12) ? { line: one([2, 4, 6, 9]) } : {}) });
       const findings = Array.from({ length: 1 + upTo(5) }, (_, i) => {
-        const check = one(['error-detail', 'error-detail', 'cookie-flags', 'csp-missing']);
+        const check = one(['error-detail', 'error-detail', 'cookie-flags', 'csp-missing', 'cors-origin', 'cors-origin']);
         const detection = one([['static'], ['static'], ['live'], ['live'], ['static', 'live']]);
         // The live probe asks for a header on the whole app and never names a line for it.
         const locations = detection.includes('static') || (upTo(2) && check !== 'csp-missing') ? Array.from({ length: one([1, 1, 2, 3]) }, place) : [];
@@ -239,7 +262,9 @@ describe('proving Kerckhoffs findings from its live report', () => {
       const proved = out.findings.filter((f) => f.proof.state === 'proved');
       const told = proved.map((f) => at(f.rule, f));
       named += seen.length;
-      for (const s of seen) if (!told.includes(s)) wrong.push(`not told: ${s} in ${json}`);
+      // The one report of cors-origin that was read takes the one sighting in, and names its place.
+      const within = (s: string) => proved.some((f) => f.rule === 'cors-origin' && s.startsWith('cors-origin ') && f.message.includes(`${s.slice('cors-origin '.length).replace(/:undefined$/, '')})`));
+      for (const s of seen) if (!told.includes(s) && !within(s)) wrong.push(`not told: ${s} in ${json}`);
       // A sighting of several routes names a line for each; those after the first stand in its words.
       for (const f of findings) {
         if (f.detection.includes('static')) continue;
