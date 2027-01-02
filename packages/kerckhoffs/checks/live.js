@@ -706,6 +706,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       let answer = null;
       let body = null;
       let attempts = 0;
+      let lacking = 0;
       let ignored = null;
       let counters = null;
       let none = null;
@@ -727,6 +728,7 @@ export async function probe(root, { target, live = null, env = process.env, only
           const res = await send({ method: 'POST', path: r.path, body });
           attempts++;
           answer = res;
+          if (lacksFormToken(res)) lacking++;
           times.push(res.ms);
           const h = limitHeaders(res.headers);
           if (refusal(res.status, h)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${shown(h.retryAfter)}` : undefined };
@@ -760,7 +762,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         return;
       }
       // Turned away for want of the form token each time: a limit that stands behind that was never reached.
-      if (!limited && !fell && answer && lacksFormToken(answer)) {
+      if (!limited && !fell && attempts && lacking === attempts) {
         const why = `its ${attempts} attempts were refused for the missing form token, so whether it limits attempts to sign in is not judged`;
         for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) { ran(check, r.method, r.path, 'unclear', why); probed.at(-1).lacked = 'form-token'; }
         notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);

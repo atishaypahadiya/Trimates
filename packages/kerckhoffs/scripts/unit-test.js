@@ -53,6 +53,7 @@ import { covers as advisoryCovers, readTable } from '../checks/dependency-adviso
 import { createServer } from 'node:http';
 import { parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
 import { pace } from '../lib/pace.js';
+import { lacksFormToken } from '../lib/form-token.js';
 import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
 import { csp } from '../lib/headers.js';
 import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
@@ -903,6 +904,25 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const shut = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], env: {} });
     await new Promise((down) => app.close(down));
     ok('live: attempts refused for the missing token show no sign-in without a limit', !shut.findings.length && shut.probed.length > 0 && shut.probed.every((x) => x.outcome === 'unclear'), JSON.stringify([shut.findings.map((f) => f.message), shut.probed]));
+    const login = async (answer) => {
+      let n = 0;
+      const own = createServer((q, r) => { q.resume(); const [status, body] = q.method === 'GET' ? [200, {}] : q.url === '/login' ? answer(n++) : [404, {}]; r.writeHead(status, { 'content-type': 'application/json' }); r.end(JSON.stringify(body)); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const got = await probe(dir, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['auth-rate-limit'], env: {} });
+      await new Promise((down) => own.close(down));
+      return got;
+    };
+    for (const [what, answer] of [
+      ['a refusal that only carries a new form token', () => [401, { error: 'invalid credentials', csrfToken: 'f00d' }]],
+      ['a token refused at the last attempt alone', (n) => (n < 1 ? [401, { error: 'invalid credentials' }] : [403, { error: 'csrf_invalid' }])],
+    ]) { const got = await login(answer); ok(`live: ${what} does not hide a sign-in without a limit`, got.findings.some((f) => f.check === 'auth-rate-limit'), JSON.stringify(got.probed)); }
+    for (const [text, want] of [
+      ['{"error":"csrf_invalid"}', true], ['{"code":"EBADCSRFTOKEN"}', true], ['{"message":"invalid csrf token"}', true], ['{"errors":[{"message":"CSRF token mismatch."}]}', true],
+      ['ForbiddenError: invalid csrf token', true], ['<title>403 Forbidden</title><h1>Forbidden</h1><p>CSRF verification failed. Request aborted.</p>', true], ['Missing authenticity token', true],
+      ['{"error":"invalid credentials","csrfToken":"f00d"}', false], ['{"csrf_token":"invalid-f00d","error":"Unauthorized"}', false], ['{"error":"Invalid password","meta":{"xsrf":"f00d"}}', false],
+      ['<form><input type="hidden" name="_csrf" value="expired"><p>Invalid password</p></form>', false], ['<meta name="csrf-token" content="missing"><p>Sign in</p>', false],
+      ['<script>window.csrf = "x"; var invalid = 1</script><p>Wrong password</p>', false], ['<p>Invalid password.</p><p>This page is protected by CSRF tokens.</p>', false], ['{"error":"Invalid or expired token"}', false],
+    ]) ok(`live: a refusal for the form token is told from an answer that only holds one (${text.slice(0, 50)})`, lacksFormToken({ status: 403, text }) === want);
   }
   {
     // Two projects with routes under one directory: which the target
