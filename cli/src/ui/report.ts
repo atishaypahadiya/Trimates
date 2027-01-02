@@ -1,6 +1,6 @@
 import stringWidth from 'string-width';
 import { PAGES_MOST } from '../inspectors/itten.js';
-import type { PagesRead, PlaceNamed, Severity, ToldEdit } from '../inspectors/types.js';
+import type { Harm, PagesRead, PlaceNamed, Severity, ToldEdit } from '../inspectors/types.js';
 import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { notPutIn } from '../run/design.js';
 import { type ComparedSummary, leftToCheck, type Left, besideSaid, notReadSaid, measuredAt, ON_ONE, placesSaid, ratioSaid, refusedSaid, routesSaid, unprobedSaid, unsafeSaid, writtenSaid } from '../run/control.js';
@@ -51,6 +51,10 @@ const NAMED_FILES = 3;
 const NAMED_WIDTH = 60;
 const NAMED_FOLDERS = 3;
 const RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+// People first, then the app and its money, then what is in the way, then good practice, last what tells of no harm.
+const STEP: Record<Harm, number> = { data: 1, body: 1, down: 2, money: 2, slower: 3, way: 3, practice: 4, none: 5 };
+// One that an older tool reports without its harm stands in the middle: too high would cry wolf, too low would hide it.
+const stepOf = (r: Row) => Math.min(...r.findings.map((f) => (f.harm ? STEP[f.harm] : 3)));
 
 const s = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const listed = (items: string[]) => (items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`);
@@ -211,13 +215,13 @@ const commonDir = (files: string[]) => {
 // One row for each kind of finding in a section, whatever file it is in; those in test files after the rest.
 function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean, expanded = false): Row[] {
   const rows: Row[] = [];
-  // The list of the whole app is in an order of its own, what touches most of it first.
+  // The list of the whole app is in an order of its own within each step of harm, what touches most of it first.
   const designed = findings.filter((f) => f.design && (section === 'To review' || f.fix));
   for (const f of designed) {
     const detail = detailOf(f, section, unproved, expanded);
     rows.push({ severity: f.severity, title: printable(f.design!.head.replace(/\.$/, '')), place: f.cause ? `${printable(f.cause.file)}:${f.cause.line}` : `on ${listed(f.design!.pages.map((p) => printable(p)))}`, placeIsPath: Boolean(f.cause), ...(detail ? { detail } : {}), findings: [f] });
   }
-  if (designed.length) return [...rows, ...rowsOf(findings.filter((f) => !designed.includes(f)), section, unproved, expanded)];
+  if (designed.length) return [...rows.sort((a, b) => stepOf(a) - stepOf(b)), ...rowsOf(findings.filter((f) => !designed.includes(f)), section, unproved, expanded)];
   for (const f of bySeverity(findings) as ProvedFinding[]) {
     const test = TEST_FILE.test(f.file);
     const title = `${titleOf(f.rule)}${f.dark ? ', in dark mode' : ''}${test ? ', in test files' : ''}`;
@@ -242,8 +246,8 @@ function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean, 
       r.placeIsPath = false;
     }
   }
-  // Most serious first, and of one severity the kind found in the most places.
-  const order = (a: Row, b: Row) => RANK[a.severity!] - RANK[b.severity!] || b.findings.length - a.findings.length;
+  // What could do the most harm first, then the most serious, and of one severity the kind found in the most places.
+  const order = (a: Row, b: Row) => stepOf(a) - stepOf(b) || RANK[a.severity!] - RANK[b.severity!] || b.findings.length - a.findings.length;
   return [...rows.filter((r) => !r.test).sort(order), ...rows.filter((r) => r.test).sort(order)];
 }
 

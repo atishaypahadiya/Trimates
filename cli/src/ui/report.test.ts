@@ -36,6 +36,30 @@ const PLAN: RunPlan = { id: 'fqsfd23p', scope: '~/grosher-tryout at 6c71aa3', pa
 const COMPARED: ComparedSummary = { compared: 2, left: [{ left: 'example', count: 4 }], signIn: false, pages: true };
 
 describe("a run's report", () => {
+  it('has in each section what can hurt people first and good practice last, whatever its severity', () => {
+    const findings = [
+      k({ rule: 'nosniff', severity: 'critical', file: 'a.ts', harm: 'practice' }),
+      k({ rule: 'n-plus-one', severity: 'high', file: 'b.ts', harm: 'slower' }),
+      k({ rule: 'brief-missing', severity: 'high', file: 'c.ts', harm: 'none' }),
+      k({ rule: 'flow-order', severity: 'medium', file: 'd.ts', harm: 'money' }),
+      k({ rule: 'ssrf', severity: 'low', file: 'e.ts', harm: 'data' }),
+      k({ rule: 'csrf', severity: 'medium', file: 'f.ts', harm: 'data' }),
+      // Of a check whose harm nobody has said, as an older tool reports it.
+      k({ rule: 'auth-config', severity: 'medium', file: 'g.ts' }),
+    ];
+    const said = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings }], plan: PLAN }, 400)).join('\n');
+    const places = ['f.ts', 'e.ts', 'd.ts', 'b.ts', 'g.ts', 'a.ts', 'c.ts'].map((f) => said.indexOf(f));
+    expect(places.every((n) => n > 0)).toBe(true);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+  });
+
+  it('places a row by the worst in it', () => {
+    const findings = [k({ rule: 'ssrf', severity: 'high', file: 'a.ts', harm: 'down' }), k({ rule: 'limiter-unmounted', file: 'b.ts', harm: 'down' }), k({ rule: 'limiter-unmounted', file: 'c.ts', harm: 'data' })];
+    const said = text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings }], plan: PLAN }, 400)).join('\n');
+    expect(said.indexOf('c.ts')).toBeGreaterThan(0);
+    expect(said.indexOf('c.ts')).toBeLessThan(said.indexOf('a.ts'));
+  });
+
   describe('of the design of the running app', () => {
     const edit = (file: string, line: number, lines: string, from: string, to: string) => ({ file, line, from: lines, to: lines.replace(from, to) });
     const d = (f: Partial<ProvedFinding> & Pick<ProvedFinding, 'rule' | 'design'>) => k({ inspector: 'itten', file: '#q', ...f });
@@ -82,6 +106,14 @@ describe("a run's report", () => {
       expect(said.match(/Nothing caps the requests in flight\./g)).toHaveLength(1);
       expect(said).toContain('no-load-shedding in a/one.ts:5 and b/two.ts:59');
       expect(said).toContain('no-load-shedding in b/three.ts:7');
+    });
+
+    it('puts what is in the way of somebody before looks, and keeps the order of the list within each', () => {
+      const point = (rule: string, head: string, harm: ProvedFinding['harm']) => d({ rule, harm, design: { head, change: '', pages: ['/'] } });
+      const findings = [point('button-height', 'Heights.', 'practice'), point('label-loose', 'Labels.', 'way'), point('table-inset', 'Insets.', 'practice'), point('faint-text', 'Faint.', 'way')];
+      const said = flat(reportLines({ parts: [{ inspector: 'itten', findings }], plan }, 400));
+      expect(['Labels', 'Faint', 'Heights', 'Insets'].map((w) => said.indexOf(w))).toEqual(['Labels', 'Faint', 'Heights', 'Insets'].map((w) => said.indexOf(w)).sort((a, b) => a - b));
+      expect(said).toContain('Insets');
     });
 
     it('keeps the order of the list, tells each edit with its place, says once why none went in, and what nobody looked at', () => {

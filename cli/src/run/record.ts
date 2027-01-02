@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PRINT } from '../inspectors/print.js';
-import { type DesignSaid, namedPlaces, placesOf, SEVERITIES, type Severity, type ToldEdit } from '../inspectors/types.js';
+import { type DesignSaid, type Harm, HARMS, namedPlaces, placesOf, SEVERITIES, type Severity, type ToldEdit } from '../inspectors/types.js';
 import { scrub } from '../term/errors.js';
 import { oneLine } from '../tools/paths.js';
 import { INSPECTORS, type Inspector } from '../ui/theme.js';
@@ -21,7 +21,7 @@ export type RunState = 'running' | 'finished' | 'stopped' | 'continued';
 // patch and patches name files under ~/.trimates/runs, as <run id>/fixes/… or <run id>/patches/….
 export type RecordFix = { state: 'fixed' | 'open'; attempts: number; reason?: string; reasons?: string[]; commit?: string; patch?: string; patches?: string[]; checked?: Checked };
 // live: seen only by the probe in the VM, so a read on this Mac does not find it again.
-export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; file: string; line?: number; print?: string; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; counted?: CountProof; fix?: RecordFix; design?: RecordDesign };
+export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; harm?: Harm; file: string; line?: number; print?: string; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; counted?: CountProof; fix?: RecordFix; design?: RecordDesign };
 // What a design finding asks for, as the person was told it: none of it went in.
 export type RecordDesign = Omit<DesignSaid, 'head' | 'pages'>;
 // The same measurement before a change and after it. how: Kerckhoffs' probe on a running copy, the code read again, or the
@@ -300,6 +300,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
     inspector: f.inspector as Inspector,
     rule,
     severity: f.severity as Severity,
+    ...(HARMS.includes(f.harm as Harm) ? { harm: f.harm as Harm } : {}),
     file,
     ...(Number.isInteger(f.line) && (f.line as number) > 0 ? { line: f.line as number } : {}),
     ...printIn(f),
@@ -477,7 +478,7 @@ export function recordedFindings(parts: PartResult[], trail: (f: ProvedFinding) 
             ...(t.patches?.length ? { patches: t.patches } : {}),
           };
           const { head: _h, pages: _p, ...design } = f.design ?? { head: '', pages: [], change: '' };
-          return { inspector: f.inspector, rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.print ? { print: f.print } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(f.counted ? { counted: f.counted } : {}), ...(fix ? { fix } : {}), ...(f.design ? { design } : {}) };
+          return { inspector: f.inspector, rule: f.rule, severity: f.severity, ...(f.harm ? { harm: f.harm } : {}), file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.print ? { print: f.print } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(f.counted ? { counted: f.counted } : {}), ...(fix ? { fix } : {}), ...(f.design ? { design } : {}) };
         }),
   );
 }

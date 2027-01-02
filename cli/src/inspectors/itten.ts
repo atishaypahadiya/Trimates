@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { FAULTS, type Look, type Looks, type SeenPage, type Who } from '../run/design-looks.js';
 import { DESIGN_CHECKS } from '../run/lock.js';
 import { editsOf, takeReady } from './ready.js';
+import { designHarm } from './design-harm.js';
 import { readReport, type Shape } from './report.js';
 import { type AppSizes, countOf, type InspectorAdapter, type InspectorResult, MEASURED, namedPlaces, noCounts, type PagesRead, placesOf, type RunOutput, SIZES, type Spot } from './types.js';
 
@@ -182,8 +183,10 @@ const takeDesign: Shape = (written, read) => {
   const all = obj(i.everywhere);
   const places = placesOf({ all: all.places, seen: all.seen, forms: all.forms });
   const on = Array.isArray(elements) ? elements.slice(0, 200).flatMap((e) => line(obj(e).sel, 500) ?? []) : [];
+  const harm = designHarm(f.rule);
   return {
     ...f,
+    ...(harm ? { harm } : {}),
     ...(shown ? { shown } : {}),
     ...(line(cause.file, 500) && Number.isInteger(cause.line) && (cause.line as number) > 0 ? { cause: { file: line(cause.file, 500)!, line: cause.line as number } } : {}),
     ...(edits && !edits.some((e) => 'was' in e) ? { offer: { changes: note!, may: [], edits } } : {}),

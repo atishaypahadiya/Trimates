@@ -54,6 +54,13 @@ describe('a finding of one of several apps', () => {
 });
 
 describe('a run record', () => {
+  it('keeps what a finding would mean, in one of the words for it', () => {
+    const home = temp();
+    const at = (harm: string) => ({ ...base().findings[0]!, harm }) as RunRecord['findings'][number];
+    writeRecord(home, base({ findings: [at('money'), at('terrible')] }), {});
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings.map((f) => f.harm)).toEqual(['money', undefined]);
+  });
+
   it('keeps what a design finding asks for, and drops an edit too long to keep whole rather than cut it', () => {
     const home = temp();
     const at = (from: string) => ({ ...base().findings[2]!, inspector: 'itten' as const, design: { change: 'Darken it.', edits: [{ file: 'a.css', line: 3, from, to: 'x' }], choice: 'it sets 2 places', offered: [{ file: 'b.css', line: 1, from: 'a', to: 'b' }], rest: 'the footer' } });

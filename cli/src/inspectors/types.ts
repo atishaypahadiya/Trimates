@@ -14,6 +14,11 @@ export const SEVERITIES: readonly Severity[] = ['critical', 'high', 'medium', 'l
 
 export type Counts = Record<Severity, number>;
 
+// data: people, their data or their accounts. body: somebody's body. down: the app stops answering or loses data.
+// way: somebody cannot read, reach or use something. none: no harm is told.
+export const HARMS = ['data', 'body', 'down', 'money', 'slower', 'way', 'practice', 'none'] as const;
+export type Harm = (typeof HARMS)[number];
+
 export type Finding = {
   // The check, as the inspector names it.
   rule: string;
@@ -41,6 +46,8 @@ export type Finding = {
   // or what is worth doing and no problem where it is not done.
   look?: 'by-hand' | 'owner-word' | 'good-practice';
   sort?: Sort;
+  // What it would mean if it is right, by the rule and by what was seen. It says nothing of how sure the report is.
+  harm?: Harm;
   shown?: Shown;
   // Where to change it, when that is not where it shows.
   cause?: { file: string; line: number };
