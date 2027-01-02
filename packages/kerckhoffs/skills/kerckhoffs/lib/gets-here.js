@@ -12,20 +12,25 @@ const line = (n) => n.loc.start.line;
 const leaves = (n) => /^(?:Return|Throw)Statement$/.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
 const STATUS = /^(?:statusCode|status)$/;
 
-// The error a function is handed or catches, under each name it has there, and the names that hold its status.
-function namesIn(fn, catches) {
-  const errors = new Set([bare(fn.params[0] ?? {}), ...catches.map((c) => c.param)].filter((p) => p?.type === 'Identifier').map((p) => p.name));
+// The one error whose text is sent, under each name it has there, and the names that hold its status. A status of
+// anything else, such as the answer's own, says nothing of which errors get here.
+function namesIn(fn, catches, sent) {
+  const handed = new Set([...fn.params.map((p) => bare(p)), ...catches.map((c) => c.param)].filter((p) => p?.type === 'Identifier').map((p) => p.name));
   const made = [];
   const again = new Set();
   every(fn.body, (n, up) => {
     if (n.type === 'VariableDeclarator' && n.init) made.push({ id: n.id, init: bare(n.init), fixed: up.at(-1).kind === 'const' });
     if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier') again.add(n.left.name);
-    if (n.type === 'AssignmentExpression' && isMember(n.left) && STATUS.test(n.left.property.name ?? '')) again.add(bare(n.left.object).name);
+    if (n.type === 'AssignmentExpression' && isMember(n.left) && (n.left.computed || STATUS.test(n.left.property.name ?? ''))) again.add(bare(n.left.object).name);
+    if (isCall(n) && isMember(n.callee) && bare(n.callee.object).name === 'Object' && /^(?:assign|definePropert(?:y|ies))$/.test(n.callee.property.name ?? '') && n.arguments[0]) again.add(bare(n.arguments[0]).name);
   });
   const twice = new Set(made.map((m) => m.id.name).filter((name, i, all) => name && all.indexOf(name) !== i));
   const sure = made.filter((m) => m.fixed && !twice.has(m.id.name));
+  const first = (name, seen = new Set()) => { const m = sure.find((s) => s.id.name === name && s.init.type === 'Identifier'); return m && !seen.has(name) ? first(m.init.name, seen.add(name)) : name; };
+  const asked = new Set([...sent(fn.body)].map((name) => first(name)).filter((name) => handed.has(name)));
+  const errors = new Set(asked.size === 1 ? asked : []);
   for (let more = true; more;) { more = false; for (const m of sure) if (m.id.type === 'Identifier' && m.init.type === 'Identifier' && errors.has(m.init.name) && !errors.has(m.id.name)) { errors.add(m.id.name); more = true; } }
-  for (const name of again) errors.delete(name);
+  if ([...again].some((name) => errors.has(name))) errors.clear();
   // none: what an error without a status counts as, where the code says it.
   const statusOf = (v) => {
     const n = bare(v);
@@ -85,7 +90,7 @@ function onTheWay(path, ask) {
 }
 
 // The answer at a line: each place where the field of the error is read for it, or the whole of it.
-function placesOf(program, at, field) {
+function placesOf(program, at, field, name) {
   const calls = [];
   every(program, (n, up) => { if (isCall(n) && line(n) === at && !calls.some((c) => c.path.includes(n) || c.n.start <= n.start && n.end <= c.n.end)) calls.push({ n, path: [...up, n] }); });
   if (calls.length !== 1) return null;
@@ -94,7 +99,18 @@ function placesOf(program, at, field) {
   const fn = call.path[own];
   if (!fn) return null;
   const catches = call.path.slice(own).filter((n) => n.type === 'CatchClause');
-  const names = namesIn(fn, catches);
+  const sent = (body) => {
+    const given = new Set();
+    for (const a of call.n.arguments) every(a, (n) => { if (n.type === 'Identifier') given.add(n.name); });
+    const [here, before] = [new Set(), new Set()];
+    every(body, (n, up) => { if (field && isMember(n) && !n.computed && n.property.name === field && bare(n.object).type === 'Identifier') {
+      // Read for the answer itself, or for a name that the answer gives.
+      if (up.includes(call.n)) here.add(bare(n.object).name);
+      else if (given.has(up.find((u) => u.type === 'VariableDeclarator' && call.path.includes(up[up.indexOf(u) - 2]))?.id.name)) before.add(bare(n.object).name);
+    } });
+    return here.size ? here : before.size ? before : new Set([name]);
+  };
+  const names = namesIn(fn, catches, sent);
   const reads = [];
   every(fn.body, (n, up) => { if (field && isMember(n) && !n.computed && n.property.name === field && names.errors.has(bare(n.object).name)) reads.push([fn, ...up, n]); });
   // Read before, for a name that the answer gives: only where every place that reads it is for this answer.
@@ -122,7 +138,9 @@ export function sayWhichErrors(root, files, f) {
   const program = at && (byStatus || byField) && read(root, at.file)?.program;
   if (!program) return;
   const field = byField?.[3] ?? /sends \S+\.(\w+) to the client/.exec(f.message)?.[1] ?? /with the (\w+) of an error in it/.exec(f.message)?.[1];
-  const places = placesOf(program, at.line, field);
+  // The report's own name for it, which is at times only a word for it: what the code reads goes first.
+  const called = byField?.[2] ?? /sends (?:String\()?([\w$]+)(?:\.\w+)?\)? to the client/.exec(f.message)?.[1] ?? /which holds ([\w$]+)/.exec(f.message)?.[1];
+  const places = placesOf(program, at.line, field, called);
   if (!places) return;
   if (byStatus) {
     const got = narrowed(places, (test, yes) => under500(test, yes, places.names), () => true);
