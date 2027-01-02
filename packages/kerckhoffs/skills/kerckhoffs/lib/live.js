@@ -152,6 +152,8 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT, interfa
       const late = own(`no complete answer in ${timeoutMs / 1000} s`, 'DEADLINE');
       const deadline = setTimeout(() => req.destroy(late), timeoutMs);
       req.on('timeout', () => req.destroy(own(`no answer in ${timeoutMs / 1000} s`, 'TIMEOUT')));
+      // Where nobody listens, the system may pick the port that is asked as the one to ask from, and the probe would read its own request.
+      req.on('socket', (s) => s.once('connect', () => { if (s.localPort === s.remotePort && s.localAddress === s.remoteAddress) req.destroy(Object.assign(new Error('nobody listens there'), { code: 'ECONNREFUSED' })); }));
       req.on('error', (e) => { clearTimeout(deadline); reject(e.code === 'HPE_HEADER_OVERFLOW' ? own(`its headers are over ${MAX_HEADERS / 1024} KB`, e.code) : e); });
       if (payload) req.write(payload);
       req.end();

@@ -50,7 +50,7 @@ import { satisfies, osvCovers } from '../lib/semver.js';
 import { quoteIdent, scramFinal, md5Password, frame, framer, parseDatabaseUrl, saslprep } from '../lib/pgwire.js';
 import { lockedPackages } from '../lib/lockfile.js';
 import { covers as advisoryCovers, readTable } from '../checks/dependency-advisory.js';
-import { createServer } from 'node:http';
+import http, { createServer } from 'node:http';
 import { besideLoopback, privateAddress, parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
 import { pace } from '../lib/pace.js';
 import { giveTime } from '../lib/room.js';
@@ -813,6 +813,14 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   await c.request({ path: '/' });
   ok('live: the host is resolved again before every request', lookups === 3, `${lookups} lookups for 3 requests`);
   ok('live: a redirect off loopback is never followed: the 302 is the answer', away.status === 302 && hits === 3, `status ${away.status}, ${hits} requests reached the server`);
+  {
+    // The system may pick the very port that is asked as the one to ask from, where nobody listens. By IPv6, since macOS refuses it by IPv4.
+    const empty = await new Promise((r) => { const one = createServer().listen(0, '::1', () => { const at = one.address().port; one.close(() => r(at)); }); });
+    const { request } = http;
+    http.request = (o, then) => request({ ...o, localAddress: '::1', localPort: o.port }, then);
+    const got = await client(parseTarget(`http://[::1]:${empty}`).target).request({ path: '/' }).then(() => 'an answer', (e) => e.code).finally(() => { http.request = request; });
+    ok('live: a connection that meets itself is one that nobody took', got === 'ECONNREFUSED', got);
+  }
   const s = await c.signIn('a', { signIn: { method: 'POST', path: '/login', body: { email: '{username}', password: '{password}' } }, accounts: { a: { username: 'KERCKHOFFS_LIVE_T_USER', password: 'KERCKHOFFS_LIVE_T_PASS' } } }, { KERCKHOFFS_LIVE_T_USER: 'a@example.test', KERCKHOFFS_LIVE_T_PASS: 'fixture{username}' });
   const me = await c.request({ path: '/', as: 'a' });
   ok('live: an account signs in with credentials from the variables the brief names, and its cookie goes back', s.ok && me.json?.cookie === 'session=s1');
