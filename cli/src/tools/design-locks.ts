@@ -109,10 +109,10 @@ export function notLockedSaid(each: { l: ReadLock; why: string | undefined }[]):
   });
 }
 
-// The fence round the check keeps such files shut, whatever is in them.
+// The fence round the check opens those alone that are programs (src/inspectors/secret-sources.ts).
 export function partSaid(partial: string, files: string[]): string {
   const shut = files.some((f) => partial.includes(f) && f.split('/').some(secretByAnySpelling));
-  return `${partial.replace(/\.$/, '')}${shut ? ' (Trimates opens no file whose name says that it may hold a secret)' : ''}, and the mistake could be there too`;
+  return `${partial.replace(/\.$/, '')}${shut ? ' (Trimates opens a file with such a name only if it is JavaScript, TypeScript, SQL or Prisma code)' : ''}, and the mistake could be there too`;
 }
 
 async function readAt(commit: string, locks: ReadLock[], path: string, o: Asked): Promise<{ judge: (l: ReadLock) => Held } | Unread> {

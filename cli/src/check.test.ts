@@ -159,6 +159,12 @@ describe('trimates check of a design lock', () => {
     const old = await go({}, { itten: fakeItten(temp(), {}).program });
     expect([old.exit, old.lines[2]]).toEqual([2, '  label-loose in login.ejs: Trimates cannot read the code for it: that part is missing from this copy']);
   });
+  it('reads a source file named after secrets, says nothing out of it, and keeps one shut that is no program', async () => {
+    expect(await go({ 'src/secrets.ts': "export const phrase = 'blue-door-7741';\n" })).toEqual({ exit: 0, lines: [...SAFE, 'Design (Itten): 3 locks hold.', ...LAST] });
+    const shut = await go({ 'src/secrets.ts': 'PHRASE=blue-door-7741\n' });
+    expect([shut.exit, shut.lines[2]]).toEqual([2, '  label-loose in login.ejs: Trimates read only part of the code: src/secrets.ts could not be read']);
+    expect(JSON.stringify(shut)).not.toContain('blue-door');
+  });
   it('is not misled by a file that git lists and that is gone', async () => {
     const { folder, run } = setup({ lock: lockText(undefined, { read: [LABEL], tries: [] }), files: { 'login.ejs': PAGE, 'old.ejs': '<p>' }, env: { TRIMATES_ITTEN: INSPECT } });
     execFileSync('git', ['init', '-q', folder]);

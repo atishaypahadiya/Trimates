@@ -2717,6 +2717,20 @@ describe('start_run fixing what it proves', () => {
         expect(forModel).toContain('Not locked: what only an open page shows, such as text that is too faint. /run looks at that again.');
       });
 
+      it('locks it beside a source file named after secrets, and writes nothing out of that file anywhere', async () => {
+        const V = 'blue-door-7741';
+        const made = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET, 'src/secrets.ts': `export const phrase = '${V}';\n`, 'index.html': '<link rel="stylesheet" href="/site.css">\n<input class="field" aria-label="Name">\n' }, itten: { pages: pages([FIELD]), look: { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } }, held: {} } });
+        // Itten's own reader in the place of the fake one.
+        const held = join(dirname(made.i!.script), 'held.js');
+        rmSync(held);
+        symlinkSync(join(import.meta.dirname, '../../../packages/itten/inspector/held.js'), held);
+        const { outcome, forModel } = await go(made.ctx);
+        expect(outcome.run!.notes!.join('\n')).toContain('Trimates wrote a lock into trimates.lock.json');
+        const written = readdirSync(made.home, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !e.parentPath.startsWith(made.project)).map((e) => readFileSync(join(e.parentPath, e.name), 'utf8'));
+        expect(written.length).toBeGreaterThan(0);
+        expect([...written, JSON.stringify(outcome), forModel, git(made.project, 'log', '-p', `${made.head}..${made.branch()}`)].filter((t) => t.includes(V))).toEqual([]);
+      });
+
       it.each([
         ['does not see the mistake in the code without the edit', { report: says({ state: 'holds' }) }, 'the code without the fix did not show the mistake'],
         ['cannot tell of the code with it', { report: says(BACK), then: { file: 'site.css', has: '16px', report: says({ state: 'unsure', why: 'open' }) } }, 'a class, a style or an id is worked out as the app runs'],

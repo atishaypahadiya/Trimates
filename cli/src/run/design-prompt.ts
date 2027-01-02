@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { AppSizes, Finding, Spot } from '../inspectors/types.js';
-import { oneLine } from '../tools/paths.js';
+import { oneLine, secretByAnySpelling } from '../tools/paths.js';
 import { isDesignFile, MAX_FILES, MAX_LINES } from './design-edit.js';
 
 // What a model is given to write an edit for one design point. All of it is Trimates' own words, numbers measured, and the
@@ -33,8 +33,9 @@ function stands(text: string, words: string): boolean {
   return false;
 }
 
-export function designPrompt({ finding, files, read, clean, prefix, retry }: { finding: Finding; files: string[]; read: (file: string) => string | undefined; clean: (s: string) => string; prefix: string; retry?: string }): string {
+export function designPrompt({ finding, files: every, read, clean, prefix, retry }: { finding: Finding; files: string[]; read: (file: string) => string | undefined; clean: (s: string) => string; prefix: string; retry?: string }): string {
   const { spots, sizes } = finding.work!;
+  const files = every.filter((f) => !f.split('/').some(secretByAnySpelling));
   const code = new Map<string, string>();
   const textOf = (f: string) => {
     if (!code.has(f)) code.set(f, read(f) ?? '');

@@ -24,6 +24,8 @@ After a run that fixes, the report says how many tokens the fixes used, by the p
 
 Three kinds of design fix can now be locked: field text on a phone, labels joined to their fields, and the colour of checkboxes. `trimates check` says when one is back. Everyone who runs it on that file needs this version or newer.
 
+To save those locks, Trimates now reads JavaScript, TypeScript, SQL and Prisma files with "secret" in their name, as it does for load. It passes on only which check, which file and which line. `.env` files, keys and credential files stay closed.
+
 ### The VM and your Mac
 
 Even root in the VM can no longer reach a program on your Mac. Every run checks this before your project goes in, and stops if it can't be sure.

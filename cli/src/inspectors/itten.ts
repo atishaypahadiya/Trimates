@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { FAULTS, type Look, type Looks, type SeenPage, type Who } from '../run/design-looks.js';
+import { DESIGN_CHECKS } from '../run/lock.js';
 import { editsOf, takeReady } from './ready.js';
 import { readReport, type Shape } from './report.js';
 import { type AppSizes, countOf, type InspectorAdapter, type InspectorResult, MEASURED, namedPlaces, noCounts, type PagesRead, placesOf, type RunOutput, SIZES, type Spot } from './types.js';
@@ -95,6 +96,7 @@ const { programs: _programs, timeoutMs: _timeout, scope: _scope, ...PLAIN } = IT
 export const ITTEN_HELD: InspectorAdapter = {
   ...PLAIN,
   entry: 'inspector/held.js',
+  readsSecretSources: DESIGN_CHECKS,
   input: 'folder',
   offline: true,
   startsProcesses: false,

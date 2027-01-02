@@ -29,6 +29,12 @@ describe('what a model is told of a design point', () => {
     expect(p).not.toMatch(/Ignore all|SaveSave|\u200b|of the page/);
   });
 
+  it('takes nothing out of a file whose name says it may hold a secret: no line, no word and no part of an address', () => {
+    const files: Record<string, string> = { ...FILES, 'src/secrets.tsx': "export const phrase = <b className=\"x\">blue-door</b>;\napp.get('/hook/red-gate', hook);\n" };
+    const f = finding([spot({ words: 'blue-door', page: '/hook/red-gate', file: 'src/secrets.tsx', line: 1 })], { cause: { file: 'src/secrets.tsx', line: 1 } });
+    expect(designPrompt({ finding: f, files: Object.keys(files), read: (x) => files[x], clean: (s) => s, prefix: '' })).not.toMatch(/blue-door|red-gate|phrase|secrets/);
+  });
+
   it('names a page by the parts of its address that stand in the code, and never its query', () => {
     const p = prompt(finding([spot({ page: '/orders/8841-anna@example.com?token=abc#x' })]));
     expect(p).toContain('- on /orders/…: ');
