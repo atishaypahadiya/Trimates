@@ -1,9 +1,10 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { type FakeServer, fakeServer, json } from '../test/fake-server.js';
-import { findLlamaServer, isOurServer, StartError, startLlamaServer } from './start.js';
+import { instructionTokens, windowNote } from '../ui/window.js';
+import { CONTEXT, findLlamaServer, isOurServer, StartError, startLlamaServer } from './start.js';
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-start-')));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -25,7 +26,7 @@ const serving = fake(
   'llama-server',
   `const http = require('node:http');
 const fs = require('node:fs');
-fs.writeFileSync(${JSON.stringify(ARGV)}, JSON.stringify({ args, keyFile: arg('--api-key-file') }));
+fs.writeFileSync(${JSON.stringify(ARGV)}, JSON.stringify({ args, keyFile: arg('--api-key-file'), room: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('LLAMA_ARG_'))) }));
 const key = fs.readFileSync(arg('--api-key-file'), 'utf8').trim();
 let loading = true;
 setTimeout(() => (loading = false), 300);
@@ -56,6 +57,22 @@ describe('starting llama-server for a file on disk', () => {
     } finally {
       started.stop();
     }
+  });
+
+  it('asks for the room a conversation needs, and not for all the model could take', async () => {
+    const room = async () => {
+      const started = await startLlamaServer(serving, '/models/long.gguf', 'long');
+      await started.ready.finally(started.stop);
+      return (JSON.parse(readFileSync(ARGV, 'utf8')) as { room: Record<string, string> }).room;
+    };
+    expect(await room()).toMatchObject({ LLAMA_ARG_CTX_SIZE: String(CONTEXT), LLAMA_ARG_N_PARALLEL: '1', LLAMA_ARG_CACHE_RAM: '0' });
+    vi.stubEnv('LLAMA_ARG_CTX_SIZE', '40960');
+    try {
+      expect(await room(), 'what the person has set stays').toMatchObject({ LLAMA_ARG_CTX_SIZE: '40960', LLAMA_ARG_N_PARALLEL: '1' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(windowNote('llama-server', 'long', CONTEXT, instructionTokens('/some/folder', '/Users/someone')), 'the room is enough by the rule for servers a person starts').toBeUndefined();
   });
 
   it('reports the last lines when it stops, and knows an out-of-memory stop', async () => {

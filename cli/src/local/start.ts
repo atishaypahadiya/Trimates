@@ -76,6 +76,13 @@ export async function isOurServer(url: string, apiKey: string, file: string): Pr
   }
 }
 
+// Left to itself llama-server takes the longest context the model knows, and a 2 GB model fills a Mac of 24 GB.
+// The instructions, a run's answer and some turns fit in this, the least that windowNote advises too.
+export const CONTEXT = 16_384;
+// One conversation, so one slot, and no earlier ones kept in memory. Given as the environment, since an older
+// llama-server stops at a flag it does not know; what the person has set themselves goes first.
+const ROOM = { LLAMA_ARG_CTX_SIZE: String(CONTEXT), LLAMA_ARG_N_PARALLEL: '1', LLAMA_ARG_CACHE_RAM: '0' };
+
 const LOG_LINES = 60;
 const children = new Set<ChildProcess>();
 // A server Trimates started lives only as long as Trimates.
@@ -95,7 +102,7 @@ export async function startLlamaServer(binary: string, file: string, name: strin
   writeFileSync(keyFile, `${apiKey}\n`, { mode: 0o600 });
   const forgetKey = () => rmSync(keyDir, { recursive: true, force: true });
   // Arguments as a list, never through a shell: the file name comes from the disk.
-  const child = spawn(binary, ['-m', file, '--host', '127.0.0.1', '--port', String(port), '--alias', name, '--api-key-file', keyFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(binary, ['-m', file, '--host', '127.0.0.1', '--port', String(port), '--alias', name, '--api-key-file', keyFile], { env: { ...ROOM, ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
   const log: string[] = [];
   const keep = (chunk: Buffer) => {
