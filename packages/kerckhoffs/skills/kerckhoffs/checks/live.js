@@ -679,6 +679,8 @@ export async function probe(root, { target, live = null, env = process.env, only
       return { status: res.status, h, no: refusal(res.status, h), left: (p) => h.counters[p]?.remaining ?? null };
     };
     const end = (says, why) => ({ from: says, ...(why ? { why } : {}), asked });
+    // A route that is switched off still counts, so a count is gone by whatever the status.
+    const noUse = (now) => ((policy === null || now.left(policy) === null) && (noAnswer(now.status) || now.status >= 500) ? `it answered ${now.status} there` : null);
     const ANOTHER = "something other than the caller's address may have refused it there, such as a limit for all callers together";
     const FROM_THE_END = "it takes an address counted from the end of the list. That is right behind as many proxies of your own as it counts, and a caller who reaches the app without them can still write it";
     // most: the attempts after which the limit has refused there, where no count is told.
@@ -691,7 +693,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         // One made-up address alone was let through just before. Refused now, it is not for where the address is taken from.
         if (now.no) return end('unknown', (await post(madeUp())).no ? ANOTHER : FROM_THE_END);
         if (least !== null && left !== null && left < least) return end('unknown', FROM_THE_END);
-        if (noAnswer(now.status) || now.status >= 500 || (most === undefined && left === null)) return end('unknown', 'with more than one address in the header its answer did not say which it takes');
+        if (noUse(now) || (most === undefined && left === null)) return end('unknown', noUse(now) ?? 'with more than one address in the header its answer did not say which it takes');
         least = left;
       }
       return end('seen');
@@ -707,7 +709,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const now = await post(`${madeUp()}, ${madeUp()}, ${madeUp()}, ${PROXIES.split(', ').at(-1)}`, false);
         const is = now.left(policy);
         if (told ? is !== null && is < left : now.no) return await trusted(is ?? left);
-        if (noAnswer(now.status) || now.status >= 500 || told && is === null) return end('unknown', 'its answer did not say which address of the header it takes');
+        if (noUse(now) || told && is === null) return end('unknown', noUse(now) ?? 'its answer did not say which address of the header it takes');
         return end('unknown', "it takes an address counted from the end of the list, and not the last one. That is right only behind as many proxies of your own as it counts, and with fewer a caller can write it");
       };
       // Where no count is told: how many attempts one address has. What the limit took from this machine before tells less,
@@ -718,7 +720,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         for (most = 1; ; most++) {
           const now = await post(one, false);
           if (now.no) break;
-          if (noAnswer(now.status) || now.status >= 500) return end('unknown', `it answered ${now.status} there`);
+          if (noUse(now)) return end('unknown', noUse(now));
           if (most === ROUNDS * (BURST + 1)) return end('unknown', 'no limit was met there for one made-up address');
         }
         if ((await post(madeUp(), false)).no) return end('unknown', ANOTHER);
@@ -728,7 +730,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       // Whom it believes: one that trusts its own machine alone looks past an address of that, and not past a private one.
       // It takes nothing from a caller who reaches it past the proxy, wherever it listens.
       const trusted = async (left) => {
-        const past = async (address) => { const now = await post(`${madeUp()}, ${fixed}, ${address}`, false); return noAnswer(now.status) || now.status >= 500 ? null : told ? now.left(policy) !== null && now.left(policy) < left : now.no; };
+        const past = async (address) => { const now = await post(`${madeUp()}, ${fixed}, ${address}`, false); return noUse(now) ? null : told ? now.left(policy) !== null && now.left(policy) < left : now.no; };
         const own = await past('127.0.0.77');
         if (own && await past('10.77.0.9') === false) return end('trusted');
         const { elsewhere } = inFront();
@@ -738,7 +740,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const now = await post(list(madeUp()), false);
         const left = told ? now.left(policy) : null;
         if (now.no) return (await post(madeUp(), false)).no ? end('unknown', ANOTHER) : await last(0);
-        if (noAnswer(now.status) || now.status >= 500 || told && left === null) return end('unknown', 'with more than one address in the header its answer did not say which it takes');
+        if (noUse(now) || told && left === null) return end('unknown', noUse(now) ?? 'with more than one address in the header its answer did not say which it takes');
         if (least !== null && left < least) return await last(left);
         least = left;
       }
@@ -758,7 +760,7 @@ export async function probe(root, { target, live = null, env = process.env, only
           if (noAnswer(spoofed.status)) return end('unknown', `it answered ${spoofed.status} there`);
           return (await post()).no ? await works(k + 1) : end('unknown', 'its limit there did not hold from one attempt to the next');
         }
-        if (noAnswer(now.status) || now.status >= 500) return end('unknown', `it answered ${now.status} there`);
+        if (noUse(now)) return end('unknown', noUse(now));
         const was = had && policy !== null ? had.left(policy) : null;
         const is = policy !== null ? now.left(policy) : null;
         had = now;
