@@ -1259,6 +1259,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     for (const [name, files, re] of [
       ['behind a proxy that writes the header anew', nginx('$remote_addr'), /writes the header anew, as the one at deploy\/nginx\.conf:4 does\./],
       ['behind one of each', { ...ADDS, 'deploy/other.conf': nginx('$remote_addr')['deploy/nginx.conf'] }, /writes the header anew, as the one at deploy\/other\.conf:4 does\./],
+      ['behind one that adds, with a Caddyfile beside it that says nothing of the header', { ...ADDS, 'deploy/Caddyfile': 'shop.example.com {\n  reverse_proxy 127.0.0.1:3000\n}\n' }, /writes the header anew, as the one at deploy\/Caddyfile:2 does\./],
+      ['behind one that adds, with another beside it that was not read for this', { ...ADDS, 'deploy/compose.yml': 'services:\n  edge:\n    image: traefik:v3\n' }, /only behind a proxy that writes the header anew\. One that adds/],
       ['with no proxy in the project', {}, /only behind a proxy that writes the header anew\. One that adds/],
       ['where the line that adds is a remark', { 'deploy/nginx.conf': '# proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n' }, /only behind a proxy that writes the header anew\. One that adds/],
     ]) { const got = await ask({ both: false, files }); ok(`live, in a copy: one that takes the first address, ${name}, is left to a person`, got.said.every((x) => x === 'info unknown unclear') && re.test(got.f('/api/login/far').message), `${got.said.join()} ${got.f('/api/login/far')?.message}`); }

@@ -9,13 +9,17 @@ import { jsFiles } from './routes.js';
 const SETS = /(?:^|\/)(?:[^/]*nginx[^/]*|[^/]*\.conf(?:\.[\w-]+)?|Caddyfile[^/]*|haproxy[^/]*|traefik[^/]*|[^/]*Dockerfile[^/]*|[^/]*Containerfile[^/]*|[^/]*compose[^/]*\.ya?ml|fly\.toml|Procfile|package\.json|[^/]*\.service|[^/]*\.(?:example|sample|template|dist)|[^/]*\.sh|ecosystem\.config\.\w+)$/i;
 const ADDS = /\$proxy_add_x_forwarded_for|^\s*option\s+forwardfor\b/i;
 const ANEW = /x-forwarded-for["']?\s+["']?(?:\$(?:remote_addr|realip_remote_addr|http_cf_connecting_ip)|\{(?:http\.request\.)?(?:remote|client)|%\[src\])/i;
+// Caddy ignores what a caller sent in this header unless it is told whom to trust, so its silence says that it writes it anew.
+const CADDY = /^\s*reverse_proxy\b/;
+// What these do with it is not read here.
+const ANOTHER = /\bimage:\s*["']?\S*(?:caddy|traefik|envoy|haproxy)|\bFROM\s+\S*(?:caddy|traefik|envoy|haproxy)/i;
 const ELSEWHERE = /(?<![\d.])0\.0\.0\.0(?![\d.])|\bHOST(?:NAME)?["']?\s*[:=]\s*["']?(?:::|\*)|["']::["']|\[::\]/;
 const COMMENT = /^\s*(?:#|\/\/|\*)/;
 
 export const saidIn = ({ file, line }) => `${file}:${line}`;
 
 export function proxyOf(root) {
-  const out = { adds: null, anew: null, elsewhere: null, told: false };
+  const out = { adds: null, anew: null, another: null, elsewhere: null, told: false };
   const code = jsFiles(root);
   for (const file of new Set([...walk(root, (name) => SETS.test(name)), ...code])) {
     let text;
@@ -26,7 +30,8 @@ export function proxyOf(root) {
       if (COMMENT.test(l) || l.length > 2000) return;
       const at = { file, line: i + 1 };
       if (ADDS.test(l)) out.adds ??= at;
-      if (ANEW.test(l)) out.anew ??= at;
+      if (ANEW.test(l) || CADDY.test(l) && /caddyfile/i.test(file)) out.anew ??= at;
+      if (ANOTHER.test(l)) out.another ??= at;
       if (ELSEWHERE.test(l)) out.elsewhere ??= at;
     });
   }
