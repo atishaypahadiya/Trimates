@@ -102,6 +102,24 @@ describe('a run record', () => {
     for (const b of ['main', 'trimates/erlang/abcdefgh', 'trimates/abcdefgh/x']) expect(read(b)).toBeUndefined();
   });
 
+  it('keeps the most serious of more findings than it holds, and each that was fixed, in their order, and how many it left out', () => {
+    const home = temp();
+    const one = base().findings[0]!;
+    const many = Array.from({ length: 600 }, (_, i) => ({ ...one, file: `f${i}.js`, severity: i % 10 === 9 ? ('high' as const) : ('info' as const) }));
+    many[590] = { ...many[590]!, fix: { state: 'fixed', attempts: 1 } } as (typeof many)[number];
+    writeRecord(home, base({ findings: many }), {});
+    const back = readRecord(home, 'abcdefgh') as RunRecord;
+    expect([back.findings.length, back.unkept]).toEqual([500, 100]);
+    expect(back.findings.filter((f) => f.severity === 'high')).toHaveLength(60);
+    expect(back.findings.some((f) => f.file === 'f590.js')).toBe(true);
+    const at = back.findings.map((f) => Number(f.file.slice(1, -3)));
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    writeRecord(home, back, {});
+    expect((readRecord(home, 'abcdefgh') as RunRecord).unkept).toBe(100);
+    writeRecord(home, base(), {});
+    expect(readRecord(home, 'abcdefgh')).not.toHaveProperty('unkept');
+  });
+
   it('caps what the VM said and drops what is not in the shape when read back', () => {
     const home = temp();
     const routes = Array.from({ length: 80 }, (_, i) => `GET /r${i}`);

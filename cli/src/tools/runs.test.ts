@@ -177,8 +177,11 @@ describe('explain_finding', () => {
   });
 
   it("says a finding couldn't be tested and why, finds one by its file and line, and says when nothing matches", async () => {
-    const { ctx } = setup();
+    const { ctx, record, trimatesHome } = setup();
     expect((await call(ctx, 'explain_finding', { file: 'api/db.sql:2' })).forModel).toContain("- Proof: couldn't test: Trimates has no live probe for rls-disabled (as the run recorded it).\n- Fix: not tried: only what the VM proves is sent to be fixed.");
+    writeRecord(trimatesHome, record({ unkept: 31 }), {});
+    expect((await call(ctx, 'explain_finding', { rule: 'ssrf' })).forModel).toContain('The run found 31 more, which its record does not keep, so this one may be among them.');
+    writeRecord(trimatesHome, record(), {});
     expect((await call(ctx, 'explain_finding', { rule: 'ssrf' })).forModel).toBe('Run abcdefgh recorded no finding for ssrf. It recorded csp-missing at server.js:2, cors-origin at api/app.js:9 and rls-disabled at api/db.sql:2.');
     expect((await call(ctx, 'explain_finding', {})).forModel).toBe('Name the finding to explain: its rule, its file, or both.');
   });

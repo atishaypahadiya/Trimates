@@ -22,6 +22,8 @@ describe('continuing without a model', () => {
     await shows(r, READY);
     expect(s.config.read().brain).toEqual({ kind: 'none' });
     expect(s.brains).toEqual([]);
+    const chat = await shows(r, 'Type /run to check this folder, or /model to connect a model');
+    expect(chat).not.toContain('Ask Trimates anything');
   }, SCREEN_TEST_MS);
 
   it('answers a message with what is missing and how to add it, and never as an error', async () => {

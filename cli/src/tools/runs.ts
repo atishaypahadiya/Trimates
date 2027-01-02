@@ -107,7 +107,7 @@ function noneFound(rec: RunRecord, input: Record<string, unknown>): string {
   const asked = [str(input.rule), str(input.file)].filter(Boolean).map((s) => oneLine(s!).slice(0, 100)).join(' at ');
   const list = rec.findings.slice(0, 10).map(named);
   const more = rec.findings.length > 10 ? [`${rec.findings.length - 10} more`] : [];
-  return `Run ${rec.id} recorded no finding for ${asked}.${list.length ? ` It recorded ${names([...list, ...more])}.` : ' It recorded no findings.'}`;
+  return `Run ${rec.id} recorded no finding for ${asked}.${list.length ? ` It recorded ${names([...list, ...more])}.` : ' It recorded no findings.'}${rec.unkept ? ` The run found ${rec.unkept} more, which its record does not keep, so this one may be among them.` : ''}`;
 }
 
 // A patch the record names, read only if it is a file in Trimates' own runs folder.

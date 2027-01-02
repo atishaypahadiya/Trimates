@@ -51,5 +51,6 @@ describe('the empty box', () => {
     expect(placeholderFor({ queued: 0, running: true, fresh: true })).toBe('Type to queue a follow-up message...');
     expect(placeholderFor({ queued: 0, running: false, fresh: true })).toBe('Ask Trimates anything, or type / for commands');
     expect(placeholderFor({ queued: 0, running: false, fresh: false })).toBeUndefined();
+    expect(placeholderFor({ queued: 0, running: false, fresh: true, noModel: true })).toBe('Type /run to check this folder, or /model to connect a model');
   });
 });

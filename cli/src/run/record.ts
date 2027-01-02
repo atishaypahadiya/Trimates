@@ -57,6 +57,8 @@ export type RunRecord = {
   proved?: boolean;
   partial?: string;
   findings: RecordFinding[];
+  // How many more findings the run had than its record holds.
+  unkept?: number;
   // checks: how the project's own checks ran before any fix, and which they were, by a digest of the list.
   control?: { salt: string; left: Left[]; baselines: Baselines; checks?: { key: string; before: (CheckResult | null)[] }; sizes?: Weighed[] };
   chain?: string[];
@@ -95,10 +97,18 @@ const cap = (s: string, max: number) => s.slice(0, max);
 const everyRoute = (list: string[] | undefined) => (list && list.length <= MAX_ENDPOINTS && list.every((r) => KEY.test(r)) ? list : undefined);
 const routes = (list: string[] | undefined) => list?.filter((r) => KEY.test(r)).slice(0, MAX_ROUTES);
 
+// What was fixed first, since its patch is found by the record alone, then the most serious; told in the order they had.
+const mostOf = (list: RecordFinding[]) => {
+  if (list.length <= MAX_FINDINGS) return list;
+  const weight = (f: RecordFinding) => (f.fix?.state === 'fixed' ? -1 : SEVERITIES.indexOf(f.severity));
+  return list.map((f, i) => ({ f, i })).sort((a, b) => weight(a.f) - weight(b.f) || a.i - b.i).slice(0, MAX_FINDINGS).sort((a, b) => a.i - b.i).map(({ f }) => f);
+};
+export const unkeptOf = (r: Pick<RunRecord, 'findings' | 'unkept'>) => (r.unkept ?? 0) + Math.max(0, r.findings.length - MAX_FINDINGS);
+
 // Every string is cut to size and scrubbed as the logs are; folder and repo are paths, compared when read.
 export function writeRecord(home: string, record: RunRecord, env: NodeJS.ProcessEnv): string | undefined {
   if (!RUN_ID.test(record.id)) return `${record.id} is not a run id`;
-  const capped: RunRecord = { ...record, findings: record.findings.slice(0, MAX_FINDINGS).map(cappedFinding) };
+  const capped: RunRecord = { ...record, findings: mostOf(record.findings).map(cappedFinding), ...(unkeptOf(record) ? { unkept: unkeptOf(record) } : {}) };
   const json = JSON.stringify(capped, function (this: unknown, key, value: unknown) {
     return typeof value === 'string' && !(this === capped && (key === 'folder' || key === 'repo')) ? scrub(value, env) : value;
   });
@@ -357,6 +367,7 @@ export function readRecord(home: string, id: string): RunRecord | { error: strin
     ...(r.proved === true ? { proved: true } : {}),
     ...(said(r.partial, MAX_REASON) ? { partial: said(r.partial, MAX_REASON)! } : {}),
     findings: r.findings.slice(0, MAX_FINDINGS).flatMap((f) => findingOf(f) ?? []),
+    ...(count(r.unkept) && r.unkept > 0 ? { unkept: r.unkept } : {}),
     ...(control ? { control } : {}),
     ...(chain?.length ? { chain } : {}),
     ...(changes?.length ? { changes } : {}),

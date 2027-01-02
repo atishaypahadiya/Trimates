@@ -484,6 +484,17 @@ describe('worktreeGit', () => {
   });
 });
 
+describe('start_run that finds more than its record holds', () => {
+  it('says how many the record keeps, and nothing of it where it keeps all', async () => {
+    const many = (n: number) => report1(Array.from({ length: n }, (_, i) => ({ check: 'rls-disabled', severity: 'info', file: 'api/db.sql', line: i + 1, message: `Table ${i}.` })));
+    const SAID = 'The record of this run keeps 500 of its 501 findings: what was fixed, then the most serious. A run that continues it, and questions about it, know of those only.';
+    const more = setup({ kerckhoffs: { report: many(501), exit: 0 }, erlang: 'none' });
+    expect((await start(more.ctx, { inspectors: ['kerckhoffs'] })).forModel).toContain(SAID);
+    const all = setup({ kerckhoffs: { report: many(500), exit: 0 }, erlang: 'none' });
+    expect((await start(all.ctx, { inspectors: ['kerckhoffs'] })).forModel).not.toContain('The record of this run keeps');
+  }, 30_000);
+});
+
 describe('start_run on a folder the last commit holds as a link', () => {
   // The folder is real in the working tree, so every check before the checkout passes; in the commit it is a
   // link that leads out of the checkout.

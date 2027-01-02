@@ -3,6 +3,7 @@ import { type Ref, useRef, useState } from 'react';
 import stringWidth from 'string-width';
 import type { Job } from '../agent/background.js';
 import type { Brain } from '../brain/brain.js';
+import { NO_MODEL } from '../brain/no-model.js';
 import { modelName } from '../local/detect.js';
 import type { Command } from './commands.js';
 import type { Live, Served } from './conversation.js';
@@ -27,9 +28,10 @@ export function contextWarning(context: { used: number; window: number } | undef
 }
 
 // What an empty box says, the first that applies; once a conversation is going, nothing.
-export function placeholderFor({ queued, running, fresh }: { queued: number; running: boolean; fresh: boolean }): string | undefined {
+export function placeholderFor({ queued, running, fresh, noModel }: { queued: number; running: boolean; fresh: boolean; noModel?: boolean }): string | undefined {
   if (queued) return 'Press up to edit queued messages';
   if (running) return 'Type to queue a follow-up message...';
+  if (fresh && noModel) return 'Type /run to check this folder, or /model to connect a model';
   if (fresh) return 'Ask Trimates anything, or type / for commands';
   return undefined;
 }
@@ -121,6 +123,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
   const busyJobs = jobList.filter((j) => j.status === 'running' && (j.kind ?? 'shell') === 'shell').length;
   const busyAgents = jobList.filter((j) => j.status === 'running' && j.kind === 'agent').length;
   const busyScans = jobList.filter((j) => j.status === 'running' && j.kind === 'inspector').length;
+  const placeholder = placeholderFor({ queued: queued.length, running, fresh: !!fresh, noModel: brain.provider === NO_MODEL });
   // The model that last answered, while the brain is still the one that asked it.
   const model = served?.asked === brain.model ? served.model : brain.model;
   const warning = contextWarning(context);
@@ -170,7 +173,7 @@ export function ChatInput({ brain, live, served, queued, runs = [], jobs, busy, 
         onCommand={onCommand}
         {...(mentions ? { mentions } : {})}
         {...(onPullQueued && queued.length ? { onUpOut: onPullQueued } : {})}
-        {...(placeholderFor({ queued: queued.length, running, fresh: !!fresh }) ? { placeholder: placeholderFor({ queued: queued.length, running, fresh: !!fresh })! } : {})}
+        {...(placeholder ? { placeholder } : {})}
         {...(folder ? { bangPlaceholder: `run shell command in ${folder}` } : {})}
         {...(runs.length || jobList.length ? { onDownOut: () => setFocus(runs.length ? 'runs' : 'jobs') } : {})}
         {...(runs.length || busyJobs || busyAgents || busyScans ? { onLeftOut: () => setFocus(busyJobs || busyAgents || busyScans ? 'jobs' : 'runs') } : {})}
