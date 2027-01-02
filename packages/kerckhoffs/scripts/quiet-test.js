@@ -506,9 +506,15 @@ for (const [check, name, files, want] of [
     twinPort: ["const ok = (port) => port === '443';\n" + fetched(orRefuse('ok(u.port)'))],
     twinPackage: ["import { ok } from 'hosts';\n" + fetched(orRefuse('ok(u)'))],
     twinPrint: ["function seen(u) { if (u.hostname === 'reeds.example') console.log(1); }\n" + fetched('seen(u);')],
+    chosen: [ALLOWED + fetched("const to = isAllowedHost(u) ? u.href : 'https://reeds.example';", 'to')],
+    chosenInPlace: [ALLOWED + fetched('', "isAllowedHost(u) ? u.href : 'https://reeds.example'")],
+    chosenOfTwo: [ALLOWED + fetched("const to = u.port || !isAllowedHost(u) ? 'https://reeds.example' : u.href;", 'to')],
+    twinChosenElse: [ALLOWED + fetched("const note = isAllowedHost(u) ? 'ours' : 'theirs'; console.log(note);")],
+    twinChosenSame: [ALLOWED + fetched("const to = isAllowedHost(u) ? u.href : u.href;", 'to')],
+    twinChosenBoth: [ALLOWED + fetched("const to = isAllowedHost(u) ? u.href : req.query.to;", 'to')],
     none: [fetched('')],
   };
-  const named = ['helper', 'helperFetchU', 'hostname', 'set', 'env', 'imported', 'throws', 'twinAlwaysTrue', 'kept', 'holding', 'direct', 'method', 'awaited', 'manual'];
+  const named = ['helper', 'helperFetchU', 'hostname', 'set', 'env', 'imported', 'throws', 'twinAlwaysTrue', 'kept', 'holding', 'direct', 'method', 'awaited', 'manual', 'chosen', 'chosenInPlace', 'chosenOfTwo'];
   for (const [name, [code, more = {}]] of Object.entries(places)) {
     const root = join(TMP, `host-${name}`);
     for (const [f, text] of Object.entries({ 'package.json': '{"name":"a","type":"module","dependencies":{"express":"5.0.0"}}', 'server.js': `import express from 'express';\nconst app = express();\n${code}\napp.listen(3000);\n`, ...more })) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); }

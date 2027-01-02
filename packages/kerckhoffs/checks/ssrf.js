@@ -512,13 +512,39 @@ function decidesOn(tokens, i, from, to, throws) {
   }
   return false;
 }
+// ok(u) ? u.href : 'https://reeds.example', as what is fetched or what it is made of: the answer picks between the caller's
+// address and one that is not. Where both ways are the caller's it picks nothing.
+function picksBy(tokens, [open, close], from, call, about, req, names) {
+  let q = close + 1;
+  for (; q < tokens.length && !isPunct(tokens[q], '?'); q++) {
+    if (isOneOf(tokens[q], [';', ',', '{', '}', ':'])) return false;
+    if (isPunct(tokens[q], ')') && !isOneOf(tokens[q + 1], ['?', ')', '&&', '||', ...COMPARES])) return false;
+    if (isOneOf(tokens[q], ['(', '['])) q = closing(tokens, q);
+    if (q < 0) return false;
+  }
+  const arms = [[q + 1]];
+  let end = q + 1;
+  for (let inner = 0; end < tokens.length && !isOneOf(tokens[end], [';', ',', ')', '}']); end++) {
+    if (isOneOf(tokens[end], ['(', '[', '{'])) end = closing(tokens, end);
+    else if (isPunct(tokens[end], '?')) inner++;
+    else if (isPunct(tokens[end], ':') && inner-- === 0) { arms[0].push(end - 1); arms.push([end + 1]); }
+    if (end < 0) return false;
+  }
+  if (arms.length !== 2) return false;
+  arms[1].push(end - 1);
+  let b = open;
+  while (b > from && !isPunct(tokens[b], ';') && !isName(tokens[b], ['const', 'let', 'var'])) b--;
+  const into = isName(tokens[b], ['const', 'let', 'var']) && isPunct(tokens[b + 2], '=') && about.has(tokens[b + 1].value) && end < call.at;
+  return (into || open > call.arg[0] && end <= call.arg[1] + 1) && arms.filter((arm) => restsOnNames(tokens, arm, from, req, names).size).length === 1;
+}
 // A function of the project that is handed the address before the request is sent, and compares its host: where that is.
 // What it refuses is not followed here, so it is named and never taken for a check that holds.
 function lookedAtIn(follow, own, tokens, from, call, req, names) {
   const about = restsOnNames(tokens, call.arg, from, req, names);
-  for (const c of callsIn(tokens, from, call.at - 1)) {
+  for (const c of callsIn(tokens, from, call.arg[1])) {
     const at = c.args[0] - 1;
-    if (c.args[1] >= call.at || ![...restsOnNames(tokens, [c.args[0] + 1, c.args[1] - 1], from, req, names)].some((n) => about.has(n))) continue;
+    const picks = picksBy(tokens, c.args, from, call, about, req, names);
+    if (c.args[1] >= call.at && !picks || ![...restsOnNames(tokens, [c.args[0] + 1, c.args[1] - 1], from, req, names)].some((n) => about.has(n))) continue;
     // Written anew after it was looked at.
     if (tokens.some((t, k) => k > c.args[1] && k < call.at && about.has(t.value) && (isPunct(tokens[k + 1], '=') || isPunct(tokens[k + 1], '.') && isPunct(tokens[k + 3], '=')))) continue;
     const def = follow.target(own, c);
@@ -529,7 +555,7 @@ function lookedAtIn(follow, own, tokens, from, call, req, names) {
     const host = isName(tokens[c.args[1] - 1], ['hostname', 'host']);
     const k = body.findIndex((t, i) => t.type === 'name' && (HOST_PARTS.test(t.value) && isOneOf(body[i - 1], DOT) && (compared(body, i) || compared(body, i - 2) || handedTo(body, i - 2))
       || host && taken.some((p) => isName(p, t.value)) && !isOneOf(body[i - 1], DOT) && (compared(body, i) || handedTo(body, i))));
-    if (k < 0 || !decidesOn(tokens, at, from, call.at, body.some((t) => isName(t, 'throw')))) continue;
+    if (k < 0 || !picks && !decidesOn(tokens, at, from, call.at, body.some((t) => isName(t, 'throw')))) continue;
     return { name: c.name, file: def.ctx.file, line: body[k].line };
   }
   return null;
