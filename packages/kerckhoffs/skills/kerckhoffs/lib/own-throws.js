@@ -23,7 +23,7 @@ const MAKES = new Set(['Date', 'Map', 'Set', 'WeakMap', 'WeakSet', 'Array']);
 const ERRORS = /^(?:Error|TypeError|RangeError)$/;
 const ERRORISH = /^(?:e|ex|exc|err|error|cause|reason|exception)$|(?:Err|Error|Exception)$/;
 
-const importOf = (program, name) => { for (const s of program.body) if (s.type === 'ImportDeclaration') for (const q of s.specifiers) if (q.local.name === name) return { from: s.source.value, what: q.type === 'ImportSpecifier' ? q.imported.name ?? q.imported.value : q.type === 'ImportNamespaceSpecifier' ? '*' : 'default' }; return null; };
+export const importOf = (program, name) => { for (const s of program.body) if (s.type === 'ImportDeclaration') for (const q of s.specifiers) if (q.local.name === name) return { from: s.source.value, what: q.type === 'ImportSpecifier' ? q.imported.name ?? q.imported.value : q.type === 'ImportNamespaceSpecifier' ? '*' : 'default' }; return null; };
 const typeOf = (n) => n?.typeAnnotation?.typeAnnotation?.typeName?.name ?? n?.typeAnnotation?.typeName?.name ?? null;
 const madeBy = (n) => { const q = n && bare(n); return q?.type === 'NewExpression' && bare(q.callee).type === 'Identifier' ? bare(q.callee).name : q?.type === 'ArrayExpression' ? 'Array' : null; };
 

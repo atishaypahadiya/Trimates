@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { scan } from '../bin/kerckhoffs.js';
+import { sayWhichErrors } from '../lib/gets-here.js';
 import { OwnThrows, settledError } from '../lib/own-throws.js';
 import { tellThere } from '../lib/stands-there.js';
 
@@ -259,6 +260,54 @@ fails('only the place of a function that catches nothing', filled('    return db
 // What an error in an answer can say is settled only where everything on the way was followed to its end.
 const SETTLED = /Nothing is to be changed for it\./;
 const inAnswer = (deps, files) => reported(deps, files, 'error-detail');
+// gets here: which errors a line can send, where the code around it says so
+const hearing = (body, { top = '', more = {} } = {}) => inAnswer({ fastify: '5.0.0', 'berth-scan': '1.0.0' }, {
+  'src/app.ts': `import Fastify from 'fastify';\nimport { scan } from 'berth-scan';\n${top}const app = Fastify();\napp.post('/berths', async (request) => scan(request.body));\napp.setErrorHandler((error, request, reply) => {\n${body}\n});\napp.listen({ port: 3000 });\n`, ...more });
+const textOf = (got) => `${got.map((f) => `${f.severity} ${f.message} FIX ${f.kerckhoffs.fix?.note}`).join(' | ') || 'gone'}`;
+const UNDER = /only an error with a status under 500 gets to this line \(src\/app\.ts:\d+\).*FIX Keep the status as it is/;
+const LAST = "  return reply.code(500).send({ error: 'down' });";
+const under = (name, body, yes = true, ONE = UNDER) => { const t = textOf(hearing(body)); is(`${name}: ${yes ? 'the report says which errors get there' : 'the old words stay'}`, ONE.test(t) === yes && /sends? /.test(t), t); };
+under('a status asked to be under 500', `  if (error.statusCode && error.statusCode >= 400 && error.statusCode < 500) return reply.code(error.statusCode).send({ error: error.message });\n${LAST}`);
+under('a status taken out of the error first', `  const { statusCode } = error as { statusCode?: number };\n  if (statusCode && statusCode < 500) return reply.code(statusCode).send({ error: (error as Error).message });\n${LAST}`);
+under('an error under another name', `  const known = error as { statusCode?: number; message: string };\n  if (known.statusCode && 499 >= known.statusCode) return reply.code(known.statusCode).send({ error: known.message });\n${LAST}`);
+under('the others turned away before, with 500 for none', `  const code = error.statusCode || 500;\n  if (code >= 500) { return reply.code(500).send({ error: 'down' }); }\n  return reply.code(code).send({ error: error.message });`);
+under('one text or the other', `  const code = error.statusCode ?? 500;\n  return reply.code(code).send({ error: code >= 500 ? 'down' : error.message });`, true, /what an error says is sent only where its status is under 500 \(src\/app\.ts:7\), and whether berth-scan/);
+const PICKED = (ask) => `  const code = ${ask} ? error.statusCode : 500;\n  return reply.code(code).send({ error: code >= 500 ? 'down' : error.message });`;
+under('a status that is picked with a question', PICKED('error.statusCode && error.statusCode >= 400'), true, /its status is under 500 \(src\/app\.ts:7\)/);
+under('a status that is picked by something else', PICKED("request.url === '/berths'"), false);
+under('the others turned away, and no status let through', `  if (error.statusCode >= 500) return reply.code(500).send({ error: 'down' });\n  return reply.code(400).send({ error: error.message });`, false);
+under('a status under 500 for an error that has none', `  const code = error.statusCode ?? 400;\n  if (code < 500) return reply.code(code).send({ error: error.message });\n${LAST}`, false);
+under('a status of something else', `  const last = request.body as { statusCode: number };\n  if (last.statusCode < 500) return reply.code(400).send({ error: error.message });\n${LAST}`, false);
+under('another way in beside the status', `  if (error.statusCode < 500 || request.url === '/berths') return reply.code(400).send({ error: error.message });\n${LAST}`, false);
+under('a status that is given another value', `  let code = error.statusCode ?? 500;\n  if (request.url === '/berths') code = 400;\n  if (code < 500) return reply.code(code).send({ error: error.message });\n${LAST}`, false);
+const OWN = { 'src/full.ts': 'export class BerthFull extends Error {\n  constructor(message: string, readonly marks: string) { super(message); }\n}\n' };
+const ONLY = /only a BerthFull \(src\/full\.ts:1\) gets to this line \(src\/shape\.ts:\d+\), and what error\.marks of it says was not seen.*FIX Look at what a BerthFull is given as marks/;
+const onlyOf = (name, body, yes = true, ONE = ONLY) => {
+  // A wrapper that no route is seen to use is read by its words, and its report is handed over as it stands there.
+  const dir = mkdtempSync(join(tmpdir(), 'before-'));
+  let t;
+  try {
+    const files = { ...OWN, 'src/shape.ts': `import { z } from 'zod';\nimport { BerthFull } from './full.js';\nexport const shaped = (step: any) => async (c: any, next: any) => {\n  try { return await step(c, next); }\n  catch (error) {\n${body}\n  }\n};\n` };
+    mkdirSync(join(dir, 'src'));
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    const read = /error\.(marks|errors)/.exec(body)[0];
+    const line = files['src/shape.ts'].split('\n').findIndex((l) => l.includes('c.json(')) + 1;
+    const f = { severity: 'info', message: `Check by hand: src/shape.ts:${line} sends ${read} to the client. This is not counted as a problem: what ${read} says was not seen. If it repeats what a database or a library said, it is a problem: that can name tables, files or queries. Log that on the server, and answer with a message of your own.`, where: { locations: [{ file: 'src/shape.ts', line }] }, kerckhoffs: { fix: { note: 'As before.' } } };
+    sayWhichErrors(dir, Object.keys(files), f);
+    t = textOf([f]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  is(`${name}: ${yes ? 'the report names the class' : 'the old words stay'}`, ONE.test(t) === yes && /src\/shape\.ts/.test(t) && (yes || !/gets to this line/.test(t)), t);
+};
+onlyOf('every other class thrown on', "    if (!(error instanceof BerthFull)) throw error;\n    return c.json({ error: 'full', marks: error.marks }, 409);");
+onlyOf('the answer inside the question', "    if (error instanceof BerthFull) { return c.json({ error: 'full', marks: error.marks }, 409); }\n    throw error;");
+onlyOf('the value picked by its class before', "    const marks = error instanceof BerthFull ? error.marks : 'none';\n    return c.json({ marks }, 409);", true, /error\.marks is sent only where the error is a BerthFull \(src\/full\.ts:1\), asked at src\/shape\.ts:6, and what it says there was not seen/);
+onlyOf('a class of a package', "    if (error instanceof z.ZodError) return c.json({ error: error.errors }, 400);\n    throw error;", true, /only a ZodError of zod gets to this line \(src\/shape\.ts:6\), and what error\.errors of it says was not seen/);
+onlyOf('a class asked for beside another question', "    if (error instanceof BerthFull || c.req.path === '/berths') return c.json({ error: 'full', marks: error.marks }, 409);\n    throw error;", false);
+onlyOf('another thing asked for its class', "    if (c.req instanceof BerthFull) return c.json({ error: 'full', marks: error.marks }, 409);\n    throw error;", false);
+onlyOf('the others only written down', "    if (!(error instanceof BerthFull)) console.error(error);\n    return c.json({ error: 'full', marks: error.marks }, 409);", false);
+const tagged = reported({ react: '19.0.0' }, { 'src/Notice.tsx': 'export function Notice({ text }: { text: string }) {\n  return <p dangerouslySetInnerHTML={{ __html: text }} />;\n}\n', 'src/page.astro': "---\nimport { Notice } from './Notice';\n---\n<Notice\n  client:load\n  text=\"\"\n/>\n" }, 'html-sink')[0]?.message ?? 'nothing';
+is('a page whose tag ends its line is told as well', /who calls Notice was not followed, and its name stands at src\/page\.astro:4/.test(tagged), tagged);
+// gets here: end
 const settles = (name, got, re) => is(`${name}: the report says what it can say, and asks nothing`, got.length === 1 && re.test(got[0].message) && SETTLED.test(got[0].message) && /^Change nothing here/.test(got[0].kerckhoffs.fix.note), got[0]?.message ?? 'gone');
 const asks = (name, got, re = /was not followed/) => is(`${name}: the question stays`, got.length === 1 && !SETTLED.test(got[0].message) && re.test(got[0].message), got[0]?.message ?? 'gone');
 const store = ({ top = '', fields = 'slips = new Map();', first = '', made = 'new SlipStore()', call = 'slips.add(request.body)', more = {}, thrown = "throw new Error(`${field} is missing`);" } = {}) => inAnswer({ fastify: '5.0.0' }, {

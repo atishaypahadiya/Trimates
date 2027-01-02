@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { walk } from './env.js';
 import { bare, children } from './flow.js';
+import { sayWhichErrors } from './gets-here.js';
 import { decode } from './isolate.js';
 import { read } from './lets-through.js';
+import { jsFiles } from './routes.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -130,7 +132,7 @@ function namedElsewhere(root, findings) {
   let texts = null;
   for (const f of findings) f.message = f.message.replace(/nothing that was read calls ([\w$]{4,})(?=[.;, ])/g, (all, name) => {
     texts ??= walk(root, (n) => PAGES.test(n)).flatMap((file) => { try { const t = readFileSync(join(root, file)); return t.length < 1e6 ? [[file, decode(t)]] : []; } catch { return []; } });
-    const used = new RegExp(`<${name.replace(/\$/g, '\\$')}(?=[\\s/>])|(?<![\\w$.]|function\\s+)${name.replace(/\$/g, '\\$')}\\s*\\((?![^()]*\\)\\s*\\{)`);
+    const used = new RegExp(`<${name.replace(/\$/g, '\\$')}(?=[\\s/>]|$)|(?<![\\w$.]|function\\s+)${name.replace(/\$/g, '\\$')}\\s*\\((?![^()]*\\)\\s*\\{)`);
     const at = [];
     for (const [file, text] of texts) if (text.includes(name)) for (const [i, l] of text.split('\n').entries()) if (used.test(l) && !/^\s*(?:\/\/|\*|<!--)/.test(l)) at.push(`${file}:${i + 1}`);
     return at.length ? `who calls ${name} was not followed, and its name stands at ${at.slice(0, 2).join(' and ')}${at.length > 2 ? ` and ${at.length - 2} more places` : ''}` : all;
@@ -140,4 +142,6 @@ function namedElsewhere(root, findings) {
 export function sayDone(root, findings) {
   namedElsewhere(root, findings);
   for (const f of findings) if (f.check === 'error-detail' && f.kerckhoffs.byHand && !f.kerckhoffs.settled) { const why = fixedTexts(root, f); if (why) nothingToDo(f, why); }
+  const files = findings.some((f) => f.check === 'error-detail' && f.kerckhoffs.byHand && !f.kerckhoffs.settled) ? jsFiles(root) : [];
+  for (const f of findings) if (f.check === 'error-detail' && f.kerckhoffs.byHand && !f.kerckhoffs.settled) sayWhichErrors(root, files, f);
 }
