@@ -2007,6 +2007,28 @@ describe('start_run fixing what it proves', () => {
     }
   });
 
+  it('only reports with no model connected, says so in the question and after, and starts no fixer', async () => {
+    for (const chosen of [undefined, 'claude'] as const) {
+      const { ctx, asked, fakes } = fixSetup({ fixes: {} });
+      ctx.agents!.chosen = () => chosen;
+      ctx.agents!.same = (always) => (chosen && !always ? undefined : { kind: 'none' });
+      if (chosen) ctx.agents!.off = (id) => (id === 'claude' ? 'Claude Code is turned off in this version of Trimates.' : undefined);
+      const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
+      expect(outcome.isError).toBeUndefined();
+      expect(asked[0]!.title).toBe('Start a report-only run');
+      expect(asked[0]!.reason).toContain('No model is connected, so this run reports and fixes nothing.');
+      expect(outcome.run!.plan.fix).toBeUndefined();
+      expect(outcome.run!.notes!.join(' ')).toContain('Connect a model with /model, or choose a coding agent with /agent, then type /run fix.');
+      expect(fakes.calls()).toEqual([]);
+    }
+  });
+
+  it('fixes with the coding agent the person chose, also with no model connected', async () => {
+    const { ctx } = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } });
+    ctx.agents!.same = () => ({ kind: 'none' });
+    expect((await start(ctx, { inspectors: ['kerckhoffs'], fix: true })).outcome.run!.parts[0]!.findings.map((f) => f.fix?.state)).toEqual(['fixed']);
+  });
+
   // One login does both jobs: with no agent ever chosen, the model the person talks with fixes, through
   // Trimates' own file tools, and is named as what fixes in the one question.
   it('fixes with the model the person talks with when no agent was ever chosen', async () => {

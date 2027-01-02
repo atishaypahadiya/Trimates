@@ -8,7 +8,7 @@ import { FakeBrain, type FakeBrainScript } from './fake-brain.js';
 import { NO_BUNDLE } from './fake-inspectors.js';
 
 export const FOLDER = '/Users/someone/projects/shop';
-export const CONNECTED: BrainChoice = { kind: 'api', provider: 'anthropic', model: 'claude-opus-5-5' };
+export const CONNECTED: Extract<BrainChoice, { kind: 'api' }> = { kind: 'api', provider: 'anthropic', model: 'claude-opus-5-5' };
 
 export type TestServices = Services & { config: MemoryConfigStore; sessions: MemorySessionStore; keys: MemoryKeyStore; brains: FakeBrain[]; keysSeen: string[]; copied: string[] };
 

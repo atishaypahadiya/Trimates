@@ -1,4 +1,5 @@
 import type { Brain, ChatMessage } from '../brain/brain.js';
+import { NO_MODEL } from '../brain/no-model.js';
 
 // /run starts the run a model would, by the same call and so with the same question first, and asks no model: some
 // decline to start a security run, even on the person's own project. What it runs is what the instructions tell a
@@ -43,7 +44,7 @@ export function withoutModel(brain: Brain, input: Record<string, unknown>): Brai
       // No model wrote this, so it counts no tokens.
       yield { type: 'usage', output: 0 };
       if (messages.at(-1)?.role !== 'tool') yield { type: 'tool_call', call: { id: `run_${Date.now().toString(36)}`, name: 'start_run', input } };
-      else yield { type: 'text', text: [questionIn(messages), input.fix ? 'No model was asked to start this run, only to write the fixes.' : 'No model was asked for this run.'].filter(Boolean).join('\n\n') };
+      else yield { type: 'text', text: [questionIn(messages), input.fix && brain.provider !== NO_MODEL ? 'No model was asked to start this run, only to write the fixes.' : 'No model was asked for this run.'].filter(Boolean).join('\n\n') };
     },
   };
 }

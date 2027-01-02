@@ -2,6 +2,7 @@ import { Box, Text } from 'ink';
 import { useEffect, useState } from 'react';
 import type { Brain } from '../../brain/brain.js';
 import { cannotTalk, type ClaudeCodeStatus } from '../../brain/claude-code.js';
+import { noModel } from '../../brain/no-model.js';
 import type { BrainChoice } from '../../config/store.js';
 import type { Services } from '../../services.js';
 import { Select } from '../select.js';
@@ -51,8 +52,13 @@ export function Setup({ services, restart, onDone, keep }: { services: Services;
           ...(noKeychain ? [] : [{ value: 'chatgpt' as const, label: 'Sign in with ChatGPT', detail: 'uses your ChatGPT plan' }]),
           { value: 'api' as const, label: 'API key', detail: noKeychain ? 'held for this session only' : 'Anthropic, OpenAI, xAI, Google' },
           { value: 'local' as const, label: 'Local model', detail: 'talks; fixes need one of the above' },
+          ...(services.config.read().brain?.kind === 'none' ? [] : [{ value: 'none' as const, label: 'Continue without a model', detail: 'Reports work. Fixes and chat need a model.' }]),
         ]}
-        onSelect={setWay}
+        onSelect={(picked) => {
+          if (picked !== 'none') return setWay(picked);
+          services.config.write({ ...services.config.read(), brain: { kind: 'none' } });
+          onDone(noModel);
+        }}
         {...(keep ? { onCancel: keep.back, hint: `↑↓ or a number to choose · enter to confirm · esc to keep ${printable(keep.name)}` } : {})}
       />
     </Box>

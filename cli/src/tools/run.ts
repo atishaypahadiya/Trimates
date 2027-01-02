@@ -686,7 +686,10 @@ export const startRun: Tool = {
       from = found.record;
       input = { ...input, inspectors: input.inspectors ?? from.inspectors, fix: input.fix ?? from.fix };
     }
-    const fix = input.fix === true;
+    // With nobody to write a fix the run still reports, and says what a fix needs.
+    const fixer = input.fix === true ? ((input.agent as AgentId | undefined) ?? ctx.agents?.chosen()) : undefined;
+    const noModel = input.fix === true && (!fixer || !!ctx.agents?.off?.(fixer)) && ctx.agents?.same?.(true)?.kind === 'none';
+    const fix = input.fix === true && !noModel;
     const what = fix ? 'a fix run' : 'a report-only run';
     const fail = (message: string) => failed('Ran', what, message);
     if (!ctx.inspectors) return fail('The checks are not available here.');
@@ -795,9 +798,10 @@ export const startRun: Tool = {
     }
 
     // A continued run asks the same one question, saying first what it continues or why it cannot.
-    const told = from
+    const since = from
       ? `This continues run ${from.id}, which ${from.state === 'stopped' ? 'stopped' : 'ended without finishing'} in its ${from.phase} phase: ${from.proved ? `what its VM proved is reused if Trimates finds the same again${fix ? ', and only the fixes still open are tried' : ''}` : 'its VM had proved nothing yet, so this is that run again from the start'}.`
       : stale;
+    const told = [since, noModel ? 'No model is connected, so this run reports and fixes nothing.' : undefined].filter(Boolean).join(' ');
     // What of the folder git has committed: the only code the design check is given, since the fence starts no git to say what is ignored.
     const committed = itten?.pages ? filesIn(target, ctx.home) : undefined;
     const permit = ctx.permit;
@@ -880,7 +884,7 @@ export const startRun: Tool = {
     tell('plan');
 
     // What went wrong around the parts, for the person on the screen; the model is told to pass it on.
-    const shown: string[] = [...shownLater];
+    const shown: string[] = [...shownLater, ...(noModel ? ['Nothing was fixed, since no model is connected. Connect a model with /model, or choose a coding agent with /agent, then type /run fix.'] : [])];
     if (got && 'error' in got) shown.push(`${got.error[0]!.toUpperCase()}${got.error.slice(1)}, so this run uses only what it finds itself.`);
     if (handed?.dropped) shown.push(`${handed.dropped} of the findings check ${handedId} handed over could not be read, so ${handed.dropped === 1 ? 'it was' : 'they were'} left out.`);
     for (const p of handed?.plansRefused ?? []) shown.push(`The requests check ${handedId} handed over for ${asData(p.rule)} at ${asData(p.file)} were left out: ${asData(p.why)}.`);
