@@ -406,6 +406,7 @@ function sourcesSaid(report: RunReport): string | undefined {
   return found.some((f) => f.proof.state === 'proved' || sawIt(f)) ? SEEN_AND_READ : ONLY_READ;
 }
 
+const APART_SKIPPED = 'Some checks skip tests and examples, so there may be more issues in them than are listed here.';
 const apartSaid = (n: number) => `${s(n, 'issue')} in tests and examples. ${n === 1 ? "It doesn't" : "They don't"} count as your app's.`;
 
 function partLines(part: PartResult, report: RunReport, width: number, expanded: boolean): Line[] {
@@ -456,7 +457,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
       const heading = app !== undefined ? (app ? printable(app) : 'the top folder') : grouped.length > 1 ? 'The whole repository' : undefined;
       if (heading && sec === [...bySection.keys()][0]) out.push([], [{ text: '  ', chrome: true }, { text: heading, bold: true, ...(app !== undefined ? { color: PATH } : {}) }]);
       const said = sec === 'To review' && part.unproved && !report.stopped ? 'Found in the code' : sec;
-      if (sec === 'In tests and examples') out.push([], ...wrap([{ text: apartSaid(faultsIn([...apart])) }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
+      if (sec === 'In tests and examples') out.push([], ...[apartSaid(faultsIn([...apart])), ...(expanded ? [APART_SKIPPED] : [])].flatMap((t) => wrap([{ text: t }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l])));
       else out.push([], [{ text: '  ', chrome: true }, { text: said, bold: true, ...(sec === 'Fixed' ? { color: SUCCESS } : {}) }]);
       const secShown = shownRows(sec, secRows);
       secShown.forEach((r, i) => {
