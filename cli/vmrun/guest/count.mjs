@@ -173,7 +173,8 @@ export async function pageFiles(base, headers = {}, until = Infinity, most = MAX
   }
   if (page.status !== 200 || !/^text\/html\b/i.test(page.type)) return { files: [], whole: false };
   const paths = new Set();
-  let whole = true;
+  // What stands past the part that was kept, or past where the answer broke off, may name more files.
+  let whole = page.whole === true && page.bytes <= MAX_PAGE;
   for (const [tag, name] of (page.body ?? '').replace(/<!--[^]*?-->/g, '').matchAll(/<(script|link)\b[^>]*>/gi)) {
     const attr = (key) => new RegExp(`\\s${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag)?.slice(1).find((v) => v !== undefined);
     if (name.toLowerCase() === 'link' && !/\b(?:stylesheet|modulepreload)\b/i.test(attr('rel') ?? '')) continue;
