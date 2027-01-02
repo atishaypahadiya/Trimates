@@ -41,7 +41,7 @@ import { checked } from '../lib/extension.js';
 import { leftOpen, openParts, quoted } from '../lib/open-part.js';
 import { proved } from '../lib/quiet.js';
 import { conditionsAt, HIDDEN, keptIn, piecesOf } from '../lib/lets-through.js';
-import { CHANGED, Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
+import { APART, CHANGED, Flow, bare, children, LARGEST, TYPED } from '../lib/flow.js';
 import { outsideRoutes } from '../lib/aside.js';
 import { keepReason, settle } from '../lib/reasons.js';
 import { straight } from '../lib/straight.js';
@@ -351,7 +351,7 @@ function weighed(flow, starts, kind, file, shown = '', about = null, part = 'the
   const named = starts.find((s) => s.what);
   if (!open.length) { if (about) proved(about, `every part of the value is written in the code or made there${starts.some((s) => s.k === 'own') ? ', or comes from the machine it runs on' : ''}${named?.what ? ` (${named.what})` : ''}`, named?.line ? named : starts[0].line ? starts[0] : { file, line: about?.line }); return null; }
   if (flow.isTool(file)) return { level: 'hand', why: 'its place in the project says that it is run by hand or by a build, and nothing was seen to keep a server from it' };
-  const s = open.find((x) => x.checked) ?? open.find((x) => x.k !== 'unknown') ?? open.find((x) => !VAGUE.test(x.what)) ?? open[0];
+  const s = open.find((x) => x.checked && x.what !== APART) ?? open.find((x) => x.checked) ?? open.find((x) => x.k !== 'unknown') ?? open.find((x) => !VAGUE.test(x.what)) ?? open[0];
   // Every word that was seen put there is the code's own: that is more than not knowing where it comes from.
   const handed = open.length < starts.length && open.every((x) => x.what === CHANGED);
   const written = handed ? starts.find((x) => x.what !== CHANGED && x.line) : null;

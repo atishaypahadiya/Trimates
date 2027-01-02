@@ -510,6 +510,33 @@ for (const [name, files, want] of [
   ['a list that a pattern picks from', { 'src/a.js': "export const show = async (box) => { const all = (await (await fetch('/reeds')).json()).filter((r) => /^[a-z]/.test(r)); box.innerHTML = all.join(''); };" }, /On the way `\/\^\[a-z\]\/\.test\(r\)` \(src\/a\.js:1\) looks at it or at/],
 ]) { const got = texts(files); say(want ? got.length === 1 && want.test(got[0]) : !got.length, `texts: ${name}`, got.join(' | ') || 'nothing'); }
 
+// A function asked on the way is named as the check only where it may look at the value.
+const reportOf = (files) => { const root = join(base, String(++count)); for (const [f, text] of Object.entries({ 'package.json': '{"name":"t"}', ...files })) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); } return run(root).findings; };
+const ASKED = (helper, { call = 'sameForm(body)', more = '' } = {}) => reportOf(LINK(`const body = load(req); if (!${call}) return res.end(); ${more} res.redirect(body.to);`, `import { load } from './gone';\nconst KEY = 'form';\n${helper}`))[0];
+const NAMED = /it goes by sameForm\(\), and what that lets through was not worked out \(sameForm\(\) is at src\/a\.js:\d+/;
+const PASSED = /was followed no further than src\/a\.js:\d+: what is asked there is not about it, and whether something else on the way looks at it was not followed\. It is one if/;
+for (const [name, helper, more] of [
+  ['another field of the body', 'function sameForm(b) { return b.form === kept; }'],
+  ['another field, by a name that is written above', 'function sameForm(b) { const all = b ?? {}; return all[KEY] === kept; }'],
+  ['another field, taken out of it', 'function sameForm({ form }) { return form === kept; }'],
+  ['another field, in a function further on', 'const held = (x) => x.form;\nfunction sameForm(b) { return held(b) === kept; }'],
+  ['only whether the address is there', 'function sameForm(b) { return !!b.to; }'],
+  ['another field, beside a second thing it is given', 'function sameForm(b, c) { return b.form === c.kept; }', { call: 'sameForm(body, req)' }],
+]) { const f = ASKED(helper, more); say(f?.severity === 'info' && PASSED.test(f.message) && !/sameForm\(\)/.test(f.message), `asked about ${name}: not named as the check`, f?.message); }
+for (const [name, helper, more] of [
+  ['what the address begins with, which lets another site through', "function sameForm(b) { return b.to.includes('reeds.example'); }"],
+  ['the address, taken out of it first', 'function sameForm({ to }) { return seen(to); }'],
+  ['the address, by a name that is not known', 'function sameForm(b) { return Object.keys(b).every((k) => seen(b[k])); }'],
+  ['all of it, in a function that is not read', "import { seen } from './gone';\nfunction sameForm(b) { return seen(b); }"],
+  ['the address, in a function further on', 'const held = (x) => seen(x.to);\nfunction sameForm(b) { return held(b); }'],
+  ['the address, by the second thing it is given', 'function sameForm(b, c) { return b.form === kept && seen(c.body.to); }', { call: 'sameForm(body, req)' }],
+  ['a field that is picked as it runs', 'function sameForm(b, k) { return seen(b[k]); }', { call: "sameForm(body, 'to')" }],
+]) { const f = ASKED(helper, more); say(f?.severity === 'info' && NAMED.test(f.message), `asked about ${name}: still named`, f?.message); }
+{
+  const f = ASKED('function sameForm(b) { return b.form === kept; }\nfunction knownPlace(b) { return seen(b.to); }', { more: 'if (!knownPlace(body)) return res.end();' });
+  say(/it goes by knownPlace\(\)/.test(f?.message) && !/sameForm\(\)/.test(f.message), 'of two that are asked, the one that looks at the address is named', f?.message);
+}
+// asked on the way: end
 // What is called a fault of SQL, a shell or eval though the check is turned down: a value from the request with nothing on the way.
 const SHOP = (body, more = '', opts = '') => ({ 'src/a.js': `import { db } from './db.js';\n${more}\napp.get('/reeds/:id', ${opts}async (req, res) => {\n${body}\n});` });
 const judged = (files) => { const root = join(base, String(++count)); for (const [f, text] of Object.entries({ 'package.json': '{"name":"t"}', ...files })) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); } return run(root).findings.map((f) => turnDown(f, root)); };

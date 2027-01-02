@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { parseText } from './parse.js';
 import { decode } from './isolate.js';
 import { Modules } from './app/modules.js';
+import { passesBy } from './passes-by.js';
 
 const STEPS = 6000;
 const PUTS = /^(?:push|unshift|add|append|set|splice|fill)$/;
@@ -351,6 +352,12 @@ export class Flow {
     return Object.assign([...this.found.values()], { met: [...this.met.values()] });
   }
 
+  // The first function asked on the way that may look at the value, and none that is seen to ask about something else.
+  laidTo(path) {
+    const by = this.doubt.find((d) => !passesBy(this, d, path));
+    return by ? checkedBy(by.name) : APART;
+  }
+
   // What looks at the value on its way and was not worked out: a text names it, so that nobody is told that nothing stands there.
   meet(node, f) {
     if (!this.met || !node?.loc || node.start < 0) return;
@@ -550,7 +557,7 @@ export class Flow {
     const b = this.lookup(n.top ? f.top : this.scopeOf(f, n), n.name);
     if (!b) return this.global(n, f, path);
     if (this.guarded(n, f)) return this.start('fixed', n, f);
-    if (this.doubt) { const what = this.doubt; this.doubt = null; return this.start('unknown', n, f, [], what, true); }
+    if (this.doubt) { const what = this.laidTo(path); this.doubt = null; return this.start('unknown', n, f, [], what, true); }
     if (b.kind === 'enum' || !path.length && (b.kind === 'fn' || b.kind === 'class')) return this.start('fixed', n, f);
     if (b.kind === 'fn' || b.kind === 'class') return this.kept(b, n, f, ctx, path, depth);
     if (b.kind === 'caught') return this.start('unknown', n, f, [], 'it is the text of an error');
@@ -1115,7 +1122,7 @@ export class Flow {
 
   member(n, f, ctx, path, depth) {
     if (this.guarded(n, f)) return this.start('fixed', n, f);
-    if (this.doubt) { const what = this.doubt; this.doubt = null; return this.start('unknown', n, f, [], what, true); }
+    if (this.doubt) { const what = this.laidTo(path); this.doubt = null; return this.start('unknown', n, f, [], what, true); }
     const key = keyName(n.property, n.computed);
     // A size is a count on a Map or a Set, and a word like any other on a thing in a shop.
     if (key === 'length' && !this.bag(n.object, f) || key === 'size' && this.counted(n.object, f)) return this.start('fixed', n, f);
@@ -1742,7 +1749,7 @@ export class Flow {
           const d = this.def(e.callee, f);
           // One that can be read and never throws stops nothing, whatever it is called.
           const stops = !isFn(d?.node) || /\bthrow\b|\b(?:assert|validate|ensure|check|verify|require)\w*\(/i.test(bodyText(d));
-          if (stops && /^(?:assert|validate|ensure|check|verify|require)/i.test(name)) this.doubt ??= checkedBy(name);
+          if (stops && /^(?:assert|validate|ensure|check|verify|require)/i.test(name)) (this.doubt ??= []).push({ name, call: e, f, at: e.arguments.flatMap((a, i) => (f.text.slice(a.start, a.end).replace(/\s/g, '') === text ? [i] : [])) });
         }
       }
       if (isFn(up)) {
@@ -1823,7 +1830,7 @@ export class Flow {
     const inside = !given && t.arguments.some((a) => bare(a).type === 'ObjectExpression' && bare(a).properties.some((p) => is(p.value)));
     // A value that goes on because a helper said no was held to a list of bad ones, which lets the rest through.
     const settings = given && t.arguments.every((a) => !is(a) || (isMember(bare(a)) ? keyName(bare(a).property, bare(a).computed) : bare(a).name) === 'env');
-    if ((given || inside) && !settings && (truth || /invalid|unsafe|illegal|bad|not[A-Z]/.test(name)) && !/^(?:includes|has|hasOwn|hasOwnProperty|call|test|match|startsWith|endsWith|indexOf|push|get|set|add|Number|String|Boolean|parseInt)$/.test(name) && !/string|empty|null|nil|blank|defined|array|object|truthy|present/i.test(name)) this.doubt ??= checkedBy(name);
+    if ((given || inside) && !settings && (truth || /invalid|unsafe|illegal|bad|not[A-Z]/.test(name)) && !/^(?:includes|has|hasOwn|hasOwnProperty|call|test|match|startsWith|endsWith|indexOf|push|get|set|add|Number|String|Boolean|parseInt)$/.test(name) && !/string|empty|null|nil|blank|defined|array|object|truthy|present/i.test(name)) (this.doubt ??= []).push({ name, call: t, f, at: t.arguments.flatMap((a, i) => (is(a) ? [i] : [])) });
     if (given && !on) {
       const d = this.def(c, f);
       if (!isFn(d?.node) || this.asking > 3) return false;
@@ -1850,6 +1857,7 @@ export class Flow {
 function inner(body, last) { let n = 0; const look = (x, within) => { if (x === last) return; if (x.type === 'ReturnStatement' && within) n++; for (const c of children(x)) look(c, within || isFn(x)); }; look(body, false); return n; }
 const frame = (level) => ({ level, open: true, said: false, head: null });
 const bodyText = (d) => { const all = d.f.text.slice(d.node.start, d.node.end); return all.slice(all.indexOf(')')); };
+export const APART = 'what is asked there is not about it, and whether something else on the way looks at it was not followed';
 const checkedBy = (name) => `it goes by ${name}(), and what that lets through was not worked out`;
 const rootName = (n) => { let at = bare(n); while (isMember(at) || isCall(at)) at = bare(isCall(at) ? at.callee : at.object); return at?.type === 'Identifier' ? at.name : null; };
 function spine(n) {
