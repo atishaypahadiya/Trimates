@@ -292,14 +292,19 @@ export async function probe(root, { target, live = null, env = process.env, only
   };
   // The token of the app's forms, by who asks: null where no page gave one. A token may serve one request alone.
   const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
-  const TAKEN_MOST = 40;
   const tokens = new Map();
-  let taken = 0;
+  let oneTime = false;
   let givenBy;
+  // What was asked for the token's sake alone counts against no budget of a check.
+  let extra = 0;
+  const asked = () => http.sent() - extra;
   const tokenFor = async (as) => {
     const open = routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && !r.signedIn && !(r.app && r.may('read', !!as))).sort((x, y) => shownTo(x) - shownTo(y)).map((r) => r.path);
     for (const path of givenBy ? [givenBy] : new Set([...open.filter((p) => /(?:log|sign)-?(?:in|up)|register/i.test(p)).slice(0, 3), '/', ...open.slice(0, 3)])) {
       const page = await once({ path, as });
+      extra++;
+      // Turned away by a limit, the page may give one later.
+      if (page.status === 429) return undefined;
       const t = page.status < 300 ? formTokenOf(page) : null;
       if (!t) continue;
       if (!givenBy) notes.push(`live: the app turns away a request without the token of its forms; Kerckhoffs took one from GET ${path}, as a browser does, and asked again with it`);
@@ -309,20 +314,27 @@ export async function probe(root, { target, live = null, env = process.env, only
     if (!givenBy) notes.push('live: the app turns away a request without the token of its forms, and no page open to everybody gave one');
     return null;
   };
+  const take = async (as) => {
+    const t = await tokenFor(as);
+    if (t !== undefined) tokens.set(as, t);
+    return t ?? null;
+  };
+  // turned: refused for the token alone. Such an answer is no evidence for or against anything that stands behind it.
   const send = async (opts) => {
     const as = opts.as ?? null;
     if (SAFE.has(opts.method ?? 'GET') || opts.elsewhere) return once(opts);
-    const known = copy ? tokens.get(as) : null;
+    const had = copy ? tokens.get(as) : null;
+    const known = had && oneTime ? await take(as) : had;
     let r = await once(known ? withFormToken(opts, known) : opts);
     let logged = http.log.at(-1);
-    if (copy && tokens.get(as) !== null && taken < TAKEN_MOST && lacksFormToken(r)) {
-      taken++;
-      const t = await tokenFor(as);
-      tokens.set(as, t);
-      if (t) { r = await once(withFormToken(opts, t)); logged = http.log.at(-1); }
+    if (copy && tokens.get(as) !== null && lacksFormToken(r)) {
+      oneTime ||= !!known;
+      const t = await take(as);
+      if (t) { r = await once(withFormToken(opts, t)); logged = http.log.at(-1); extra++; }
     }
-    if (lacksFormToken(r)) logged.noToken = true;
-    return r;
+    if (!lacksFormToken(r)) return r;
+    logged.noToken = true;
+    return { ...r, turned: true };
   };
   // A followed route is asked only what its code shows to be harmless.
   const may = (check, r, what, as = null) => {
@@ -352,6 +364,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     const { ok, success, error, errors } = res.json ?? {};
     return ok === false || success === false || error || errors?.length ? `${sent} it answered ${res.status}, and the answer says that it failed` : null;
   };
+  const unsaid = (check, r, why = NO_TOKEN) => { ran(check, r.method, r.path, 'unclear', why); const p = probed.find((x) => x.check === check && x.method === r.method && x.route === r.path); if (p) Object.assign(p, { outcome: 'unclear', reason: why, lacked: 'form-token' }); };
   const unreached = async (check, r, res, opts) => {
     const first = r.path.split('/')[1];
     const path = `/${first.startsWith(':') ? '' : `${first}/`}kerckhoffs-no-such-path/a/b/c/d`;
@@ -472,6 +485,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (!may('unauthenticated-write', r, 'id')) return;
       const opts = { body: r.method === 'DELETE' ? undefined : {} };
       const res = await ask(r, opts);
+      if (res.turned) { unsaid('unauthenticated-write', r); return; }
       if (![401, 403, 405, 429].includes(res.status) && await unreached('unauthenticated-write', r, res, opts)) return;
       if ([401, 403, 405, 429].includes(res.status)) { ran('unauthenticated-write', r.method, r.path); return; }
       const open = (why) => { ran('unauthenticated-write', r.method, r.path, 'unclear', why); notes.push(`live unauthenticated-write: ${r.method} ${r.path}: ${why}`); };
@@ -548,12 +562,13 @@ export async function probe(root, { target, live = null, env = process.env, only
   let stands = null;
   const inFront = () => (stands ??= proxyOf(root));
   const PROXIES = '198.51.100.21, 198.51.100.22, 198.51.100.23';
-  const besides = async (r, n, policy, from) => {
+  const besides = async (r, n, policy, from, inFrontOfToken) => {
     const asked = [];
     const body = { email: `kerckhoffs-probe-beside-${n}@example.invalid`, username: `kerckhoffs-probe-beside-${n}`, password: 'kerckhoffs-probe-wrong-password' };
     const post = async (header, beside = true) => {
       const res = await send({ method: 'POST', path: r.path, body, beside, ...(header ? { headers: { 'x-forwarded-for': header } } : {}) });
       if (beside) from.beside++;
+      if (res.turned && !inFrontOfToken) throw new Error('the app turned the attempt away for the missing form token');
       const h = limitHeaders(res.headers);
       asked.push({ ...res, ...(header ? { header: `X-Forwarded-For: ${header}` } : {}) });
       return { status: res.status, h, no: refusal(res.status, h), left: (p) => h.counters[p]?.remaining ?? null };
@@ -659,16 +674,16 @@ export async function probe(root, { target, live = null, env = process.env, only
     }
   };
   // what: what the header did, seen from the app's own machine.
-  const spoofable = async (r, n, { policy, what, requests }) => {
+  const spoofable = async (r, n, { policy, what, requests, inFrontOfToken }) => {
     const said = { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r) };
     const note = 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.';
-    const before = http.sent();
+    const before = asked();
     const from = { beside: 0 };
     const row = probed.find((p) => p.check === 'limiter-spoofable-key' && p.method === r.method && p.route === r.path);
     // Whatever stops the second asking, this is no route where nothing was seen.
     if (copy && row) Object.assign(row, { outcome: 'unclear', reason: "the trick works from the app's own machine, and asking again from another address did not end" });
-    const b = copy ? await besides(r, n, policy, from) : null;
-    const aside = http.sent() - before;
+    const b = copy ? await besides(r, n, policy, from, inFrontOfToken) : null;
+    const aside = asked() - before;
     // Without the check's name: a note that names one says that it did not run.
     if (from.beside) notes.push(`live: POST ${r.path} was asked ${from.beside} ${from.beside === 1 ? 'time' : 'times'} from ${besideLoopback(interfaces)}, which is this machine's own address and not loopback`);
     const all = [...requests, ...(b?.asked ?? [])];
@@ -714,13 +729,13 @@ export async function probe(root, { target, live = null, env = process.env, only
     // A request budget, not a route count: each route is started only while
     // the budget still covers the most it can cost (ROUTE_MOST), and every
     // route it does not cover is reported as not tested, by name.
-    const start = http.sent();
+    const start = asked();
     // Two more for a followed route: one to it, one to a path the app does
     // not have.
     let aside = 0;
     const tested = [];
     for (const r of auth) {
-      const left = rateBudget - (http.sent() - start - aside);
+      const left = rateBudget - (asked() - start - aside);
       if (left < ROUTE_MOST) {
         const message = `Not tested: POST ${r.path} was sent no sign-in attempts. The rate-limit probe's budget of ${rateBudget} requests (at most ${ROUTE_MOST} a route) had ${left} left after the ${tested.length} sign-in route${tested.length === 1 ? '' : 's'} before it (${tested.map((x) => `POST ${x}`).join(', ')}), so whether it is limited is not judged.`;
         ran('auth-rate-limit', r.method, r.path, 'skipped', 'the rate-limit probe\'s request budget ran out before it');
@@ -733,9 +748,9 @@ export async function probe(root, { target, live = null, env = process.env, only
       tested.push(r.path);
       await each(`rate limits POST ${r.path}`, async () => {
       const missed = async (get, opts) => {
-        const asked = http.sent();
+        const before = asked();
         const lost = await unreached('auth-rate-limit', r, await get(), opts);
-        aside += http.sent() - asked;
+        aside += asked() - before;
         if (lost) ran('limiter-spoofable-key', r.method, r.path, 'unclear', 'nothing shows that the route was reached');
         return lost;
       };
@@ -762,18 +777,17 @@ export async function probe(root, { target, live = null, env = process.env, only
         const ch = limitHeaders(c.headers);
         if (refusal(c.status, ch)) controlRefused ??= c.status;
       }
-      // One round that is refused for the form token alone is enough: more would say nothing, and use up a limit of the
-      // whole app that is asked for other things after this.
-      for (let i = 1; i <= ROUNDS && !limited && !fell && !none && !(attempts && lacking === attempts); i++) {
+      // attempts: those that got past the form token. One turned away for it alone tells of no limit behind it, and a
+      // round of them is enough: more would use up a limit of the whole app that is asked for other things after this.
+      const turnedAway = () => lacking > BURST;
+      for (let i = 1; i <= ROUNDS && !limited && !fell && !none && !turnedAway(); i++) {
         body = { email: `kerckhoffs-probe-${i}@example.invalid`, username: `kerckhoffs-probe-${i}`, password: 'kerckhoffs-probe-wrong-password' };
         const times = [];
         counters = null;
-        for (let k = 0; k <= BURST && !limited && !fell && !none; k++) {
+        for (let k = 0; k <= BURST && !limited && !fell && !none && !turnedAway();) {
           const res = await send({ method: 'POST', path: r.path, body });
-          attempts++;
-          answer = res;
-          if (lacksFormToken(res)) lacking++;
-          times.push(res.ms);
+          if (res.turned) lacking++;
+          else { attempts++; k++; answer = res; times.push(res.ms); }
           const h = limitHeaders(res.headers);
           if (refusal(res.status, h)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${shown(h.retryAfter)}` : undefined };
           else if ((fell = fallen(counters, h.counters))) fell.res = res;
@@ -781,7 +795,7 @@ export async function probe(root, { target, live = null, env = process.env, only
           else if (h.retryAfter !== null) ignored ??= res.status;
           counters = h.counters;
         }
-        if (limited || fell || none) break;
+        if (limited || fell || none || turnedAway()) break;
         raw.push({ first: times[0], burst: times.slice(1) });
         if (control) {
           const c = await send({ path: control.path });
@@ -799,19 +813,22 @@ export async function probe(root, { target, live = null, env = process.env, only
         return;
       }
       // A limit that is used up before the first attempt is not one that these attempts met.
-      if (limited?.status === 429 && attempts === 1) {
+      if (limited?.status === 429 && attempts === 1 && !lacking) {
         const why = 'its first attempt was answered 429 already, so a limit was used up before it, and whether it limits attempts to sign in is not judged';
         for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) ran(check, r.method, r.path, 'unclear', why);
         notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
         return;
       }
-      // Turned away for want of the form token each time: a limit that stands behind that was never reached.
-      if (!limited && !fell && attempts && lacking === attempts) {
-        const why = `its ${attempts} attempts were refused for the missing form token, so whether it limits attempts to sign in is not judged`;
-        for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) { ran(check, r.method, r.path, 'unclear', why); probed.at(-1).lacked = 'form-token'; }
+      if (!limited && !fell && turnedAway()) {
+        const why = attempts ? `only ${attempts} of its attempts got past the form token, and ${lacking} were refused for it, so whether it limits attempts to sign in is not judged`
+          : `its ${lacking} attempts were refused for the missing form token, so whether it limits attempts to sign in is not judged`;
+        for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) unsaid(check, r, why);
         notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
         return;
       }
+      // A limit met by attempts that never got past the token stands in front of it.
+      const inFrontOfToken = lacking > 0 && attempts <= (limited ? 1 : 0);
+      const turnedFrom = (...all) => !inFrontOfToken && all.some((x) => x.turned) && (unsaid('limiter-spoofable-key', r, 'an attempt with another address in X-Forwarded-For was refused for the missing form token, so what the limiter counts by is not known'), true);
       // Asked last: an attempt more would count against a limiter that is there.
       if (!r.app && !limited && !fell && await missed(() => answer, { body })) return;
       const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
@@ -828,10 +845,11 @@ export async function probe(root, { target, live = null, env = process.env, only
         // means the limiter keys on the header.
         const spoofed = await send({ method: 'POST', path: r.path, body, headers: { 'x-forwarded-for': '203.0.113.77' } });
         const again = await send({ method: 'POST', path: r.path, body });
+        if (turnedFrom(spoofed, again)) return;
         const was = counters?.[fell.policy]?.remaining;
         const s1 = limitHeaders(spoofed.headers).counters[fell.policy]?.remaining ?? null;
         const s2 = limitHeaders(again.headers).counters[fell.policy]?.remaining ?? null;
-        if (was != null && s1 !== null && s2 !== null && s1 > was && s2 < was) aside += await spoofable(r, tested.length, { policy: fell.policy, requests: [fell.res, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
+        if (was != null && s1 !== null && s2 !== null && s1 > was && s2 < was) aside += await spoofable(r, tested.length, { inFrontOfToken, policy: fell.policy, requests: [fell.res, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
           what: `POST ${r.path} counts attempts (${said}), but the next attempt with X-Forwarded-For set to another address gets a fresh count (${s1} remaining), and one without it goes on falling (${s2})` });
         return;
       }
@@ -840,7 +858,8 @@ export async function probe(root, { target, live = null, env = process.env, only
         if (!wants('limiter-spoofable-key')) return;
         const spoofed = await send({ method: 'POST', path: r.path, body, headers: { 'x-forwarded-for': '203.0.113.77' } });
         const again = await send({ method: 'POST', path: r.path, body });
-        if (spoofed.status !== 429 && again.status === 429) aside += await spoofable(r, tested.length, { policy: null, requests: [limited, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
+        if (turnedFrom(spoofed, again)) return;
+        if (spoofed.status !== 429 && again.status === 429) aside += await spoofable(r, tested.length, { inFrontOfToken, policy: null, requests: [limited, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
           what: `POST ${r.path} limits after repeated attempts (${limited.status}), but the next attempt with X-Forwarded-For set to another address answers ${spoofed.status}, and one without it is limited again` });
         return;
       }
@@ -1075,7 +1094,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     const asked = [PART[p.check] ?? p.check, ...(PAGE_CHECKS.has(p.check) ? ['pages'] : [])].flatMap((s) => http.log.slice(...(spans.get(s) ?? [0, 0]))).filter((q) => like.test(q.path.split('?')[0]));
     const mine = asked.filter((q) => q.method === p.method);
     if (mine.length) p.answered = mine.at(-1).status;
-    if (p.check !== 'csrf' && mine.at(-1)?.noToken) Object.assign(p, { outcome: 'unclear', reason: NO_TOKEN, lacked: 'form-token' });
+    if (p.check !== 'csrf' && mine.some((q) => q.noToken)) Object.assign(p, { outcome: 'unclear', reason: NO_TOKEN, lacked: 'form-token' });
     // An OPTIONS is asked for the method it names.
     else if (asked.some((q) => q.status === 429 && (q.method === p.method || q.method === 'OPTIONS'))) Object.assign(p, { outcome: 'unclear', reason: TURNED_AWAY });
   }

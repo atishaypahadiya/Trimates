@@ -958,6 +958,46 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       await new Promise((down) => own.close(down));
       return got;
     };
+    // What a missing or used token turned away is no attempt: it tells neither of a limit nor of none.
+    const doors = join(UNIT, 'live-one-time');
+    mkdirSync(doors, { recursive: true });
+    writeFileSync(join(doors, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(doors, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/login', (req, res) => res.send('<p>hi</p>'));\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+    const guarded = async ({ limit = Infinity, once = true, pages = Infinity, strict = false, byHeader = false }) => {
+      const live = new Set();
+      const counts = new Map();
+      let given = 0;
+      let reached = 0;
+      const own = createServer((q, r) => { q.resume(); q.on('end', () => {
+        const say = (status, type, body) => { r.writeHead(status, { 'content-type': type, 'set-cookie': 'visit=one; Path=/' }); r.end(body); };
+        if (q.url !== '/login') return say(404, 'application/json', '{}');
+        if (q.method === 'GET') { if (++given > pages) return say(200, 'text/html', '<p>later</p>'); live.add(`t${given}`); return say(200, 'text/html', `<input type="hidden" name="_csrf" value="t${given}">`); }
+        const t = q.headers['x-csrf-token'];
+        if (!live.has(t) || strict && q.headers['x-forwarded-for']) return say(403, 'application/json', '{"error":"csrf_invalid"}');
+        if (once) live.delete(t);
+        reached++;
+        const who = byHeader && q.headers['x-forwarded-for'] || 'one';
+        counts.set(who, (counts.get(who) ?? 0) + 1);
+        return counts.get(who) > limit ? say(429, 'application/json', '{}') : say(401, 'application/json', '{"error":"invalid credentials"}');
+      }); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const got = await probe(doors, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], copy: true, env: {}, interfaces: () => ({}) });
+      await new Promise((down) => own.close(down));
+      const row = (check) => got.probed.find((x) => x.check === check) ?? {};
+      return { reached, limit: row('auth-rate-limit'), key: row('limiter-spoofable-key'), none: got.findings.filter((f) => f.check === 'auth-rate-limit').map((f) => f.message), spoof: got.findings.filter((f) => f.check === 'limiter-spoofable-key').length };
+    };
+    for (const [what, o] of [['one-time tokens and a limit of 50', { limit: 50 }], ['one-time tokens and a limit of 10', { limit: 10 }], ['a lasting token and a limit of 50', { limit: 50, once: false }]]) {
+      const g = await guarded(o);
+      ok(`live: ${what}: the limit is met`, !g.none.length && g.limit.outcome === 'not-seen' && !g.spoof, JSON.stringify(g));
+    }
+    const open = await guarded({});
+    ok('live: one-time tokens and no limit: as many attempts as are told got past the token', open.none.length === 1 && /answered 105 wrong sign-in attempts/.test(open.none[0]) && open.reached >= 105, JSON.stringify(open));
+    const few = await guarded({ limit: 50, pages: 30 });
+    ok('live: too few attempts past the token are unclear, and say so', !few.none.length && few.limit.outcome === 'unclear' && few.limit.lacked === 'form-token' && /^only \d+ of its attempts got past the form token/.test(few.limit.reason), JSON.stringify(few));
+    const turned = await guarded({ limit: 10, strict: true });
+    ok('live: a made-up address refused for the token did not get past the limit', !turned.spoof && turned.key.outcome === 'unclear' && turned.key.lacked === 'form-token', JSON.stringify(turned));
+    const keyed = await guarded({ limit: 10, byHeader: true });
+    ok('live: and one that got past token and limit still counts', keyed.spoof === 1, JSON.stringify(keyed));
     const before = await login((n) => (n < 9 ? [403, { error: 'csrf_invalid' }] : [429, {}]));
     ok('live: a limit that stands before the token is still met', before.probed[0].outcome === 'not-seen', JSON.stringify(before.probed));
     {
@@ -997,7 +1037,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     }
     for (const [what, answer] of [
       ['a refusal that only carries a new form token', () => [401, { error: 'invalid credentials', csrfToken: 'f00d' }]],
-      ['a token refused at the last attempt alone', (n) => (n < 1 ? [401, { error: 'invalid credentials' }] : [403, { error: 'csrf_invalid' }])],
+      ['a token refused at the last attempt alone', (n) => (n !== 104 ? [401, { error: 'invalid credentials' }] : [403, { error: 'csrf_invalid' }])],
     ]) { const got = await login(answer); ok(`live: ${what} does not hide a sign-in without a limit`, got.findings.some((f) => f.check === 'auth-rate-limit'), JSON.stringify(got.probed)); }
     for (const [text, cookies, want] of [
       ['<input name="_csrf" value="a&#43;b">', [], ['_csrf', 'a+b']], ["<meta content='t1' name='csrf-token'>", [], ['csrf-token', 't1']], ['<input type=hidden name=authenticity_token value=t2>', [], ['authenticity_token', 't2']],
