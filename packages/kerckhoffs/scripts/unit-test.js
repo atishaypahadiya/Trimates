@@ -1088,6 +1088,20 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       came.length = 0;
       const alone = await probe(whole, { ...COPY, target, env: {}, unfollowed: 'only' });
       ok('live: and asked alone then', came.some((c) => made.test(c.at)) && came.every((c) => made.test(c.at) || c.at === 'GET /') && alone.probed.every((x) => x.route.includes(':') && x.method !== 'GET'), came.map((c) => c.at).join(' '));
+      {
+        const shop = createServer((q, r) => { let b = ''; q.on('data', (d) => { b += d; }); q.on('end', () => {
+          const login = q.url === '/login'; const good = b.includes('right');
+          r.writeHead(login && !good ? 401 : 200, { 'content-type': 'application/json', ...(login && good ? { 'set-cookie': 'sid=1; Path=/; HttpOnly; SameSite=Lax' } : {}) }); r.end(login ? '{"ok":true}' : '{"qty":1}'); }); });
+        await new Promise((up) => shop.listen(0, '127.0.0.1', up));
+        const acc = { username: 'KERCKHOFFS_LIVE_U', password: 'KERCKHOFFS_LIVE_P' };
+        const asked = { ...COPY, target: parseTarget(`http://127.0.0.1:${shop.address().port}`).target, env: { KERCKHOFFS_LIVE_U: 'a', KERCKHOFFS_LIVE_P: 'right' },
+          live: { signIn: { method: 'POST', path: '/login', body: { u: '{username}', p: '{password}' } }, accounts: { a: acc, b: acc }, examples: { 'PUT /notes/:id': { body: { qty: 1 } } } } };
+        const row = (x) => `${x.check} ${x.method} ${x.route}`;
+        const left = new Set((await probe(whole, { ...asked, unfollowed: 'leave' })).probed.filter((x) => /asked last/.test(x.reason ?? '')).map(row));
+        const then = (await probe(whole, { ...asked, unfollowed: 'only' })).probed.map(row);
+        await new Promise((down) => shop.close(down));
+        ok('live: what is asked alone then was each named before as not asked yet, the example requests too', then.some((x) => x.startsWith('mass-assignment')) && then.every((x) => left.has(x)), JSON.stringify(then.filter((x) => !left.has(x))));
+      }
       // A limit for the whole app that the sign-in attempts use up, and that names no time.
       for (const [told, why] of [[false, 'names no time'], [true, 'names the time, after two waits already']]) {
         let n = 0; let waits = 0; let turned = 0;

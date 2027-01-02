@@ -1103,6 +1103,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   if (copy && unfollowed === 'leave') {
     const why = 'its code could not be followed, so a write to it is asked last, after everything else';
     for (const r of last) for (const check of ['unauthenticated-write', ...(r.signedIn ? ['csrf'] : []), 'error-detail']) ran(check, r.method, r.path, 'skipped', why);
+    if (signed('a')) for (const [key] of given.filter(unproved)) for (const check of ['mass-assignment', 'client-derived-value', 'input-bounds']) if (wants(check)) ran(check, ...key.split(' '), 'skipped', why);
   } else {
     if (copy && last.length) await limit.last(http.log.slice(-5).some((q) => q.status === 429));
     await strangerWrites(last);
