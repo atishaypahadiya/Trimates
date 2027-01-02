@@ -128,10 +128,15 @@ const hue = ([r, g, b]) => { const x = Math.max(r, g, b), n = Math.min(r, g, b),
 
 // Contrast against the pixels under the text, so a picture or a tint under it counts as what it is.
 async function shade(page, facts) {
+  // Text with a transition on its colour would fade back in, and what reads the page next would find it missing.
+  await wear(page, 'itten-no-fade', '*, *::before, *::after, *::marker, *::placeholder { transition: none !important; }');
   await wear(page, 'itten-hide-text', HIDE_TEXT_CSS);
   await page.waitForTimeout(100);
   const img = decodePng(await page.screenshot({ fullPage: true, animations: 'disabled' }));
   await shed(page, 'itten-hide-text');
+  // The colour has to be back before transitions are allowed again, or that change starts one.
+  await page.evaluate(() => { for (const e of document.querySelectorAll('*')) void getComputedStyle(e).color; });
+  await shed(page, 'itten-no-fade');
   const at = (x, y) => { const X = Math.round(x), Y = Math.round(y); if (X < 0 || Y < 0 || X >= img.width || Y >= img.height) return null; const o = (Y * img.width + X) * img.channels; return [img.data[o], img.data[o + 1], img.data[o + 2]]; };
   for (const t of facts.texts) {
     if (!t.at) continue;

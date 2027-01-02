@@ -27,6 +27,7 @@ const pagesAt = (worse) => ({
   '/open': html('<div style="display:flex;gap:8px"><button style="height:36px;border:1px solid #555">Save</button><input aria-label="Name" name="title" style="height:38px;box-sizing:border-box;border:1px solid #555;font-size:16px"></div>'),
   // The page shares its arrays with what measures it, so its own script can hand back any number of lines.
   '/many': html('<p>Words enough on this page to be a line that is measured here</p><script>const { push } = Array.prototype; Array.prototype.push = function (...a) { if (a[0]?.chars && a[0].who) for (let i = 0; i < 2100; i++) push.call(this, { ...a[0], chars: i }); return push.apply(this, a); };</script>'),
+  '/fades': html('<p><a href="/" style="color:#123;transition:color 5s,-webkit-text-fill-color 5s">A link that fades</a></p>'),
   '/part': html('<p class="faint">A first word</p><p class="faint">A second word</p><p class="forced">A third word</p>'),
   '/downloads': html('<p>Words</p><a id="a" href="/file" download>a</a><script>a.click()</script>'),
   '/': html(`<label for="q">Find</label> <input id="q" class="field"><div class="bar"><button>Save</button><button class="${worse ? 'tall' : ''}">Language</button><button ${worse ? 'tabindex="-1"' : ''}>Cancel</button></div>
@@ -62,6 +63,9 @@ export async function run() {
     is('two looks', [before.looks.length, after.looks.length], [2, 2]);
     is('two looks at a page that stands still are alike', before.looks[0], before.looks[1]);
     const at = (r, page, width = 1280) => r.looks[0].seen.find((p) => p.page === page && p.width === width);
+    // The ground under a text is read while the text is hidden: one that fades back is not gone, and keeps its colour.
+    const fades = await looks(servers[0].url, { paths: ['/fades'], quiet: true });
+    is('a text whose colour fades', fades.looks.flatMap((l) => l.seen.map((p) => p.texts.map((t) => [t.who.words, t.look.split('|')[0]]))), Array(4).fill([['A link that fades', 'rgb(17, 34, 51)']]));
     is('each page at each width', before.looks[0].seen.map((p) => [p.page, p.width, p.landed, p.status]), [['/', 390, '/', 200], ['/', 1280, '/', 200], ['/more', 390, '/more', 200], ['/more', 1280, '/more', 200]]);
     const seen = ({ tag, classes, words }) => ({ tag, classes, words });
     const checks = (p) => [...new Set(p.faults.map((f) => `${f.check} ${f.who.words}`))].sort();
