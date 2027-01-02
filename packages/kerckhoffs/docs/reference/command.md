@@ -23,7 +23,7 @@ There is no `--help` flag. The command treats `--help` as an unknown option.
 | `--requests-only` | With `--live`: the code is read only for what the requests need, and no check of the code runs. The report holds what was seen live, for whoever has read the same commit to join to its own. | `OPTIONS` in `lib/options.js` |
 | `--places` | Also writes `kerckhoffs.asRead`: where each finding was before findings alike were made one, for whoever joins to them what `--requests-only` saw. | `OPTIONS` in `lib/options.js` |
 | `--time <seconds>` | The time for the whole run, between 10 and 86400 seconds. Routes and checks there is no time for are counted and named in the report. With `--requests-only` the requests may have the time that the checks would need. | `OPTIONS` in `lib/options.js` |
-| `--in-copy <word>` | For Trimates' launcher alone, with `--live`: the app is a copy that is thrown away after, so whether a limiter believes the caller's own header is asked from another address of this machine too. Refused, and nothing is sent, unless `/run/trimates/copy` is root's own and holds the same word. | `OPTIONS` in `lib/options.js` |
+| `--in-copy <word>` | For Trimates' launcher alone, with `--live`: the app is a copy that is thrown away after, so a route that only reads files or makes the app's own missing default settings row is asked too, and so is, from another address of this machine, whether a limiter believes the caller's own header. Refused, and nothing is sent, unless `/run/trimates/copy` is root's own and holds the same word. | `OPTIONS` in `lib/options.js` |
 | `--version` | Prints the version and the commit of this checkout on standard output. | `OPTIONS` in `lib/options.js` |
 
 ## Observed invocations

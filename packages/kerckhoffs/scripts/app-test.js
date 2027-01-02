@@ -17,6 +17,7 @@ import { Evaluator } from '../lib/app/evaluate.js';
 import { apps } from '../lib/app/index.js';
 import { adminAt, authAt, answers, limitedAt, place, signUp, writes } from '../lib/app/judge.js';
 import { unsafe } from '../lib/app/send.js';
+import { notACopy } from '../lib/copy.js';
 import { scan } from '../bin/kerckhoffs.js';
 import { weigh } from '../lib/app/weigh.js';
 import { con, could, fact, gathered, once, quick, seeks, text, touched, walked, x } from '../lib/app/values.js';
@@ -266,6 +267,29 @@ for (const [name, line] of [
     ['const n = await prisma.note.findFirst({ where: { id: { not: id } } }); if (!n) return c.notFound(); await prisma.note.delete({ where: { id: n.id } })', false],
     ['const n = await prisma.note.findFirst({ where: { id } }); if (!n) return c.notFound(); await prisma.note.delete({ where: { id: n.id } })', true],
   ]) { const why = reason(code, 'id'); ok(`probe: ${sent ? 'sent' : 'never sent'}: ${code.slice(0, 90)}`, (why === null) === sent, String(why)); }
+  // In a copy that is thrown away: a look at a file, and the app's default settings, whose row is not there yet. No other route that writes, and nowhere else.
+  const first = (code) => { const r = build({ 'src/index.ts': `${H}import { existsSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs'\nimport { eq } from 'drizzle-orm'\nimport { drizzle } from 'drizzle-orm/node-postgres'\nimport { pgTable, integer, text } from 'drizzle-orm/pg-core'\nconst settings = pgTable('settings', { id: integer('id').primaryKey(), name: text('name') })\nconst orders = pgTable('orders', { id: integer('id').primaryKey(), name: text('name') })\nconst orm = drizzle(process.env.DATABASE_URL)\nconst app = new Hono()\napp.get('/hello', async (c) => { ${code}; return c.json({}) })\nexport default app\n` }); return [false, true].map((copy) => unsafe(r.routes[0].trace, 'id', { copy }) === null); };
+  const LOOKED = 'const [row] = await orm.select().from(settings).where(eq(settings.id, 1)).limit(1); ';
+  for (const [code, inCopy] of [
+    [`${LOOKED}if (!row) await orm.insert(settings).values({ id: 1, name: process.env.SITE }).onConflictDoNothing()`, true],
+    [`${LOOKED}if (!row) await orm.insert(settings).values({ id: 1, name: process.env.SITE })`, true],
+    [`${LOOKED}if (!row) await orm.insert(settings).values({ id: 1, name: c.req.query('name') })`, false],
+    [`${LOOKED}if (row) await orm.insert(settings).values({ id: 2, name: 'x' })`, false],
+    [`${LOOKED}await orm.insert(settings).values({ id: 1, name: 'x' })`, false],
+    [`${LOOKED}if (!row) await orm.insert(orders).values({ id: 1, name: 'x' })`, false],
+    [`${LOOKED}if (!row) await orm.insert(settings).values({ id: 1, name: 'x' }).onConflictDoUpdate({ target: settings.id, set: { name: 'x' } })`, false],
+    [`${LOOKED}if (!row) await orm.update(settings).set({ name: 'x' })`, false],
+    [`${LOOKED}if (!row) await orm.delete(orders)`, false],
+    ["const [row] = await orm.select().from(orders).where(eq(orders.id, 1)).limit(1); if (!row) await orm.insert(orders).values({ id: 1, name: 'x' })", false],
+    [`${LOOKED}if (!row) { await orm.insert(settings).values({ id: 1, name: 'x' }); await orm.insert(orders).values({ id: 1, name: 'x' }) }`, false],
+    ["existsSync('/srv/logo.png'); await orm.insert(orders).values({ id: 1, name: 'x' })", false],
+    ["const [row] = await orm.select().from(settings).where(eq(settings.name, c.req.query('name'))).limit(1); if (!row) await orm.insert(settings).values({ id: 1, name: 'x' })", false],
+    ["existsSync('/srv/logo.png')", true], ["unlinkSync('/srv/logo.png')", false], ["writeFileSync('/srv/logo.png', 'x')", false],
+  ]) { const sent = first(code); ok(`probe: in a copy ${inCopy ? 'sent' : 'never sent either'}, elsewhere never: ${code.replace(LOOKED, '').slice(0, 110)}`, !sent[0] && sent[1] === inCopy, String(sent)); }
+  const WORD = '0123456789abcdef0123456789abcdef';
+  const held = ({ uid = 0, mode = 0o440, dir = 0o750, says = WORD, me = 1001, gone = false, file = true } = {}, word = WORD) => notACopy(word, { at: '/run/trimates/copy', uid: me, read: () => `${says}\n`, stat: (p) => { if (gone) throw new Error('ENOENT'); const isDir = p === '/run/trimates'; return { uid, mode: isDir ? dir : mode, isFile: () => !isDir && file, isDirectory: () => isDir }; } });
+  ok('copy: the word of root\'s own file is taken', held() === null, String(held()));
+  for (const [name, why] of [['no file', held({ gone: true })], ['another word', held({ says: WORD.replace('0', '1') })], ['a file of somebody else', held({ uid: 501 })], ['a file that others can write', held({ mode: 0o666 })], ['a folder that others can write', held({ dir: 0o777 })], ['a link', held({ file: false })], ['root itself', held({ me: 0 })], ['no user ids', notACopy(WORD, { uid: null, stat: () => { throw new Error(); } })], ['no word', held({}, '')], ['a word of another form', held({}, 'yes')]]) ok(`copy: refused with ${name}`, typeof why === 'string', String(why));
   const by = (code) => { const r = build({ 'src/index.ts': `${H}import { billing } from 'acme-billing'\nconst app = new Hono()\napp.post('/go', async (c) => { ${code}; return c.body(null, 204) })\nexport default app\n` }); return unsafe(r.routes[0].trace, 'post'); };
   for (const [code, sent] of [
     ['await billing.cancel("x")', false], ['await billing.cancelSubscription("x")', false], ['await billing.issueRefund("x")', false], ['await billing.checkout("x")', false], ['await billing.getInvoice("x")', true],

@@ -12,7 +12,7 @@ export const OPTIONS = [
   { flag: '--requests-only', description: 'With `--live`: the code is read only for what the requests need, and no check of the code runs. The report holds what was seen live, for whoever has read the same commit to join to its own.' },
   { flag: '--places', description: 'Also writes `kerckhoffs.asRead`: where each finding was before findings alike were made one, for whoever joins to them what `--requests-only` saw.' },
   { flag: '--time', value: '<seconds>', description: 'The time for the whole run, between 10 and 86400 seconds. Routes and checks there is no time for are counted and named in the report. With `--requests-only` the requests may have the time that the checks would need.' },
-  { flag: '--in-copy', value: '<word>', description: 'For Trimates\' launcher alone, with `--live`: the app is a copy that is thrown away after, so whether a limiter believes the caller\'s own header is asked from another address of this machine too. Refused, and nothing is sent, unless `/run/trimates/copy` is root\'s own and holds the same word.' },
+  { flag: '--in-copy', value: '<word>', description: 'For Trimates\' launcher alone, with `--live`: the app is a copy that is thrown away after, so a route that only reads files or makes the app\'s own missing default settings row is asked too, and so is, from another address of this machine, whether a limiter believes the caller\'s own header. Refused, and nothing is sent, unless `/run/trimates/copy` is root\'s own and holds the same word.' },
   { flag: '--version', alone: true, description: 'Prints the version and the commit of this checkout on standard output.' },
 ];
 
