@@ -1,4 +1,5 @@
 import { apartOf, followedOf, routeCount, routesOf } from '../run/control.js';
+import { placesOf } from '../run/seen-places.js';
 import { setApart } from '../run/offers.js';
 import { takeReady } from './ready.js';
 import { FINDING_LINE, findingsFromOutput, readReport } from './report.js';
@@ -32,7 +33,7 @@ export const KERCKHOFFS: InspectorAdapter = {
   readsSecrets: true,
   startsProcesses: false,
   timeoutMs: 300_000,
-  args: ({ target, out }) => [target, '--out', out],
+  args: ({ target, out }) => [target, '--places', '--out', out],
   parse: parseKerckhoffs,
   retell: retellKerckhoffs,
 };
@@ -202,7 +203,7 @@ function partlyRead(json: string | undefined): { said: string; each?: Unread[] }
 export function parseKerckhoffs(run: RunOutput): Parsed {
   const error = (why: string) => ({ status: 'error' as const, counts: noCounts(), findings: [], error: why });
   const { code } = run;
-  if (code === 64) return error(`The security check was given a wrong argument (exit 64); ${SEE_OUTPUT}.`);
+  if (code === 64) return error(`The security check was given a wrong argument (exit 64), as one that TRIMATES_KERCKHOFFS names is when it is too old to know --places; ${SEE_OUTPUT}.`);
   if (code === 70) return error(`The security check failed (exit 70); ${SEE_OUTPUT}.`);
   if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return error(code === null ? 'The security check ended without an exit code' : `The security check ended with exit ${code}, which it never uses; ${SEE_OUTPUT}.`);
 
@@ -228,6 +229,7 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
   if (report.status === 'refused' || code === 2) return error(`The security check refused the scan: ${report.reason ?? 'no reason given'}`);
   const failing = report.findings.some((f) => f.severity !== 'info');
   const located = locatedIn(run.report!);
+  const places = placesOf(run.report!);
   const routes = routesOf(run.report);
   const routesSeen = routeCount(run.report);
   const routesFollowed = followedOf(run.report);
@@ -244,6 +246,7 @@ export function parseKerckhoffs(run: RunOutput): Parsed {
     ...(notes.length ? { partial: notes.join('; ') } : {}),
     ...(whole && partly?.each ? { notRead: partly.each } : {}),
     ...(located.length ? { located } : {}),
+    ...(places ? { places } : {}),
     ...(routes.length ? { routes } : {}),
     ...(routesSeen !== undefined ? { routesSeen } : {}),
     ...(routesFollowed ? { routesFollowed } : {}),

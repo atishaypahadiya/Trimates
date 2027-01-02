@@ -253,7 +253,7 @@ for (const [label, args] of [['no arguments', []], ['--out with no file', [clean
 
 // --live: a malformed option is bad usage (64); a URL that is not http(s) on
 // loopback is refused (2), with the refusal written and nothing sent.
-for (const [label, args] of [['--live with no URL', [clean, '--live']], ['--live not a URL', [clean, '--live', 'not a url', '--out', join(OUT, 'x.json')]], ['an unknown option', [clean, '--online', '--out', join(OUT, 'x.json')]]]) {
+for (const [label, args] of [['--live with no URL', [clean, '--live']], ['--live not a URL', [clean, '--live', 'not a url', '--out', join(OUT, 'x.json')]], ['an unknown option', [clean, '--online', '--out', join(OUT, 'x.json')]], ['--places with --live', [clean, '--live', 'http://127.0.0.1:9', '--places', '--out', join(OUT, 'x.json')]], ['--requests-only without --live', [clean, '--requests-only', '--out', join(OUT, 'x.json')]]]) {
   const r = cli(...args);
   ok(`bad usage (${label}): exit 64 and the usage line, nothing written`, r.status === 64 && /^usage: /.test(r.stderr) && !existsSync(join(OUT, 'x.json')), `exit ${r.status}`);
 }
