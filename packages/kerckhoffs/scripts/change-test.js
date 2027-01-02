@@ -49,8 +49,8 @@ const project = (code, head = HEAD) => {
 const planOf = (code, head, method = 'PUT') => { const { routes } = apps(project(code, head)); const r = routes.find((q) => q.method === method && q.path.includes(':')); return changes(routes)(r, method); };
 
 // An app as the code above would be, with what it does to a change put in.
-const serve = async (act, { seesAll = false, readsAll = seesAll, list = true } = {}) => {
-  const rows = [];
+const serve = async (act, { seesAll = false, readsAll = seesAll, list = true, page = null, empty = false, had = 0 } = {}) => {
+  const rows = Array.from({ length: had }, (_, i) => ({ id: String(i + 1), title: 'old', owner: 'bob' }));
   const sent = [];
   const server = createServer(async (req, res) => {
     let text = '';
@@ -63,11 +63,11 @@ const serve = async (act, { seesAll = false, readsAll = seesAll, list = true } =
     if (!req.url.startsWith('/notes')) return say(404, { error: 'no such page' });
     if (!who) return say(401, {});
     const id = req.url.split('/')[2];
-    if (!id && req.method === 'GET' && list) return say(200, rows.filter((r) => seesAll || r.owner === who));
+    if (!id && req.method === 'GET' && list) return say(200, page ? [...rows.filter((r) => r.owner === who), ...rows.filter((r) => r.owner !== who)].slice(0, page) : rows.filter((r) => seesAll || r.owner === who));
     if (!id && req.method === 'POST') { if (typeof body.title !== 'string') return say(400, {}); rows.push({ id: String(rows.length + 1), title: body.title, owner: who }); return say(200, rows.at(-1)); }
     const row = rows.find((r) => r.id === id);
     if (!row) return say(404, {});
-    if (req.method === 'GET') return row.owner === who || readsAll ? say(200, row) : say(404, {});
+    if (req.method === 'GET') return row.owner === who || readsAll ? say(200, row) : empty ? say(200, null) : say(404, {});
     if (req.method === 'PUT') return say(...act({ row, rows, who, body }));
     return say(405, {});
   });
@@ -144,14 +144,21 @@ app.listen({ port: 3000 });
   is('where the owner changes nothing either, it is not settled', !dead.seen.length && dead.row?.outcome === 'unclear' && /not for its owner either/.test(dead.row.reason), JSON.stringify(dead.row));
   const wide = await ask(dir, ({ rows, body }) => { for (const r of rows) r.title = body.title; return [200, {}]; });
   is('where another record changed as well, it is not settled', !wide.seen.length && wide.row?.outcome === 'unclear' && /another one changed with it/.test(wide.row.reason), JSON.stringify(wide.row));
-  const shared = await ask(dir, open, { seesAll: true });
+  const shared = await ask(project(LIST + MAKE + CHANGE), open, { seesAll: true });
   is('where the app shows the record to both, it is not settled', !shared.seen.length && shared.row?.outcome === 'unclear' && /meant to be shared/.test(shared.row.reason), JSON.stringify(shared.row));
   const paged = await ask(dir, open, { list: false });
   is('a list that does not show it is not needed where the app refuses to let the other person read it', paged.seen.length === 1 && /answers b 404/.test(paged.seen[0].message), JSON.stringify(paged.row));
   const reading = await ask(dir, open, { readsAll: true });
-  is('where the other person may read it by its id, the list says whose it is', reading.seen.length === 1 && /list shows b neither/.test(reading.seen[0].message), JSON.stringify(reading.row));
+  is('where the other person may read it by its id, as by a link that is passed on, it is not settled, whatever the list shows', !reading.seen.length && reading.row?.outcome === 'unclear' && /lets the second person read it/.test(reading.row.reason), JSON.stringify(reading.row));
+  const nothing = await ask(dir, open, { empty: true });
+  is('an empty answer to the other person keeps the record from them too', nothing.seen.length === 1, JSON.stringify(nothing.row));
+  const listed = project(LIST + MAKE + CHANGE);
+  const own = await ask(listed, open);
+  is('with no route that reads one record, a whole list of the other person says whose it is', own.seen.length === 1 && /list shows b neither/.test(own.seen[0].message), JSON.stringify(own.row));
+  const cut = await ask(listed, open, { page: 2, had: 3 });
+  is('a list that may go on past its first page does not', !cut.seen.length && cut.row?.outcome === 'unclear' && /may be longer than what it showed/.test(cut.row.reason), JSON.stringify(cut.row));
   const none = await ask(project(ONE + MAKE + CHANGE), open, { list: false, readsAll: true });
-  is('where no list says whose it is, it is not settled', !none.seen.length && none.row?.outcome === 'unclear' && /none that lists them/.test(none.row.reason), JSON.stringify(none.row));
+  is('nor where there is no list', !none.seen.length && none.row?.outcome === 'unclear' && /lets the second person read it/.test(none.row.reason), JSON.stringify(none.row));
 
   const first = await ask(dir, open, { unfollowed: 'leave' });
   is('a run that is followed by a count sends none of it, and says so', first.sent.every((q) => q.method === 'GET' || q.url === '/login') && first.row?.outcome === 'skipped' && first.row.reason.endsWith('asked last, after everything else'), JSON.stringify([first.row, first.sent.map((q) => [q.method, q.url])]));

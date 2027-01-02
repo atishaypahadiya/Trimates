@@ -36,6 +36,12 @@ const idIn = (o, param) => {
   return null;
 };
 
+// How many stand in the list that holds the record of this id.
+const lengthWith = (res, id, param) => {
+  const lists = [res.json, ...objectsIn(res.json).flatMap((o) => Object.values(o))].filter(Array.isArray);
+  return lists.find((l) => l.some((o) => o && typeof o === 'object' && !Array.isArray(o) && idIn(o, param) === id))?.length ?? Infinity;
+};
+
 // plans: [{ r, plan }]. send and each are the probe's own. told(r, outcome, why) says how it went, seen(r, requests, whose) what was proved,
 // whose: what shows that the record was not meant for both.
 export async function changeAsAnother(plans, { send, each, told, seen }) {
@@ -46,14 +52,14 @@ export async function changeAsAnother(plans, { send, each, told, seen }) {
     const ask = (method, path, as, body, form) => send({ method, path, as, ...(body ? { body, ...(form ? { form: true } : {}) } : {}) });
     const failed = (res) => (res.turned ? 'the app turned it away for the missing form token' : res.status >= 400 || !res.status ? `it answered ${res.status}` : null);
 
-    const listed = async (w) => { const o = list && objectsIn((await ask('GET', list, 'a')).json).find((q) => holds(q, w)); return o ? idIn(o, param) : null; };
-    const fresh = async () => {
+    const listed = async (w, as) => { const o = list && objectsIn((await ask('GET', list, as)).json).find((q) => holds(q, w)); return o ? idIn(o, param) : null; };
+    const fresh = async (as = 'a') => {
       const w = word();
-      const res = await ask('POST', make.path, 'a', bodyOf(make.send, w), make.form);
+      const res = await ask('POST', make.path, as, bodyOf(make.send, w), make.form);
       if (failed(res)) return { why: `the first person could make no record to change: to POST ${make.path} ${failed(res)}` };
       const answered = objectsIn(res.json);
       const mine = answered.find((o) => holds(o, w) && idIn(o, param)) ?? (answered.length && idIn(answered[0], param) ? answered[0] : null);
-      const id = mine ? idIn(mine, param) : await listed(w);
+      const id = mine ? idIn(mine, param) : await listed(w, as);
       return id === null ? { why: 'the record the first person made was not found again' } : { id, w, res };
     };
     const at = (path, id) => path.replace(LAST_ID, () => `/${encodeURIComponent(id)}`);
@@ -75,7 +81,7 @@ export async function changeAsAnother(plans, { send, each, told, seen }) {
 
     // Asked before the change, which may put the record into other hands.
     const byThem = read ? await look(first.id, 'b') : null;
-    const kept = !!byThem && !byThem.o && [403, 404].includes(byThem.res.status);
+    const kept = !!byThem && !byThem.o && ([403, 404].includes(byThem.res.status) || byThem.res.status === 200 && /^\s*(?:null|\{\s*\}|\[\s*\])?\s*$/.test(byThem.res.text));
 
     const path = at(r.path, first.id);
     const theirs = word();
@@ -85,12 +91,17 @@ export async function changeAsAnother(plans, { send, each, told, seen }) {
     if (after.o && holds(after.o, theirs)) {
       if (besideAfter.text !== beside.text) { unclear('the second person changed the record, and another one changed with it, so what the request did is not known'); return; }
       const proof = [first.res, second.res, was.res, beside.res, ...(byThem ? [byThem.res] : []), tried, after.res, besideAfter.res];
-      if (kept) { seen(r, proof, `the app answers b ${byThem.res.status} when b asks to read the record`); return; }
-      if (!list) { unclear('the second person changed a record that the first had made, and nothing shows whether the app means such records to be shared, since it lets the second person read it, or has no route that reads it, and none that lists them'); return; }
+      if (kept) { seen(r, proof, `the app ${byThem.res.status === 200 ? 'gives b nothing' : `answers b ${byThem.res.status}`} when b asks to read the record`); return; }
+      // Whoever has the link may be meant to read it and to change it, and no list would say so.
+      if (read) { unclear(`the second person changed a record that the first had made, and ${byThem.o ? 'the app lets the second person read it as well, so it may be meant to be shared' : 'what the app answered when they asked to read it did not say whether it is theirs to see'}`); return; }
+      if (!list) { unclear('the second person changed a record that the first had made, and no route that may be asked lists them, so nothing shows whether such records are meant to be shared'); return; }
+      const theirOwn = await fresh('b');
       const [ofA, ofB] = [await ask('GET', list, 'a'), await ask('GET', list, 'b')];
       if (!among(ofA, first.id) || ofB.status !== 200 || !ofB.json) { unclear('the second person changed a record that the first had made, and the list of them did not say whose records it shows'); return; }
       if (among(ofB, first.id) || among(ofB, second.id)) { unclear("the second person changed a record that the first had made, and the app's own list shows it to both, so it may be meant to be shared"); return; }
-      seen(r, [...proof, ofA, ofB], "the app's list shows b neither of them");
+      // Cut at a page, the list of b may only end before it comes to the record. It is whole where it shows what b just made and is shorter than another page that was given.
+      if (theirOwn.why || !among(ofB, theirOwn.id) || lengthWith(ofB, theirOwn.id, param) >= lengthWith(ofA, first.id, param)) { unclear('the second person changed a record that the first had made, and their list does not show it, but may be longer than what it showed'); return; }
+      seen(r, [...proof, theirOwn.res, ofA, ofB], "the app's list shows b neither of them");
       return;
     }
     // A request that changes nothing for its owner either says nothing of who may.
