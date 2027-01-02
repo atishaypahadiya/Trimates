@@ -12,6 +12,7 @@ import { noLongerInDoubt, type SeenLive } from './live-proof.js';
 import { countedAgainOf, type CountProof, countProofOf } from './count-again.js';
 import { sizesOf, type Weighed, weighedOf } from './sizes.js';
 import type { StandsIn } from './stands-in.js';
+import { FAILED_AT, type FailedAt, VM_STAGES, type VmStage } from './vm.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
 // What Trimates keeps of a run in ~/.trimates/runs/<id>/record.json, so a stopped or crashed run can be
@@ -38,6 +39,17 @@ export type LockSaid = { read?: true | string; try?: true | string };
 export const ANSWERS = ['taken', 'left', 'not-asked'] as const;
 export type OfferSaid = { changes: string; why: string; answer: (typeof ANSWERS)[number]; reason?: string; check?: string };
 export type RecordChange = { kind: 'fix' | 'offer'; held: boolean; mends: { inspector: Inspector; rule: string; file: string; line?: number; print?: string; app?: string }[]; commit?: string; patch?: string; before: Measure; after?: Measure; may?: Beside[]; lock?: LockSaid; offer?: OfferSaid };
+// Who started it: /run typed by the person, a request the model took up, or a program that calls Trimates' own code.
+export const STARTED_BY = ['command', 'chat', 'program'] as const;
+export type StartedBy = (typeof STARTED_BY)[number];
+// part: at least one check gave nothing or only some of it. cut-off: Trimates ended before the run did.
+const ENDINGS = ['result', 'part', 'nothing', 'stopped', 'cut-off'] as const;
+// Left out wherever it is not settled: an app that did not start may be its own fault or Trimates'.
+const FAULTS = ['person', 'mac', 'trimates'] as const;
+export type Ended = { how: (typeof ENDINGS)[number]; fault?: (typeof FAULTS)[number]; why?: string };
+// for: what it was made for, as its folder is named. up: the app answered. ms: from asking for it until it was gone.
+export type VmRan = { for: string; app?: string; ms: number; steps: { step: VmStage; ms: number }[]; up: boolean; failed?: FailedAt };
+// trimates: its version.
 // proved: the VM's proof finished, so its findings' proof can be reused. control: what a fix run's reproofs
 // compare against, recorded by the proving VM. chain: the commits of the fixes that held, in order, and
 // fixHead the last of them, whether or not a branch was made.
@@ -55,6 +67,10 @@ export type RunRecord = {
   pid: number;
   startedAt: string;
   updatedAt: string;
+  trimates?: string;
+  by?: StartedBy;
+  ended?: Ended;
+  vms?: VmRan[];
   proved?: boolean;
   partial?: string;
   findings: RecordFinding[];
@@ -83,6 +99,7 @@ const STATES: readonly RunState[] = ['running', 'finished', 'stopped', 'continue
 export const MAX_FINDINGS = 500;
 const APP_DIR = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._@/-]{0,200}$/;
 export const MAX_ROUTES = 20;
+const MAX_VMS = 200;
 const MAX_REASONS = 10;
 export const MAX_MESSAGE = 600;
 const MAX_REASON = 500;
@@ -330,6 +347,22 @@ function findingOf(v: unknown): RecordFinding | undefined {
   };
 }
 
+const oneOfThese = <T extends string>(list: readonly T[], v: unknown) => list.find((x) => x === v);
+const lasted = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 24 * 3600_000;
+function endedOf(v: unknown): Ended | undefined {
+  const e = obj(v);
+  const [how, fault, why] = [oneOfThese(ENDINGS, e.how), oneOfThese(FAULTS, e.fault), said(e.why, MAX_REASON)];
+  return how && { how, ...(fault ? { fault } : {}), ...(why ? { why } : {}) };
+}
+function vmRanOf(v: unknown): VmRan[] {
+  const r = obj(v);
+  const name = said(r.for, 80);
+  if (!name || !lasted(r.ms) || !Array.isArray(r.steps)) return [];
+  const steps = r.steps.slice(0, MAX_VMS).flatMap((x) => { const s = obj(x); const step = oneOfThese(VM_STAGES, s.step); return step && lasted(s.ms) ? [{ step, ms: s.ms }] : []; });
+  const failed = oneOfThese(FAILED_AT, r.failed);
+  return [{ for: name, ...(typeof r.app === 'string' && APP_DIR.test(r.app) ? { app: r.app } : {}), ms: r.ms, steps, up: r.up === true, ...(failed ? { failed } : {}) }];
+}
+
 export function readRecord(home: string, id: string): RunRecord | { error: string } {
   if (!RUN_ID.test(id)) return { error: `${oneLine(id).slice(0, 40)} is not a run id` };
   let text: string;
@@ -354,6 +387,7 @@ export function readRecord(home: string, id: string): RunRecord | { error: strin
   const control = typeof c.salt === 'string' && SALT.test(c.salt) && baselines && left ? { salt: c.salt, left, baselines, ...(checksBefore(c.checks) ? { checks: checksBefore(c.checks)! } : {}), ...(weighedOf(c.sizes) ? { sizes: weighedOf(c.sizes)! } : {}) } : undefined;
   const changes = Array.isArray(r.changes) ? r.changes.slice(0, MAX_FINDINGS).flatMap((x) => changeOf(x) ?? []) : undefined;
   const chain = Array.isArray(r.chain) && r.chain.every((x) => typeof x === 'string' && COMMIT.test(x)) ? (r.chain as string[]).slice(0, 100) : undefined;
+  const vms = Array.isArray(r.vms) ? r.vms.slice(0, MAX_VMS).flatMap(vmRanOf) : [];
   return {
     version: 1,
     id,
@@ -368,6 +402,10 @@ export function readRecord(home: string, id: string): RunRecord | { error: strin
     pid: r.pid as number,
     startedAt: r.startedAt,
     updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : r.startedAt,
+    ...(typeof r.trimates === 'string' && /^[\w.+-]{1,60}$/.test(r.trimates) ? { trimates: r.trimates } : {}),
+    ...(oneOfThese(STARTED_BY, r.by) ? { by: oneOfThese(STARTED_BY, r.by)! } : {}),
+    ...(endedOf(r.ended) ? { ended: endedOf(r.ended)! } : {}),
+    ...(vms.length ? { vms } : {}),
     ...(r.proved === true ? { proved: true } : {}),
     ...(said(r.partial, MAX_REASON) ? { partial: said(r.partial, MAX_REASON)! } : {}),
     findings: r.findings.slice(0, MAX_FINDINGS).flatMap((f) => findingOf(f) ?? []),
@@ -410,6 +448,11 @@ export function allRecords(home: string): { records: RunRecord[]; unreadable: nu
     } else records.push(r);
   }
   return { records: records.sort((a, b) => b.startedAt.localeCompare(a.startedAt)), unreadable };
+}
+
+// A run whose Trimates was killed cannot say so itself. Its state stays, since it is what lets the run be continued.
+export function closeCut(home: string, env: NodeJS.ProcessEnv): void {
+  for (const r of allRecords(home).records) if (r.state === 'running' && !r.ended && !isLive(r)) writeRecord(home, { ...r, ended: { how: 'cut-off' } }, env);
 }
 
 const unreadText = (n: number) => (n ? ` ${n} run ${n === 1 ? 'record' : 'records'} could not be read.` : '');

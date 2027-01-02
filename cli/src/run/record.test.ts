@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { findingKey, readRecord, reuseProof, RUNNING, type RunRecord, toContinue, writeRecord } from './record.js';
+import { closeCut, findingKey, readRecord, reuseProof, RUNNING, type RunRecord, toContinue, writeRecord } from './record.js';
 import type { PartResult } from './types.js';
 
 const dirs: string[] = [];
@@ -108,6 +108,27 @@ describe('a run record', () => {
     const read = (branch: string) => (writeRecord(home, base({ branch }), {}), (readRecord(home, 'abcdefgh') as RunRecord).branch);
     for (const b of ['trimates/abcdefgh', 'trimates/kerckhoffs/abcdefgh']) expect(read(b)).toBe(b);
     for (const b of ['main', 'trimates/erlang/abcdefgh', 'trimates/abcdefgh/x']) expect(read(b)).toBeUndefined();
+  });
+
+  it('keeps which Trimates ran, who started it, how it ended and what each VM took, and drops what does not read back', () => {
+    const home = temp();
+    const vms = [{ for: 'proof', app: 'apps/api', ms: 61_000, steps: [{ step: 'vm' as const, ms: 40_000 }, { step: 'start' as const, ms: 21_000 }], up: true }, { for: 'reproof-1', ms: 5_000, steps: [], up: false, failed: 'machine' as const }];
+    const more = { trimates: '0.6.0', by: 'command' as const, ended: { how: 'part' as const, fault: 'mac' as const, why: 'the VM did not start' }, vms };
+    expect(writeRecord(home, base(more), {})).toBeUndefined();
+    expect(readRecord(home, 'abcdefgh')).toMatchObject(more);
+    writeRecord(home, base({ trimates: 7, by: 'somebody', ended: { how: 'well' }, vms: [{ for: 'proof', ms: -1 }, 'x'] } as unknown as Partial<RunRecord>), {});
+    for (const k of ['trimates', 'by', 'ended', 'vms']) expect(readRecord(home, 'abcdefgh')).not.toHaveProperty(k);
+  });
+
+  it('says of a run whose Trimates is gone that it was cut off, once, and leaves every other as it is', () => {
+    const home = temp();
+    writeRecord(home, base({ state: 'running' }), {});
+    writeRecord(home, base({ id: 'bbbbbbbb', state: 'running', pid: process.ppid }), {});
+    writeRecord(home, base({ id: 'cccccccc', state: 'finished' }), {});
+    closeCut(home, {});
+    expect(['abcdefgh', 'bbbbbbbb', 'cccccccc'].map((id) => (readRecord(home, id) as RunRecord).ended?.how)).toEqual(['cut-off', undefined, undefined]);
+    expect((readRecord(home, 'abcdefgh') as RunRecord)).toMatchObject({ state: 'running', updatedAt: '2026-12-20T10:01:00.000Z' });
+    expect(toContinue(home, '/p/shop', 'abcdefgh')).toMatchObject({ record: { id: 'abcdefgh' } });
   });
 
   it('marks what is in a test or an example, and gives it the places that the findings of the app leave', () => {

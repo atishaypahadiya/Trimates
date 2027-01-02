@@ -66,9 +66,11 @@ function readStart(x: unknown): VmStart | undefined {
   const out: VmStart = { ...(port ? { port } : {}), ...(status ? { status } : {}), ...(path ? { path } : {}), ...(address ? { address } : {}), ...(attempts !== undefined ? { attempts } : {}), ...(added?.length ? { added } : {}), ...(needs?.length ? { needs } : {}), ...(s.alone === true ? { alone: true as const } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
+export const FAILED_AT = ['machine', 'wall', 'provision', 'install', 'tool', 'run', 'stopped'] as const;
+export type FailedAt = (typeof FAILED_AT)[number];
 // printed: the project's own words, or past the install the VM's log's, hidden in, for a reason Trimates could not read or could read only in part.
 // Apart from error, which is Trimates' own words alone, so that whoever says them marks them as the project's.
-export type VmFailure = { error: string; printed?: string; stage?: 'machine' | 'wall' | 'provision' | 'install' | 'tool' | 'run' | 'stopped'; vm?: VmMade; log?: string };
+export type VmFailure = { error: string; printed?: string; stage?: FailedAt; vm?: VmMade; log?: string };
 
 // Colour codes whole: with only the escape gone, the rest of one stands before the word a line begins with.
 const printable = (s: string) => s.replace(ANSI, '').replace(/[^\x20-\x7e]/g, '').slice(0, 400);
@@ -335,7 +337,8 @@ function killGroup(pid: number, signal: NodeJS.Signals) {
 }
 
 // Where a VM run is, as the launcher says it: making the VM, installing, starting the app, probing.
-export type VmStage = 'vm' | 'install' | 'start' | 'probe' | 'count' | 'checks';
+export const VM_STAGES = ['vm', 'install', 'start', 'probe', 'count', 'checks'] as const;
+export type VmStage = (typeof VM_STAGES)[number];
 const STAGE_SAID: Record<string, VmStage> = { provision: 'vm', install: 'install', run: 'start', probe: 'probe', count: 'count', checks: 'checks' };
 
 export type VmRequest = {

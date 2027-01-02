@@ -1,3 +1,4 @@
+import { version } from '../version.js';
 import { WHO_NEEDS } from '../run/lock.js';
 import type { RunRecord } from '../run/record.js';
 import { randomBytes } from 'node:crypto';
@@ -484,6 +485,25 @@ describe('worktreeGit', () => {
   });
 });
 
+describe('what the record of a run says of the run itself', () => {
+  const kept = (home: string, id: string) => JSON.parse(readFileSync(join(home, '.trimates', 'runs', id, 'record.json'), 'utf8')) as RunRecord;
+  it('says which Trimates ran, that a program started it, and that it came to a result', async () => {
+    const made = setup({ erlang: 'none', kerckhoffs: { report: report1([]), exit: 0 } });
+    const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+    const r = kept(made.home, outcome.run!.plan.id);
+    expect(r).toMatchObject({ trimates: version(), by: 'program' });
+    expect(r.ended).toEqual({ how: 'result' });
+  }, 30_000);
+  it('says that the person typed it, and that a part could not be done and why', async () => {
+    const made = setup({ kerckhoffs: { exit: 70, lines: ['x'] } });
+    const { outcome } = await start({ ...made.ctx, by: 'command' }, { inspectors: ['kerckhoffs', 'erlang'] });
+    const r = kept(made.home, outcome.run!.plan.id);
+    expect(r.by).toBe('command');
+    expect(r.ended).toMatchObject({ how: 'part', why: expect.stringContaining('The security check failed') });
+    expect(r.ended).not.toHaveProperty('fault');
+  }, 30_000);
+});
+
 describe('start_run where tests and examples hold issues', () => {
   const at = (check: string, file: string) => ({ check, severity: 'error' as const, file, line: 1, message: 'm.' });
   it("counts the app's alone, marks the others in the record, and says so to the model", async () => {
@@ -926,6 +946,8 @@ describe('start_run proving on a copy', () => {
     ctx.signal = stop.signal;
     const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
     expect(outcome.run!.stopped).toEqual({ phase: 'prove', vms: [{ name: 'trimates-t', gone: true }] });
+    const rec = JSON.parse(readFileSync(join(ctx.inspectors!.trimatesHome, 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
+    expect([rec.ended, rec.vms![0]!.failed]).toEqual([{ how: 'stopped', fault: 'person' }, 'stopped']);
     const done = await start(withProver({}, prover({ appStarted: true, probeExit: 1, report: LIVE, vm: { name: 'trimates-u', gone: true } }).p).ctx, { inspectors: ['kerckhoffs'] });
     expect(done.outcome.run!.stopped).toBeUndefined();
   });
@@ -940,7 +962,9 @@ describe('start_run proving on a copy', () => {
     const { ctx } = withProver({}, p);
     const steps: string[] = [];
     ctx.progress = (u) => u.run.step && steps.at(-1) !== `${u.run.phase} ${u.run.step}` && steps.push(`${u.run.phase} ${u.run.step}`);
-    await start(ctx, { inspectors: ['kerckhoffs'] });
+    const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
+    const { vms } = JSON.parse(readFileSync(join(ctx.inspectors!.trimatesHome, 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
+    expect(vms!.map((v) => [v.for, v.up, v.failed, v.steps.map((s) => s.step)])).toEqual([['proof', true, undefined, ['vm', 'install', 'start', 'probe', 'checks']]]);
     expect(steps).toEqual(['prove making the VM', 'prove installing', 'prove starting the app', 'prove probing', "prove running the project's own tests and CI steps"]);
   });
 

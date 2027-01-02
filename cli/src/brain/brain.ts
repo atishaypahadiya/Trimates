@@ -42,6 +42,8 @@ export interface Brain {
   // Whether this brain's tools may only read: the talking session of a login that also fixes changes nothing
   // itself, and starts runs, which ask first.
   readonly readsOnly?: boolean;
+  // Whether its calls are the person's own typed command, with no model asked.
+  readonly typed?: boolean;
   // How many tokens the model can be sent, where the provider says; undefined where it does not.
   contextWindow?(signal?: AbortSignal): Promise<number | undefined>;
   // Yields the reply as it arrives. Throws a BrainError. With tools, the reply may end in tool calls.

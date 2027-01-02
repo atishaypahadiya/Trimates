@@ -39,7 +39,8 @@ import { answerUnseen, withoutAsked } from '../run/unasked.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
 import { oneOf, withFixes } from '../run/one-of.js';
-import { findingKey, type FindingTrail, recordedFindings, reuseProof, type RecordChange, RUN_ID, RUNNING, type RunRecord, toContinue, unkeptOf, writeRecord } from '../run/record.js';
+import { version } from '../version.js';
+import { closeCut, type Ended, type VmRan, findingKey, type FindingTrail, recordedFindings, reuseProof, type RecordChange, RUN_ID, RUNNING, type RunRecord, toContinue, unkeptOf, writeRecord } from '../run/record.js';
 import { type SavedRecipe, saveRecipes } from '../run/recipe-saved.js';
 import { saveStartCommand, saveStartCommands } from '../run/recipe.js';
 import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
@@ -309,6 +310,17 @@ function pagesForModel(r: InspectorResult, fixing: boolean): string {
   const { door, failed, turnedAway, held, left } = pages;
   const not = [door.length && `${door.length} ask for a sign-in`, failed.length && `${failed.length} did not open`, turnedAway && `${turnedAway.join(', ')}, since the app turned away Trimates' requests for a while`, left.acts && `${left.acts} may do more than show a page`, left.more && `${left.more} are past the most it opens or one more of a kind`, left.time && `${left.time} had no time left`].filter(Boolean);
   return `Pages read: ${pages.read.join(', ')}.${not.length ? ` Not read: ${not.join('; ')}.` : ''}${held ? ` These tried to send something, which was held back, so they may look half empty: ${held.join(', ')}.` : ''}${edits ? ` The user sees the edits for some findings. ${edits} Do not put them in yourself unless the user asks.` : ''}`;
+}
+
+// Only what a VM's own failure settles is put down to the Mac or to Trimates: why an app did not start is often neither.
+function endingOf(parts: PartResult[], vms: VmRan[], stopped: boolean): Ended {
+  if (stopped) return { how: 'stopped', fault: 'person' };
+  const asked = parts.filter((p) => !p.nothing);
+  const less = asked.flatMap((p) => p.couldntTest ?? p.unproved ?? p.unfinished ?? p.partial ?? [])[0];
+  if (less === undefined) return { how: 'result' };
+  const failed = asked.some((p) => p.unproved) ? vms.at(-1)?.failed : undefined;
+  const fault = failed === 'machine' || failed === 'provision' ? 'mac' : failed === 'wall' || failed === 'tool' ? 'trimates' : undefined;
+  return { how: asked.every((p) => p.couldntTest) ? 'nothing' : 'part', ...(fault ? { fault } : {}), why: less };
 }
 
 // The counts said of each part take in all it read, so what is not the app's is named.
@@ -830,12 +842,15 @@ export const startRun: Tool = {
       Object.assign(record, change, { updatedAt: new Date().toISOString() });
       notKept ??= writeRecord(trimatesHome!, record, ctx.env);
     };
+    // A copy turned another way shares the list, so each VM stands in one.
+    for (const p of provings) p.ran = [];
     if (repo && trimatesHome) {
+      closeCut(trimatesHome, ctx.env);
       const now = new Date().toISOString();
-      record = { version: 1, id, folder: target, repo: repo.root, head: repo.head, ...(proving ? { start: proving.start } : {}), inspectors: requested, fix, phase: 'plan', state: 'running', pid: process.pid, startedAt: now, updatedAt: now, findings: [], ...(from ? { continues: from.id } : {}) };
+      record = { version: 1, id, folder: target, repo: repo.root, head: repo.head, ...(proving ? { start: proving.start } : {}), inspectors: requested, fix, phase: 'plan', state: 'running', pid: process.pid, startedAt: now, updatedAt: now, trimates: version(), by: ctx.by ?? 'program', findings: [], ...(from ? { continues: from.id } : {}) };
       RUNNING.add(id);
       save({});
-      if (from) writeRecord(trimatesHome, { ...from, state: 'continued', continuedBy: id }, ctx.env);
+      if (from) writeRecord(trimatesHome, { ...from, ended: from.ended ?? { how: 'cut-off' }, state: 'continued', continuedBy: id }, ctx.env);
     }
     if (itten && chromium) {
       const ready = await installNeeded(ctx, chromium);
@@ -1581,7 +1596,8 @@ export const startRun: Tool = {
     const all = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
     const found = all.filter((f) => !f.standsIn);
     const stopped = ctx.signal.aborted;
-    save({ state: stopped ? 'stopped' : 'finished', ...(stopped ? {} : { phase: 'result' }), findings: recordedFindings(done, trailOf), ...(branch ? { branch } : {}), ...(fixHead ? { fixHead, chain } : {}), ...(changes.length ? { changes } : {}) });
+    const ran = provings.flatMap((p) => p.ran ?? []);
+    save({ state: stopped ? 'stopped' : 'finished', ended: endingOf(done, ran, stopped), ...(ran.length ? { vms: ran } : {}), ...(stopped ? {} : { phase: 'result' }), findings: recordedFindings(done, trailOf), ...(branch ? { branch } : {}), ...(fixHead ? { fixHead, chain } : {}), ...(changes.length ? { changes } : {}) });
     if (record && !notKept && unkeptOf(record)) shown.push(`The record of this run keeps ${record.findings.length - unkeptOf(record)} of its ${record.findings.length} findings: what was fixed, then the most serious${all.some((f) => f.standsIn) ? ', with those in tests and examples last' : ''}. A run that continues it, and questions about it, know of those only.`);
     if (notKept) shown.push(`Trimates could not keep the run's record, so it cannot be continued or explained later: ${notKept}.`);
     const fixed = fixing ? fixesForModel(fixing, fixedBy, done, branch, proven, patched, fixNotes, crossChecks, compared, ctx) : [];

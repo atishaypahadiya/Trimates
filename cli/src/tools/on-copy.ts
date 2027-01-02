@@ -16,6 +16,7 @@ import { commitFiles, type CommitFiles } from '../run/commit-files.js';
 import { inCommit, joinSeen, type Places } from '../run/seen-places.js';
 import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
+import type { VmRan } from '../run/record.js';
 import { otherApp, probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
 import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf, MADE_UP } from '../run/full-strength.js';
@@ -75,7 +76,7 @@ export type ProvingApp = { dir: string; key: string; from: string; guess: boolea
 // which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
 // turns: the settings whose other value the copy may be started with once more, by name, as the question says.
 // answered: what answered on the copy, once something did. notUp: why nothing did, as the person was told it.
-export type Proving = { places?: Places; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
+export type Proving = { places?: Places; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; ran?: VmRan[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
 type TryModel = { name: string; brain: Brain };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
@@ -241,7 +242,9 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   // A reproof's probe is the check that the fix holds.
   const of = proving.app?.label ? `${proving.app.label}: ` : '';
   let checksBegan: number | undefined;
+  let stages: { step: VmStage; at: number }[] = [];
   const onStage = (s: VmStage) => {
+    stages.push({ step: s, at: Date.now() });
     if (s === 'checks' || s === 'count') checksBegan ??= Date.now();
     proving.step?.(`${of}${s === 'probe' && plans ? 'trying the locks' : s === 'probe' && name !== 'proof' ? (name.startsWith('again-') ? 'asking the copy again' : 'checking the fix') : STEP_SAID[s]}`);
   };
@@ -266,9 +269,12 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
     const began = Date.now();
     checksBegan = undefined;
     lookedMs = 0;
+    stages = [];
     const r = await proving.prover.run({ bundle, sha: at.head, dir: rel, recipe: named(recipe), tool: proving.tool, ...(name === 'proof' ? { log: true as const } : {}), ...(control ? { control } : {}), ...(addresses ? { addresses } : {}), ...(carry?.routes.length ? { carry } : {}), ...(timed ? { look: timed } : {}), ...(plans ? { plans } : {}), ...(counting && recipe.services?.includes('postgres') ? { mark: randomBytes(16).toString('hex'), count: counting.count, ...(counting.people ? { accounts: counting.people } : {}) } : {}), ...(checks ? { checks } : {}), ...(proving.base ? { secrets: { at: proving.base, located: located.map((l) => ({ ...l, file: posix.join(rel, l.file) })) } } : {}), out: to, env: ctx.env, home: ctx.home, avoid: proving.avoid, signal: ctx.signal, onStage });
     proving.step?.(undefined);
     if (r.vm) (proving.made ??= []).push(r.vm);
+    const over = Date.now();
+    (proving.ran ??= []).push({ for: name, ...(proving.app ? { app: proving.app.dir } : {}), ms: over - began, steps: stages.map(({ step, at: from }, i) => ({ step, ms: (stages[i + 1]?.at ?? over) - from })), up: !('error' in r) && r.appStarted, ...('error' in r && r.stage ? { failed: r.stage } : {}) });
     // A VM that got as far as starting the app is a measure of how long the next one takes, less the project's checks,
     // whose time the question says apart, and less the reading of its pages.
     if (home && name === 'proof' && !('error' in r)) recordVmTime(home, (checksBegan ?? Date.now()) - began - lookedMs);

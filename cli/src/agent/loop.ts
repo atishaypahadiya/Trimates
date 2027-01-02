@@ -85,7 +85,7 @@ export async function runTurn(options: { brain: Brain; system: (cwd: string) => 
       calls.map(async (call): Promise<ToolResult> => {
         events.toolStart(call, toolLabel(call, ctx));
         const permit = ctx.permit && permitOfCall(ctx.permit, call.id);
-        const own: ToolContext = { ...ctx, ...(permit ? { permit } : {}), ...(brain.readsOnly ? { readsOnly: true } : {}), ...(written && call.id === calls[0]!.id ? { fromText: true } : {}), ...(events.toolProgress ? { progress: (u) => events.toolProgress!(call, u) } : {}) };
+        const own: ToolContext = { ...ctx, ...(permit ? { permit } : {}), ...(brain.readsOnly ? { readsOnly: true } : {}), by: brain.typed ? 'command' : 'chat', ...(written && call.id === calls[0]!.id ? { fromText: true } : {}), ...(events.toolProgress ? { progress: (u) => events.toolProgress!(call, u) } : {}) };
         const { outcome, forModel } = await runTool(call, own);
         events.toolEnd(call, outcome);
         return { id: call.id, name: call.name, output: forModel, ...(outcome.isError ? { isError: true } : {}) };

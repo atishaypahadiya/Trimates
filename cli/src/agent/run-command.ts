@@ -38,6 +38,7 @@ export function withoutModel(brain: Brain, input: Record<string, unknown>): Brai
   return {
     provider: brain.provider,
     model: brain.model,
+    typed: true,
     listModels: (signal) => brain.listModels(signal),
     withModel: (model) => withoutModel(brain.withModel(model), input),
     async *stream(_system, messages) {
