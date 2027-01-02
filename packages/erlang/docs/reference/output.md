@@ -61,9 +61,14 @@ finding/1, Erlang's extension. The erlang object of a finding/1 written by Erlan
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `says` | object | no | The message in its parts, where it holds more than what was found. It is there for a program, which then looks for no words. |
+| `says.plain` | string | yes | What was found, without the doubt around it and without what is said of other places. |
+| `says.others` | string | no | What is said of the other places, as it stands at the end of the message. |
+| `lacks` | array | no | For no-timeout on pg: the limits its config does not set. |
 | `same` | array | no | The other places of the project with the same fault, which are one report with this one: each as it would have been reported alone. |
 | `same[].fingerprint` | string | yes | |
 | `same[].message` | string | yes | |
+| `same[].says` | object | no | As says above, for this place. |
 | `same[].locations` | array | yes | |
 | `same[].endpoints` | array | no | |
 | `same[].fix` | object | no | As fix below, for this place. |
