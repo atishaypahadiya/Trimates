@@ -36,6 +36,15 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
           HOMEBREW_NO_INSTALL_CLEANUP: 1
+      # Without a Postgres the tests of the counting are skipped, and nobody sees that they were. A path that is not there fails them.
+      - run: |
+          brew install postgresql@17
+          echo "TRIMATES_POSTGRES=$(brew --prefix postgresql@17)/bin" >> "$GITHUB_ENV"
+          echo "TRIMATES_PSQL=$(brew --prefix postgresql@17)/bin/psql" >> "$GITHUB_ENV"
+        if: matrix.part == 2
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
       - run: npm ci
       - run: npm run typecheck -w cli
         if: matrix.part == 2
