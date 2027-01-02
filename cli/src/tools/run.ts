@@ -136,7 +136,7 @@ function filesIn(target: string, home: string): ProjectFiles | undefined {
 export const VM_SIZE = '2 CPUs and 4 GiB';
 
 const MEASURES = 'To see whether a design fix holds, Trimates opens the fixed page from the VM in a hidden browser on this Mac. For that it opens one port on 127.0.0.1, only while it measures, and the VM gets no way back to this Mac.';
-const ELSEWHERE = "Trimates also fixes the same mistake on pages it didn't open, and tells you how many.";
+const ELSEWHERE = "Trimates also fixes the same mistake on pages it didn't open, and tells you how many. The VM that tests the design fixes may take longer.";
 
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.

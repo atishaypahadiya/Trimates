@@ -724,6 +724,7 @@ describe('a stopped run', () => {
 
   it('marks no offer that was left out as something that went wrong', () => {
     const said = ['1 offer was left out and is on no branch: unbounded-query at a.js:1.', 'To be asked again, ask for the fixes again.', 'The last commit is no longer the one check abcdefgh read, so being asked again takes a new check.'];
+    said.push('Trimates wrote a lock into itten.system.json, in a commit of its own', 'Trimates wrote locks into trimates.test.js, in the commit of the fix it belongs to');
     const shown = text(reportLines({ parts: [], plan: PLAN, notes: [...said, 'Another thing went wrong'] }, 260));
     expect(shown.filter((l) => /^[●✗] /.test(l))).toEqual([...said.map((n) => `● ${n}`), '✗ Another thing went wrong']);
   });
