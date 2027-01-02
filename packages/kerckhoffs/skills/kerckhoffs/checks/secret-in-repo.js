@@ -127,8 +127,15 @@ const EMPTIED = 'Leave the value empty there, say in the file how to make a key 
 // The lines with a key's own letters left out, which are random and at times spell a word like ssh. Every other line of it
 // stays, and so does what stands beside the key.
 function pastKey(lines, at) {
-  const end = lines.findIndex((l, i) => i >= at && /-----END [A-Z0-9 ]+-----/.test(l));
-  return lines.map((l, i) => (i > at && i < end && /^\s*[A-Za-z0-9+/]+={0,2}\s*$/.test(l) ? '' : l));
+  const LETTERS = /^\s*[A-Za-z0-9+/]+={0,2}\s*$/;
+  // On one line, with its breaks written out as \n.
+  const inLine = (l) => l.replace(/(-----BEGIN [A-Z0-9 ]+-----)(.*?)(?=-----END )/g, (_, head, body) => head + body.split(/(\\r|\\n|\s)/).filter((p) => !LETTERS.test(p)).join(''));
+  const own = lines.map((l, i) => (i === at ? inLine(l) : l));
+  const deep = (l) => /^\s*/.exec(l)[0].length;
+  // Where no end is found before another key or before the text stands less far in, it is not known how far this one goes.
+  let end = at;
+  if (!/-----END /.test(lines[at])) do end++; while (end < lines.length && !/-----(?:BEGIN|END) /.test(lines[end]) && (!lines[end].trim() || deep(lines[end]) >= deep(lines[at])));
+  return /-----END /.test(lines[end] ?? '') ? own.map((l, i) => (i > at && i < end && LETTERS.test(l) ? '' : l)) : own;
 }
 // Whether the key at this line of a CI workflow is given to a job that runs
 // tests and puts nothing in place: { why }, or null.
