@@ -51,7 +51,22 @@ describe("the proving VM's settings", () => {
     expect(guest.indexOf('phase addresses shipped_addresses')).toBeLessThan(guest.indexOf('egress_report\n}'));
     const launch = read('host/launch.sh');
     expect(launch).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/addresses\.mjs \/opt\/vmrun\/addresses\.mjs$/m);
-    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json count\.json accounts\.json; do$/m);
+    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json count\.json accounts\.json last\.json; do$/m);
+  });
+
+  it('asks the writes nothing could follow after all else that asks the app, in a call of their own, and only where some are left', () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toContain('args+=(--in-copy "$word" --unfollowed-writes leave)');
+    expect(guest).toContain('late+=(--in-copy "$word" --unfollowed-writes only)');
+    const at = guest.indexOf('/opt/vmrun/tool/"${late[@]}"');
+    for (const before of ['/opt/vmrun/tool/"${args[@]}"', '/opt/vmrun/control.mjs more', '/opt/vmrun/control.mjs sizes', '/opt/vmrun/count.mjs "$live.own"']) expect(guest.indexOf(before)).toBeLessThan(at);
+    expect(at).toBeLessThan(guest.indexOf('systemctl stop trimates-app 2>/dev/null || true\n  # They judge a fix'));
+    // The reason Kerckhoffs gives such a row, word for word, here and where the two reports are joined.
+    const why = 'so a write to it is asked last, after everything else';
+    expect(guest).toContain(why);
+    expect(readFileSync(new URL('../../../packages/kerckhoffs/checks/live.js', import.meta.url), 'utf8')).toContain(why);
+    expect(readFileSync(new URL('./last-writes.ts', import.meta.url), 'utf8')).toContain(why);
+    expect(guest).toContain('hidden_json /srv/probe/last.json "$OUT/last.json"');
   });
 
   it('tries claims last, as the probe’s user, when the outside is long shut, and never beside a fix', () => {

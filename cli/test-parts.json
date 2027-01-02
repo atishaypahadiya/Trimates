@@ -188,6 +188,7 @@
     "src/ui/tools.test.tsx",
     "src/ui/trust.test.tsx",
     "src/ui/typing-ahead.test.tsx",
-    "src/ui/window.test.ts"
+    "src/ui/window.test.ts",
+    "src/run/last-writes.test.ts"
   ]
 }

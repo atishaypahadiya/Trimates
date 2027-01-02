@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { AccountsInput } from './accounts.js';
 import type { ControlInput } from './control.js';
 import type { CountInput } from './count.js';
+import { joinLast } from './last-writes.js';
 import type { PlansInput } from './plan.js';
 import { type CheckResult, readCheckResults } from './project-checks.js';
 import { gitHubLeftSaid, gitHubPrivateSaid } from './github-deps.js';
@@ -20,7 +21,7 @@ import { ANSI, errorLine, lastLines, logLines } from '../../vmrun/guest/reasons.
 export const LAUNCHER = fileURLToPath(new URL('../../vmrun/host/launch.sh', import.meta.url));
 // The app listens here inside the VM, told by PORT; nothing outside the VM can reach it.
 export const APP_PORT = 3000;
-export const RUN_MINUTES = 25;
+export const RUN_MINUTES = 30;
 const RUN_TIMEOUT_MS = RUN_MINUTES * 60_000;
 const PLANS_MS = 10 * 60_000;
 export const ACCOUNTS_MINUTES = 3;
@@ -519,7 +520,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (wall?.holds !== true) return done({ error: 'the VM says its wall did not hold', stage: 'wall' });
       const probeExit = Number.isInteger(parsed.probeExit) ? (parsed.probeExit as number) : null;
       const took = (Array.isArray(parsed.phases) ? parsed.phases : []).find((p: unknown) => (p as { name?: unknown } | null)?.name === 'probe') as { ms?: unknown } | undefined;
-      const report = readOut(join(r.out, 'probe.json'));
+      const report = joinLast(readOut(join(r.out, 'probe.json')), readOut(join(r.out, 'last.json')));
       const control = readOut(join(r.out, 'control.json'));
       const addresses = readOut(join(r.out, 'addresses.json'));
       const plans = readOut(join(r.out, 'plans.json'));

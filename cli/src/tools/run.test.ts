@@ -654,7 +654,7 @@ describe('start_run proving on a copy', () => {
       const { outcome } = await start(ctx, { inspectors: ['kerckhoffs'] });
       const facts = Object.fromEntries(asked[0]!.facts!);
       expect(facts.Runs).toContain("; if it does not start, Trimates tries again following the project's Dockerfile (Dockerfile, line 7), in a fresh VM");
-      expect(facts.Costs).toContain('up to 25 minutes more if it does not start at first');
+      expect(facts.Costs).toContain('up to 30 minutes more if it does not start at first');
       expect(asked[0]!.command).toContain('npm ci; npm run build; node dist/main.js (in another VM, if it did not start)');
       expect(asked).toHaveLength(1);
       expect(seen.map((s) => s.request.recipe.start)).toEqual(['npm start', 'node dist/main.js']);
@@ -918,12 +918,13 @@ describe('start_run proving on a copy', () => {
     const said = Object.fromEntries(facts!);
     expect(said.Runs).toBe("the security check (Kerckhoffs), read-only, then npm start (node server.js) in a fresh VM that can't reach this Mac");
     expect(said.Changes).toBe('TRIMATES.md gets the start command; nothing else in your folder');
-    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 25 minutes), and 2 CPUs and 4 GiB while the VM runs');
+    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 30 minutes), and 2 CPUs and 4 GiB while the VM runs');
     const { reason } = asked[0]!;
     expect(reason).toContain("To prove what it finds in the security check (Kerckhoffs), Trimates copies that commit into a fresh Lima VM on this Mac, with no folder of this Mac mounted and no port forwarded to it.");
     // GPT review of 097691c6, findings 2 and 7: the builds and what the VM itself downloads were left out.
     expect(reason).toContain("The VM is Ubuntu's own image, from cloud-images.ubuntu.com, and before any of the project goes in it downloads git, a compiler and other system packages from Ubuntu's package servers, and Node from nodejs.org, with Corepack from npm when that Node has none.");
-    expect(reason).toContain("installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only the npm and yarn registries, then blocks everything outbound, starts the app with its start command and probes it. Settings the app needs get made-up values, never yours. The VM is deleted when the run ends.");
+    expect(reason).toContain("installs the app's dependencies with their install scripts on and runs the project's own builds, reaching only the npm and yarn registries, then blocks everything outbound, starts the app with its start command and probes it. Trimates sends test requests that add, change, or delete data, only in the copy. The copy is deleted afterwards. Settings the app needs get made-up values, never yours. The VM is deleted when the run ends.");
+    expect(reason!.split('Trimates sends test requests that add, change, or delete data, only in the copy. The copy is deleted afterwards.')).toHaveLength(2);
     expect(reason).toContain('It saves that start command to TRIMATES.md, changing nothing else there.');
     // The start command is said once, in what it runs.
     expect(`${JSON.stringify(facts)} ${reason}`.match(/npm start/g)).toHaveLength(1);
@@ -1281,7 +1282,7 @@ describe('start_run on a repository with two apps', () => {
     const said = Object.fromEntries(asked[0]!.facts!);
     expect(said.Runs).toBe("the security check (Kerckhoffs), read-only, then 2 apps, each in a fresh VM of its own that can't reach this Mac, one after another; if an app does not start, Trimates tries again apps/api with npm start without NODE_ENV=production, in a fresh VM");
     expect(said.Starts).toBe("apps/api with npm start (node server.js), from package.json's start script; apps/web with npm start (node server.js), from package.json's start script. To start one another way, say no and give the command");
-    expect(said.Costs).toMatch(/^time \(not measured on this Mac yet; each VM stops after 25 minutes\)/);
+    expect(said.Costs).toMatch(/^time \(not measured on this Mac yet; each VM stops after 30 minutes\)/);
     expect(vms.map((v) => v.app)).toEqual(['apps/api', 'apps/web']);
     const findings = outcome.run!.parts[0]!.findings;
     expect(findings.map((f) => [f.app, f.rule, f.proof.state])).toEqual([
@@ -1778,7 +1779,7 @@ describe('start_run fixing what it proves', () => {
     await start(ctx, { inspectors: ['kerckhoffs'], fix: true });
     const said = Object.fromEntries(asked[0]!.facts!);
     expect(said.Runs).toMatch(/; then Claude Code, on the run's checkout only; Trimates found no tests or CI steps of the project's own to run in a VM$/);
-    expect(said.Costs).toContain('each VM stops after 25 minutes');
+    expect(said.Costs).toContain('each VM stops after 30 minutes');
   });
 
   it('says the time the project’s own tests can take apart from the time of a VM, and measures a VM without them', async () => {
@@ -1811,7 +1812,7 @@ describe('start_run fixing what it proves', () => {
     expect(said.Runs).toContain('npm start (node server.js)');
     expect(said.Runs).toMatch(/; then Claude Code, on the run's checkout only; the project's own tests and CI steps also run in each VM, before the fixes and after them$/);
     expect(said.Changes).toMatch(/^TRIMATES\.md gets the start command, and fixes that hold go on trimates\/\w+; nothing else in your folder$/);
-    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 55 minutes), 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
+    expect(said.Costs).toBe('time (not measured on this Mac yet; each VM stops after 60 minutes), 2 CPUs and 4 GiB while each VM runs, and your own Claude Code plan or credits');
     const { reason } = asked[0]!;
     // The details say what the agent may do, and agree with the folder line: it edits nothing there.
     expect(reason).toContain("Then Claude Code fixes each finding the VM proves, in the run's checkout: it can edit files there and nowhere else, with no shell, web or MCP, so it edits nothing in your folder.");

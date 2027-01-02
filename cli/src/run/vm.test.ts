@@ -34,6 +34,13 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo '${RUN()}' > "$out/run.json"; echo '{"schema":"report/1"}' > "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1, report: '{"schema":"report/1"}\n' });
   });
 
+  it('joins what was asked last into the one report it hands back', async () => {
+    const late = 'its code could not be followed, so a write to it is asked last, after everything else';
+    const of = (outcome: string, reason?: string) => JSON.stringify({ schema: 'report/1', status: 'complete', findings: [], kerckhoffs: { live: { requests: 1, notes: [], probed: [{ check: 'csrf', method: 'POST', route: '/a/:id', outcome, ...(reason ? { reason } : {}) }] } } });
+    const r = await run(`echo '${RUN()}' > "$out/run.json"; echo '${of('skipped', late)}' > "$out/probe.json"; echo '${of('not-seen')}' > "$out/last.json"`);
+    expect(JSON.parse((r as { report: string }).report).kerckhoffs.live.probed).toEqual([{ check: 'csrf', method: 'POST', route: '/a/:id', outcome: 'not-seen' }]);
+  });
+
   it("reads from the VM's record that a build had answers in place of Google Fonts", async () => {
     expect(await run(`echo '${RUN(',"fontsAnswered":true')}' > "$out/run.json"; echo null > "$out/probe.json"`)).toMatchObject({ fonts: true });
     expect(await run(`echo '${RUN(',"fontsAnswered":null')}' > "$out/run.json"; echo null > "$out/probe.json"`)).not.toHaveProperty('fonts');
