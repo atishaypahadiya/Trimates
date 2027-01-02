@@ -198,7 +198,9 @@ function onlyLiveProof(e: Entry, host: Finding[], production: Production | undef
 export function noLongerInDoubt<F extends Finding>(f: F, seenAt: Severity): Omit<F, 'look'> {
   if (f.look !== 'by-hand') return f;
   const { look: _, ...rest } = f;
-  return { ...rest, severity: seenAt, message: f.message.replace(/^Check by hand: /, '').replace(/ This is not counted as a problem: [^]*$/, '') };
+  // What was seen here says nothing of the other places under the same doubt, and they stay named.
+  const others = / The same is so at \d+ more places?: [^]*$/.exec(f.message)?.[0];
+  return { ...rest, severity: seenAt, message: `${f.message.replace(/^Check by hand: /, '').replace(/ This is not counted as a problem: [^]*$/, '')}${others ? `${others} Each of those is still to be looked at by itself.` : ''}` };
 }
 
 export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string, scope: AppScope, production?: Production): { findings: ProvedFinding[]; partial?: string } | { error: string } {
@@ -220,7 +222,9 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       return { state: 'proved' };
     }
     const live = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
-    if (!own.routes.length && live.length) {
+    // A header is the whole app's, whatever line of it lacks one. Any other report is of its own place, and what was seen
+    // on a route that is not known to lead there may come from another.
+    if (!own.routes.length && live.length && ROUTE_FREE.has(h.rule)) {
       // Seen live or not, it is one finding: what keeps this one from being proved holds for them too.
       const same = () => live.forEach((e) => confirming.add(e));
       const front = SET_IN_FRONT.exec(h.message)?.[1];
@@ -232,6 +236,14 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
       levelOf.set(h, live.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
       return { state: 'proved' };
     }
+    const here = live.filter((e) => h.line !== undefined && samePlace(e.place, h));
+    if (here.length) {
+      here.forEach((e) => confirming.add(e));
+      seenOf.set(h, [...new Set(here.flatMap((e) => e.routes))]);
+      levelOf.set(h, here.map((e) => e.finding.severity).sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!);
+      return { state: 'proved' };
+    }
+    if (!own.routes.length && live.length) return { state: 'couldnt-test', reason: `Trimates saw this on ${live.flatMap((e) => e.routes)[0] ?? 'the running app'}, and the report doesn't say that it comes from this place` };
     if (own.routes.length) return { state: 'couldnt-test', reason: `it is on ${own.routes[0]}, and the live report does not say that route was probed without gaps` };
     if (!LIVE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule}` };
     if (!ROUTE_FREE.has(h.rule)) return { state: 'couldnt-test', reason: `Trimates has no live probe for ${h.rule} that needs no route or signed-in caller` };
@@ -239,14 +251,41 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     return gap ? { state: 'couldnt-test', reason: gap } : { state: 'not-reproducible' };
   };
 
+  // One report that names no route and one sighting of the same kind may well be one fault, and a person is not to read it
+  // twice. What is proved is that the app does it on that route. The report keeps its line, by which it is known from run
+  // to run and where a fix begins, and says that the line may not be the one behind it.
+  const inOne = (h: Finding): ProvedFinding | undefined => {
+    const loose = (x: Finding) => x.rule === h.rule && !otherApp(x, scope) && entries.some((e) => !onlyLive(e) && !e.detection.includes('live') && !e.routes.length && samePlace(e.place, x));
+    if (ROUTE_FREE.has(h.rule) || !LIVE.has(h.rule) || !loose(h) || host.filter(loose).length > 1) return undefined;
+    const sightings = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
+    const seen = sightings[0];
+    if (!seen || sightings.some((e) => host.some((x) => samePlace(e.place, x)))) return undefined;
+    const proof = onlyLiveProof(seen, host, production);
+    if (proof.state !== 'proved') return undefined;
+    confirming.add(seen);
+    const { look: _, joined: _j, ...rest } = h;
+    const severity = [h.severity, seen.finding.severity].sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!;
+    const on = seen.routes[0] ?? 'the running app';
+    return { ...rest, severity, message: `Seen on ${on}: ${seen.finding.message} Trimates read this line for it, and can't tell whether the fault on ${on} comes from here: ${h.message}`, inspector: 'kerckhoffs', proof, ...(seen.routes.length ? { seen: seen.routes } : {}) };
+  };
+
   const fromHost = host.map((h): ProvedFinding => {
+    const one = inOne(h);
+    if (one) return one;
     const proof = proofOf(h);
     const seen = seenOf.get(h);
     return { ...(proof.state === 'proved' ? noLongerInDoubt(h, levelOf.get(h)!) : h), inspector: 'kerckhoffs', proof, ...(seen?.length ? { seen } : {}) };
   });
+  // Joined to another app's code, a sighting is still the started app's: its route is known, and that place is not its own.
+  const told = (e: Entry): Finding => {
+    if (onlyLive(e) || !otherApp(e.finding, scope)) return e.finding;
+    const { line: _l, snippet: _s, ...rest } = e.finding;
+    return { ...rest, file: e.routes[0] ?? 'the running app', message: e.finding.message.split(' Confirmed live: ').at(-1)! };
+  };
   const findings: ProvedFinding[] = [
     ...fromHost,
-    ...entries.filter((e) => onlyLive(e) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...e.finding, inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
+    // Seen at a place of the code that no report here starts at, as one of several under one doubt: it is told by itself.
+    ...entries.filter((e) => e.detection.includes('live') && (onlyLive(e) || !host.some((h) => samePlace(e.place, h))) && LIVE.has(e.finding.rule) && !confirming.has(e)).map((e) => ({ ...told(e), inspector: 'kerckhoffs' as const, proof: onlyLiveProof(e, host, production) })),
   ];
   const said = [...(partial ? [partial] : []), ...(unread ? [`${unread} finding${unread === 1 ? '' : 's'} in the live report could not be read`] : [])];
   return { findings, ...(said.length ? { partial: said.join('; ') } : {}) };
@@ -261,10 +300,14 @@ export type Reproof = { state: 'fixed'; checked: Checked } | { state: 'still'; r
 function provedAt(was: Live, t: Finding): string[] | undefined {
   const seenLive = (e: Entry) => e.detection.includes('live');
   const own = was.entries.find((e) => !onlyLive(e) && samePlace(e.place, t));
-  const alone = was.entries.find((e) => onlyLive(e) && e.place.rule === t.rule && e.place.file === t.file);
+  // One line may answer at several addresses, each seen by itself: what was said of it tells them apart, and where it
+  // does not, a fix is to hold at all of them.
+  const here = was.entries.filter((e) => onlyLive(e) && samePlace(e.place, t));
+  const said = here.filter((e) => e.finding.message === t.message);
+  const alone = said.length ? said : here;
   // A static finding the probe proved by seeing its check live elsewhere is on the routes it saw it on.
   const sameCheck = was.entries.filter((e) => onlyLive(e) && e.place.rule === t.rule);
-  const from = own && seenLive(own) ? [own] : own && sameCheck.length ? sameCheck : alone ? [alone] : [];
+  const from = own && seenLive(own) ? [own] : own && sameCheck.length ? sameCheck : alone;
   return !from.length || from.some((e) => e.cut) ? undefined : [...new Set(from.flatMap((e) => e.routes))];
 }
 
