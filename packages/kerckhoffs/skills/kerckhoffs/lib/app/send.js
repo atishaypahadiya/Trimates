@@ -87,6 +87,25 @@ function unknownEffect(v) {
   if (!spec || HARMLESS.test(spec) || KNOWN_KIND.test(spec) || ONLY_LOOKS.test(v.name ?? '')) return null;
   return `${v.name ?? 'a function'}() of ${spec} is called, whose effect is not known,`;
 }
+// What the code shows to change something outside the app's own data: a request
+// of another method, or a file that is written. An ordinary GET is held back
+// for no less, as most calls of a page are of packages nobody has read.
+const CLIENTS = /^(?:axios|got|ky|undici|ofetch|node-fetch|cross-fetch|superagent|needle|wretch|(?:node:)?https?)$/;
+const SENDS = /^(?:post|put|patch|delete|del)$/i;
+const FILES = /^(?:node:)?fs(?:\/promises)?$|^(?:fs-extra|graceful-fs)$/;
+const CHANGES_FILE = /^(?:write|append|truncate|ftruncate|unlink|rm|rmdir|mkdir|mkdtemp|rename|copyFile|cp|chmod|fchmod|lchmod|chown|fchown|lchown|symlink|link|utimes|futimes|lutimes|createWriteStream|output|remove|move|copy|emptyDir|ensure)(?:[A-Z]\w*|Sync)?$/;
+const words = (v) => (v ? alts(settled(v)).map(({ v: w }) => settled(w)) : []);
+const sendsBy = (v) => words(v).some((o) => o.k === 'obj' && words(o.props.get('method')).some((m) => isStr(m) && !/^(?:GET|HEAD|OPTIONS)$/i.test(m.v)) || !!o.request && (o.args ?? []).some(sendsBy));
+const forWriting = (v) => words(v).some((w) => (isStr(w) ? /[wa+]/.test(w.v) : !!find(w, (q) => /^O_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC)$/.test(q.name ?? ''))));
+// request(url, { method }).end(): each call of the chain is looked at.
+const changes = (v) => { for (let at = v; at; at = at.recv) { const how = at.call && changedBy(at); if (how) return how; } return null; };
+function changedBy(v) {
+  const spec = specOf(v) ?? '';
+  const name = v.name ?? '';
+  if (v.name === 'fetch' && !dataOp(v) || CLIENTS.test(spec)) return CLIENTS.test(spec) && SENDS.test(name) || (v.args ?? []).some(sendsBy) ? 'a request that may change something is sent' : null;
+  if (FILES.test(spec)) return CHANGES_FILE.test(name) || /^open(?:Sync)?$/.test(name) && forWriting(v.args?.[1]) ? `${name}() changes a file` : null;
+  return null;
+}
 const isNothing = (v) => v.k === 'c' && (v.v === null || v.v === undefined);
 const holdsRow = (f, named) => { const n = found(f); return n ? isRow(n, named) : f.eq ? !f.t && f.eq.some(isNothing) && f.eq.some((v) => isRow(v, named)) : f.t && !!f.v && isRow(f.v, named); };
 
@@ -102,7 +121,7 @@ const strictly = (v) => !!find(v, parsed) && !find(v, (w) => w.k === 'any' && w.
 export function unsafe(trace, what, { signedIn = false } = {}) {
   const effects = [
     ...ownWrites(trace).map(({ e, op }) => ({ e, op, does: 'it writes' })),
-    ...operations(trace).filter(({ op }) => !op).flatMap(({ e }) => { const c = costs(e.v); const other = c ? null : unknownEffect(e.v); return c ? [{ e, does: `it ${c.what}` }] : other && what !== 'read' ? [{ e, does: other, first: e.v.args?.[0] }] : []; }),
+    ...operations(trace).filter(({ op }) => !op).flatMap(({ e }) => { const c = costs(e.v); const other = c ? null : what === 'read' ? changes(e.v) : unknownEffect(e.v); return c ? [{ e, does: `it ${c.what}` }] : other ? [{ e, does: other, first: e.v.args?.[0] }] : []; }),
   ];
   for (const { e, op, does, first } of effects) {
     if (!signedIn && authAt(trace, e.facts).ok) continue;
