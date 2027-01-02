@@ -8,7 +8,7 @@ import { sayWhichErrors } from './gets-here.js';
 import { decode } from './isolate.js';
 import { read } from './lets-through.js';
 import { jsFiles } from './routes.js';
-import { partsOf, say, swap } from './said.js';
+import { meaningIn, partsOf, say, swap } from './said.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -51,7 +51,8 @@ function topOf(program, name) {
 
 // saveError(err), which answers with one of its own texts whatever it is given.
 function fixedTexts(root, f) {
-  const [, file, name] = /^(?:Check by hand: )?([^\s]+):\d+ sends the client what ([\w$]+)\(\) makes of /.exec(f.message) ?? [];
+  const name = meaningIn('leak', f.message)?.by;
+  const [{ file } = {}] = f.where.locations ?? [];
   const program = name && read(root, file)?.program;
   const fn = program && topOf(program, name);
   const out = fn && !fn.async && given(fn);

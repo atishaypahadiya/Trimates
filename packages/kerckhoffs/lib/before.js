@@ -15,7 +15,7 @@ import { nestOf } from './nest.js';
 import { currentScan } from './scope.js';
 import { OwnThrows, runsThere, settledError } from './own-throws.js';
 import { comesFrom, forgetRead, HIDDEN, holdsOwn, letsThrough } from './lets-through.js';
-import { reword, swap } from './said.js';
+import { meaningIn, partsOf, reword, say, swap } from './said.js';
 
 const AWAY = [401, 403, 429];
 const HARMLESS = new Set(['cors', 'helmet', 'logger', 'secureHeaders', 'prettyJSON', 'compress', 'etag', 'timing', 'requestId']);
@@ -308,16 +308,17 @@ export function nameGuards(root, findings) {
   for (const f of findings) if (f.check === 'error-detail' && f.kerckhoffs?.byHand) {
     const settled = settledError(own, f);
     if (settled) {
-      reword(f, `${f.message.slice(0, f.message.indexOf(ASIDE))}${ASIDE} ${settled}. Nothing is to be changed for it.`);
+      say(f, [...partsOf(f).slice(0, partsOf(f).findIndex(([n]) => n === 'doubt')), ['doubt', `${ASIDE} ${settled}. Nothing is to be changed for it.`]]);
       if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = 'Change nothing here as long as those texts are ones a caller may read. Where a call of a database or a library is added there, answer with a message of your own.';
       continue;
     }
-    swap(f, /(the error may come from (?:[\w$]+\.)*([\w$]+)\(\) \(line (\d+)\)(.*?))(, and what it says then was not followed)/, (all, head, name, line, rest, tail) => {
-      const other = / of (\S+)$/.exec(rest)?.[1];
-      const runs = runsThere(own, other ?? f.where.locations[0].file, Number(line), name);
+    const why = meaningIn('whence', f.message);
+    if (why?.first) {
+      const { name, line, file } = why.first;
+      const runs = runsThere(own, file ?? f.where.locations[0].file, line, name);
       const held = runs === false ? '' : holdsOwn(root, jsFiles(root), name);
-      return `${head}${tail}${held && runs === null ? held.replace(' (', ' (one function of this project has that name: ') : held}`;
-    });
+      if (held) swap(f, why.text, () => `${why.text}${runs === null ? held.replace(' (', ' (one function of this project has that name: ') : held}`);
+    }
   }
   for (const f of findings) {
     const kind = WHO.has(f.check) ? 'who' : HOW_OFTEN.has(f.check) ? 'often' : null;

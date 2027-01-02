@@ -4,6 +4,7 @@
 // nothing may be lowered or kept silent because of it.
 
 import { bare, children } from './flow.js';
+import { meaning, means } from './said.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -33,7 +34,7 @@ function callsOf(block, hono = false) {
       const callee = bare(n.callee ?? n.tag);
       if (hono && callee.name === 'next' && !n.arguments?.length) return;
       const name = callee.type === 'Identifier' ? callee.name : isMember(callee) && keyOf(callee) ? `${bare(callee.object).type === 'Identifier' ? `${bare(callee.object).name}.` : ''}${keyOf(callee)}` : null;
-      if (name && !answers(callee)) (readsRequest(callee) ? reads : awaited ? waited : other).push({ said: n.tag ? `${name}\`...\``.replace(/`/g, "'") : `${name}()`, line: lineOf(isMember(callee) ? callee.property : n) });
+      if (name && !answers(callee)) (readsRequest(callee) ? reads : awaited ? waited : other).push({ name: n.tag ? null : name.split('.').at(-1), said: n.tag ? `${name}\`...\``.replace(/`/g, "'") : `${name}()`, line: lineOf(isMember(callee) ? callee.property : n) });
     } else if (awaited && n.type === 'Identifier') waited.push({ said: `await ${n.name}`, line: lineOf(n) });
     for (const k of children(n)) look(k, n.type === 'AwaitExpression' && k === n.argument || n.type === 'ForOfStatement' && n.await && k === n.right);
   };
@@ -43,11 +44,17 @@ function callsOf(block, hono = false) {
 
 const inHono = (program) => (program.body ?? []).some((s) => s.type === 'ImportDeclaration' && /^hono(?:\/|$)/.test(s.source.value));
 
+// A reason that names where to look and weakens nothing, and is not one that was seen of the answer itself.
+const whence = (text, fact) => means('whence', text, fact);
+export const isWhence = (why) => meaning('whence', why) !== null;
+const HANDED = whence('what is handed to this function as the error was not followed');
+
 const reasonFor = (calls, from, to, there) => {
   const where = from === to ? `line ${from}` : `lines ${from} to ${to}`;
   const two = calls.first.slice(0, 2).map((c) => `${c.said} (line ${c.line})`);
   const all = two.length ? `${two.join(calls.all === 2 ? ' or ' : ', ')}${calls.all > two.length ? ' or another call' : ''}` : 'anything';
-  return `the error may come from ${all} in ${where}${there}, and what it says then was not followed`;
+  const [first] = calls.first;
+  return whence(`the error may come from ${all} in ${where}${there ? ` of ${there}` : ''}, and what it says then was not followed`, { calls: true, first: first?.name ? { name: first.name, line: first.line, file: there } : null });
 };
 
 // The function or catch clause around a place that takes the error, and the block it is taken from.
@@ -60,6 +67,12 @@ function takenBy(path, name) {
     return { i, block: isMember(callee) && keyOf(callee) === 'catch' ? callee.object : null };
   }
   return null;
+}
+
+// err instanceof Denied, and nothing beside it.
+function onlyOne(test) {
+  const n = bare(test);
+  return n.type === 'BinaryExpression' && n.operator === 'instanceof' && n.left.type === 'Identifier' && n.right.type === 'Identifier' ? { name: n.left.name, cls: n.right.name, line: lineOf(test) } : null;
 }
 
 // Where the class is that a test holds the error to: what it can say stands there.
@@ -87,16 +100,12 @@ export function errorFrom(program, text, at, name = null, taken = null) {
     if (n.type === 'IfStatement' && next && next !== n.test) test = { n: n.test, how: next === n.consequent ? 'is sent only where' : 'is not sent where' };
     for (const s of n.type === 'BlockStatement' ? n.body.slice(0, Math.max(0, n.body.indexOf(next))) : []) if (s.type === 'IfStatement' && leaves(s.consequent)) test = { n: s.test, how: 'is not sent where' };
   }
-  if (test) return `this line ${test.how.replace('is sent only', 'sends it only').replace('is not sent', 'does not send it')} \`${cut(text.slice(test.n.start, test.n.end))}\` holds (line ${lineOf(test.n)}), and what the errors that are left say was not followed${classOf(program, test.n)}`;
-  return by.block ? reasonFor(callsOf(by.block, inHono(program)), lineOf(by.block), by.block.loc.end.line, '') : 'what is handed to this function as the error was not followed';
+  if (test) return whence(`this line ${test.how.replace('is sent only', 'sends it only').replace('is not sent', 'does not send it')} \`${cut(text.slice(test.n.start, test.n.end))}\` holds (line ${lineOf(test.n)}), and what the errors that are left say was not followed${classOf(program, test.n)}`, { only: test.how === 'is sent only where' ? onlyOne(test.n) : null });
+  return by.block ? reasonFor(callsOf(by.block, inHono(program)), lineOf(by.block), by.block.loc.end.line, null) : HANDED;
 }
 
 // The same of an error that is taken in another place than the answer.
 export function errorTaken(program, at, place) {
   const by = program && takenBy(pathTo(program, at), null);
-  return by?.block ? `${reasonFor(callsOf(by.block, inHono(program)), lineOf(by.block), by.block.loc.end.line, ` of ${place.replace(/:\d+$/, '')}`)}` : `the error is taken at ${place}, and what it says was not followed`;
+  return by?.block ? reasonFor(callsOf(by.block, inHono(program)), lineOf(by.block), by.block.loc.end.line, place.replace(/:\d+$/, '')) : whence(`the error is taken at ${place}, and what it says was not followed`);
 }
-
-// Whether a reason is one of these, which name where to look and weaken nothing, and not one that was seen of the answer itself.
-const OWN = /^(?:the error may come from .+ in lines? \d+.*, and what it says then was not followed|this line (?:sends it only|does not send it) where `.+` holds \(line \d+\), and what the errors that are left say was not followed(?: \([\w$]+ (?:is the class at line \d+|comes from '[^']+')\))?|what is handed to this function as the error was not followed|the error is taken at \S+:\d+, and what it says was not followed)$/;
-export const isWhence = (why) => OWN.test(why);

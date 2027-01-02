@@ -15,6 +15,7 @@ import { ownError, wrappers } from './app/caught.js';
 import { decode } from './isolate.js';
 import { parseText } from './parse.js';
 import { isAside } from './aside.js';
+import { because } from './said.js';
 
 // The key a member is read by; null where that is worked out as it runs.
 const keyOf = (n) => (!n.computed ? n.property.name ?? null : n.property.type === 'StringLiteral' ? n.property.value : null);
@@ -522,7 +523,7 @@ export class ErrorText {
     const own = ownError(asked.program, path.at(-1).start, name, this.wrapped([...this.classes(path, name).keys()]), [], null, undefined, part);
     if (own !== true) return own;
     const unsure = [...this.classes(path, name).keys()].find((c) => !/^(?:(?:Type|Syntax|Reference|Range|Eval|URI|Aggregate)?Error)$/.test(c) && this.wraps.get(c) === 'maybe');
-    const doubt = this.foreign(asked, path, name) ?? (unsure ? `${unsure} is raised with a text that is handed to it, and whether that is ever another error's was not seen` : null);
+    const doubt = this.foreign(asked, path, name) ?? (unsure ? because('part', `${unsure} is raised with a text that is handed to it, and whether that is ever another error's was not seen`) : null);
     return doubt ? { sure: doubt } : true;
   }
 

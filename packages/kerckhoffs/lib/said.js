@@ -44,6 +44,30 @@ export function reword(f, message) {
 export const swap = (f, was, text) => reword(f, f.message.replace(was, text));
 export const add = (f, text, name) => say(f, [...partsOf(f), [name, text]]);
 
+// What a sentence stands for, kept by kind with the sentence itself. A look that goes on from one asks for this,
+// so its words are nobody's business but the reader's.
+const meant = new Map();
+export function means(kind, text, fact = {}) {
+  if (!meant.has(kind)) meant.set(kind, new Map());
+  meant.get(kind).set(text, fact);
+  return text;
+}
+// For a doubt about an error's text: what would have to be so for it to be a problem.
+export const because = (cause, text) => means('cause', text, { cause });
+export const meaning = (kind, text) => meant.get(kind)?.get(text) ?? null;
+// The longest one that a message holds: one that ends at line 12 begins like the one at line 1.
+export function meaningIn(kind, message) {
+  let best = null;
+  for (const [text, fact] of meant.get(kind) ?? []) if (text.length > (best?.text.length ?? 0) && message.includes(text)) best = { ...fact, text };
+  return best;
+}
+
+// The same sentence with another name in it stands for the same.
+export function alsoMeans(from, to) {
+  for (const all of meant.values()) if (all.has(from) && !all.has(to)) all.set(to, all.get(from));
+  return to;
+}
+
 // For whoever reads the report: what was found without the doubt around it,
 // what is said of other places, and what was seen live. Null where the message is all of it.
 export function spoken(f) {
