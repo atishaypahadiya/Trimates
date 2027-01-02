@@ -49,7 +49,7 @@ const project = (code, head = HEAD) => {
 const planOf = (code, head, method = 'PUT') => { const { routes } = apps(project(code, head)); const r = routes.find((q) => q.method === method && q.path.includes(':')); return changes(routes)(r, method); };
 
 // An app as the code above would be, with what it does to a change put in.
-const serve = async (act, { seesAll = false, list = true } = {}) => {
+const serve = async (act, { seesAll = false, readsAll = seesAll, list = true } = {}) => {
   const rows = [];
   const sent = [];
   const server = createServer(async (req, res) => {
@@ -67,7 +67,7 @@ const serve = async (act, { seesAll = false, list = true } = {}) => {
     if (!id && req.method === 'POST') { if (typeof body.title !== 'string') return say(400, {}); rows.push({ id: String(rows.length + 1), title: body.title, owner: who }); return say(200, rows.at(-1)); }
     const row = rows.find((r) => r.id === id);
     if (!row) return say(404, {});
-    if (req.method === 'GET') return row.owner === who || seesAll ? say(200, row) : say(404, {});
+    if (req.method === 'GET') return row.owner === who || readsAll ? say(200, row) : say(404, {});
     if (req.method === 'PUT') return say(...act({ row, rows, who, body }));
     return say(405, {});
   });
@@ -146,8 +146,12 @@ app.listen({ port: 3000 });
   is('where another record changed as well, it is not settled', !wide.seen.length && wide.row?.outcome === 'unclear' && /another one changed with it/.test(wide.row.reason), JSON.stringify(wide.row));
   const shared = await ask(dir, open, { seesAll: true });
   is('where the app shows the record to both, it is not settled', !shared.seen.length && shared.row?.outcome === 'unclear' && /meant to be shared/.test(shared.row.reason), JSON.stringify(shared.row));
-  const none = await ask(project(ONE + MAKE + CHANGE), open, { list: false });
-  is('where no list says whose it is, it is not settled', !none.seen.length && none.row?.outcome === 'unclear' && /no route lists/.test(none.row.reason), JSON.stringify(none.row));
+  const paged = await ask(dir, open, { list: false });
+  is('a list that does not show it is not needed where the app refuses to let the other person read it', paged.seen.length === 1 && /answers b 404/.test(paged.seen[0].message), JSON.stringify(paged.row));
+  const reading = await ask(dir, open, { readsAll: true });
+  is('where the other person may read it by its id, the list says whose it is', reading.seen.length === 1 && /list shows b neither/.test(reading.seen[0].message), JSON.stringify(reading.row));
+  const none = await ask(project(ONE + MAKE + CHANGE), open, { list: false, readsAll: true });
+  is('where no list says whose it is, it is not settled', !none.seen.length && none.row?.outcome === 'unclear' && /none that lists them/.test(none.row.reason), JSON.stringify(none.row));
 
   const first = await ask(dir, open, { unfollowed: 'leave' });
   is('a run that is followed by a count sends none of it, and says so', first.sent.every((q) => q.method === 'GET' || q.url === '/login') && first.row?.outcome === 'skipped' && first.row.reason.endsWith('asked last, after everything else'), JSON.stringify([first.row, first.sent.map((q) => [q.method, q.url])]));

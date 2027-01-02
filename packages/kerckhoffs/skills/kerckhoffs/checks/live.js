@@ -1134,10 +1134,10 @@ export async function probe(root, { target, live = null, env = process.env, only
     for (const { r, plan } of plans) if (!plan.list && !plan.read) ran('object-ownership', r.method, r.path, 'skipped', 'no route that may be asked reads such a record back');
     return changeAsAnother(plans.filter(({ plan }) => plan.list || plan.read), { send, each,
       told: (r, outcome, why) => { ran('object-ownership', r.method, r.path, outcome, why); if (why) notes.push(`live object-ownership: ${r.method} ${r.path}: ${why}`); },
-      seen: (r, { requests }) => {
+      seen: (r, requests, whose) => {
         ran('object-ownership', r.method, r.path);
         add('object-ownership', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests,
-          message: `${r.method} ${r.path}: test account b changed a record that test account a had just made. Read again as a, the record holds what b sent. A second record of a's stayed as it was, and the app's list shows b neither of them. The route changes the record by the id in the path without checking whose it is.`,
+          message: `${r.method} ${r.path}: test account b changed a record that test account a had just made. Read again as a, the record holds what b sent. A second record of a's stayed as it was, and ${whose}. The route changes the record by the id in the path without checking whose it is.`,
           note: 'Put the caller into the condition of the change (where id is $1 and user_id is $2), or compare the owner of the record with the caller first, and answer 404.' });
       } });
   });

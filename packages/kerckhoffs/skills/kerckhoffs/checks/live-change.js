@@ -36,7 +36,8 @@ const idIn = (o, param) => {
   return null;
 };
 
-// plans: [{ r, plan }]. send and each are the probe's own. told(r, outcome, why) says how it went, seen(r, requests, more) what was proved.
+// plans: [{ r, plan }]. send and each are the probe's own. told(r, outcome, why) says how it went, seen(r, requests, whose) what was proved,
+// whose: what shows that the record was not meant for both.
 export async function changeAsAnother(plans, { send, each, told, seen }) {
   for (const { r, plan } of plans.slice(MOST_ROUTES)) told(r, 'skipped', `only ${MOST_ROUTES} routes are tried in this way`);
   for (const { r, plan } of plans.slice(0, MOST_ROUTES)) await each(`object-ownership ${r.method} ${r.path}`, async () => {
@@ -72,6 +73,10 @@ export async function changeAsAnother(plans, { send, each, told, seen }) {
     const beside = await look(second.id);
     if (!was.o || !beside.o || !holds(was.o, first.w) || !holds(beside.o, second.w)) { unclear('the records the first person made could not be read back'); return; }
 
+    // Asked before the change, which may put the record into other hands.
+    const byThem = read ? await look(first.id, 'b') : null;
+    const kept = !!byThem && !byThem.o && [403, 404].includes(byThem.res.status);
+
     const path = at(r.path, first.id);
     const theirs = word();
     const tried = await ask(r.method, path, 'b', bodyOf(change.send, theirs), change.form);
@@ -79,11 +84,13 @@ export async function changeAsAnother(plans, { send, each, told, seen }) {
     const besideAfter = await look(second.id);
     if (after.o && holds(after.o, theirs)) {
       if (besideAfter.text !== beside.text) { unclear('the second person changed the record, and another one changed with it, so what the request did is not known'); return; }
-      if (!list) { unclear('the second person changed a record that the first had made, and nothing shows whether the app means such records to be shared, since no route lists them'); return; }
+      const proof = [first.res, second.res, was.res, beside.res, ...(byThem ? [byThem.res] : []), tried, after.res, besideAfter.res];
+      if (kept) { seen(r, proof, `the app answers b ${byThem.res.status} when b asks to read the record`); return; }
+      if (!list) { unclear('the second person changed a record that the first had made, and nothing shows whether the app means such records to be shared, since it lets the second person read it, or has no route that reads it, and none that lists them'); return; }
       const [ofA, ofB] = [await ask('GET', list, 'a'), await ask('GET', list, 'b')];
       if (!among(ofA, first.id) || ofB.status !== 200 || !ofB.json) { unclear('the second person changed a record that the first had made, and the list of them did not say whose records it shows'); return; }
       if (among(ofB, first.id) || among(ofB, second.id)) { unclear("the second person changed a record that the first had made, and the app's own list shows it to both, so it may be meant to be shared"); return; }
-      seen(r, { requests: [first.res, second.res, was.res, beside.res, tried, after.res, besideAfter.res, ofA, ofB] });
+      seen(r, [...proof, ofA, ofB], "the app's list shows b neither of them");
       return;
     }
     // A request that changes nothing for its owner either says nothing of who may.
