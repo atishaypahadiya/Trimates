@@ -1742,7 +1742,7 @@ export class Flow {
           const d = this.def(e.callee, f);
           // One that can be read and never throws stops nothing, whatever it is called.
           const stops = !isFn(d?.node) || /\bthrow\b|\b(?:assert|validate|ensure|check|verify|require)\w*\(/i.test(bodyText(d));
-          if (stops && /^(?:assert|validate|ensure|check|verify|require)/i.test(name)) this.doubt ??= checkedBy(name);
+          if (stops && /^(?:assert|validate|ensure|check|verify|require)/i.test(name)) this.doubt ??= askedOn(name);
         }
       }
       if (isFn(up)) {
@@ -1823,7 +1823,7 @@ export class Flow {
     const inside = !given && t.arguments.some((a) => bare(a).type === 'ObjectExpression' && bare(a).properties.some((p) => is(p.value)));
     // A value that goes on because a helper said no was held to a list of bad ones, which lets the rest through.
     const settings = given && t.arguments.every((a) => !is(a) || (isMember(bare(a)) ? keyName(bare(a).property, bare(a).computed) : bare(a).name) === 'env');
-    if ((given || inside) && !settings && (truth || /invalid|unsafe|illegal|bad|not[A-Z]/.test(name)) && !/^(?:includes|has|hasOwn|hasOwnProperty|call|test|match|startsWith|endsWith|indexOf|push|get|set|add|Number|String|Boolean|parseInt)$/.test(name) && !/string|empty|null|nil|blank|defined|array|object|truthy|present/i.test(name)) this.doubt ??= checkedBy(name);
+    if ((given || inside) && !settings && (truth || /invalid|unsafe|illegal|bad|not[A-Z]/.test(name)) && !/^(?:includes|has|hasOwn|hasOwnProperty|call|test|match|startsWith|endsWith|indexOf|push|get|set|add|Number|String|Boolean|parseInt)$/.test(name) && !/string|empty|null|nil|blank|defined|array|object|truthy|present/i.test(name)) this.doubt ??= askedOn(name);
     if (given && !on) {
       const d = this.def(c, f);
       if (!isFn(d?.node) || this.asking > 3) return false;
@@ -1850,6 +1850,8 @@ export class Flow {
 function inner(body, last) { let n = 0; const look = (x, within) => { if (x === last) return; if (x.type === 'ReturnStatement' && within) n++; for (const c of children(x)) look(c, within || isFn(x)); }; look(body, false); return n; }
 const frame = (level) => ({ level, open: true, said: false, head: null });
 const bodyText = (d) => { const all = d.f.text.slice(d.node.start, d.node.end); return all.slice(all.indexOf(')')); };
+// Asked beside the value, which it may be handed with other things and never look at: told apart from what a value goes through.
+const askedOn = (name) => `it asks ${name}() on the way, and whether that looks at this value, and what it lets through, was not followed`;
 const checkedBy = (name) => `it goes by ${name}(), and what that lets through was not worked out`;
 const rootName = (n) => { let at = bare(n); while (isMember(at) || isCall(at)) at = bare(isCall(at) ? at.callee : at.object); return at?.type === 'Identifier' ? at.name : null; };
 function spine(n) {
