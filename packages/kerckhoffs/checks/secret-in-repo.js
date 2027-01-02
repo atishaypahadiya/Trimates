@@ -124,6 +124,12 @@ function doubtByFile(file) {
 
 const EMPTIED = 'Leave the value empty there, say in the file how to make a key pair, and make a new pair wherever this one was copied to.';
 
+// The lines with a key's own letters left out, which are random and at times spell a word like ssh. Every other line of it
+// stays, and so does what stands beside the key.
+function pastKey(lines, at) {
+  const end = lines.findIndex((l, i) => i >= at && /-----END [A-Z0-9 ]+-----/.test(l));
+  return lines.map((l, i) => (i > at && i < end && /^\s*[A-Za-z0-9+/]+={0,2}\s*$/.test(l) ? '' : l));
+}
 // Whether the key at this line of a CI workflow is given to a job that runs
 // tests and puts nothing in place: { why }, or null.
 function inTestJob(file, lines, line) {
@@ -133,7 +139,7 @@ function inTestJob(file, lines, line) {
   while (a >= 0 && !isHead(lines[a])) a--;
   let b = line;
   while (b < lines.length && !/^ {0,2}[^\s#]/.test(lines[b])) b++;
-  const job = lines.slice(Math.max(a, 0), b);
+  const job = pastKey(lines, line - 1).slice(Math.max(a, 0), b);
   const runs = job.findIndex((l) => /^\s*(?:-\s+)?run:.*\btests?\b/.test(l));
   // Putting a report on GitHub Pages runs nothing with the key.
   const ships = (l) => /deploy|publish|release|ssh|scp|rsync/i.test(l) && !/^\s*(?:- )?(?:name:.*GitHub Pages\s*$|uses:\s*[\w.-]+\/[\w.-]*pages[\w.-]*@)/i.test(l);
