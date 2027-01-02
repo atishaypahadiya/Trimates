@@ -18,7 +18,7 @@ In such a copy, some probes act as a signed-in user, for example to see whether 
 
 ## Nothing is changed that the probe did not create
 
-The probes read, write only to ids that do not exist (`kerckhoffs-probe-0`), or create records as account `a` from the brief's examples. A write route with no id in its path is not sent to, and a note says so. This keeps a run safe against a development database that holds data you care about.
+The probes read, write only to ids that do not exist (`kerckhoffs-probe-0`), or create records as account `a`. In a throwaway copy, they also change records that they just made, to see whether account `b` can change what belongs to `a`. That is sent only where the code shows that the request reaches the one record its address names. A write route with no id in its path is not sent to, and a note says so. This keeps a run safe against a development database that holds data you care about.
 
 ## Evidence without contents
 

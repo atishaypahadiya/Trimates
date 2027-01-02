@@ -113,7 +113,7 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT, interfa
   const log = [];
   // Every request sent, answered or not: what a request budget counts.
   let sent = 0;
-  async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false, elsewhere = false, beside = false }) {
+  async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false, form = false, elsewhere = false, beside = false }) {
     if (!changes && !LOOKS.has(method)) throw Object.assign(new Error(COPY_ONLY), { own: true });
     const address = beside ? interfaces && besideLoopback(interfaces) : await resolveLoopback(target.host, resolver);
     if (!address) throw new Error('there is no address to ask from but loopback');
@@ -124,8 +124,8 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT, interfa
     if (session?.bearer) h.authorization = `Bearer ${session.bearer}`;
     let payload = null;
     if (body !== undefined) {
-      payload = Buffer.from(raw ? String(body) : JSON.stringify(body));
-      if (!Object.keys(h).some((k) => k.toLowerCase() === 'content-type')) h['content-type'] = 'application/json';
+      payload = Buffer.from(raw ? String(body) : form ? new URLSearchParams(body).toString() : JSON.stringify(body));
+      if (!Object.keys(h).some((k) => k.toLowerCase() === 'content-type')) h['content-type'] = form ? 'application/x-www-form-urlencoded' : 'application/json';
       h['content-length'] = String(payload.length);
     }
     const lib = target.protocol === 'https:' ? https : http;

@@ -1802,8 +1802,9 @@ that show it (kerckhoffs.live), never bodies, cookies or tokens.
 Only a throwaway copy gets a request that can change something; any other
 address is only looked at (lib/live.js). There, writes only to ids that do not exist
 (kerckhoffs-probe-0), or creating records as test account a through the
-brief's example requests; nothing is ever sent that would change a record
-the probe did not create. Routes come from the static route table
+brief's example requests; and last of all a change to a record that the run
+just made itself, where the code shows that it reaches no other
+(checks/live-change.js). Routes come from the static route table
 (lib/routes.js, lib/app/), so a route the code does not show is not probed.
 A route of an app that is followed whole (Hono or Fastify) is sent only what its
 code shows to be harmless (lib/app/send.js), and an answer counts as its own only

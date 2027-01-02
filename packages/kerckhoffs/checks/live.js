@@ -7,8 +7,9 @@
 // Only a throwaway copy gets a request that can change something; any other
 // address is only looked at (lib/live.js). There, writes only to ids that do not exist
 // (kerckhoffs-probe-0), or creating records as test account a through the
-// brief's example requests; nothing is ever sent that would change a record
-// the probe did not create. Routes come from the static route table
+// brief's example requests; and last of all a change to a record that the run
+// just made itself, where the code shows that it reaches no other
+// (checks/live-change.js). Routes come from the static route table
 // (lib/routes.js, lib/app/), so a route the code does not show is not probed.
 // A route of an app that is followed whole (Hono or Fastify) is sent only what its
 // code shows to be harmless (lib/app/send.js), and an answer counts as its own only
@@ -41,6 +42,8 @@ import { noTime, PROBING, timeFor } from '../lib/room.js';
 import { formTokenOf, lacksFormToken, withFormToken } from '../lib/form-token.js';
 import { pace } from '../lib/pace.js';
 import { isAside } from '../lib/aside.js';
+import { changes } from '../lib/app/change.js';
+import { changeAsAnother } from './live-change.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
 import { nestOf } from '../lib/nest.js';
@@ -198,11 +201,12 @@ const shownTo = (r) => (r.signedIn ? 3 : 0) + (r.page ?? 1);
 function followed(root, copy) {
   const out = new Map();
   const { errors } = apps(root);
+  const changing = copy ? changes(apps(root).routes) : () => null;
   for (const r of apps(root).routes) for (const method of r.method === 'ALL' ? ['GET', 'POST'] : [r.method]) {
     const key = `${method} ${r.path}`;
     if (!r.path?.startsWith('/') || r.path.includes('*') || out.has(key)) continue;
     const who = authAt(r.trace, meetAll(answers(r.trace).map((e) => e.facts)));
-    out.set(key, { method, path: r.path, file: r.file, line: r.line, signedIn: who.ok === true && who.kind !== 'secret', own: limitsIn(r.trace), page: pageRank(r.trace), project: projectOf(root, r.file) ?? '.', app: r.framework, at: absent(r.entry.path), answersAt: new Set([r.trace, ...errors.filter((e) => e.core === r.core).map((e) => e.trace)].flatMap((t) => t.events.filter((e) => e.type === 'respond').map((e) => `${e.file}:${e.line}`))), may: (what, signedIn) => unsafe(r.trace, what, { signedIn, copy }) });
+    out.set(key, { method, path: r.path, file: r.file, line: r.line, signedIn: who.ok === true && who.kind !== 'secret', own: limitsIn(r.trace), page: pageRank(r.trace), project: projectOf(root, r.file) ?? '.', app: r.framework, at: absent(r.entry.path), answersAt: new Set([r.trace, ...errors.filter((e) => e.core === r.core).map((e) => e.trace)].flatMap((t) => t.events.filter((e) => e.type === 'respond').map((e) => `${e.file}:${e.line}`))), may: (what, signedIn) => unsafe(r.trace, what, { signedIn, copy }), ...((c) => (c ? { change: c } : {}))(changing(r, method)) });
   }
   return [...out.values()];
 }
@@ -285,7 +289,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   // Nothing shows that a route whose code is not followed holds to a made-up id, and one that does not may delete or change
   // any record. So such writes are asked after everything else, where they can spoil no other answer. unfollowed: 'leave'
   // leaves them out, for one who counts in the same copy after this, and 'only' asks them alone.
-  const NAMES_IDS = ['unauthenticated-write', 'csrf', 'error-detail', 'mass-assignment', 'client-derived-value', 'input-bounds'];
+  const NAMES_IDS = ['object-ownership', 'unauthenticated-write', 'csrf', 'error-detail', 'mass-assignment', 'client-derived-value', 'input-bounds'];
   const loose = (r) => !r.app && !LOOKS.has(r.method) && r.path.includes(':');
   const [early, last] = [unfollowed === 'only' ? [] : routes.filter((r) => !loose(r)), routes.filter(loose)];
   const wants = (check) => (!only || only.includes(check)) && (unfollowed !== 'only' || NAMES_IDS.includes(check));
@@ -471,7 +475,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   // ---- object-ownership (k06, AUZ-01): reads only ----
-  if (wants('object-ownership') && signed('a') && signed('b')) await tryRun('object-ownership', async () => {
+  if (unfollowed !== 'only' && wants('object-ownership') && signed('a') && signed('b')) await tryRun('object-ownership', async () => {
     for (const r of routes.filter((x) => x.method === 'GET' && x.signedIn && LAST_ID.test(x.path))) await each(`object-ownership ${r.method} ${r.path}`, async () => {
       if (!may('object-ownership', r, 'read', 'a')) return;
       const list = r.path.replace(LAST_ID, '');
@@ -496,7 +500,7 @@ export async function probe(root, { target, live = null, env = process.env, only
           note: 'Load the record with the caller in the query (where id is $1 and user_id is $2), or compare its owner with the caller and answer 404.' });
       }
     });
-    if (routes.some((x) => x.signedIn && x.method !== 'GET' && x.path.includes(':'))) notes.push('live object-ownership: write routes are not replayed across accounts (they would change account b\'s records); the static half judges them');
+    if (!copy && routes.some((x) => x.signedIn && x.method !== 'GET' && x.path.includes(':'))) notes.push('live object-ownership: write routes are not replayed across accounts (they would change account b\'s records); the static half judges them');
   });
 
   // ---- unauthenticated-write (k07, AUZ-02) ----
@@ -1118,6 +1122,25 @@ export async function probe(root, { target, live = null, env = process.env, only
 
   const notFollowed = routes.filter((r) => !r.app && r.method === 'GET' && http.log.some((q) => q.method === 'GET' && q.path.split('?')[0] === askedAt(r))).map((r) => `GET ${r.path}`);
   if (!copy && notFollowed.length) notes.push(`live: Not checked: whether reading ${notFollowed.slice(0, 3).join(', ')}${notFollowed.length > 3 ? ` and ${notFollowed.length - 3} more` : ''} changes something in the app, since the code there could not be followed`);
+
+  // ---- object-ownership of writes, in a copy alone: after every reading, since what it changes is no longer the app's own ----
+  const changed = copy && wants('object-ownership') && signed('a') && signed('b') ? routes.filter((r) => r.change) : [];
+  for (const r of changed) if (r.change.why) ran('object-ownership', r.method, r.path, 'skipped', r.change.why);
+  const tried = changed.filter((r) => !r.change.why);
+  if (unfollowed === 'leave') for (const r of tried) ran('object-ownership', r.method, r.path, 'skipped', 'it changes a record on purpose, so a write to it is asked last, after everything else');
+  else if (tried.length) await tryRun('object-ownership', () => {
+    const reads = (path) => { const q = path && routes.find((x) => x.method === 'GET' && x.path === path); return !!q && !(q.app && q.may('read', true)); };
+    const plans = tried.map((r) => ({ r, plan: { ...r.change, list: reads(r.change.list) ? r.change.list : null, read: reads(r.change.read) ? r.change.read : null } }));
+    for (const { r, plan } of plans) if (!plan.list && !plan.read) ran('object-ownership', r.method, r.path, 'skipped', 'no route that may be asked reads such a record back');
+    return changeAsAnother(plans.filter(({ plan }) => plan.list || plan.read), { send, each,
+      told: (r, outcome, why) => { ran('object-ownership', r.method, r.path, outcome, why); if (why) notes.push(`live object-ownership: ${r.method} ${r.path}: ${why}`); },
+      seen: (r, { requests }) => {
+        ran('object-ownership', r.method, r.path);
+        add('object-ownership', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests,
+          message: `${r.method} ${r.path}: test account b changed a record that test account a had just made. Read again as a, the record holds what b sent. A second record of a's stayed as it was, and the app's list shows b neither of them. The route changes the record by the id in the path without checking whose it is.`,
+          note: 'Put the caller into the condition of the change (where id is $1 and user_id is $2), or compare the owner of the record with the caller first, and answer 404.' });
+      } });
+  });
 
   // ---- Last of all: writes to made-up ids on routes whose code is not followed ----
   if (copy && unfollowed === 'leave') {

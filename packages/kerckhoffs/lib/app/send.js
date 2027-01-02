@@ -169,9 +169,11 @@ const ownFields = (op) => {
   // A query builder takes an object as columns; Prisma reads one as writes to other tables.
   return rows.length > 0 && rows.every((r) => r.k === 'obj' ? !r.spread.length && [...r.props.values()].every((v) => plainField(v, prisma)) : !prisma && !find(r, foreign));
 };
-export function holdsToItsRow(trace) {
+// but: places (file:line) that are not the route's own doing, as what the app does on every request.
+export function holdsToItsRow(trace, but = new Set()) {
   let changes = 0;
   for (const { e, op } of operations(trace)) {
+    if (but.has(`${e.file}:${e.line}`)) continue;
     const at = `at ${e.file}:${e.line}`;
     if (!op) { const c = costs(e.v); const does = c ? `it ${c.what}` : unknownEffect(e.v); if (does) return `${does} ${at}`; continue; }
     if (!op.write) continue;
@@ -183,6 +185,30 @@ export function holdsToItsRow(trace) {
   const lost = trace.spent || trace.opaque;
   if (lost) return `what it does could not be followed (${lost})`;
   return changes ? null : 'nothing shows that it changes a record';
+}
+
+// Whether all a route does is add records, each written out as one plain row: null, or why that is not shown.
+const ONE_ADDED = new RegExp(ONE_INSERT.source.replace(/;\?\\s\*\$$/, `(?:returning\\s+(?:\\*|${IDENT}(?:\\s*,\\s*${IDENT})*)\\s*)?;?\\s*$`), 'i');
+const MORE_THAN_ADDS = /update|upsert|merge|replace|^connect/i;
+// Who is asking, as the sign-in found it out, is no call for the database to run.
+const ofCaller = (v) => alts(settled(v)).every(({ v: w }) => { const q = settled(w); return !find(q, (n) => !!n.tagged) && !!find(q, (n) => !!n.verified || !!n.session || !!n.cred); });
+export function onlyAdds(trace, but = new Set()) {
+  let adds = 0;
+  for (const { e, op } of operations(trace)) {
+    if (but.has(`${e.file}:${e.line}`)) continue;
+    const at = `at ${e.file}:${e.line}`;
+    if (!op) { const c = costs(e.v); const does = c ? `it ${c.what}` : unknownEffect(e.v); if (does) return `${does} ${at}`; continue; }
+    if (!op.write) continue;
+    const prisma = !/^(?:drizzle-orm|knex|kysely)\b/.test(op.spec ?? '');
+    const rows = op.rows.map(settled).filter((v) => !declared(v));
+    const plain = op.sql ? op.queries?.length === 1 && ONE_ADDED.test(op.sql)
+      : rows.length > 0 && rows.every((r) => (r.k === 'obj' ? !r.spread.length && [...r.props.values()].every((v) => plainField(v, prisma) || ofCaller(v)) : !prisma && !find(r, foreign)));
+    if (!/^(?:insert|create)/i.test(op.verb) || op.links.some((l) => MORE_THAN_ADDS.test(l.name ?? '')) || !plain) return `it does more than add a record ${at}`;
+    adds++;
+  }
+  const lost = trace.spent || trace.opaque;
+  if (lost) return `what it does could not be followed (${lost})`;
+  return adds ? null : 'nothing shows that it adds a record';
 }
 
 export const limitsIn = (trace) => limiterCalls(trace).length + trace.events.filter((e) => [...e.facts].some((f) => f.is === 'limit')).length;

@@ -8,6 +8,7 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 
 ### Baseline-affecting
 
+- **In a throwaway copy, `object-ownership` also tries a change as another person.** It makes a record as one test account, changes it as the other, and reads it again. It is reported only where the record then holds what the other account sent, and only tried where the code shows that the request reaches no other record.
 - **Most checks read more before they speak.** Some findings go away, some are now to check by hand with the reason, and some are new. Findings that stay keep their fingerprints.
 - **A fix speaks the language of the framework that serves the route.** It names `hono-rate-limiter` in a Hono app, `@fastify/rate-limit` in a Fastify app and `@nestjs/throttler` in a Nest app, and no package where more than one server could be meant.
 - **A report names what stands before the route.** A sign-in, a role, a limit or a helper that is given the record and the caller is named with its line, for you to look at. None of them makes a report go away by standing there.
