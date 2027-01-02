@@ -159,7 +159,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   let followed = false;
   try {
     read = walk(root).length;
-    runChecks(root, { only, modules, findings, incomplete, run, started });
+    runChecks(root, { only, modules, findings, incomplete, run, started, apart: !!live });
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
@@ -231,7 +231,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     for (const f of findings) turnDown(f, root);
     enter(root, scope.exclude, scope.word, asked);
     try { findings.splice(0, findings.length, ...lower(root, findings)); } finally { leave(); }
-  }
+  } else if (live) findings.splice(0, findings.length, ...together(findings));
   const word = [];
   enter(root, scope.exclude, scope.word, asked);
   try { if (measured) nameGuards(root, findings); heed(findings, known, word); } finally { leave(); }
@@ -412,7 +412,7 @@ async function readDatabase(root, raw, target, { brief, only, resolver }) {
 
 // Each check gets the root and the scan's start time (rules that compare
 // with the time, such as Firebase's test mode, are judged at that moment).
-function runChecks(root, { only, modules, findings, incomplete, run, started }) {
+function runChecks(root, { only, modules, findings, incomplete, run, started, apart }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
     try {
@@ -426,7 +426,8 @@ function runChecks(root, { only, modules, findings, incomplete, run, started }) 
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
       continue;
     }
-    const found = together(r.findings);
+    // What is seen live is joined place by place, so those under one doubt are made one after that.
+    const found = apart ? r.findings : together(r.findings);
     findings.push(...(only ? found.filter((f) => only.includes(f.check)) : found));
     run.checks[namesOf(c).join('+')] = r.run;
     incomplete.push(...(r.incomplete ?? []));
