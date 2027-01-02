@@ -1022,6 +1022,28 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       const g = await guarded(o);
       ok(`live: ${what}: the limit is met`, !g.none.length && g.limit.outcome === 'not-seen' && !g.spoof, JSON.stringify(g));
     }
+    // A form's sign-in sends whoever gives a wrong password back to its page.
+    for (const [what, o, limit, key, spoof] of [
+      ['a limit told in headers', { max: 10, told: true }, 'not-seen', 'not-seen', 0],
+      ['a limit met by a 429 alone', { max: 10 }, 'not-seen', 'not-seen', 0],
+      ['a limit that counts by what the caller writes, as far as the app\'s own machine shows', { max: 10, told: true, byHeader: true }, 'not-seen', 'unclear', 1],
+      ['no limit in sight', {}, 'unclear', 'unclear', 0],
+      ['a limit past the round that is asked', { max: 50 }, 'unclear', 'unclear', 0],
+      ['a redirect that the app gives for every path, with a limit for all of it', { max: 10, told: true, all: true }, 'unclear', 'unclear', 0],
+    ]) {
+      const counts = new Map();
+      const own = createServer((q, r) => { q.resume(); q.on('end', () => {
+        const who = o.byHeader && q.headers['x-forwarded-for'] || 'one';
+        const login = o.all || q.url === '/login';
+        const n = (counts.get(who) ?? 0) + (login ? 1 : 0); counts.set(who, n);
+        const over = login && n > (o.max ?? Infinity);
+        r.writeHead(over ? 429 : login ? 302 : 404, { ...(login && !over ? { location: '/login?error=1' } : {}), ...(login && o.told ? { 'ratelimit-limit': o.max, 'ratelimit-remaining': Math.max(0, o.max - n), 'ratelimit-reset': 60 } : {}) }); r.end(); }); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const got = await probe(doors, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], copy: true, env: {}, interfaces: () => ({}), sleep: async () => {} });
+      await new Promise((down) => own.close(down));
+      const row = (check) => got.probed.find((x) => x.check === check)?.outcome;
+      ok(`live: a sign-in that answers with a redirect, and ${what}`, row('auth-rate-limit') === limit && row('limiter-spoofable-key') === key && got.findings.filter((f) => f.check === 'limiter-spoofable-key').length === spoof && !got.findings.some((f) => f.check === 'auth-rate-limit'), JSON.stringify([got.probed, got.findings.map((f) => f.message.slice(0, 140))]));
+    }
     const open = await guarded({});
     ok('live: one-time tokens and no limit: as many attempts as are told got past the token', open.none.length === 1 && /answered 105 wrong sign-in attempts/.test(open.none[0]) && open.reached >= 105, JSON.stringify(open));
     const few = await guarded({ limit: 50, pages: 30 });
@@ -1556,7 +1578,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const ROUTES = ['/api/login/gone', '/api/login/moved', '/api/login/later', '/api/login/real'];
     const { p, seen, on, one, msg } = await probeLimits('live-limits-unanswered', ROUTES, [], (url, who, n, total) => ({ status: url === '/api/login/gone' ? 404 : url === '/api/login/moved' ? 302 : url === '/api/login/later' && total > 30 ? 404 : 401 }), ['auth-rate-limit', 'limiter-spoofable-key']);
     const at = (route, check = 'auth-rate-limit') => p.probed.find((x) => x.check === check && x.route === route);
-    ok('live: a sign-in route that answers 404 or sends the caller elsewhere shows nothing of its limit, and is not asked again', ['gone', 'moved'].every((x) => !on(`/api/login/${x}`).length && at(`/api/login/${x}`)?.outcome === 'unclear' && seen.get(`/api/login/${x} kerckhoffs-probe-1`) === 1) && /answered 404/.test(at('/api/login/gone').reason) && /answered 302/.test(at('/api/login/moved').reason), JSON.stringify(p.probed));
+    ok('live: a sign-in route that answers 404, or sends the caller elsewhere without a limit in sight, shows nothing of its limit', [['gone', 1], ['moved', 21]].every(([x, n]) => !on(`/api/login/${x}`).length && at(`/api/login/${x}`)?.outcome === 'unclear' && at(`/api/login/${x}`, 'limiter-spoofable-key')?.outcome === 'unclear' && seen.get(`/api/login/${x} kerckhoffs-probe-1`) === n) && /answered 404/.test(at('/api/login/gone').reason) && /answered 302/.test(at('/api/login/moved').reason), JSON.stringify(p.probed));
     ok('live: nor does one that answers 404 after some attempts, which may be how it turns them away', !on('/api/login/later').length && at('/api/login/later')?.outcome === 'unclear' && /after 30 attempts/.test(at('/api/login/later').reason) && at('/api/login/later', 'limiter-spoofable-key')?.outcome === 'unclear', JSON.stringify(at('/api/login/later')));
     ok('live: one that refuses every attempt with 401 is still found to have no limit', one('/api/login/real', 'error', /nothing limits guessing/), msg('/api/login/real'));
   }
