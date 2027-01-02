@@ -354,8 +354,9 @@ export class Flow {
 
   // The first function asked on the way that may look at the value, and none that is seen to ask about something else.
   laidTo(path) {
-    const by = this.doubt.find((d) => !passesBy(this, d, path));
-    return by ? checkedBy(by.name) : APART;
+    // A check may put its own sentence there, which stands as it is.
+    const by = this.doubt.find((d) => typeof d === 'string' || !passesBy(this, d, path));
+    return typeof by === 'string' ? by : by ? checkedBy(by.name) : APART;
   }
 
   // What looks at the value on its way and was not worked out: a text names it, so that nobody is told that nothing stands there.

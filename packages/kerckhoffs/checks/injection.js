@@ -167,7 +167,7 @@ function addressOf(x, is, f, flow, home, wanted = null) {
   if (!by?.node || is(by.node)) return !!by?.node;
   if (!made(by.node)) return false;
   if (!home || sameThere(by.node, by.f, flow, wanted)) return true;
-  flow.doubt ??= BASED;
+  (flow.doubt ??= []).push(BASED);
   return false;
 }
 // What a filter that asks only for a first / still lets out to another site: '//',
