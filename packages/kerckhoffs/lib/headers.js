@@ -290,6 +290,20 @@ function onlyFiles(p, tokens) {
   return texts.some((t) => /^application\/json/i.test(t)) && !tokens.some((t) => isName(t, 'express')) ? { sends: 'answers JSON' } : {};
 }
 
+// createServer() with nothing to answer by, made for sockets, beside the app that answers: the line of that app, where a
+// header would go, or null.
+function answersBeside(tokens, i) {
+  if (tokens[i].value !== 'createServer' || !isPunct(tokens[i + 2], ')')) return null;
+  const at = tokens.slice(0, i).findLastIndex((t) => isPunct(t, '='));
+  const own = at > i - 4 && tokens[at - 1]?.type === 'name' ? tokens[at - 1].value : null;
+  if (!own || tokens.some((t, k) => isName(t, own) && isPunct(tokens[k + 1], '.') && isName(tokens[k + 2], ['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']) && literal(tokens[k + 4]) === 'request')) return null;
+  const served = tokens.flatMap((t, k) => (isName(t, 'fetch') && isPunct(tokens[k + 1], ':') && tokens[k + 2]?.type === 'name' && isPunct(tokens[k + 3], '.') && isName(tokens[k + 4], 'fetch') ? [tokens[k + 2].value]
+    : isName(t, 'export') && isName(tokens[k + 1], 'default') && tokens[k + 2]?.type === 'name' ? [tokens[k + 2].value]
+      : isName(t, 'listen') && isPunct(tokens[k - 1], '.') && tokens[k - 2]?.type === 'name' ? [tokens[k - 2].value] : []));
+  const made = tokens.findIndex((t, k) => t.type === 'name' && served.includes(t.value) && isPunct(tokens[k + 1], '=') && (isName(tokens[k + 2], 'new') && isName(tokens[k + 3], 'Hono') || isName(tokens[k + 2], ['Fastify', 'fastify']) && isPunct(tokens[k + 3], '(')));
+  return made < 0 ? null : tokens[made].line;
+}
+
 function serverCode(p, file, tokens, nodeHttp) {
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -298,7 +312,7 @@ function serverCode(p, file, tokens, nodeHttp) {
     if ((t.value === 'express' && !isPunct(tokens[i - 1], '.')) || (t.value === 'createServer' && nodeHttp && !SOCKETS.test(cameFrom(tokens, i) ?? ''))) {
       p.server = true;
       if (t.value === 'express') p.express = p.express ?? { file, line: t.line, column: t.column };
-      if (!p.anchors.some((a) => a.via === 'server' && a.file === file)) p.anchors.push({ file, line: t.line, via: 'server', local: onlyHere(tokens), ...onlyFiles(p, tokens) });
+      if (!p.anchors.some((a) => a.via === 'server' && a.file === file)) p.anchors.push({ file, line: answersBeside(tokens, i) ?? t.line, via: 'server', local: onlyHere(tokens), ...onlyFiles(p, tokens) });
     }
     // app.use(helmet({ ... })), and Fastify's app.register(helmet, { ... })
     const registered = t.value === 'register' && isPunct(tokens[i - 1], '.') && /helmet/i.test(tokens[i + 2]?.value ?? '') && tokens[i + 2].type === 'name';
