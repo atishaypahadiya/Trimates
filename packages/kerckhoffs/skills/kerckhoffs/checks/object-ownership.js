@@ -51,7 +51,8 @@ import { asksAbout, stagesOf } from '../lib/nest-handlers.js';
 import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
 import { aside, Quiet } from '../lib/quiet.js';
 import { comparedWithCaller, adminFor, askedByOwner, bestOf, eachFrom, everyPlace, heldByLayers, heldToThem } from '../lib/proofs.js';
-import { reword, swap } from '../lib/said.js';
+import { meaningIn, reword, swap } from '../lib/said.js';
+import { ADD_OWNER, answersWith, neverCompared, notCompared } from '../lib/sentences.js';
 
 export const CHECK = 'object-ownership';
 // Where nothing was found, it is the whole route that shows it, and not the one
@@ -1169,7 +1170,7 @@ export function run(root) {
     if (r.trace) return refusedAt(r.trace, Infinity, [403]);
     const tokens = r.handler ? readJs(root, r.file, [])?.tokens : null;
     const t = tokens?.slice(r.handler.from, r.handler.to + 1).find((q) => q.type === 'num' && q.value === '403');
-    return t ? `${r.file}:${t.line} answers 403` : null;
+    return t ? answersWith(r.file, t.line, 403) : null;
   };
   const say = (r, key, message, note, locations) => {
     findings.push(finding({
@@ -1251,7 +1252,7 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line}) and never compares what it reaches at ${access.file}:${access.line} with the signed-in caller: if it belongs to one user, any other who changes the id reaches it. Scope the query to the caller (where id is $1 and ${column ?? 'owner_id'} is $2, with the caller's id from the session) and answer 404 when nothing matches.`,
+      message: `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${read.file}:${read.line})${neverCompared(`${access.file}:${access.line}`, column ?? 'owner_id')}`,
       floor: 'security',
       detection: ['static'],
       rules: ['AUZ-01'],
@@ -1264,7 +1265,7 @@ export function run(root) {
         fix: {
           kind: 'guided',
           locations,
-          note: `Add the owner to the query, compared with the caller's id from the session (never from the request), and return 404 when no row matches; or load the row and compare its owner with the caller before answering. Row-level security${table ? ` on ${table}` : ''} does the same in the database if the query runs as the caller.`,
+          note: `A${ADD_OWNER}, and return 404 when no row matches; or load the row and compare its owner with the caller before answering. Row-level security${table ? ` on ${table}` : ''} does the same in the database if the query runs as the caller.`,
         },
       }, r.file),
     })));
@@ -1378,8 +1379,8 @@ export function run(root) {
   findings.push(...notReadFindings(root, CHECK, meta, 'whether its routes reach records by an id from the request without checking the owner'));
   // Left to a person, it says what was looked for and not that there is none.
   for (const f of findings) if (f.kerckhoffs.byHand && bars.has(f)) {
-    const bar = bars.get(f);
-    swap(f, / and never compares what it reaches at (\S+) with the signed-in caller: if it belongs to one user, any other who changes the id reaches it\. Scope the query/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised.${bar ? ` ${bar} to some requests: see whether that is for a record that is not theirs.` : ''} If it belongs to one user, any other who changes the id reaches it: then scope the query`); swap(f, /(and answer 404 when nothing matches\.)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.');
+    const said = meaningIn('owner', f.message);
+    if (said?.sure) swap(f, said.text, () => notCompared(said, bars.get(f)));
   }
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

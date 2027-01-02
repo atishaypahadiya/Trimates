@@ -39,7 +39,7 @@ import { LIVE_CHECKS } from '../checks/live.js';
 import { CHECK as WORD_CHECK } from '../lib/word.js';
 import { CHECK as NOTES_CHECK } from '../lib/app/notes.js';
 import { harmOf, KINDS } from '../lib/harm.js';
-import { add, doubted, partsOf, put, reword, say, spoken, swap } from '../lib/said.js';
+import { add, doubted, each, meaningsIn, means, partsOf, put, redoubt, reword, say, spoken, swap } from '../lib/said.js';
 import { aside } from '../lib/quiet.js';
 import { MEASURED, TURNED_DOWN, turnDown } from '../lib/turned-down.js';
 import { gathered } from '../lib/gathered.js';
@@ -691,6 +691,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const f = scanned(dir).findings.find((x) => x.check === 'limiter-spoofable-key');
     ok(`harm: a limit that a caller gets around is worth what stands behind it: /${path}`, f?.kerckhoffs.harm === want, JSON.stringify(f?.kerckhoffs));
   }
+  ok('harm: a Google key that strangers can use is paid for by the account', harmOf({ check: 'google-api-key' }) === 'money');
   for (const [what, ext, want] of [['a key for tests', { secret: { test: true } }, 'practice'], ['a key nothing is known of', {}, 'data'], ['what was not judged', { notJudged: { what: 'routes' } }, 'none']]) ok(`harm: ${what}`, harmOf({ check: 'secret-in-repo', kerckhoffs: ext }) === want);
 }
 {
@@ -706,6 +707,17 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ['nothing at all', swap(made(), 'crane', 'stork'), names(made()), 'The heron stands. It waits.'],
     ['a sentence after it all', add(made(), ' Seen twice.', 'harm'), `${names(made())}|harm:Seen twice.`, 'The heron stands. It waits.'],
   ]) ok(`said: ${what} leaves every other part as it is`, names(f) === want && spoken(f).plain === plain && f.message === partsOf(f).map(([, t]) => t).join(''), names(f));
+}
+{
+  // A look asks what a sentence stands for: where that is told by its words, changing them changes what is reported.
+  const f = () => doubted({ message: 'src/a.ts:3 is open.' }, `${means('kept', 'made by keep() (line 1)', { name: 'keep' })}, and ${means('kept', 'made by keep() (line 12)', { name: 'keep', far: true })}`);
+  ok('said: each sentence of a kind is told apart, in order', meaningsIn('kept', f().message).map((m) => m.far ?? false).join() === 'false,true');
+  ok('said: each is written anew where it stands', each(f(), 'kept', (m) => (m.far ? 'made far off' : m.text)).message.endsWith('made by keep() (line 1), and made far off.'), each(f(), 'kept', (m) => (m.far ? 'made far off' : m.text)).message);
+  const other = redoubt(f(), ' Nothing is open.');
+  ok('said: another reason takes the place of the one that stood there', other.message === 'Check by hand: src/a.ts:3 is open. Nothing is open.' && partsOf(other).map(([n]) => n).join() === 'lead,what,doubt', other.message);
+  const readsWords = /\/[a-z]*\.(?:exec|test)\(\w+\.message\)|\.message\.(?:match|matchAll|startsWith|endsWith)\(|\.message\.replace\(\/|\bswap\(\w+, \//;
+  const found = ['lib', 'lib/app', 'checks'].flatMap((d) => readdirSync(join(ROOT, d)).filter((n) => n.endsWith('.js')).flatMap((n) => readFileSync(join(ROOT, d, n), 'utf8').split('\n').flatMap((l, k) => (readsWords.test(l) ? [`${d}/${n}:${k + 1}`] : []))));
+  ok('said: no look reads the words of a report (ask for what they stand for: lib/sentences.js)', found.length === 0, found.join(', '));
 }
 {
   const dir = join(UNIT, 'git');

@@ -54,7 +54,7 @@ const reasonFor = (calls, from, to, there) => {
   const two = calls.first.slice(0, 2).map((c) => `${c.said} (line ${c.line})`);
   const all = two.length ? `${two.join(calls.all === 2 ? ' or ' : ', ')}${calls.all > two.length ? ' or another call' : ''}` : 'anything';
   const [first] = calls.first;
-  return whence(`the error may come from ${all} in ${where}${there ? ` of ${there}` : ''}, and what it says then was not followed`, { calls: true, first: first?.name ? { name: first.name, line: first.line, file: there } : null });
+  return whence(`the error may come from ${all} in ${where}${there ? ` of ${there}` : ''}, and what it says then was not followed`, { calls: true, elsewhere: !!there, first: first?.name ? { name: first.name, line: first.line, file: there } : null });
 };
 
 // The function or catch clause around a place that takes the error, and the block it is taken from.
@@ -70,9 +70,9 @@ function takenBy(path, name) {
 }
 
 // err instanceof Denied, and nothing beside it.
-function onlyOne(test) {
-  const n = bare(test);
-  return n.type === 'BinaryExpression' && n.operator === 'instanceof' && n.left.type === 'Identifier' && n.right.type === 'Identifier' ? { name: n.left.name, cls: n.right.name, line: lineOf(test) } : null;
+function onlyOne(test, text) {
+  const [, name, cls] = /^(\w+) instanceof (\w+)$/.exec(cut(text.slice(test.start, test.end))) ?? [];
+  return name ? { name, cls, line: lineOf(test) } : null;
 }
 
 // Where the class is that a test holds the error to: what it can say stands there.
@@ -100,7 +100,7 @@ export function errorFrom(program, text, at, name = null, taken = null) {
     if (n.type === 'IfStatement' && next && next !== n.test) test = { n: n.test, how: next === n.consequent ? 'is sent only where' : 'is not sent where' };
     for (const s of n.type === 'BlockStatement' ? n.body.slice(0, Math.max(0, n.body.indexOf(next))) : []) if (s.type === 'IfStatement' && leaves(s.consequent)) test = { n: s.test, how: 'is not sent where' };
   }
-  if (test) return whence(`this line ${test.how.replace('is sent only', 'sends it only').replace('is not sent', 'does not send it')} \`${cut(text.slice(test.n.start, test.n.end))}\` holds (line ${lineOf(test.n)}), and what the errors that are left say was not followed${classOf(program, test.n)}`, { only: test.how === 'is sent only where' ? onlyOne(test.n) : null });
+  if (test) return whence(`this line ${test.how.replace('is sent only', 'sends it only').replace('is not sent', 'does not send it')} \`${cut(text.slice(test.n.start, test.n.end))}\` holds (line ${lineOf(test.n)}), and what the errors that are left say was not followed${classOf(program, test.n)}`, { only: test.how === 'is sent only where' ? onlyOne(test.n, text) : null });
   return by.block ? reasonFor(callsOf(by.block, inHono(program)), lineOf(by.block), by.block.loc.end.line, null) : HANDED;
 }
 

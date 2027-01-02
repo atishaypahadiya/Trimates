@@ -76,7 +76,6 @@ import { aliasesIn, alone, askedOf, caughtNames, failing, isListed, FOR_ALL, giv
 import { parseText } from '../lib/parse.js';
 import { originalPosition, parse } from '../lib/sourcemap.js';
 import { checked } from '../lib/extension.js';
-import { byDefault } from '../lib/app/notes.js';
 import { frameworkAt, NAMES, weigh } from '../lib/app/weigh.js';
 import { isAside, isMinified as isPacked, isTool, outsideRoutes } from '../lib/aside.js';
 import { ErrorText } from '../lib/error-text.js';
@@ -86,6 +85,7 @@ import { COMPOSE } from '../lib/compose.js';
 import { get, parse as parseYaml } from '../lib/yaml.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { failsWith, servedBy } from '../lib/served.js';
+import { byDefault, fieldUnseen, HARMS, sendsLeak, statusUnseen } from '../lib/sentences.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
 export const META = {
@@ -415,7 +415,7 @@ function byClass(of, v, f) {
 // whose own request was refused.
 function byStatus(v, f) {
   const thrown = thrownIn(v);
-  if (!thrown) { const by = stranger(clients); return by ? means('which-status', `${by} is used on these routes, and whether an error of it that has a status can get here was not followed`, { by }) : ownBy(v, 'status-of-its-own', f); }
+  if (!thrown) { const by = stranger(clients); return by ? statusUnseen(by) : ownBy(v, 'status-of-its-own', f); }
   const others = [...thrown.outside.keys()].filter((s) => !/^(?:fetch|a binding)$/.test(s) && !FOR_ALL.test(s));
   if (others.some(LIBRARY)) return false;
   return others.length || thrown.lost.size ? 'an error with a status may be of something else that is asked there' : safe('status-of-its-own', f);
@@ -801,17 +801,7 @@ export const UNFOLLOWED = [
   'nothing was seen that keeps it to development, and a setting outside the code that was read may',
 ];
 const NAMED_SECRET = 'that it is a secret is read from its name, and what the value is was not followed';
-const ANSWER = ' Log that on the server, and answer with a message of your own.';
 const STACK_SHOWN = 'If it is sent in production it is a problem: it shows the files and packages the server runs. Log it there, and answer with a message of your own.';
-// What would make it a problem, by what was left open: only the errors that can get there count.
-const HARMS = {
-  field: `If it repeats what a database or a library said, it is a problem: that can name tables, files or queries.${ANSWER}`,
-  another: `If one of those does, it is a problem: such a text can name tables, files or queries.${ANSWER}`,
-  part: `If it is what a database or a library said, it is a problem: that can name tables, files or queries.${ANSWER}`,
-  schema: 'If it says more than which field of the request was wrong, it is a problem: name the field, in a message of your own.',
-  server: 'If that server writes what its database or a library says there, it is a problem: show a message of your own for such an answer.',
-  any: `If an error of a database or a library gets here it is a problem: its text can name tables, files or queries.${ANSWER}`,
-};
 const SHOWS_PLACE = /stack|cause/;
 // toBody() of err.toBody: where the project writes it, for a person to read.
 function writtenAt(name) {
@@ -823,8 +813,7 @@ function writtenAt(name) {
   return at;
 }
 // What a field of an error says, with what the field is.
-const fieldUnseen = (leak) => means('which-field', because('field', `what ${leak} says was not seen`), { whole: leak, name: /^(\S+)\.\w+$/.exec(leak)?.[1], field: /\.(\w+)$/.exec(leak)?.[1] });
-function sayLeak(push, at, verb, leak, doubt = null, said = means('leak', `${verb} ${leak} to the client`, verb !== 'sends' ? {} : { leak, field: /\.(\w+)$/.exec(leak)?.[1], called: /^(?:String\()?([\w$]+)(?:\.\w+)?\)?$/.exec(leak)?.[1] }), from = null) {
+function sayLeak(push, at, verb, leak, doubt = null, said = sendsLeak(verb, leak), from = null) {
   if (doubt === KEPT) doubt = because('schema', 'it is what a schema says, and one of the schemas that can fail before this reads something the server keeps, so it may name the fields of that');
   const stack = SHOWS_PLACE.test(leak);
   // A class is named as one of those the project has: this answer may be for others. Its text is not in a field such as kind.
@@ -920,7 +909,7 @@ function leakIn(given, names, app = false, all = false) {
   return other;
 }
 
-const heldIn = ({ name, err, field }) => means('leak', err ? `sends the client ${name}, which holds ${err}.${field ?? 'message'}` : `sends the client ${name}, which is the ${field ?? 'message'} of a caught error`, { called: err });
+const heldIn = ({ name, err, field }) => means('leak', err ? `sends the client ${name}, which holds ${err}.${field ?? 'message'}` : `sends the client ${name}, which is the ${field ?? 'message'} of a caught error`, { called: /^[\w$]+/.exec(err ?? '')?.[0] });
 
 // Where the error that leakIn() named stands.
 const placeOf = (args, leak) => args.findLast((a) => a.type === 'name' && a.value === leak.match(/^(?:String\()?([\w$]+)/)[1])?.start;

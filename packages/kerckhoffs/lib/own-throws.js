@@ -232,7 +232,8 @@ export function settledError(own, f) {
     if (!cls || (i ? own.fileOf(at.file, i.from) !== cls.file || i.what !== only.cls : cls.file !== at.file)) return null;
     return `this line sends it only where \`${only.name} instanceof ${only.cls}\` holds (line ${only.line}), and that class of the project's own (${cls.file}:${lineOf(cls.node)}) ${cls.where === 'made' ? 'says only what is written out at each place that makes one' : cls.texts > 1 ? `says only one of ${cls.texts} texts that are written out in it` : 'says only the one text that is written out in it'}`;
   }
-  if (!why?.calls) return null;
+  // The try around the answer is not the one whose error it sends, where that was caught in another file.
+  if (!why?.calls || why.elsewhere) return null;
   const near = [];
   every(it.program, (n, up) => { if (n.type === 'TryStatement' && n.handler && lineOf(n.handler) <= at.line && at.line <= n.handler.loc.end.line) near.push({ n, up }); });
   const by = near.at(-1);

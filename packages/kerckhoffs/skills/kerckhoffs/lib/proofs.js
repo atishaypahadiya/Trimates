@@ -7,6 +7,7 @@ import { callsIn, expressionEnd } from './follow.js';
 import { projectOf } from './refs.js';
 import { authMiddleware, authenticatedAt, middlewareOf } from './routes.js';
 import { asksWho, before, bodyEnd, boundTo, callerKnown, holding, layersBefore, layersOn, limits, provedByProgram, textsOf, turnsOthersAway } from './guards.js';
+import { likeALimit } from './sentences.js';
 
 const dot = (t) => isPunct(t, '.') || isPunct(t, '?.');
 // What a function shows is asked by every route that calls it, and is one answer.
@@ -615,11 +616,11 @@ function throttles(follow, home, marks) {
 }
 // Whether tries are counted and turned away in front of a route.
 export function limitFor(follow, { r, home, uses }) {
-  if (r.guard?.limit) { const at = { file: home.file, line: r.line }; return r.guard.limit === 'sure' && r.guard.throttle.every((marks) => throttles(follow, home, marks)) ? { proof: true, at, says: '@nestjs/throttler counts the requests in front of it and refuses more' } : seems(at, 'a guard in front of it looks like a limit, and that it counts and refuses was not followed'); }
+  if (r.guard?.limit) { const at = { file: home.file, line: r.line }; return r.guard.limit === 'sure' && r.guard.throttle.every((marks) => throttles(follow, home, marks)) ? { proof: true, at, says: '@nestjs/throttler counts the requests in front of it and refuses more' } : seems(at, likeALimit('a guard in front of it looks like a limit, and that it counts and refuses was not followed')); }
   const layers = layersOf(follow, home, r, uses);
   const front = byLayers(follow, { r, home, uses }, (l) => { const p = alone(l) && l.packages.find((c) => COUNTER.test(c.spec ?? '') && holdsBack(c)); return p ? { proof: true, at: { file: home.file, line: r.line }, says: `${p.spec} counts the requests in front of it` } : null; });
   if (front) return front;
-  return layers.some(limits) ? seems({ file: home.file, line: r.line }, 'a layer in front of it looks like a limit, and that it counts and refuses was not followed') : null;
+  return layers.some(limits) ? seems({ file: home.file, line: r.line }, likeALimit('a layer in front of it looks like a limit, and that it counts and refuses was not followed')) : null;
 }
 
 // Words for whoever runs the place. An owner, a manager or a member can be a customer.

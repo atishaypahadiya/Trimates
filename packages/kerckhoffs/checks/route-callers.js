@@ -22,6 +22,7 @@ import { notBuilt } from '../lib/guards.js';
 import { callersOf } from '../lib/callers.js';
 import { projectOf } from '../lib/refs.js';
 import { TESTY } from './secret-in-url.js';
+import { means } from '../lib/said.js';
 
 export const CHECK = 'route-callers';
 const FOR_EVERYONE = /sign-?_?(?:in|up|out)|log-?_?(?:in|out)|register|refresh|oauth|callback|web-?hook|health|forgot|reset|verify|contact|newsletter|subscribe|public|csrf/i;
@@ -68,7 +69,7 @@ export function run(root) {
     const unsure = rows.filter((r) => r.says === 'unsure');
     const said = [
       open.length && `No check of who is calling was found on ${count(open.length, 'route', 'routes')}:${listed(open)}`,
-      unsure.length && `For ${count(unsure.length, 'route', 'routes')} it could not be told whether a stranger is turned away:${listed(unsure)}`,
+      unsure.length && `${means('untold', `For ${count(unsure.length, 'route', 'routes')} it could not be told whether a stranger is turned away:`)}${listed(unsure)}`,
       sounds.length && `No check of who is calling was found on ${count(sounds.length, 'route', 'routes')} whose ${sounds.length === 1 ? 'name sounds' : 'names sound'} as if meant for everyone:${listed(sounds)}`,
     ].filter(Boolean).join('\n') + '\n';
     const locations = [...open, ...unsure, ...sounds].map(({ file, line }) => ({ file, line }));

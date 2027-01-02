@@ -8,7 +8,7 @@ import { sayWhichErrors } from './gets-here.js';
 import { decode } from './isolate.js';
 import { read } from './lets-through.js';
 import { jsFiles } from './routes.js';
-import { meaningIn, partsOf, say, swap } from './said.js';
+import { each, meaningIn, partsOf, say } from './said.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -132,7 +132,8 @@ export function turnedBack(root, files, { file, line: at }, met) {
 const PAGES = /\.(?:astro|mdx?|html?|vue|svelte|[cm]?[jt]sx?)$/;
 function namedElsewhere(root, findings) {
   let texts = null;
-  for (const f of findings) swap(f, /nothing that was read calls ([\w$]{4,})(?=[.;, ])/g, (all, name) => {
+  for (const f of findings) each(f, 'never-called', ({ text: all, name }) => {
+    if (!/^[\w$]{4,}$/.test(name)) return all;
     texts ??= walk(root, (n) => PAGES.test(n)).flatMap((file) => { try { const t = readFileSync(join(root, file)); return t.length < 1e6 ? [[file, decode(t)]] : []; } catch { return []; } });
     const used = new RegExp(`<${name.replace(/\$/g, '\\$')}(?=[\\s/>]|$)|(?<![\\w$.]|function\\s+)${name.replace(/\$/g, '\\$')}\\s*\\((?![^()]*\\)\\s*\\{)`);
     const at = [];

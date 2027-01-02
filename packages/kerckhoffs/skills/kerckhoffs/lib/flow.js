@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { parseText } from './parse.js';
 import { decode } from './isolate.js';
 import { Modules } from './app/modules.js';
+import { neverCalled } from './sentences.js';
 
 const STEPS = 6000;
 const PUTS = /^(?:push|unshift|add|append|set|splice|fill)$/;
@@ -1415,7 +1416,7 @@ export class Flow {
     }
     if (found && maybe) this.start('unknown', maybe[0], maybe[1], path, `${name}() is called here too, on something that was not followed`);
     // The whole of what a component is given has no field that says what it is.
-    if (!found || found > CALLERS) this.start('unknown', n, f, path.length > b.path.length ? path : [], found ? `${name} is used in more places than this reader follows` : alone ? `what calls ${name} was not followed` : `nothing that was read calls ${name}`);
+    if (!found || found > CALLERS) this.start('unknown', n, f, path.length > b.path.length ? path : [], found ? `${name} is used in more places than this reader follows` : alone ? `what calls ${name} was not followed` : neverCalled(name));
     return undefined;
   }
 

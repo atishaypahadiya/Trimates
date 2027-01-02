@@ -6,7 +6,8 @@ import { walk } from './env.js';
 import { bare, children } from './flow.js';
 import { decode } from './isolate.js';
 import { read, short } from './lets-through.js';
-import { swap } from './said.js';
+import { each, meaningIn, swap } from './said.js';
+import { PLAIN } from './plain.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -16,8 +17,6 @@ const every = (n, f, up = []) => { f(n, up); for (const c of children(n)) every(
 const leaves = (n) => /^(?:Return|Throw)Statement$/.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
 const SQL = /^\s*(?:select|insert|update|delete|merge|with)\b/i;
 const FILES = { unlink: 'deletes the file', unlinkSync: 'deletes the file', rm: 'deletes what stands', rmSync: 'deletes what stands', rmdir: 'deletes the folder', rmdirSync: 'deletes the folder', writeFile: 'writes the file', writeFileSync: 'writes the file', appendFile: 'adds to the file', appendFileSync: 'adds to the file' };
-const UNKNOWN = /what ([\w$]+)\(\) of ([^\s()]+) does with what it is sent \(([^()\s]+):(\d+)\) is not known here/g;
-const HANDED = /what ([\w$]+)\(\) (?:does with what it is sent \([^()\s]+:\d+\) was not followed: \S+ hands out the object it is called on|gives back was not followed \(\S+ hands out the object it is called on\))/g;
 const SHOWN = 160;
 
 // The text of a query that is written out whole, on one line; one that holds a value of its own could hold a key.
@@ -89,18 +88,20 @@ function there(root, files, name, spec, file, line) {
 export function tellThere(root, files, findings) {
   for (const f of findings) if (f.check === 'routes-not-judged') {
     const said = new Set();
-    swap(f, HANDED, (all, name) => { const at = onlyOne(root, files, name); return at ? `${all.replace(/\)$/, '')}${all.endsWith(')') ? '; ' : ', and '}one function of this project has that name, at ${at}${all.endsWith(')') ? ')' : ''}` : all; });
-    swap(f, UNKNOWN, (all, name, spec, file, line) => {
-      const told = there(root, files, name, spec, file, Number(line));
-      if (!told || !said.has(told)) { said.add(told); return told ?? all; }
+    each(f, 'not-followed', ({ text, name, spec, file, line, handed, closed }) => {
+      if (!/^[\w$]+$/.test(name)) return text;
+      if (handed) { const at = onlyOne(root, files, name); return at ? `${closed ? text.slice(0, -1) : text}${closed ? '; ' : ', and '}one function of this project has that name, at ${at}${closed ? ')' : ''}` : text; }
+      const told = there(root, files, name, spec, file, line);
+      if (!told || !said.has(told)) { said.add(told); return told ?? text; }
       return `the same ${name}() (${file}:${line})`;
-    }); swap(f, /\(([^()\s,]+):(\d+)\): the code that adds it was not reached/g, (all, file, line) => { const w = namedAgain(root, file, Number(line)); return w ? `${all}: it stands in ${w.name}, which line ${w.line} of that file names, so look there for what stands in front` : all; });
+    });
+    each(f, 'added-unseen', ({ text, file, line }) => { const w = namedAgain(root, file, line); return w ? `${text}: it stands in ${w.name}, which line ${w.line} of that file names, so look there for what stands in front` : text; });
   }
-  for (const f of findings) if (f.check === 'csrf' && f.kerckhoffs?.byHand) swap(f, /^(.*? writes something )\(([^()\s]+):(\d+)\)( and knows the user by a cookie\.)/, (all, head, file, line, tail) => { const w = written(root, file, Number(line)); return w ? `${head}(${file}:${line})${tail} ${w}` : all; });
+  for (const f of findings) if (f.check === 'csrf' && f.kerckhoffs?.byHand) each(f, 'get-writes', ({ text, file, line }) => { const w = written(root, file, line); return w ? `${text} ${w}` : text; });
   for (const f of findings) if (f.check === 'input-bounds') {
-    const [, name, file, line] = /^(?:Check by hand: )?\S+ \S+ uses ([\w$]+) from the request \(([^()\s]+):(\d+)\)/.exec(f.message) ?? [];
-    const col = name && columnOf(root, file, Number(line), name);
-    if (col) swap(f, 'whether the number is held to a range on the way, or refused later on, by the database for one, was not settled', () => `the column ${name} of ${col.table} is ${col.type} (${col.file}:${col.line}), so the database refuses ${col.from} and more, and whether less than that is too much here is not said in the code`);
+    const { name, file, line } = meaningIn('number', f.message) ?? {};
+    const col = name && columnOf(root, file, line, name);
+    if (col) swap(f, PLAIN['input-bounds'], () => `the column ${name} of ${col.table} is ${col.type} (${col.file}:${col.line}), so the database refuses ${col.from} and more, and whether less than that is too much here is not said in the code`);
   }
   return findings;
 }

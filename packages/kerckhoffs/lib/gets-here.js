@@ -3,7 +3,7 @@
 import { bare, children } from './flow.js';
 import { read } from './lets-through.js';
 import { importOf } from './own-throws.js';
-import { meaningIn, partOf, swap } from './said.js';
+import { meaningIn, swap } from './said.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -134,8 +134,9 @@ export function sayWhichErrors(root, files, f) {
   const byStatus = meaningIn('which-status', f.message);
   const byField = byStatus ? null : meaningIn('which-field', f.message);
   // What is asked, and what it would mean: both are said anew of the errors that are left.
-  const open = `${(byStatus ?? byField)?.text}.${partOf(f, 'harm')}`;
-  if (!f.message.includes(open)) return;
+  const harm = meaningIn('harm', f.message);
+  const open = `${(byStatus ?? byField)?.text}. ${harm?.text}`;
+  if (harm?.cause !== (byStatus ? 'any' : 'field') || !f.message.includes(open)) return;
   const program = at && (byStatus || byField) && read(root, at.file)?.program;
   if (!program) return;
   const sent = meaningIn('leak', f.message);

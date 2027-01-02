@@ -59,6 +59,8 @@ import { isAside } from '../lib/aside.js';
 import { usedFor } from '../lib/schema-use.js';
 import { ErrorText } from '../lib/error-text.js';
 import { handlers, heldBelow, loose as openBelow, onPath } from '../lib/controllers.js';
+import { meaningIn, means } from '../lib/said.js';
+import { usesNumber } from '../lib/sentences.js';
 
 export const CHECK = 'input-bounds';
 // Money has parts of a whole, and no 99 that fits it.
@@ -627,13 +629,13 @@ export function run(root) {
   // sides: the end that is held for every one of them, where that was read. What
   // refuses it is then known, and it is not named as something open.
   // A refusal that asks only about other fields by name is not where the number is held.
-  const ofThem = (turned, names) => { const at = /(\S+):(\d+) answers/.exec(turned?.says ?? ''); const fields = at && letsThrough(root, at[1], Number(at[2]))?.fields; return !fields || fields.some((f) => names.some((n) => n.split('.').includes(f))) ? turned : null; };
+  const ofThem = (turned, names) => { const at = turned && meaningIn('refuses', turned.says); const fields = at && letsThrough(root, at.file, at.line)?.fields; return !fields || fields.some((f) => names.some((n) => n.split('.').includes(f))) ? turned : null; };
   const report = (r, names, use, locations, why = null, sides = {}, said = null, turned = ofThem(said, names), sized = said && !turned && !sides.lower && !sides.upper && names.length === 1 ? sizedBy(root, use.file, use.line, names[0].split('.').at(-1)) : null, one = (sides.lower || sides.upper) && names.length === 1 ? sizedBy(root, use.file, use.line, names[0].split('.').at(-1)) : null) => findings.push(((f) => (why ? byHand(f, why) : keepReason(f, PLAIN[CHECK])))(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
     fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-    message: `${r.method} ${r.path} uses ${names.join(', ')} from the request (${use.file}:${use.line}), and ${sized ? `${sized.by}(), which the route calls at line ${sized.calledAt}, leads to a refusal where \`${sized.said}\` (${sized.file}:${sized.line}): see that ${names.join(', ')} always goes through it` : turned && !sides.lower && !sides.upper ? `${turned.says}: whether that is for a number that is too low or too high was not judged` : said && !turned && !sides.lower && !sides.upper ? 'whether something on the way holds it between a lowest and a highest value was not judged' : `${one ? `${one.by}(), which the route calls at line ${one.calledAt}, refuses it where \`${one.said}\` (${one.file}:${one.line}), but ` : ''}no check of ${sides.lower ? 'a highest' : sides.upper ? 'a lowest' : 'both a lowest and a highest'} value was found before that`}. ${sides.lower ? 'Where none is made, a huge one such as 1000000 gets through, and can inflate what it goes into.' : sides.upper ? 'Where none is made, a negative one such as -3 gets through, and can lower a total or a balance.' : 'Where it is a number that is counted with, a negative one that gets through can lower a total or a balance, and a huge one can inflate it.'} Check type and range on the server before use (${names.every((n) => MONEY.test(n)) ? `Number.isFinite(${names[0].split('.').at(-1)}), not below zero, and not above the most that one of these can be` : 'Number.isInteger(quantity) && quantity >= 1 && quantity <= 99'}), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
+    message: `${r.method} ${r.path} ${usesNumber(names, use.file, use.line)}, and ${sized ? `${sized.by}(), which the route calls at line ${sized.calledAt}, leads to a refusal where \`${sized.said}\` (${sized.file}:${sized.line}): see that ${names.join(', ')} always goes through it` : turned && !sides.lower && !sides.upper ? `${turned.says}: whether that is for a number that is too low or too high was not judged` : said && !turned && !sides.lower && !sides.upper ? 'whether something on the way holds it between a lowest and a highest value was not judged' : `${one ? `${one.by}(), which the route calls at line ${one.calledAt}, refuses it where \`${one.said}\` (${one.file}:${one.line}), but ` : ''}no check of ${sides.lower ? 'a highest' : sides.upper ? 'a lowest' : 'both a lowest and a highest'} value was found before that`}. ${sides.lower ? 'Where none is made, a huge one such as 1000000 gets through, and can inflate what it goes into.' : sides.upper ? 'Where none is made, a negative one such as -3 gets through, and can lower a total or a balance.' : 'Where it is a number that is counted with, a negative one that gets through can lower a total or a balance, and a huge one can inflate it.'} Check type and range on the server before use (${names.every((n) => MONEY.test(n)) ? `Number.isFinite(${names[0].split('.').at(-1)}), not below zero, and not above the most that one of these can be` : 'Number.isInteger(quantity) && quantity >= 1 && quantity <= 99'}), or parse the body with a schema that bounds ${names.length > 1 ? 'them' : 'it'}.`,
     floor: 'security',
     detection: ['static'],
     rules: ['INP-01'],
@@ -673,7 +675,7 @@ export function run(root) {
         check: CHECK,
         severity: 'error',
         fingerprint: fingerprint(CHECK, file, f.schema, f.name),
-        message: `${file}:${t.line}: the schema ${f.schema.replace(/^line /, 'at line ')} takes ${f.name} as a number with ${missing}. Where a request is read with it and nothing else checks the number, ${!f.lower ? 'a negative value gets through and can lower a total or a balance' : 'a huge value gets through'}. Give quantities and amounts both bounds: .int().min(1).max(99) for a quantity, .min(0) and a ceiling for an amount.`,
+        message: `${file}:${t.line}: ${/^line /.test(f.schema) ? means('unnamed-schema', `the schema at ${f.schema}`) : `the schema ${f.schema}`} takes ${f.name} as a number with ${missing}. Where a request is read with it and nothing else checks the number, ${!f.lower ? 'a negative value gets through and can lower a total or a balance' : 'a huge value gets through'}. Give quantities and amounts both bounds: .int().min(1).max(99) for a quantity, .min(0) and a ceiling for an amount.`,
         floor: 'security',
         detection: ['static'],
         rules: ['INP-01'],

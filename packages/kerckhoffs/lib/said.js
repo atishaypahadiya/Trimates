@@ -24,7 +24,8 @@ export const sameParts = (from, to) => { kept.set(to, partsOf(from)); return to;
 export const change = (f, name, text) => say(f, partsOf(f).map(([n, t]) => [n, n === name ? (typeof text === 'function' ? text(t) : text) : t]));
 
 // The words of a doubt stand around what was found: lead before it, doubt after.
-export const doubted = (f, why) => say(f, [['lead', 'Check by hand: '], ...partsOf(f), ['doubt', ` This is not counted as a problem: ${why}.`]]);
+export const aside = (why) => ` This is not counted as a problem: ${why}.`;
+export const doubted = (f, why) => say(f, [['lead', 'Check by hand: '], ...partsOf(f), ['doubt', aside(why)]]);
 export const undoubted = (f) => { const parts = partsOf(f); const end = parts.findIndex(([n]) => n === 'doubt'); return say(f, (end < 0 ? parts : parts.slice(0, end)).filter(([n]) => n !== 'lead')); };
 // What is added to what was found stands before the doubt of it.
 export function put(f, text, name = 'more') {
@@ -32,6 +33,8 @@ export function put(f, text, name = 'more') {
   const at = parts.findIndex(([n]) => n === 'doubt');
   return say(f, at < 0 ? [...parts, [name, text]] : [...parts.slice(0, at), [name, text], ...parts.slice(at)]);
 }
+// Another reason in the place of the one that stands there.
+export function redoubt(f, text) { const parts = partsOf(f); const at = parts.findIndex(([n]) => n === 'doubt'); return say(f, [...(at < 0 ? parts : parts.slice(0, at)), ['doubt', text]]); }
 // A message changed in one place: the parts it still begins and ends with stay, and what is new belongs to the one
 // between, or is a part of its own where none is.
 export function reword(f, message) {
@@ -60,6 +63,21 @@ export function meaningIn(kind, message) {
   let best = null;
   for (const [text, fact] of meant.get(kind) ?? []) if (text.length > (best?.text.length ?? 0) && message.includes(text)) best = { ...fact, text };
   return best;
+}
+
+// Each one that a message holds, in the order they are read; of two that begin at one place, the longer.
+export function meaningsIn(kind, message) {
+  const all = [];
+  for (const [text, fact] of meant.get(kind) ?? []) for (let at = message.indexOf(text); at >= 0; at = message.indexOf(text, at + text.length)) all.push({ ...fact, text, at });
+  all.sort((a, b) => a.at - b.at || b.text.length - a.text.length);
+  return all.filter((m, i) => !all.slice(0, i).some((q) => m.at < q.at + q.text.length));
+}
+
+// Each one that a report holds, written anew by what tell() gives back for it.
+export function each(f, kind, tell) {
+  let out = '', from = 0;
+  for (const m of meaningsIn(kind, f.message)) { out += f.message.slice(from, m.at) + tell(m); from = m.at + m.text.length; }
+  return from ? reword(f, out + f.message.slice(from)) : f;
 }
 
 // The same sentence with another name in it stands for the same.

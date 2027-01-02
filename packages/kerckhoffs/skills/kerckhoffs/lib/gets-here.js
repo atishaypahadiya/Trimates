@@ -3,7 +3,7 @@
 import { bare, children } from './flow.js';
 import { read } from './lets-through.js';
 import { importOf } from './own-throws.js';
-import { swap } from './said.js';
+import { meaningIn, swap } from './said.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -128,26 +128,28 @@ function narrowed(places, ask, same) {
 }
 
 const one = (name) => `${/^(?:[AEIOU]|H(?:TTP|ttp))/.test(name) ? 'an' : 'a'} ${name}`;
-const STATUS_ASKED = /(\S+) is used on these routes, and whether an error of it that has a status can get here was not followed\. If an error of a database or a library gets here it is a problem: its text can name tables, files or queries\. Log that on the server, and answer with a message of your own\./;
-const FIELD_ASKED = /what ((\S+)\.(\w+)) says was not seen\. If it repeats what a database or a library said, it is a problem: that can name tables, files or queries\. Log that on the server, and answer with a message of your own\./;
-
 // files: where a class of the project may be written.
 export function sayWhichErrors(root, files, f) {
   const [at] = f.where.locations ?? [];
-  const byStatus = STATUS_ASKED.exec(f.message);
-  const byField = byStatus ? null : FIELD_ASKED.exec(f.message);
+  const byStatus = meaningIn('which-status', f.message);
+  const byField = byStatus ? null : meaningIn('which-field', f.message);
+  // What is asked, and what it would mean: both are said anew of the errors that are left.
+  const harm = meaningIn('harm', f.message);
+  const open = `${(byStatus ?? byField)?.text}. ${harm?.text}`;
+  if (harm?.cause !== (byStatus ? 'any' : 'field') || !f.message.includes(open)) return;
   const program = at && (byStatus || byField) && read(root, at.file)?.program;
   if (!program) return;
-  const field = byField?.[3] ?? /sends \S+\.(\w+) to the client/.exec(f.message)?.[1] ?? /with the (\w+) of an error in it/.exec(f.message)?.[1];
+  const sent = meaningIn('leak', f.message);
+  const field = byField?.field ?? sent?.field;
   // The report's own name for it, which is at times only a word for it: what the code reads goes first.
-  const called = byField?.[2] ?? /sends (?:String\()?([\w$]+)(?:\.\w+)?\)? to the client/.exec(f.message)?.[1] ?? /which holds ([\w$]+)/.exec(f.message)?.[1];
+  const called = byField?.name ?? sent?.called;
   const places = placesOf(program, at.line, field, called);
   if (!places) return;
   if (byStatus) {
     const got = narrowed(places, (test, yes) => under500(test, yes, places.names), () => true);
     if (!got) return;
-    swap(f, STATUS_ASKED, () => `${got[2] ? 'only an error with a status under 500 gets to this line' : 'what an error says is sent only where its status is under 500'} (${at.file}:${got[1]}), and whether ${byStatus[1]}, which is used on these routes, gives one of its own such a status was not followed. Where it does, see what that error says: if it names tables, files or queries, answer it with a message of your own.`);
-    if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = `Keep the status as it is: 500 for all of these would tell callers that the server failed. Where ${byStatus[1]} puts a status under 500 on an error of its own, give that one a message of yours, and log what it said. The errors you raise for the caller on purpose may say what they say.`;
+    swap(f, open, () => `${got[2] ? 'only an error with a status under 500 gets to this line' : 'what an error says is sent only where its status is under 500'} (${at.file}:${got[1]}), and whether ${byStatus.by}, which is used on these routes, gives one of its own such a status was not followed. Where it does, see what that error says: if it names tables, files or queries, answer it with a message of your own.`);
+    if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = `Keep the status as it is: 500 for all of these would tell callers that the server failed. Where ${byStatus.by} puts a status under 500 on an error of its own, give that one a message of yours, and log what it said. The errors you raise for the caller on purpose may say what they say.`;
     return;
   }
   const nameOf = (c) => (c.type === 'Identifier' ? c.name : isMember(c) && !c.computed && bare(c.object).type === 'Identifier' ? c.property.name : null);
@@ -158,6 +160,6 @@ export function sayWhichErrors(root, files, f) {
   const made = [];
   if (!from || /^[./]/.test(from)) for (const file of files) { const it = read(root, file); if (it?.text.includes(`class ${name}`)) every(it.program, (n) => { if (/^Class/.test(n.type) && n.id?.name === name) made.push(`${file}:${line(n)}`); }); }
   const which = made.length === 1 ? ` (${made[0]})` : from && !/^[./]/.test(from) ? ` of ${from}` : '';
-  swap(f, FIELD_ASKED, () => `${got[2] ? `only ${one(name)}${which} gets to this line (${at.file}:${got[1]}), and what ${byField[1]} of it says was not seen` : `${byField[1]} is sent only where the error is ${one(name)}${which}, asked at ${at.file}:${got[1]}, and what it says there was not seen`}. If that repeats what a database or a library said, it is a problem: it can name tables, files or queries. Then log it on the server, and give a text of your own there.`);
-  if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = `Look at what ${one(name)} is given as ${byField[3]} where one is made. Where that is what a database or a library said, log it on the server and give a text of your own instead. Otherwise nothing is to be changed.`;
+  swap(f, open, () => `${got[2] ? `only ${one(name)}${which} gets to this line (${at.file}:${got[1]}), and what ${byField.whole} of it says was not seen` : `${byField.whole} is sent only where the error is ${one(name)}${which}, asked at ${at.file}:${got[1]}, and what it says there was not seen`}. If that repeats what a database or a library said, it is a problem: it can name tables, files or queries. Then log it on the server, and give a text of your own there.`);
+  if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = `Look at what ${one(name)} is given as ${byField.field} where one is made. Where that is what a database or a library said, log it on the server and give a text of your own instead. Otherwise nothing is to be changed.`;
 }

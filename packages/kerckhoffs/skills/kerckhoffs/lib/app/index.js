@@ -27,6 +27,7 @@ import { covers as pathCovers, mergePath, plain, prefixOf } from './paths.js';
 import { afresh, rest, startOver, cut, UNDEF, alts, promise, settled, x, obj, nat, con, NONE, meetAll, now, union } from './values.js';
 import { authFact, maybeFact, specOf } from './known.js';
 import { covers, middlewareFor } from '../next.js';
+import { ADDED_UNSEEN, handedApp } from '../sentences.js';
 
 const JS = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 // Some @fastify packages are plain libraries, used with no Fastify in sight.
@@ -418,7 +419,7 @@ function uncalled(ev, own, web, finish) {
         const args = (f.node.params ?? f.ctor?.node.params ?? []).map((p, i) => {
           if (i !== given || !takes) return x({ name: p.name ?? p.left?.name ?? p.parameter?.name ?? 'argument', unknown: true });
           const app = model.make(ev, null, f.node, 'given', model.versionOf(ev, null));
-          app.core.foreign = `${name}() adds it to an app it is given, and nothing in the project was found to call ${name}()`;
+          app.core.foreign = handedApp(name);
           return app;
         });
         outside(ev, web, mod, f.node, file, () => (f.k === 'fn' ? ev.call(f, args, f.node) : ev.construct(f, args, f.node)));
@@ -925,7 +926,7 @@ function sweep(ev, own, result, miss) {
       if (model(result, n)) return;
       if (fn && ev.ran.has(fn) && !result.web.midway.has(n) && !takes && !rootIsApp(c.object, text, frameworks)) return;
       const verb = c.property.name;
-      miss(frameworks[0].name, { method: ['route', 'mount', 'on', 'openapi'].includes(verb) ? null : verb.toUpperCase(), path, file, line: c.property.loc.start.line, column: n.loc.start.column + 1, why: 'the code that adds it was not reached', ...(['route', 'mount'].includes(verb) ? { mounts: true } : {}), ...(takes ? { also: true } : {}) });
+      miss(frameworks[0].name, { method: ['route', 'mount', 'on', 'openapi'].includes(verb) ? null : verb.toUpperCase(), path, file, line: c.property.loc.start.line, column: n.loc.start.column + 1, why: ADDED_UNSEEN, ...(['route', 'mount'].includes(verb) ? { mounts: true } : {}), ...(takes ? { also: true } : {}) });
     });
   }
 }

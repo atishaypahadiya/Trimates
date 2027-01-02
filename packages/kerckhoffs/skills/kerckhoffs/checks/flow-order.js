@@ -415,12 +415,13 @@ export function run(root) {
   let judged = 0;
   const follow = follower(root);
   const report = (r, write, locations, lacks = 'no verified webhook event, no lookup of the payment', message = null) => {
+    const unconfirmed = `, and no confirmation of a payment by the payment provider was found on the way there: ${lacks}. Where it is something paid for and nothing else confirms that, whoever may send this request has an order marked paid without paying. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`;
     findings.push(weigh(r.framework, finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: message ?? `${r.method} ${r.path} marks something as paid or done (${write.file}:${write.line}), and no confirmation of a payment by the payment provider was found on the way there: ${lacks}. Where it is something paid for and nothing else confirms that, whoever may send this request has an order marked paid without paying. Mark orders paid only from the provider's verified webhook, or after retrieving the payment (stripe.checkout.sessions.retrieve) and checking its status is paid, for this order.`,
+      message: message ?? `${r.method} ${r.path} marks something as paid or done (${write.file}:${write.line})${unconfirmed}`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-04'],
@@ -435,7 +436,7 @@ export function run(root) {
     }), PLAIN[CHECK]));
     // Left to a person, who may mark it is the question, and a name that is not known may be the lookup.
     const f = findings.at(-1);
-    if (f.kerckhoffs.byHand && !message) swap(f, /, and no confirmation of a payment by the payment provider was found on the way there: (.*?)\. Where it is something paid for .*? and checking its status is paid, for this order\./, (_, lacks) => `, and no confirmation by a payment provider was recognised on the way there: ${lacks}. If a customer owes money for it, see who can send this request: it should be the provider's verified webhook, code that looks the payment up and goes on only when it is paid, or somebody who is owed the money.`);
+    if (f.kerckhoffs.byHand && !message) swap(f, unconfirmed, () => `, and no confirmation by a payment provider was recognised on the way there: ${lacks}. If a customer owes money for it, see who can send this request: it should be the provider's verified webhook, code that looks the payment up and goes on only when it is paid, or somebody who is owed the money.`);
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

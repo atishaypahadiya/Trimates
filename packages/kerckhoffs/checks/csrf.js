@@ -85,6 +85,7 @@ import { sentNames } from '../lib/standing.js';
 import { behind, keepsNothing, knownByCookie, layersOn, letsEverySite, opensSession, overridesMethod, provedByProgram, readsOnlyJson, sameSiteOf, textsOf, turnsOthersAway, wantsJson } from '../lib/guards.js';
 import { Quiet } from '../lib/quiet.js';
 import { callerFor, eachFrom, everyPlace, bestOf, programFor, sitesFor } from '../lib/proofs.js';
+import { writesOnGet } from '../lib/sentences.js';
 
 const NO_COOKIE = 'whoever calls is known by a header that a browser never sends by itself';
 const NOBODY = 'nothing on the way to it reads a cookie, so what another site sends carries the rights of nobody';
@@ -472,7 +473,7 @@ export function run(root) {
       fingerprint: fingerprint(CHECK, r.file, `GET ${r.path}`),
       message: r.socket
         ? `GET ${r.path} opens a WebSocket that writes something (${at.file}:${at.line}) and knows the user by a cookie, and no comparison of the Origin header was found before that. A page on another site may open a WebSocket, and the browser adds the cookie unless its SameSite holds it back. Compare the Origin header with the app's own before anything else.`
-        : `GET ${r.path} writes something (${at.file}:${at.line}) and knows the user by a cookie. A link on another site opens it, and the browser adds the cookie to that unless the cookie is SameSite Strict. It is a problem where the write is one a user would mind, such as something deleted, sent or approved: make it a POST (or PUT, PATCH, DELETE) that refuses other sites. A default row, a time or a count kept while reading does little harm.`,
+        : `GET ${r.path} ${writesOnGet(at.file, at.line)} A link on another site opens it, and the browser adds the cookie to that unless the cookie is SameSite Strict. It is a problem where the write is one a user would mind, such as something deleted, sent or approved: make it a POST (or PUT, PATCH, DELETE) that refuses other sites. A default row, a time or a count kept while reading does little harm.`,
       floor: 'security', detection: ['static'], rules: ['HDR-13'],
       where: { endpoints: [{ method: 'GET', route: r.path }], locations },
       extension: extension(locations, note),
