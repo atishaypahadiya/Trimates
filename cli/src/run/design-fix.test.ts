@@ -146,6 +146,65 @@ describe('putting design edits in', () => {
     expect(none.measured).toEqual([]);
   });
 
+  describe('with a VM that tries each edit alone first', () => {
+    // alone: what one edit does by itself in that VM; together: what they do in the one that decides.
+    const sorted = (names: string[], alone: (on: string[]) => { cut?: string[]; still?: string[]; error?: string }, together: Parameters<typeof app>[1] = () => ({})) => {
+      const a = app(names, together);
+      const tried: string[] = [];
+      const l = (on: string[], h: { cut?: string[]; still?: string[] }) => look([...ALL.filter((x) => !on.includes(x)), ...(h.still ?? [])], h.cut);
+      const sort = async (list: DesignChange[]) => {
+        const clean = l([], {});
+        return {
+          looks: [clean, clean] as const,
+          tried: new Map(list.map((c) => {
+            tried.push(c.name);
+            const h = alone([c.name]);
+            const one = l([c.name], h);
+            return [c, h.error ? { error: h.error } : { looks: [one, one] as const }] as const;
+          })),
+        };
+      };
+      return { ...a, tried, steps: { ...a.steps, sort } };
+    };
+
+    it('takes no good edit away with a bad one, and measures the rest together once', async () => {
+      const a = sorted(ALL, ([c]) => (c === 'b' ? { cut: ['Menu'] } : c === 'c' ? { error: 'the app did not build with it' } : {}));
+      const r = await designLoop(a.changes, a.steps);
+      expect(a.tried).toEqual(ALL);
+      expect(a.measured).toEqual([['a', 'd']]);
+      expect(outcomes(r)).toEqual({ a: 'kept', b: 'tried alone, with it, "Menu" is cut off on / at 390 px', c: 'tried alone, the app did not build with it', d: 'kept' });
+      expect(r).toMatchObject({ head: 'h-ad', rounds: 1 });
+    });
+
+    it('puts back an edit that alone leaves its point there', async () => {
+      const a = sorted(['a', 'b'], ([c]) => (c === 'b' ? { still: ['b'] } : {}));
+      expect(outcomes(await designLoop(a.changes, a.steps))).toEqual({ a: 'kept', b: 'tried alone, what it was made for was still there with it in' });
+    });
+
+    it('keeps none of several that are bad only together, says so, and takes no VM more', async () => {
+      const a = sorted(['a', 'b'], () => ({}), (on) => (on.length > 1 ? { cut: ['Menu'] } : {}));
+      const r = await designLoop(a.changes, a.steps);
+      const why = 'each held alone, and together, "Menu" is cut off on / at 390 px; which of them does it was not told apart';
+      expect(outcomes(r)).toEqual({ a: why, b: why });
+      expect(a.measured).toEqual([['a', 'b']]);
+      expect(r.head).toBeUndefined();
+      expect(a.at()).toEqual([]);
+    });
+
+    it('goes the old way where that VM could not try them, and keeps why', async () => {
+      const a = app(['a', 'b'], (on) => (on.includes('b') ? { cut: ['Menu'] } : {}));
+      const r = await designLoop(a.changes, { ...a.steps, sort: async () => ({ error: 'its build needs the network' }) });
+      expect(a.measured).toEqual([['a', 'b'], ['a'], ['a', 'b']]);
+      expect(r.apart).toBe('its build needs the network');
+    });
+
+    it('asks for none of it when there is one edit', async () => {
+      const a = sorted(['a'], () => ({ cut: ['Menu'] }));
+      expect(outcomes(await designLoop(a.changes, a.steps))).toEqual({ a: 'kept' });
+      expect(a.tried).toEqual([]);
+    });
+  });
+
   it('leaves out an edit that no longer fits, without a round of its own', async () => {
     const a = app(['a', 'b'], undefined, { refuses: ['b'] });
     const r = await designLoop(a.changes, a.steps);

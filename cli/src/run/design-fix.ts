@@ -20,20 +20,33 @@ export type DesignSteps = {
   put(changes: DesignChange[]): Promise<{ head: string; tree: string; refused: Map<DesignChange, string> } | { error: string }>;
   // before is left out for the look without any edit.
   measure(before?: Measured): Promise<Measured | { error: string }>;
+  // Each of them alone, one after the other in one VM, laid beside that VM without any. It only sorts out: nothing is kept
+  // by it. error: they could not be tried so.
+  sort?(changes: DesignChange[]): Promise<Sorted | { error: string }>;
   // A model's edit for one finding, written on the checkout as put left it. retry: why its last one went back.
   write?(finding: Finding, retry?: string): Promise<Wrote>;
 };
+export type Sorted = { looks: Looks; tried: Map<DesignChange, { looks: Looks } | { error: string }> };
 // reason is for the person, and can quote a page; retry is for the model, in Trimates' words alone. last: asking for this one
 // again cannot go otherwise; stop: nor can asking for any.
 export type Wrote = { change: DesignChange } | { reason: string; retry: string; wrote?: true; last?: true; stop?: true };
 // settled: no edit of its own was needed. tries: how often the model was asked. wrote: its last try was an edit, that went back.
 export type PointOutcome = { kept: true; settled?: true } | { kept: false; tries: number; wrote?: true; reason: string };
 export type DesignOutcome = { kept: true } | { kept: false; reason: string };
-// told: what changed beside the edits that stayed, and is no fault.
-export type DesignResult = { outcomes: Map<DesignChange, DesignOutcome>; head?: string; pages: string[]; widths: number[]; told: string[]; rounds: number; points: Map<Finding, PointOutcome> };
+// told: what changed beside the edits that stayed, and is no fault. apart: why a VM of its own was taken for each round.
+export type DesignResult = { outcomes: Map<DesignChange, DesignOutcome>; head?: string; pages: string[]; widths: number[]; told: string[]; rounds: number; points: Map<Finding, PointOutcome>; apart?: string };
 
 const most = (list: string[]) => `${list.slice(0, 3).join('; ')}${list.length > 3 ? `; and ${list.length - 3} more` : ''}`;
 const STOPPED = 'the run was stopped before it was measured';
+
+// What speaks against an edit that was tried by itself, or undefined.
+function aloneBad(c: DesignChange, clean: Looks, looks: Looks): string | undefined {
+  const compared = compareLooks(clean, looks);
+  if (compared.worse.length) return `with it, ${most(compared.worse)}`;
+  const points = c.findings.map((f) => pointOf(f, clean, looks));
+  if (points.includes('there')) return 'what it was made for was still there with it in';
+  return points.includes('unseen') || !compared.pages.length ? 'nothing could tell whether what it was made for is gone' : undefined;
+}
 
 export async function designLoop(changes: DesignChange[], steps: DesignSteps, signal?: AbortSignal, open: Finding[] = []): Promise<DesignResult> {
   const outcomes = new Map<DesignChange, DesignOutcome>();
@@ -79,7 +92,37 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
   };
   const untoldSaid = (compared?: LooksCompared) => (compared?.away ? awaySaid(compared.away, 'with it') : 'nothing could tell whether what it was made for is gone');
   let rounds = 0;
+  let apart: string | undefined;
   const waiting = seen.length ? [seen] : [];
+  if (steps.sort && seen.length > 1 && !signal?.aborted) {
+    const sorted = await steps.sort(seen);
+    if ('error' in sorted) apart = sorted.error;
+    else if (!signal?.aborted) {
+      waiting.length = 0;
+      const good = seen.filter((c) => {
+        const one = sorted.tried.get(c) ?? { error: 'it was not tried' };
+        const bad = 'error' in one ? one.error : aloneBad(c, sorted.looks, one.looks);
+        if (bad) back([c], `tried alone, ${bad}`);
+        return !bad;
+      });
+      const put = good.length ? await steps.put(good) : undefined;
+      if (put && 'error' in put) back(good, `it could not be put in: ${put.error}`);
+      else if (put) {
+        for (const [c, why] of put.refused) back([c], why);
+        const batch = good.filter((c) => !put.refused.has(c));
+        if (batch.length) {
+          rounds++;
+          const after = await steps.measure(before);
+          const { worse, left, untold, looks, compared } = judge(after, put.tree, [], batch);
+          // What is kept was measured as it stands, so taking one out again would ask for one VM more.
+          const why = worse.length ? most(worse) : left.length ? `what ${left.map((c) => c.name).join(' and ')} was made for was still there` : untold.length ? untoldSaid(compared) : undefined;
+          if (signal?.aborted) back(batch, STOPPED);
+          else if (why) back(batch, batch.length === 1 ? `it held alone, and measured once more, ${why}` : `each held alone, and together, ${why}; which of them does it was not told apart`);
+          else kept = { changes: batch, tree: put.tree, looks: looks!, compared: compared! };
+        }
+      }
+    }
+  }
   while (waiting.length && rounds < MAX_ROUNDS && !signal?.aborted) {
     const stand = kept?.changes ?? [];
     let batch = waiting.pop()!;
@@ -191,10 +234,10 @@ export async function designLoop(changes: DesignChange[], steps: DesignSteps, si
   if (kept && !same) back(kept.changes, `it held, and could not be put on the branch again${'error' in last ? `: ${last.error}` : ''}`);
   if (!kept || !same) {
     for (const [f, o] of points) if (o.kept) points.set(f, { kept: false, tries: 1, wrote: true, reason: 'it held, and could not be put on the branch again' });
-    return { outcomes, points, pages: [], widths: [], told: [], rounds };
+    return { outcomes, points, pages: [], widths: [], told: [], rounds, ...(apart ? { apart } : {}) };
   }
   const [then, now] = [awayIn(...before.looks), awayIn(...kept.looks)];
   const notSeen = [...(then.length ? [awaySaid(then, 'without it')] : []), ...(now.length ? [awaySaid(now, 'with it')] : [])];
   for (const c of kept.changes) outcomes.set(c, { kept: true });
-  return { outcomes, points, head: (last as { head: string }).head, pages: kept.compared.pages.filter((p) => !kept!.compared.blind.includes(p)), widths: kept.compared.widths, told: [...kept.compared.told, ...beside, ...notSeen], rounds };
+  return { outcomes, points, head: (last as { head: string }).head, pages: kept.compared.pages.filter((p) => !kept!.compared.blind.includes(p)), widths: kept.compared.widths, told: [...kept.compared.told, ...beside, ...notSeen], rounds, ...(apart ? { apart } : {}) };
 }
