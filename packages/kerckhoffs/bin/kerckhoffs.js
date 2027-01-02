@@ -154,6 +154,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     takeSkipped();
     takeProved();
   }
+  // The steps after the checks go on with this scan: a new one would follow the whole project again.
+  const own = currentScan();
   const known = [];
   let read = 0;
   let followed = false;
@@ -229,18 +231,18 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   }
   if (measured) {
     for (const f of findings) turnDown(f, root);
-    enter(root, scope.exclude, scope.word, asked);
+    resume(own);
     try { findings.splice(0, findings.length, ...lower(root, findings)); } finally { leave(); }
   } else if (live) findings.splice(0, findings.length, ...together(findings));
   const word = [];
-  enter(root, scope.exclude, scope.word, asked);
+  resume(own);
   try { if (measured) nameGuards(root, findings); heed(findings, known, word); } finally { leave(); }
   if (word.length) run.scope.notes = [...run.scope.notes, ...word];
   // A run of some checks answers for those: each says what it left. Where only
   // Express and Next.js are read, so does every other run.
   const noted = only || !followed ? findings : gather(findings);
-  if (measured && noted !== findings) { enter(root, scope.exclude, scope.word, asked); try { tellThere(root, jsFiles(root), noted); } finally { leave(); } }
-  if (measured) { enter(root, scope.exclude, scope.word, asked); try { sayDone(root, noted); } finally { leave(); } }
+  if (measured && noted !== findings) { resume(own); try { tellThere(root, jsFiles(root), noted); } finally { leave(); } }
+  if (measured) { resume(own); try { sayDone(root, noted); } finally { leave(); } }
   // What a probe saw is proved place by place.
   const said = measured && !live && !liveDb ? gathered(noted) : noted;
   // A route at no known address cannot be told from the others by whoever reads this, so then the list is not whole.

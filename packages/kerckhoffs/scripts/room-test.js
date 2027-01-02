@@ -51,6 +51,11 @@ try {
     is('with --live the project is followed once, for the probe and the checks', followings - before === 1 && seen.length === 2 && seen[0] === seen[1], `${followings - before}`);
     const alone = scan(kiln, { modules: [looks] });
     is('and the next scan follows it anew', followings - before === 2 && seen[2] !== seen[0], `${followings - before}`);
+    writeFileSync(join(kiln, 'index.js'), "import { Hono } from 'hono';\nimport bcrypt from 'bcrypt';\nimport { db } from './db.js';\nconst app = new Hono();\napp.post('/login', async (c) => { const { email, password } = await c.req.json(); const u = (await db.query('select id, hash from users where email = $1', [email])).rows[0]; if (!u || !(await bcrypt.compare(password, u.hash))) return c.json({}, 401); return c.json({ id: u.id }); });\nexport default app;\n");
+    writeFileSync(join(kiln, 'db.js'), "import pg from 'pg';\nexport const db = new pg.Pool();\n");
+    const once = followings;
+    const looked = scan(kiln);
+    is('what is looked up for a report after the checks does not follow the project again', followings - once === 1 && looked.findings.some((f) => f.kerckhoffs.byHand && f.where.endpoints?.length === 1), `${followings - once}`);
     const told = (one) => JSON.stringify([one.kerckhoffs.scope, one.kerckhoffs.routes, one.kerckhoffs.proved]);
     const [whole, probed] = [scan(kiln), await scanLive(kiln, 'http://127.0.0.1:9', { env: {} })].map(told);
     is('what the reading noted before the probe is still told', /notes\.js/.test(whole) && probed === whole, `${probed}\n${whole}`);
