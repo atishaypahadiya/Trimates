@@ -34,9 +34,10 @@ const SEVERITY_COLOR: Partial<Record<Severity, string>> = { critical: ERROR, hig
 // To check: fixed and held, but with addresses the app ships, or files, that its new policy could not be shown to
 // leave working.
 // Seen on a copy: not proved, since a setting of that copy was not the app's, and still open.
+// In tests and examples: not the app's, so it counts for nothing in the first line and stays closed.
 // Fixed, found by reading: nobody proved the problem, so it never stands among those that were.
-type Section = 'Fixed' | 'Fixed, found by reading' | 'To check' | 'Still open' | 'Proved' | 'Seen on a copy' | 'To review' | 'In a closer look at the first page' | 'Check by hand' | 'Good practice' | 'Ruled out' | 'Not checked';
-const ORDER: Section[] = ['Fixed', 'Fixed, found by reading', 'To check', 'Still open', 'Proved', 'Seen on a copy', 'To review', 'In a closer look at the first page', 'Check by hand', 'Good practice', 'Ruled out', 'Not checked'];
+type Section = 'Fixed' | 'Fixed, found by reading' | 'To check' | 'Still open' | 'Proved' | 'Seen on a copy' | 'To review' | 'In a closer look at the first page' | 'Check by hand' | 'Good practice' | 'Ruled out' | 'In tests and examples' | 'Not checked';
+const ORDER: Section[] = ['Fixed', 'Fixed, found by reading', 'To check', 'Still open', 'Proved', 'Seen on a copy', 'To review', 'In a closer look at the first page', 'Check by hand', 'Good practice', 'Ruled out', 'In tests and examples', 'Not checked'];
 
 // One line of a section: a severity and a title, or what was not checked; where it is, or why not; what is
 // said under it; and, opened, the findings in it whole. test: every finding in it is in a test or fixture file.
@@ -76,6 +77,7 @@ function sectionOf(f: ProvedFinding): Section {
   if (f.notRun) return 'Not checked';
   // A fix beside project checks that told nothing, or whose record of what was checked was lost, is never Fixed.
   if (f.fix) return f.fix.state === 'fixed' ? (leftToCheck(f.fix.checked) ? 'To check' : f.fix.checked?.read ? 'Fixed, found by reading' : 'Fixed') : 'Still open';
+  if (f.standsIn) return 'In tests and examples';
   if (sawIt(f)) return 'Seen on a copy';
   if (f.look === 'good-practice' && f.proof.state !== 'not-reproducible') return 'Good practice';
   if (f.proof.state === 'proved') return 'Proved';
@@ -227,7 +229,7 @@ function rowsOf(findings: ProvedFinding[], section: Section, unproved: boolean, 
   }
   if (designed.length) return [...rows.sort((a, b) => stepOf(a) - stepOf(b)), ...rowsOf(findings.filter((f) => !designed.includes(f)), section, unproved, expanded)];
   for (const f of bySeverity(findings) as ProvedFinding[]) {
-    const test = TEST_FILE.test(f.file);
+    const test = section !== 'In tests and examples' && TEST_FILE.test(f.file);
     const title = `${titleOf(f.rule)}${f.dark ? ', in dark mode' : ''}${test ? ', in test files' : ''}`;
     const detail = detailOf(f, section, unproved, expanded);
     const same = rows.find((r) => r.title === title && r.severity === f.severity && (r.detail === detail || (f.closer && !r.test === !test)));
@@ -404,6 +406,8 @@ function sourcesSaid(report: RunReport): string | undefined {
   return found.some((f) => f.proof.state === 'proved' || sawIt(f)) ? SEEN_AND_READ : ONLY_READ;
 }
 
+const apartSaid = (n: number) => `${s(n, 'issue')} in tests and examples. ${n === 1 ? "It doesn't" : "They don't"} count as your app's.`;
+
 function partLines(part: PartResult, report: RunReport, width: number, expanded: boolean): Line[] {
   const name = INSPECTORS[part.inspector].name;
   if (part.nothing) return nothingLines(part, width);
@@ -416,7 +420,8 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
   // With several apps, each app's findings under its folder, in the order they were proved; what belongs to no
   // one app, and what was not checked of the whole run, last.
   const apps = [...new Set(part.findings.flatMap((f) => (f.app !== undefined ? [f.app] : [])))];
-  const groups = apps.length > 1 ? [...apps.map((app) => ({ app, findings: part.findings.filter((f) => f.app === app) })), { app: undefined, findings: part.findings.filter((f) => f.app === undefined || !apps.includes(f.app)) }] : [{ app: undefined, findings: part.findings }];
+  const apart = new Set(sections.get('In tests and examples'));
+  const groups = apps.length > 1 ? [...apps.map((app) => ({ app, findings: part.findings.filter((f) => f.app === app && !apart.has(f)) })), { app: undefined, findings: part.findings.filter((f) => f.app === undefined || !apps.includes(f.app) || apart.has(f)) }] : [{ app: undefined, findings: part.findings }];
   const saidAbove = (list: ProvedFinding[]) => list.every((f) => f.proof.state === 'couldnt-test' && part.unfinished?.includes(f.proof.reason));
   const grouped = groups.map(({ app, findings }) => {
     const bySection = new Map<Section, Row[]>();
@@ -430,7 +435,9 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
   });
   const head = wrap(headline(part, sections, Boolean(report.stopped), part.inspector === 'kerckhoffs' ? report.plan?.unread : undefined), width, [{ text: '  ', chrome: true }]);
 
-  const rows = grouped.flatMap((g) => [...g.bySection.values()].flat());
+  // Closed, they are one line, and their places take no part in where the others stand.
+  const shownRows = (sec: Section, rows: Row[]) => (sec === 'In tests and examples' && !expanded ? [] : rows);
+  const rows = grouped.flatMap((g) => [...g.bySection].flatMap(([sec, r]) => shownRows(sec, r)));
   const sevWidth = Math.max(0, ...rows.map((r) => (r.severity ? r.severity.length : 0)));
   const titleAt = INDENT + (sevWidth ? sevWidth + 2 : 0);
   const leftOf = (r: Row) => (r.severity ? titleAt : INDENT) + stringWidth(r.title);
@@ -449,8 +456,10 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
       const heading = app !== undefined ? (app ? printable(app) : 'the top folder') : grouped.length > 1 ? 'The whole repository' : undefined;
       if (heading && sec === [...bySection.keys()][0]) out.push([], [{ text: '  ', chrome: true }, { text: heading, bold: true, ...(app !== undefined ? { color: PATH } : {}) }]);
       const said = sec === 'To review' && part.unproved && !report.stopped ? 'Found in the code' : sec;
-      out.push([], [{ text: '  ', chrome: true }, { text: said, bold: true, ...(sec === 'Fixed' ? { color: SUCCESS } : {}) }]);
-      secRows.forEach((r, i) => {
+      if (sec === 'In tests and examples') out.push([], ...wrap([{ text: apartSaid(faultsIn([...apart])) }], Math.max(1, width - 2)).map((l): Line => [{ text: '  ', chrome: true }, ...l]));
+      else out.push([], [{ text: '  ', chrome: true }, { text: said, bold: true, ...(sec === 'Fixed' ? { color: SUCCESS } : {}) }]);
+      const secShown = shownRows(sec, secRows);
+      secShown.forEach((r, i) => {
         const lead = r.severity ? titleAt : INDENT;
         const first: Seg[] = r.severity
           ? [{ text: ' '.repeat(INDENT), chrome: true }, { text: r.severity, ...(SEVERITY_COLOR[r.severity] ? { color: SEVERITY_COLOR[r.severity] } : { dim: true }) }, { text: ' '.repeat(titleAt - INDENT - r.severity.length) }]
@@ -482,7 +491,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
           }
         }
         // A reason neighbours share is said once, under the last of them.
-        const next = secRows[i + 1];
+        const next = secShown[i + 1];
         if (r.detail && next?.detail !== r.detail) out.push(...wrap([{ text: r.detail, dim: true }], Math.max(1, width - titleAt)).map((l) => [{ text: ' '.repeat(titleAt), chrome: true }, ...l]));
       });
     }
@@ -561,9 +570,10 @@ export function progressLine(part: PartResult, doing: string | undefined, width:
   const tint = color ? { color } : {};
   if (part.nothing) return nothingLines(part, width);
   if (part.couldntTest) return wrap([{ text: '✗ ', color: ERROR, chrome: true }, { text: `${name} · couldn’t test: ${printable(part.couldntTest)}` }], width, [{ text: '  ', chrome: true }]);
-  const issues = part.findings.filter((f) => !f.notRun && !f.look).length;
-  const practice = part.findings.filter((f) => f.look === 'good-practice').length;
-  const look = part.findings.filter((f) => f.look && !f.notRun).length - practice;
+  const own = part.findings.filter((f) => !f.standsIn);
+  const issues = own.filter((f) => !f.notRun && !f.look).length;
+  const practice = own.filter((f) => f.look === 'good-practice').length;
+  const look = own.filter((f) => f.look && !f.notRun).length - practice;
   let notRun = 0;
   let left = 0;
   for (const { notRun: n } of part.findings) {

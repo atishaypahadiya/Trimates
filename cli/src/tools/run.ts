@@ -9,6 +9,7 @@ import type { Places } from '../run/seen-places.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
 import { besideInspect, ITTEN_CLOSE, ITTEN_PAGES, PAGES_MOST, pagesScript } from '../inspectors/itten.js';
 import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
+import { marked, standingIn } from '../run/stands-in.js';
 import { type ChromiumNeed, chromiumNeeded, installNeeded } from './chromium.js';
 import { pageAddress, refusedFolder, reportText } from '../inspectors/runner.js';
 import { countOf, countsText, type Finding, type InspectorAdapter, type InspectorResult, type Located } from '../inspectors/types.js';
@@ -310,11 +311,18 @@ function pagesForModel(r: InspectorResult, fixing: boolean): string {
   return `Pages read: ${pages.read.join(', ')}.${not.length ? ` Not read: ${not.join('; ')}.` : ''}${held ? ` These tried to send something, which was held back, so they may look half empty: ${held.join(', ')}.` : ''}${edits ? ` The user sees the edits for some findings. ${edits} Do not put them in yourself unless the user asks.` : ''}`;
 }
 
+// The counts said of each part take in all it read, so what is not the app's is named.
+function apartForModel(parts: PartResult[]): string[] {
+  const apart = parts.flatMap((p) => (p.couldntTest ? [] : p.findings.filter((f) => f.standsIn)));
+  return apart.length ? [`Of these, ${apart.length} ${apart.length === 1 ? 'is' : 'are'} in tests and examples. They do not count as the app's: never call one an issue of the app. Trimates fixes none of them unless the user asks for it by name; then start the run with its file in named.`] : [];
+}
+
 function forModel(plan: RunPlan, parts: PartResult[], said: Map<Inspector, string>, notes: string[]): string {
   return [
     `${plan.fix ? `Fix run on ${plan.scope}: fixes go on a branch of the run's own, not into the folder.` : `Report-only run on ${plan.scope}, read-only.`}${plan.leftOut ? ` Left out: ${plan.leftOut}.` : ''}${plan.unread ? ` Trimates cannot read ${names(unreadSaid(plan.unread))} here${plan.unread.mostly ? ', which is most of this project, so never call the project clean' : ''}.` : ''}`,
     ...parts.map((p) => (p.nothing ? `${capital(tradeNamed(p.inspector))}: not checked: ${p.couldntTest}.` : p.couldntTest ? `${capital(tradeNamed(p.inspector))}: couldn't test: ${p.couldntTest}` : said.get(p.inspector)!)),
     ...parts.flatMap((p) => proofFor(p) ?? []),
+    ...apartForModel(parts),
     ...notes,
     UNDER_THE_REPORT,
   ].join('\n\n');
@@ -471,7 +479,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       const no = group.flatMap((f) => untriedSaid(f.rule) ?? ((p) => ('owned' in p ? [] : [p.why]))(planned[proved.indexOf(f)]!.plan))[0];
       holdBack(group, 'probe', no);
     }
-    for (const f of part.findings) if (f.offer && f.proof.state === 'couldnt-test') holdBack([f], 'probe', untriedSaid(f.rule) ?? f.proof.reason);
+    for (const f of part.findings) if (f.offer && !f.standsIn && f.proof.state === 'couldnt-test') holdBack([f], 'probe', untriedSaid(f.rule) ?? f.proof.reason);
     for (const group of offeredIn(reading)) holdBack(group, 'reading', lackingWhy ?? unprobedWhy(group) ?? (compared.targets.length ? undefined : NOT_HEARD));
     testable.splice(0, testable.length, ...testable.filter((x) => !heldBack.has(x.whole)));
   }
@@ -665,6 +673,7 @@ export const startRun: Tool = {
         fix: { type: 'boolean', description: "true only when the user asked, in their own words, for what the run proves to be fixed (such as 'fix them'). Needs kerckhoffs. The user is asked once, for the whole run." },
         handed: { type: 'string', description: 'With fix: the id a check gave when it handed over what it found, only as it gave it.' },
         agent: { type: 'string', enum: [...AGENT_IDS], description: 'With fix: fix with this installed agent instead of the one chosen with /agent.' },
+        named: { type: 'array', items: { type: 'string' }, description: 'With fix: only when the user asked, by name, for an issue in a test or an example to be fixed: its file as the report gave it, from the folder the run is on. Trimates leaves the others in tests and examples alone.' },
         continue: { type: 'string', description: 'Only when the user asks to continue a run that stopped or crashed: "last", or the run\'s id. It takes the checks and fix from that run unless given, reuses what its VM proved and tries only the fixes still open. The user is asked first, as for any run.' },
       },
     },
@@ -922,6 +931,12 @@ export const startRun: Tool = {
       fixedBy.edits ||= by.edits;
     };
 
+    // What is in a test or an example is told apart and left alone. One the person asked for by name is a finding like any other.
+    const inCommitNow = repo && commitFiles(repo.root, repo.head);
+    const askedFor = new Set(fixing && Array.isArray(input.named) ? input.named.flatMap((n) => (typeof n === 'string' ? [n.replace(/^\.\//, '').replace(/:\d+$/, '')] : [])) : []);
+    const standsInFor = inCommitNow ? standingIn(inCommitNow, repo!.rel, provings.flatMap((p) => (p.app ? [p.app.dir] : []))) : () => undefined;
+    const toldApart = (p: PartResult): PartResult => (p.couldntTest ? p : { ...p, findings: marked(p.findings, (f) => (askedFor.has(f.file) ? undefined : standsInFor(f))) });
+
     // Each finding with what a check handed over of it; the run's own edits come before a check's.
     // What either calls an offer is one, and then no edits go in as a fix.
     const guided = (f: ProvedFinding, _: number, all: ProvedFinding[]): ProvedFinding => {
@@ -965,7 +980,7 @@ export const startRun: Tool = {
       const p = results.get('itten');
       if (p) results.set('itten', { ...p, findings: p.findings.map((f) => (fixes.has(f) ? { ...f, fix: fixes.get(f)! } : f)) });
     };
-    const mendable = () => ((p) => (fixing && p && !p.couldntTest ? p.findings.filter((f) => (f.ready || f.offer) && !f.look && !f.notRun) : []))(results.get('erlang'));
+    const mendable = () => ((p) => (fixing && p && !p.couldntTest ? p.findings.filter((f) => (f.ready || f.offer) && !f.look && !f.notRun && !f.standsIn) : []))(results.get('erlang'));
     // Erlang's findings that rows can show, in one of several apps or in the only one.
     const countables = (p?: Proving): ProvedFinding[] => {
       const erlang = results.get('erlang');
@@ -1318,7 +1333,7 @@ export const startRun: Tool = {
           const inWt = wt && !missing && !astray && elsewhere === undefined ? inCheckout : undefined;
           const code = wt && !inWt ? undefined : committed;
           const r = p.pages ? await lookAtApp({ close: { adapter: ITTEN_CLOSE, path: p.path! }, script: p.pages, page: p.page!, target, held: (dir) => (provings.find((x) => x.app?.dir === posix.join(repo?.rel ?? '', dir).replace(/^\.$/, ''))?.app?.holds ?? []).map((h) => posix.relative(repo?.rel ?? '', h.dir)), ...(inWt ? { checkout: inWt } : {}), ...(code ? { committed: code } : {}) }, (on) => inspectIn(p, on.folder, wt, on.url, ctx, undefined, on), ctx) : await inspectIn(p, folder, wt, where, ctx);
-          results.set(p.inspector, partResult(p.inspector, r));
+          results.set(p.inspector, toldApart(partResult(p.inspector, r)));
           if (p.inspector === 'kerckhoffs') {
             located = r.located ?? [];
             places = r.places;
@@ -1558,14 +1573,16 @@ export const startRun: Tool = {
     fixNotes.push(...offersSaid(changes, !(nowAt?.kind === 'git' && nowAt.head === repo!.head)));
     const spent = fixing && usedSaid(fixing.name, fixing.used);
     if (spent) fixNotes.push(spent);
-    const done: PartResult[] = parts.map((p) => results.get(p.inspector) ?? notRun(p));
+    // Again, since the running app may have shown one of them, and a check may have handed one over.
+    const done: PartResult[] = parts.map((p) => toldApart(results.get(p.inspector) ?? notRun(p)));
     const stoppedIn = now;
     for (const r of done) live.set(r.inspector, { inspector: r.inspector, state: 'done', result: r });
     tell('prove');
-    const found = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
+    const all = done.flatMap((p) => (p.couldntTest ? [] : p.findings));
+    const found = all.filter((f) => !f.standsIn);
     const stopped = ctx.signal.aborted;
     save({ state: stopped ? 'stopped' : 'finished', ...(stopped ? {} : { phase: 'result' }), findings: recordedFindings(done, trailOf), ...(branch ? { branch } : {}), ...(fixHead ? { fixHead, chain } : {}), ...(changes.length ? { changes } : {}) });
-    if (record && !notKept && unkeptOf(record)) shown.push(`The record of this run keeps ${record.findings.length - unkeptOf(record)} of its ${record.findings.length} findings: what was fixed, then the most serious. A run that continues it, and questions about it, know of those only.`);
+    if (record && !notKept && unkeptOf(record)) shown.push(`The record of this run keeps ${record.findings.length - unkeptOf(record)} of its ${record.findings.length} findings: what was fixed, then the most serious${all.some((f) => f.standsIn) ? ', with those in tests and examples last' : ''}. A run that continues it, and questions about it, know of those only.`);
     if (notKept) shown.push(`Trimates could not keep the run's record, so it cannot be continued or explained later: ${notKept}.`);
     const fixed = fixing ? fixesForModel(fixing, fixedBy, done, branch, proven, patched, fixNotes, crossChecks, compared, ctx) : [];
     return {

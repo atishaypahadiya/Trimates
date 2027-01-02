@@ -484,6 +484,27 @@ describe('worktreeGit', () => {
   });
 });
 
+describe('start_run where tests and examples hold issues', () => {
+  const at = (check: string, file: string) => ({ check, severity: 'error' as const, file, line: 1, message: 'm.' });
+  it("counts the app's alone, marks the others in the record, and says so to the model", async () => {
+    const report = report1([at('rls-disabled', 'api/pay.js'), at('rls-disabled', 'fixtures/a.js'), at('rls-disabled', 'examples/b.js')]);
+    const made = setup({ kerckhoffs: { report, exit: 1 }, erlang: 'none', files: { 'fixtures/a.js': '', 'examples/b.js': '' } });
+    const { outcome, forModel } = await start(made.ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.parts[0]!.findings.map((f) => [f.file, f.standsIn])).toEqual([['api/pay.js', undefined], ['fixtures/a.js', 'test'], ['examples/b.js', 'example']]);
+    expect(outcome.summary).toMatch(/^1 /);
+    const kept = JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
+    expect(kept.findings.map((f) => f.standsIn)).toEqual([undefined, 'test', 'example']);
+    expect(forModel).toContain("Of these, 2 are in tests and examples. They do not count as the app's");
+  }, 30_000);
+  it('says nothing of them where there are none, and keeps a leaked key among the issues of the app', async () => {
+    const report = report1([at('secret-in-repo', 'fixtures/a.js')]);
+    const { outcome, forModel } = await start(setup({ kerckhoffs: { report, exit: 1 }, erlang: 'none', files: { 'fixtures/a.js': '' } }).ctx, { inspectors: ['kerckhoffs'] });
+    expect(outcome.run!.parts[0]!.findings[0]).not.toHaveProperty('standsIn');
+    expect(outcome.summary).toMatch(/^1 /);
+    expect(forModel).not.toContain('tests and examples');
+  }, 30_000);
+});
+
 describe('start_run that finds more than its record holds', () => {
   it('says how many the record keeps, and nothing of it where it keeps all', async () => {
     const many = (n: number) => report1(Array.from({ length: n }, (_, i) => ({ check: 'rls-disabled', severity: 'info', file: 'api/db.sql', line: i + 1, message: `Table ${i}.` })));
@@ -2423,6 +2444,24 @@ describe('start_run fixing what it proves', () => {
     expect(rec.changes!.map((c) => [c.mends[0]!.inspector, c.held, c.before.how, c.after?.found])).toEqual([['kerckhoffs', true, 'probe', false], ['erlang', true, 'reading', false]]);
     expect(rec.findings.find((f) => f.inspector === 'erlang')!.fix).toMatchObject({ state: 'fixed', commit: git(project, 'rev-parse', `${branch}~1`), checked: { read: 'erlang' } });
     expect(JSON.parse(readFileSync(join(home, '.trimates', 'runs', rec.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'part-read' });
+  });
+
+  it('leaves what is in tests and examples alone, and fixes one of them when the person names its file', async () => {
+    const PAY = "fetch('https://pay.example')\n";
+    const at = (file: string) => ({ check: 'pool-exhaustion', severity: 'warning' as const, file, line: 1, message: 'fetch has no timeout.' });
+    const fix = async (more: Record<string, unknown>) => {
+      const erlang = { report: erlangReport([at('fixtures/pay.js')]), exit: 1, then: { file: 'fixtures/pay.js', has: 'AbortSignal', report: erlangReport([]) } };
+      const made = fixSetup({ fixes: { 'csp-missing': [{ file: 'server.js', text: HEADER_SET }] } }, { erlang, files: { 'package.json': PKG, 'package-lock.json': '{}', 'server.js': 'const http = require("http")\n', 'fixtures/pay.js': PAY } });
+      const { outcome } = await start(made.ctx, { inspectors: ['kerckhoffs', 'erlang'], fix: true, ...more });
+      const branch = outcome.run!.plan.parts[0]!.branch!;
+      return { f: outcome.run!.parts.find((p) => p.inspector === 'erlang')!.findings[0]!, text: git(made.project, 'show', `${branch}:fixtures/pay.js`) };
+    };
+    const alone = await fix({});
+    expect([alone.f.standsIn, alone.f.fix]).toEqual(['test', undefined]);
+    expect(alone.text).toBe(PAY.trim());
+    const named = await fix({ named: ['./fixtures/pay.js:1'] });
+    expect([named.f.standsIn, named.f.fix?.state]).toEqual([undefined, 'fixed']);
+    expect(named.text).toContain('AbortSignal.timeout(10_000)');
   });
 
   describe('on a clone without its old commits', () => {

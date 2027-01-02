@@ -110,6 +110,19 @@ describe('a run record', () => {
     for (const b of ['main', 'trimates/erlang/abcdefgh', 'trimates/abcdefgh/x']) expect(read(b)).toBeUndefined();
   });
 
+  it('marks what is in a test or an example, and gives it the places that the findings of the app leave', () => {
+    const home = temp();
+    const one = base().findings[0]!;
+    const own = Array.from({ length: 450 }, (_, i) => ({ ...one, file: `src/f${i}.js`, severity: 'info' as const }));
+    const apart = Array.from({ length: 100 }, (_, i) => ({ ...one, file: `test/f${i}.js`, severity: 'critical' as const, standsIn: 'test' as const }));
+    writeRecord(home, base({ findings: [...apart, ...own] }), {});
+    const back = readRecord(home, 'abcdefgh') as RunRecord;
+    expect(back.findings.filter((f) => !f.standsIn)).toHaveLength(450);
+    expect(back.findings.filter((f) => f.standsIn === 'test')).toHaveLength(50);
+    writeRecord(home, base({ findings: [{ ...one, standsIn: 'nonsense' as 'test' }] }), {});
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]).not.toHaveProperty('standsIn');
+  });
+
   it('keeps the most serious of more findings than it holds, and each that was fixed, in their order, and how many it left out', () => {
     const home = temp();
     const one = base().findings[0]!;

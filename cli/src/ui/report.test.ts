@@ -534,6 +534,46 @@ describe("a run's report", () => {
     expect(shown).toMatch(/Proved[^]*a\.ts:4[^]*To review[^]*b\.ts:4; c\.ts:4/);
   });
 
+  describe('with issues in tests and examples', () => {
+    const apart = (file: string, more: Partial<ProvedFinding> = {}) => k({ rule: 'sql-concat', severity: 'high', file, line: 3, standsIn: 'test', ...more });
+    const own = k({ rule: 'csrf', file: 'src/a.ts', line: 1 });
+    const gap = k({ rule: 'jwt-verify', file: 'package.json', severity: 'info', notRun: { what: 'routes', framework: 'Hono' } });
+    const shownOf = (findings: ProvedFinding[], expanded = false, more: Partial<PartResult> = {}) => text(reportLines({ parts: [{ inspector: 'kerckhoffs', findings, ...more }], plan: { ...PLAN, fix: false } }, 120, expanded));
+
+    it("counts the app's alone in the first line, and tells of the others in one line, below its issues and above what was not checked", () => {
+      const shown = shownOf([apart('fixtures/a.ts'), apart('fixtures/b.ts'), apart('examples/c.ts', { standsIn: 'example' }), own, gap]);
+      expect(shown[0]).toBe('● Kerckhoffs · 1 to review');
+      const line = shown.indexOf("  3 issues in tests and examples. They don't count as your app's.");
+      expect(line).toBeGreaterThan(shown.findIndex((l) => l.includes('src/a.ts:1')));
+      expect(line).toBeLessThan(shown.indexOf('  Not checked'));
+      expect(shown.join('\n')).not.toMatch(/fixtures|examples\/|SQL built/);
+    });
+    it('opens them with the rest, under that line', () => {
+      const shown = shownOf([apart('fixtures/a.ts'), own], true);
+      const line = shown.indexOf("  1 issue in tests and examples. It doesn't count as your app's.");
+      expect(line).toBeGreaterThan(0);
+      expect(shown.findIndex((l) => l.includes('fixtures/a.ts:3'))).toBeGreaterThan(line);
+      expect(shown.join('\n')).not.toContain(', in test files');
+    });
+    it('says that the app has no problems where only they do', () => {
+      expect(shownOf([apart('fixtures/a.ts')])[0]).toBe('● Kerckhoffs · no problems found');
+      expect(shownOf([apart('fixtures/a.ts')], false, { unproved: 'it did not start' })[0]).toBe('● Kerckhoffs · no problems found by reading the code');
+    });
+    it('tells of them once where there are several apps', () => {
+      const shown = shownOf([{ ...own, app: 'a' }, { ...own, app: 'b' }, apart('fixtures/a.ts', { app: 'a' }), apart('fixtures/b.ts')]);
+      expect(shown.filter((l) => l.includes('in tests and examples'))).toEqual(["  2 issues in tests and examples. They don't count as your app's."]);
+    });
+    it('shows one that was fixed, since the person asked for it, as any other fix', () => {
+      const shown = shownOf([apart('fixtures/a.ts', { proof: { state: 'proved' }, fix: { state: 'fixed' } })]);
+      expect(shown[0]).toBe('● Kerckhoffs · 1 to check before merging');
+      expect(shown.join('\n')).not.toContain('in tests and examples');
+    });
+    it('leaves them out of the count while the run goes on', () => {
+      const said = flat([...progressLine({ inspector: 'kerckhoffs', findings: [own, apart('fixtures/a.ts')] }, undefined, 120)]);
+      expect(said).toContain('1 issue');
+    });
+  });
+
   it('gives each kind of finding one row, says how many places when they are many, and puts test files last', () => {
     const shown = text(reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, 140));
     expect(shown[0]).toBe('● Kerckhoffs · 53 problems found by reading the code, and 1 in test files, none tried on the running app');

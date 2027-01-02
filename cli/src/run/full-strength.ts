@@ -29,7 +29,7 @@ const MAX_MENTIONS = 500;
 export const MADE_UP = 'trimates-made-up-';
 
 const BRINGS = /\b(?:from|import|require|URL)\s*\(?\s*['"`]([^'"`\n]{1,300})['"`]/g;
-const bringing = (files: Files, by: string[], among: string[]) => {
+export const bringing = (files: Files, by: string[], among: string[]) => {
   const packages = packagesOf(files);
   files.load?.(by);
   return new Set(by.flatMap((f) => [...(files.read(f) ?? '').matchAll(BRINGS)].flatMap((m) => filesNamed(among, packages, f, m[1]!).filter((x) => x !== f))));

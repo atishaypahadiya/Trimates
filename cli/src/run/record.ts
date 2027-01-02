@@ -11,6 +11,7 @@ import { MAX_SAID } from './offers.js';
 import { noLongerInDoubt, type SeenLive } from './live-proof.js';
 import { countedAgainOf, type CountProof, countProofOf } from './count-again.js';
 import { sizesOf, type Weighed, weighedOf } from './sizes.js';
+import type { StandsIn } from './stands-in.js';
 import { FIX_PHASES, type PartResult, type Phase, type ProofState, type ProvedFinding } from './types.js';
 
 // What Trimates keeps of a run in ~/.trimates/runs/<id>/record.json, so a stopped or crashed run can be
@@ -21,7 +22,7 @@ export type RunState = 'running' | 'finished' | 'stopped' | 'continued';
 // patch and patches name files under ~/.trimates/runs, as <run id>/fixes/… or <run id>/patches/….
 export type RecordFix = { state: 'fixed' | 'open'; attempts: number; reason?: string; reasons?: string[]; commit?: string; patch?: string; patches?: string[]; checked?: Checked };
 // live: seen only by the probe in the VM, so a read on this Mac does not find it again.
-export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; harm?: Harm; file: string; line?: number; print?: string; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; counted?: CountProof; fix?: RecordFix; design?: RecordDesign };
+export type RecordFinding = { inspector: Inspector; rule: string; severity: Severity; harm?: Harm; file: string; line?: number; print?: string; app?: string; message: string; routes?: string[]; live?: boolean; proof: ProofState; seen?: SeenLive; standsIn?: StandsIn; counted?: CountProof; fix?: RecordFix; design?: RecordDesign };
 // What a design finding asks for, as the person was told it: none of it went in.
 export type RecordDesign = Omit<DesignSaid, 'head' | 'pages'>;
 // The same measurement before a change and after it. how: Kerckhoffs' probe on a running copy, the code read again, or the
@@ -99,10 +100,10 @@ const cap = (s: string, max: number) => s.slice(0, max);
 const everyRoute = (list: string[] | undefined) => (list && list.length <= MAX_ENDPOINTS && list.every((r) => KEY.test(r)) ? list : undefined);
 const routes = (list: string[] | undefined) => list?.filter((r) => KEY.test(r)).slice(0, MAX_ROUTES);
 
-// What was fixed first, since its patch is found by the record alone, then the most serious; told in the order they had.
+// What was fixed first, since its patch is found by the record alone, then the most serious of the app, then of its tests and examples; told in the order they had.
 const mostOf = (list: RecordFinding[]) => {
   if (list.length <= MAX_FINDINGS) return list;
-  const weight = (f: RecordFinding) => (f.fix?.state === 'fixed' ? -1 : SEVERITIES.indexOf(f.severity));
+  const weight = (f: RecordFinding) => (f.fix?.state === 'fixed' ? -1 : SEVERITIES.indexOf(f.severity) + (f.standsIn ? SEVERITIES.length : 0));
   return list.map((f, i) => ({ f, i })).sort((a, b) => weight(a.f) - weight(b.f) || a.i - b.i).slice(0, MAX_FINDINGS).sort((a, b) => a.i - b.i).map(({ f }) => f);
 };
 export const unkeptOf = (r: Pick<RunRecord, 'findings' | 'unkept'>) => (r.unkept ?? 0) + Math.max(0, r.findings.length - MAX_FINDINGS);
@@ -318,6 +319,7 @@ function findingOf(v: unknown): RecordFinding | undefined {
     ...printIn(f),
     ...(typeof f.app === 'string' && APP_DIR.test(f.app) ? { app: f.app } : {}),
     message: said(f.message, MAX_MESSAGE) ?? '',
+    ...(f.standsIn === 'test' || f.standsIn === 'example' ? { standsIn: f.standsIn } : {}),
     ...(list ? { routes: list } : {}),
     ...(f.live === true ? { live: true } : {}),
     proof,
@@ -491,7 +493,7 @@ export function recordedFindings(parts: PartResult[], trail: (f: ProvedFinding) 
             ...(t.patches?.length ? { patches: t.patches } : {}),
           };
           const { head: _h, pages: _p, ...design } = f.design ?? { head: '', pages: [], change: '' };
-          return { inspector: f.inspector, rule: f.rule, severity: f.severity, ...(f.harm ? { harm: f.harm } : {}), file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.print ? { print: f.print } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(f.counted ? { counted: f.counted } : {}), ...(fix ? { fix } : {}), ...(f.design ? { design } : {}) };
+          return { inspector: f.inspector, rule: f.rule, severity: f.severity, ...(f.harm ? { harm: f.harm } : {}), file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.print ? { print: f.print } : {}), ...(f.app !== undefined ? { app: f.app } : {}), message: f.message, ...(f.standsIn ? { standsIn: f.standsIn } : {}), ...(f.routes ? { routes: f.routes } : {}), ...(t.live ? { live: true } : {}), proof: f.proof, ...(t.seen ? { seen: t.seen } : {}), ...(f.counted ? { counted: f.counted } : {}), ...(fix ? { fix } : {}), ...(f.design ? { design } : {}) };
         }),
   );
 }

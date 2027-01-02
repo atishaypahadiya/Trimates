@@ -206,6 +206,7 @@
     "src/inspectors/design-secrets.test.ts",
     "src/inspectors/design-harm.test.ts",
     "src/ui/setup/no-model.test.tsx",
-    "src/run/last-writes.test.ts"
+    "src/run/last-writes.test.ts",
+    "src/run/stands-in.test.ts"
   ]
 }

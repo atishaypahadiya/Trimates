@@ -1,6 +1,7 @@
 import type { UnreadCode } from './unread-code.js';
 import type { Checked } from './control.js';
 import type { CountProof } from './count-again.js';
+import type { StandsIn } from './stands-in.js';
 import type { Finding, PagesRead, RoutesFollowed, Unread } from '../inspectors/types.js';
 import type { Inspector } from '../ui/theme.js';
 
@@ -26,8 +27,9 @@ export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; 
 // seen: the routes the live probe saw a static finding on, when its own live findings proved it.
 // app: the folder of the app the finding is in, from the top of the repository, set only when a run proved more
 // than one app.
+// standsIn: it is in a test or an example, so it is told apart and does not count as the app's.
 // counted: what proved it, where rows did: what a fix for it is counted against.
-export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[]; app?: string; counted?: CountProof };
+export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[]; app?: string; counted?: CountProof; standsIn?: StandsIn };
 
 // A report-only run makes no branch: each part says instead what it reads, the folder or the page.
 export type RunPart = { inspector: Inspector; branch?: string; reads?: string };

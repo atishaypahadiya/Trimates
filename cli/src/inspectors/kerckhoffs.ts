@@ -119,7 +119,7 @@ export function shapeSecret(written: Record<string, unknown>, read: Finding): Fi
   if (!isSecret(f.rule, ext)) return f;
   // Kerckhoffs' own words go with its message.
   const { says: _, ...rest } = f;
-  const out = { ...rest, message: tell(f.rule, f.severity, written, ext) };
+  const out: Finding = { ...rest, secret: true, message: tell(f.rule, f.severity, written, ext) };
   told.add(out);
   return out;
 }
