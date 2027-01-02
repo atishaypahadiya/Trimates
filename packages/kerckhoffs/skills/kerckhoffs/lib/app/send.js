@@ -88,7 +88,7 @@ function unknownEffect(v) {
   return `${v.name ?? 'a function'}() of ${spec} is called, whose effect is not known,`;
 }
 // What the code shows to change something outside the app's own data: a request
-// of another method, or a file that is written. An ordinary GET is held back
+// of another method, a file that is written, or a program that is started. An ordinary GET is held back
 // for no less, as most calls of a page are of packages nobody has read.
 const CLIENTS = /^(?:axios|got|ky|undici|ofetch|node-fetch|cross-fetch|superagent|needle|wretch|(?:node:)?https?)$/;
 const SENDS = /^(?:post|put|patch|delete|del)$/i;
@@ -99,9 +99,13 @@ const sendsBy = (v) => words(v).some((o) => o.k === 'obj' && words(o.props.get('
 const forWriting = (v) => words(v).some((w) => (isStr(w) ? /[wa+]/.test(w.v) : !!find(w, (q) => /^O_(?:WRONLY|RDWR|CREAT|APPEND|TRUNC)$/.test(q.name ?? ''))));
 // request(url, { method }).end(): each call of the chain is looked at.
 const changes = (v) => { for (let at = v; at; at = at.recv) { const how = at.call && changedBy(at); if (how) return how; } return null; };
+const STARTS = /^(?:spawn|exec|execFile|fork)(?:Sync)?$/;
 function changedBy(v) {
   const spec = specOf(v) ?? '';
   const name = v.name ?? '';
+  const runtime = v.recv?.glob && /^(?:Bun|Deno)$/.test(v.recv.name ?? '') ? v.recv.name : null;
+  if (/^(?:node:)?child_process$/.test(spec) && STARTS.test(name) || runtime && (STARTS.test(name) || name === 'run' || name === 'Command')) return `${name}() starts a program`;
+  if (runtime && CHANGES_FILE.test(name)) return `${name}() changes a file`;
   if (v.name === 'fetch' && !dataOp(v) || CLIENTS.test(spec)) return CLIENTS.test(spec) && SENDS.test(name) || (v.args ?? []).some(sendsBy) ? 'a request that may change something is sent' : null;
   if (FILES.test(spec)) return CHANGES_FILE.test(name) || /^open(?:Sync)?$/.test(name) && forWriting(v.args?.[1]) ? `${name}() changes a file` : null;
   return null;
