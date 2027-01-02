@@ -434,7 +434,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.log ? { log: true } : {}),
       ...(r.look ? { hold: r.look.seconds + HOLD_MORE_S } : {}),
       ...(r.look?.tries?.length ? { tries: r.look.tries } : {}),
-      probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
+      probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only'],
       ...(r.control ? { control: r.control } : {}),
       ...(r.carry?.routes.length ? { carry: r.carry } : {}),
       ...(r.plans?.plans.length ? { plans: r.plans } : {}),
