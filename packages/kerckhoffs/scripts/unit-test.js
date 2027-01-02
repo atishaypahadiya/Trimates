@@ -1324,7 +1324,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
     writeFileSync(join(dir, 'server.js'), `${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
-    const ask = async ({ both, used = 0, more = '', files = {}, copy = true, first = 0, common = Infinity, isPrivate, cuts = () => false, takes = (list) => list[0], interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
+    const ask = async ({ both, used = 0, more = '', files = {}, copy = true, first = 0, common = Infinity, off = () => false, isPrivate, cuts = () => false, takes = (list) => list[0], interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
       for (const f of ['deploy', 'Dockerfile']) rmSync(join(dir, f), { recursive: true, force: true });
       for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
       writeFileSync(join(dir, 'server.js'), `${more}${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
@@ -1342,7 +1342,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
         all.set(req.url, (all.get(req.url) ?? 0) + 1);
         const most = req.url.endsWith('refused') ? 5 : 100;
         req.resume();
-        res.writeHead(req.url.includes('no-such') ? 404 : n > most || all.get(req.url) > common ? 429 : 401, { 'content-type': 'application/json', ...(most === 100 ? { 'ratelimit-limit': '100', 'ratelimit-remaining': String(Math.max(0, 100 - n)) } : {}) });
+        res.writeHead(req.url.includes('no-such') ? 404 : n > most || all.get(req.url) > common ? 429 : off(said) ? 503 : 401, { 'content-type': 'application/json', ...(most === 100 ? { 'ratelimit-limit': '100', 'ratelimit-remaining': String(Math.max(0, 100 - n)) } : {}) });
         res.end('{"error":"wrong"}');
       };
       const one = createServer(answer);
@@ -1415,6 +1415,14 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       ['trusts private addresses too', notOf(/^(?:127|10)\./), 'info unknown unclear', /sets another address to listen on at Dockerfile:2/],
       ['trusts its own machine alone', notOf(/^127\./), 'info last not-seen', /it believes only a proxy that runs there/],
     ]) { const got = await ask({ both: false, takes, files: OPEN }); ok(`live, in a copy: an app that the project has listen elsewhere too, and that ${name}: ${want.split(' ')[1] === 'last' ? 'a note' : 'left to a person'}`, got.said.every((x) => x === want) && re.test(got.f('/api/login/far').message), `${got.said.join()} ${got.f('/api/login/far')?.message}`); }
+    // A route that is switched off answers 503, and its limiter counts all the same.
+    const ofOwn = notOf(/^127\./);
+    const offNear = await ask({ both: false, takes: ofOwn, off: () => true });
+    ok('live, in a copy: where a count is told it is gone by, whatever the status; elsewhere the status is named', offNear.said.join() === 'info last not-seen,info last not-seen,info unknown unclear,info unknown unclear' && /it believes only a proxy that runs there/.test(offNear.f('/api/login/far').message) && /whether it works for any caller is not known: it answered 503 there/.test(offNear.f('/api/login/far-refused').message), `${offNear.said.join()} ${offNear.f('/api/login/far')?.message} ${offNear.f('/api/login/far-refused')?.message}`);
+    const offFar = await ask({ both: true, off: () => true });
+    ok('live, in a copy: the same from another address', offFar.said.join() === 'info own not-seen,error seen seen,info unknown unclear,info unknown unclear' && /it answered 503 there/.test(offFar.f('/api/login/far-refused').message), `${offFar.said.join()} ${offFar.f('/api/login/far')?.message}`);
+    const offListed = await ask({ both: true, off: (said) => said?.includes(',') });
+    ok('live, in a copy: a 503 to a header with several addresses is named as that', offListed.said.join() === 'info own not-seen,error seen seen,info own not-seen,info unknown unclear' && /it answered 503 there/.test(offListed.f('/api/login/far-refused').message), `${offListed.said.join()} ${offListed.f('/api/login/far-refused')?.message}`);
     for (const hops of [2, 3]) {
       const further = await ask({ both: false, takes: (list) => list.at(-hops) ?? list[0] });
       ok(`live, in a copy: one that takes address ${hops} from the end is left to a person, since behind one proxy a caller writes that one`, further.said.every((x) => x === 'info unknown unclear') && /^Check by hand: .*and not the last one\. That is right only behind as many proxies/.test(further.f('/api/login/far').message), `${further.said.join()} ${further.f('/api/login/far')?.message}`);
