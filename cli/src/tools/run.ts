@@ -6,6 +6,7 @@ import { AGENT_IDS, type AgentId, AGENTS, isAgentId } from '../agents/agents.js'
 import { fileShown, ownFix } from '../agents/own-fixer.js';
 import type { Brain } from '../brain/brain.js';
 import { locatedIn } from '../inspectors/kerckhoffs.js';
+import type { Places } from '../run/seen-places.js';
 import { inspectorOf, notReady } from '../inspectors/index.js';
 import { ITTEN_CLOSE, ITTEN_PAGES, PAGES_MOST, pagesScript } from '../inspectors/itten.js';
 import { CHROMIUM_SIZE } from '../inspectors/chromium.js';
@@ -906,6 +907,7 @@ export const startRun: Tool = {
     let compared: ComparedSummary | undefined;
     let patched = false;
     let located: Located[] = [];
+    let places: Places | undefined;
     let routes: string[] = [];
     let chain: string[] = [];
     let fixHead: string | undefined;
@@ -1112,6 +1114,7 @@ export const startRun: Tool = {
         if (ctx.signal.aborted) break;
         const part = { ...read, findings: groups.get(p.app!.dir)! };
         const baseline = fixing ? provingControl(part.findings, [...routes, ...pagesFor(p, folder, rel)], examples, salt) : undefined;
+        p.places = places;
         const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline && weighing(baseline.input), countingOn(p));
         provedByCount(p, proved);
         // From here on each finding says whose it is, so no other app's of the same rule and place is taken for it.
@@ -1242,6 +1245,7 @@ export const startRun: Tool = {
           results.set(p.inspector, partResult(p.inspector, r));
           if (p.inspector === 'kerckhoffs') {
             located = r.located ?? [];
+            places = r.places;
             routes = r.routes ?? [];
           }
           live.set(p.inspector, { inspector: p.inspector, state: 'done', result: results.get(p.inspector)! });
@@ -1270,6 +1274,7 @@ export const startRun: Tool = {
           const salt = reuse?.control?.salt ?? newSalt();
           const examples = examplesFor(inCheckout!, routes);
           const baseline = fixing && !reuse ? provingControl(read.findings, [...routes, ...pagesFor(proving, inCheckout!, repo!.rel)], examples, salt) : undefined;
+          proving.places = places;
           const proved: Proof = reuse ? { part: reuse.part } : await proveOnCopy(read, located, proving, wt, inCheckout!, repo!.rel, ctx, baseline && weighing(baseline.input), countingOn(proving));
           if (reuse) countedAs(countables(proving).flatMap((f) => ((was) => (was ? [[f, was] as [ProvedFinding, CountProof]] : []))(from!.findings.find((r) => r.inspector === 'erlang' && findingKey(r) === findingKey(f))?.counted)));
           else provedByCount(proving, proved);

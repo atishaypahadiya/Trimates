@@ -34,7 +34,7 @@ import { unhashed } from '../lib/bundle.js';
 import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
-import { CHECKS as EVERY_CHECK, namesOf, scan as scanned } from '../bin/kerckhoffs.js';
+import { CHECKS as EVERY_CHECK, mergeLive, namesOf, scan as scanned } from '../bin/kerckhoffs.js';
 import { LIVE_CHECKS } from '../checks/live.js';
 import { CHECK as WORD_CHECK } from '../lib/word.js';
 import { CHECK as NOTES_CHECK } from '../lib/app/notes.js';
@@ -935,6 +935,57 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a stranger is answered as a signed-in person where only what changes for that person too is another', wrong.length === 0 && !alike(told({ id: 1 }, 201), told({ id: 2 }), told({ id: 3 })), wrong.join('; '));
     let deep = {}; for (let i = 0; i < 20000; i++) deep = { deep };
     ok('live: an answer nested past reason is not compared', alike({ ...told('a'), json: deep }, { ...told('b'), json: deep }, { ...told('c'), json: deep }) === false);
+  }
+  {
+    // In a copy the code was read once already: what was seen there, joined to that, is what one run makes of both.
+    const dir = join(UNIT, 'live-apart');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"fastify":"5.2.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import Fastify from 'fastify';\nimport { find } from './find.js';\nconst app = Fastify();\napp.get('/herons/:id', async (req, reply) => { try { return find(req.params.id); } catch (e) { return reply.code(500).send(e.stack); } });\napp.get('/', async (req, reply) => reply.type('text/html').send('<p>hi</p>'));\napp.listen({ port: 3000 });\n");
+    writeFileSync(join(dir, 'find.js'), "export function find(id) { throw new Error(id); }\n");
+    const app = createServer((q, r) => { const bad = q.url.startsWith('/herons/kerck'); r.writeHead(bad ? 500 : 200, { 'content-type': bad ? 'text/plain' : 'text/html', 'x-powered-by': 'Express' }); r.end(bad ? 'Error: no\n    at find (/srv/app/server.js:3:12)' : '<p>hi</p>'); });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    const url = `http://127.0.0.1:${app.address().port}`;
+    const whole = await scanLive(dir, url, { env: {}, measured: false });
+    const apart = await scanLive(dir, url, { env: {}, measured: false, requestsOnly: true });
+    // What a check says that it could not read is said where none runs as well.
+    const big = join(UNIT, 'live-apart-big');
+    mkdirSync(big, { recursive: true });
+    writeFileSync(join(big, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(big, 'server.js'), `const express = require('express');\nconst app = express();\napp.get('/herons', (req, res) => { res.json({ a: 1 }); });\napp.listen(3000);\n//${'x'.repeat(1_600_000)}\n`);
+    const torn = join(UNIT, 'live-apart-torn');
+    mkdirSync(torn, { recursive: true });
+    writeFileSync(join(torn, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(torn, 'server.js'), "const express = require('express');\nconst app = express();\napp.get('/herons', (req, res) => { res.json({ a: 1 }); });\nconst s = `never closed ${;\napp.listen(3000);\n");
+    ok('a scan of one check says nothing of a large file that it did not have to follow', scanned(big, { only: ['nosniff'] }).status === 'complete');
+    for (const [what, at] of [['too large to follow', big], ['that cannot be read', torn]]) {
+      const [all, asked] = [await scanLive(at, url, { env: {} }), await scanLive(at, url, { env: {}, requestsOnly: true })];
+      ok(`live: requests only: a route file ${what} makes the report partial, as a whole run does`, all.status === 'partial' && asked.status === 'partial' && /server\.js: /.test(asked.reason) && asked.reason === all.reason, `${all.reason}\n--\n${asked.reason}`);
+    }
+    await new Promise((down) => app.close(down));
+    // Alike faults are one report, and each of its places is still written by itself, as it was before.
+    const alike = join(UNIT, 'places');
+    mkdirSync(alike, { recursive: true });
+    writeFileSync(join(alike, 'package.json'), '{"name":"x","private":true,"dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(alike, 'server.js'), `const express = require('express');\nconst app = express();\n${['a', 'b', 'c'].map((p) => `app.get('/${p}', async (req, res) => { try { res.json(await db.${p}()); } catch (err) { res.status(500).json({ error: err.message }); } });`).join('\n')}\napp.listen(3000);\n`);
+    const [plain, placed] = [scanned(alike), scanned(alike, { places: true })];
+    const { asRead, ...rest } = placed.kerckhoffs;
+    ok('--places: each place of one report is written by itself, with none of its words', plain.findings.filter((f) => f.check === 'error-detail').length === 1 && asRead.places.filter((p) => p.check === 'error-detail').map((p) => p.where.locations[0].line).join() === '3,4,5' && !JSON.stringify(asRead).includes('err.message'), JSON.stringify(asRead).slice(0, 400));
+    // What the scan itself makes of several checks' notes was read on this machine like the rest.
+    const noted = join(UNIT, 'places-noted');
+    mkdirSync(noted, { recursive: true });
+    writeFileSync(join(noted, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"fastify":"5.2.0","herons-gate":"1.0.0"}}\n');
+    writeFileSync(join(noted, 'server.js'), "import Fastify from 'fastify';\nimport { gate } from 'herons-gate';\nconst app = Fastify();\napp.post('/herons', { preHandler: gate }, async (req) => db.herons.insert(req.body));\napp.listen({ port: 3000 });\n");
+    const full = scanned(noted, { places: true });
+    const at = (f) => JSON.stringify([f.check, f.where.locations?.[0] ? `${f.where.locations[0].file}:${f.where.locations[0].line}` : null]);
+    const listed = new Set(full.kerckhoffs.asRead.places.map(at));
+    ok('--places: no finding of the report is without its place, those that the scan itself makes included', full.findings.some((f) => f.check === 'routes-not-judged') && full.findings.every((f) => listed.has(at(f))), full.findings.filter((f) => !listed.has(at(f))).map(at).join(' ') || full.findings.map(at).join(' '));
+    ok('--places: the rest of the report is as it is without it', plain.kerckhoffs.asRead === undefined && JSON.stringify(placed.findings) === JSON.stringify(plain.findings) && Object.keys(rest).join() === Object.keys(plain.kerckhoffs).join());
+    const own = scanned(dir, { measured: false }).findings;
+    mergeLive(own, structuredClone(apart.findings), new Map(Object.entries(apart.kerckhoffs.live.answersAt).map(([at, lines]) => [at, new Set(lines)])));
+    const told = (f) => f.map((x) => [x.check, x.severity, x.detection.join('+'), x.message, JSON.stringify(x.where)].join(' ')).sort().join('\n');
+    ok('live: requests only: no check of the code runs, and the routes are still listed', apart.findings.length > 0 && apart.findings.every((f) => f.detection.join() === 'live') && apart.kerckhoffs.live.apart === true && Object.keys(apart.kerckhoffs.checks).length === 0 && apart.kerckhoffs.routes.length === whole.kerckhoffs.routes.length, JSON.stringify([apart.status, apart.reason, apart.kerckhoffs.checks]));
+    ok('live: requests only: joined to the same code read elsewhere, it is the report of one whole run', told(own) === told(whole.findings) && whole.findings.some((f) => f.detection.join('+') === 'static+live'), `${told(own)}\n--\n${told(whole.findings)}`);
   }
   {
     // The pinned Public Suffix List: the file is the one vendor/publicsuffix/README.md names.

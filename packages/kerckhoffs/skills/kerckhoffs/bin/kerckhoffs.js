@@ -44,6 +44,8 @@ import { ownComputer } from '../lib/own-computer.js';
 import { unused } from '../lib/unused.js';
 import { gathered } from '../lib/gathered.js';
 import { harmOf } from '../lib/harm.js';
+import { LARGEST } from '../lib/flow.js';
+import { readJs } from '../lib/routes.js';
 import { gather } from '../lib/app/notes.js';
 import { aside, takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
@@ -132,7 +134,7 @@ const LEFT_LISTED = 5000;
 // `measured: false` leaves out lib/turned-down.js, so a test sees what a check
 // read and not how often it was right.
 
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true, reading = null } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true, reading = null, apart = false, places = false } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -156,21 +158,27 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     takeSkipped();
     takeProved();
   }
+  // The steps after the checks go on with this scan: a new one would follow the whole project again.
+  const own = currentScan();
   const known = [];
   let read = 0;
   let followed = false;
   try {
     read = walk(root).length;
-    runChecks(root, { only, modules, findings, incomplete, run, started, apart: !!live });
+    const asRead = places ? { places: [], gaps: [] } : null;
+    runChecks(root, { only, modules, findings, incomplete, run, started, asRead, apart: !!live });
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
     const lost = [];
-    const apart = [];
-    const table = routeTable(root, [], known, lost, apart);
+    const nowhere = [];
+    const table = routeTable(root, [], known, lost, nowhere);
     atEach(findings, known);
+    if (asRead) { atEach(asRead.places, known); run.asRead = asRead; }
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(r.behind ? { behind: r.behind } : {}) });
+    // Said by checks, and here none of them ran.
+    if (apart) for (const file of new Set(table.filter((r) => !r.app).map((r) => r.file))) if (readJs(root, file, [])?.text.length > LARGEST) incomplete.push(`${file}: too large to follow, so what its routes answer with was not judged`);
     followed = apps(root).used.length > 0;
     const all = apps(root).routes;
     for (const why of ['time the run was given', 'memory there is']) {
@@ -197,7 +205,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
     // Written in the code beside those: at an address that was not worked out,
     // or for any method or path, so there is no one address to list.
-    const rest = new Set([...known.filter((r) => !routes.has(`${r.method} ${r.path}`) && !(r.method === 'ALL' && routes.has(`GET ${r.path}`))), ...apart, ...apps(root).unread].map((r) => `${r.file}:${r.line}:${r.method}`)).size;
+    const rest = new Set([...known.filter((r) => !routes.has(`${r.method} ${r.path}`) && !(r.method === 'ALL' && routes.has(`GET ${r.path}`))), ...nowhere, ...apps(root).unread].map((r) => `${r.file}:${r.line}:${r.method}`)).size;
     if (rest) run.routesApart = rest;
     // Only where an app is followed is it known where the reading of a route stopped.
     const ends = new Map();
@@ -205,7 +213,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     const traced = [...routes.keys()].filter((at) => ends.has(at)).map((at) => ends.get(at));
     if (traced.length) run.routesFollowed = { of: traced.length, toTheEnd: traced.filter((n) => n < 2).length, withDoubt: traced.filter((n) => n === 1).length };
     // Written in the code, and at no address a caller could ask.
-    const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...apart];
+    const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...nowhere];
     if (unplaced.length) run.unplaced = unplaced.slice(0, ROUTES_LISTED);
     const proven = takeProved();
     if (proven.length) run.proved = proven;
@@ -219,8 +227,9 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   // --live, the probes were still sent, and their observations stand.
   if (!read && !live) incomplete.push(`no file in ${subjectOf(given)} was read: the directory is empty, or every file in it is excluded or under node_modules or .git`);
   if (live) {
-    mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings, live.answersAt);
-    run.live = { target: live.target, requests: live.requests, notes: live.notes, probed: live.probed ?? [] };
+    const seen = only ? live.findings.filter((f) => only.includes(f.check)) : live.findings;
+    if (apart) findings.push(...seen); else mergeLive(findings, seen, live.answersAt);
+    run.live = { target: live.target, requests: live.requests, notes: live.notes, probed: live.probed ?? [], ...(apart ? { apart, answersAt: linesOfSeen(live) } : {}) };
     incomplete.push(...live.gaps);
     if (live.left) { left.said.push(live.left.said); left.routes.push(...live.left.routes); }
   }
@@ -231,18 +240,20 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   }
   if (measured) {
     for (const f of findings) turnDown(f, root);
-    enter(root, scope.exclude, scope.word, asked);
+    resume(own);
     try { findings.splice(0, findings.length, ...lower(root, findings)); } finally { leave(); }
   } else if (live) findings.splice(0, findings.length, ...together(findings));
   const word = [];
-  enter(root, scope.exclude, scope.word, asked);
+  resume(own);
   try { if (measured) nameGuards(root, findings); heed(findings, known, word); } finally { leave(); }
   if (word.length) run.scope.notes = [...run.scope.notes, ...word];
   // A run of some checks answers for those: each says what it left. Where only
   // Express and Next.js are read, so does every other run.
   const noted = only || !followed ? findings : gather(findings);
-  if (measured && noted !== findings) { enter(root, scope.exclude, scope.word, asked); try { tellThere(root, jsFiles(root), noted); } finally { leave(); } }
-  if (measured) { enter(root, scope.exclude, scope.word, asked); try { sayDone(root, noted); } finally { leave(); } }
+  // One made here of what several checks left is at a place of its own, which none of them gave.
+  if (run.asRead) run.asRead.places.push(...noted.filter((f) => !findings.includes(f)).map(placeOf));
+  if (measured && noted !== findings) { resume(own); try { tellThere(root, jsFiles(root), noted); } finally { leave(); } }
+  if (measured) { resume(own); try { sayDone(root, noted); } finally { leave(); } }
   // What a probe saw is proved place by place.
   const said = measured && !live && !liveDb ? gathered(noted) : noted;
   for (const f of said) if (f.kerckhoffs) { const says = spoken(f); const harm = harmOf(f); f.kerckhoffs = { ...f.kerckhoffs, ...(says ? { says } : {}), ...(harm ? { harm } : {}) }; }
@@ -282,6 +293,8 @@ function lower(root, findings) {
 const RANK = { info: 0, warning: 1, error: 2 };
 // A finding known by the line it is at gains the routes it was seen on.
 const name = (f, lf) => { const had = f.where.endpoints ?? []; f.where = { ...f.where, endpoints: [...had, ...lf.where.endpoints.filter((e) => !had.some((h) => h.method === e.method && h.route === e.route))] }; };
+// What mergeLive needs beside the findings, where somebody else does the joining.
+const linesOfSeen = (live) => Object.fromEntries([...new Set(live.findings.flatMap((f) => (f.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`)))].filter((at) => live.answersAt.has(at)).map((at) => [at, [...(live.answersAt.get(at) ?? [])]]));
 export function mergeLive(findings, live, answersAt = new Map()) {
   for (const lf of live) {
     const eps = (lf.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`);
@@ -349,7 +362,7 @@ export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
 // catalogue reads included, and not only the client's own timeout.
 const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
 
-async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured } = {}) {
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, requestsOnly = false } = {}) {
   let t = null;
   if (liveUrl !== null) {
     t = parseTarget(liveUrl);
@@ -386,7 +399,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
     }
   } finally { leave(); }
   if (fromDb?.refuse) return scan(dir, { started, refuse: fromDb.refuse });
-  return scan(dir, { started, only, modules, live, liveDb: fromDb, measured, reading });
+  return scan(dir, { started, only, modules: requestsOnly ? [] : modules, live, liveDb: fromDb, measured, reading, apart: requestsOnly });
 }
 
 // What checks/live-db.js reads over one connection. A database that can't be
@@ -415,7 +428,8 @@ async function readDatabase(root, raw, target, { brief, only, resolver }) {
 
 // Each check gets the root and the scan's start time (rules that compare
 // with the time, such as Firebase's test mode, are judged at that moment).
-function runChecks(root, { only, modules, findings, incomplete, run, started, apart }) {
+const placeOf = ({ check, severity, fingerprint, where, detection }) => ({ check, severity, fingerprint, where, detection });
+function runChecks(root, { only, modules, findings, incomplete, run, started, asRead, apart }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
     try {
@@ -426,9 +440,15 @@ function runChecks(root, { only, modules, findings, incomplete, run, started, ap
       });
     } catch (e) {
       if (e instanceof NoRoom) letGo();
-      incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
+      const why = `${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`;
+      incomplete.push(why);
+      asRead?.gaps.push(why);
       continue;
     }
+    // What is seen live is joined place by place, and that may be done elsewhere: before reports are made one, or lowered.
+    if (asRead) asRead.places.push(...r.findings.map(placeOf));
+    // A copy has no history, so what was not read of it is missing nothing there.
+    if (asRead && !namesOf(c).includes('secret-in-history')) asRead.gaps.push(...(r.incomplete ?? []));
     // What is seen live is joined place by place, so those under one doubt are made one after that.
     const found = apart ? r.findings : together(r.findings);
     findings.push(...(only ? found.filter((f) => only.includes(f.check)) : found));
@@ -540,6 +560,10 @@ if (process.argv[1] && invoked()) {
   if (!dir || (hasOut && (!out || out.startsWith('--'))) || unknown) usage();
   if (hasLive && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
   const liveDb = given.has('--live-db');
+  const requestsOnly = given.has('--requests-only');
+  const places = given.has('--places');
+  if (places && (hasLive || liveDb)) usage('--places is for a run that sends nothing');
+  if (requestsOnly && (!hasLive || liveDb)) usage('--requests-only needs --live, and goes with no --live-db');
   if (liveDb && !process.env[LIVE_DB_VAR]) usage(`--live-db needs ${LIVE_DB_VAR} set to the postgres:// URL of the owner's database on this machine`);
   if (liveDb && parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage) usage(`${LIVE_DB_VAR}: ${parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage}`);
   const time = given.has('--time') ? given.get('--time') : null;
@@ -550,7 +574,7 @@ if (process.argv[1] && invoked()) {
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
-  try { r = liveDb ? await scanLiveDb(dir, { liveUrl }) : hasLive ? await scanLive(dir, liveUrl) : scan(dir); } catch (e) { internal(e, 'the scan'); }
+  try { r = liveDb ? await scanLiveDb(dir, { liveUrl }) : hasLive ? await scanLive(dir, liveUrl, { requestsOnly }) : scan(dir, { places }); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   // Piped into head: it closes early, and the report is already on disk.
   process.stdout.on('error', (e) => (e.code === 'EPIPE' ? process.exit(exitCode(r)) : internal(e, 'writing the output')));

@@ -108,6 +108,7 @@
     "src/run/record.test.ts",
     "src/run/repo.test.ts",
     "src/run/second-look.test.ts",
+    "src/run/seen-places.test.ts",
     "src/run/setting-files.test.ts",
     "src/run/shipped.test.ts",
     "src/run/sizes.test.ts",
