@@ -1,3 +1,4 @@
+import { becameOf, type Stood } from './one-of.js';
 import type { Finding, ReadyEdit } from '../inspectors/types.js';
 import { SECRET_CHECKS } from '../inspectors/kerckhoffs.js';
 import { type Inspector } from '../ui/theme.js';
@@ -30,7 +31,8 @@ export type FixSteps = {
   ready?(edits: ReadyEdit[]): Promise<{ applied: true } | { refused: string }>;
   // What every inspector that reads code says of the checkout as it stands. partial: why one did not read all of it.
   // unread: what was left out, held against what was left out before the fixes.
-  read?(): Promise<{ found: ReadFinding[]; partial?: string; unread?: Unreads } | { error: string }>;
+  // was: the line a line of the checkout had before any change of the run, where no change touched it.
+  read?(): Promise<{ found: ReadFinding[]; was?: (file: string, line: number) => number | undefined; partial?: string; unread?: Unreads } | { error: string }>;
   commit(message: string): Promise<{ commit: string } | { unchanged: true } | { error: string }>;
   // Whatever the last attempt left in the checkout, gone.
   discard(): Promise<{ discarded: true } | { error: string }>;
@@ -85,6 +87,7 @@ export const RETRY = {
   undid: 'it was tried together with a change that undid another fix',
   together: 'it was tried together with other attempts and one of them broke a route the app answers, so it is now tried on its own',
   read: 'Trimates still found it on reading the changed code',
+  which: 'Trimates still found one like it in this file, and could not tell which of them is left',
   unread: 'Trimates could not read all of the changed code, so nothing tells whether it is fixed',
   unclear: 'nothing could tell whether the app still answers as it did',
   added: (what: string) => `${what}, which it did not before`,
@@ -215,7 +218,7 @@ type Target = { findings: Finding[]; at: number[]; ready?: ReadyEdit[]; readied?
 type Tally = Map<string, number>;
 // silent: what each check did not run on. Where that grows, finding nothing says nothing.
 // partial: why not all of the code was read.
-export type Reading = { found: Tally; silent: Tally; partial?: string; unread?: Unreads };
+export type Reading = { found: Tally; silent: Tally; all?: Stood[]; partial?: string; unread?: Unreads };
 // reason is for the person's record and can hold an inspector's own words; retry goes to the model, so it is a RETRY one.
 type Not = { reason: string; retry: string };
 const same = (retry: string): Not => ({ reason: retry, retry });
@@ -352,7 +355,9 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     if (readAt && readAt.head === head) return whole(readAt.reading, judged);
     const r = steps.read ? await steps.read() : { error: 'nothing here reads the code' };
     if ('error' in r) return r;
-    const reading = { ...readingOf(r.found), ...(r.partial !== undefined ? { partial: r.partial, ...(r.unread ? { unread: r.unread } : {}) } : {}) };
+    // Until something is changed, each line is the one it was.
+    const all = r.found.map((f): Stood => ((at) => ({ ...f, ...(at !== undefined ? { at } : {}) }))(f.line === undefined ? undefined : r.was ? r.was(f.file, f.line) : first ? undefined : f.line));
+    const reading: Reading = { ...readingOf(r.found), all, ...(r.partial !== undefined ? { partial: r.partial, ...(r.unread ? { unread: r.unread } : {}) } : {}) };
     first ??= reading;
     readAt = { head, reading };
     return whole(reading, judged);
@@ -365,6 +370,12 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     if (addedTo(was.silent, now.silent) !== undefined) return same(RETRY.unread);
     const more = addedTo(was.found, now.found);
     return more === undefined ? undefined : same(addedSaid(more));
+  };
+  // The number of a check's reports in a file can fit though another went than the one a change was for. Where rows decide,
+  // not knowing which is left is theirs to settle.
+  const notGone = (f: ReadFinding, was: Reading, now: Reading): string | undefined => {
+    const became = becameOf(f, was.all ?? [], now.all ?? []);
+    return became === 'gone' || (became === 'unknown' && byCount(f)) ? undefined : became === 'stands' ? RETRY.read : RETRY.which;
   };
   const notRead = (r: Reading | undefined) => (r?.unread?.now?.length ? { notRead: unreadLines(r.unread.now) } : {});
   const judgedBy = (t: Target) => (counts(t) ? [] : t.findings);
@@ -384,6 +395,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
       if ('error' in part) return { state: 'unsure', reason: part.error, retry: RETRY.unread };
       const k = tallyKey(f);
       if ((now.found.get(k) ?? 0) > Math.max(0, (first!.found.get(k) ?? 0) - (mended.get(k) ?? 0))) return { state: 'still', reason: RETRY.read };
+      const left = notGone(f, first!, now);
+      if (left) return { state: left === RETRY.read ? 'still' : 'unsure', reason: left, retry: left };
       if (not) return { state: 'unsure', ...not };
       return { state: 'fixed', checked: { routes: [], answers: [], read: f.inspector, ...notRead(now) } };
     });
@@ -550,6 +563,8 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const now = await readNow(judgedBy(t));
     if ('error' in now) return { reason: now.error, retry: RETRY.unread };
     for (const [k, n] of mineOf(t)) if ((now.found.get(k) ?? 0) > Math.max(0, (was.found.get(k) ?? 0) - n)) return same(RETRY.read);
+    const left = t.findings.flatMap((f) => notGone(f as ReadFinding, was, now) ?? [])[0];
+    if (left) return same(left);
     return worse(was, now);
   };
   // Another change took it away, so it needs none of its own; only files a VM ran say the app still works.

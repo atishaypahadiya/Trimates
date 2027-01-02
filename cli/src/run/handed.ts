@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PRINT } from '../inspectors/print.js';
 import { editsOf, isPath, only, textsOf } from '../inspectors/ready.js';
 import { ASKERS, COUNTED, type Finding, MEASURED, MUST, type Must, type Offer, SEVERITIES, type Severity, type Shown, SORTS, type Sort } from '../inspectors/types.js';
 import { redact } from '../sandbox/launch.js';
@@ -22,7 +23,7 @@ import { MAX_FINDINGS, MAX_MESSAGE, MAX_ROUTES, RUN_ID, writePrivate } from './r
 const FORMAT = 'trimates-handed/1';
 const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOOKS = ['by-hand', 'owner-word', 'good-practice'] as const;
-const FIELDS = ['inspector', 'rule', 'severity', 'file', 'line', 'message', 'routes', 'look', 'sort', 'shown', 'cause', 'ready', 'plan', 'offer', 'design'] as const;
+const FIELDS = ['inspector', 'rule', 'severity', 'file', 'line', 'print', 'message', 'routes', 'look', 'sort', 'shown', 'cause', 'ready', 'plan', 'offer', 'design'] as const;
 
 export type HandedFinding = { inspector: Inspector; plan?: LockPlan } & Omit<Finding, 'snippet' | 'notRun' | 'closer' | 'dark' | 'on'>;
 type Refused = { rule: string; file: string; why: string };
@@ -103,6 +104,7 @@ function findingOf(v: unknown): HandedFinding | undefined {
   const [rule, file] = [said(f.rule, 200), said(f.file, 500)];
   if (!only(f, FIELDS) || !oneOf(f.inspector, Object.keys(INSPECTORS) as Inspector[]) || !oneOf(f.severity, SEVERITIES) || !rule || !file || typeof f.message !== 'string') return undefined;
   if (f.line !== undefined && !count(f.line, 1)) return undefined;
+  if (f.print !== undefined && !(typeof f.print === 'string' && PRINT.test(f.print))) return undefined;
   if (f.routes !== undefined && !(Array.isArray(f.routes) && f.routes.length <= MAX_ROUTES && f.routes.every((r) => typeof r === 'string' && KEY.test(r)))) return undefined;
   if (f.look !== undefined && !oneOf(f.look, LOOKS)) return undefined;
   if (f.sort !== undefined && !oneOf(f.sort, SORTS)) return undefined;
@@ -114,6 +116,7 @@ function findingOf(v: unknown): HandedFinding | undefined {
     severity: f.severity as Severity,
     file,
     ...(f.line !== undefined ? { line: f.line as number } : {}),
+    ...(f.print !== undefined ? { print: f.print as string } : {}),
     message: said(f.message, MAX_MESSAGE),
     ...(f.routes !== undefined ? { routes: f.routes as string[] } : {}),
     ...(f.look !== undefined ? { look: f.look } : {}),
@@ -139,9 +142,9 @@ export function writeHanded(home: string, id: string, found: { commit: string; r
   const problems = found.findings.filter((f) => !(f as Finding).notRun).map(({ ready, ...f }) => (ready && (!f.offer || bringsBoth(f.inspector)) ? { ...f, ready } : f));
   const besides = readBeside(problems, files, found.rel) as HandedFinding[];
   const findings = besides.flatMap((f) => {
-    const { inspector, severity, line, look, sort, shown, cause, ready, offer, design } = f;
+    const { inspector, severity, line, print, look, sort, shown, cause, ready, offer, design } = f;
     const routes = f.routes?.filter((r) => KEY.test(r)).slice(0, MAX_ROUTES);
-    const found = findingOf({ inspector, severity, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(line !== undefined ? { line } : {}), ...(routes?.length ? { routes } : {}), ...(look ? { look } : {}), ...(sort ? { sort } : {}), ...(shown ? { shown } : {}), ...(cause ? { cause } : {}), ...(ready && textsOf(ready).every((t) => clean(t) === t) ? { ready } : {}), ...(design ? { design: { head: clean(design.head), change: clean(design.change), pages: design.pages.map(clean), ...(design.rest ? { rest: clean(design.rest) } : {}), ...(design.unready ? { unready: clean(design.unready) } : {}) } } : {}) });
+    const found = findingOf({ inspector, severity, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(line !== undefined ? { line } : {}), ...(print !== undefined ? { print } : {}), ...(routes?.length ? { routes } : {}), ...(look ? { look } : {}), ...(sort ? { sort } : {}), ...(shown ? { shown } : {}), ...(cause ? { cause } : {}), ...(ready && textsOf(ready).every((t) => clean(t) === t) ? { ready } : {}), ...(design ? { design: { head: clean(design.head), change: clean(design.change), pages: design.pages.map(clean), ...(design.rest ? { rest: clean(design.rest) } : {}), ...(design.unready ? { unready: clean(design.unready) } : {}) } } : {}) });
     const plan = found && planText(f.plan);
     return found ? [{ ...found, ...(plan && clean(plan) === plan ? { plan: JSON.parse(plan) as LockPlan } : {}), ...(offer && offerTexts(offer).every((t) => clean(t) === t) ? { offer: { changes: offer.changes, why: offer.why ?? whyOf(f, clean), may: offer.may.map(({ route, part }) => ({ route, part })), edits: offer.edits } } : {}) }] : [];
   }).slice(0, MAX_FINDINGS);

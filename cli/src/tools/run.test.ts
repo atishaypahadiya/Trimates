@@ -2094,7 +2094,7 @@ describe('start_run fixing what it proves', () => {
     expect(git(project, 'show', `${branch}:server.js`)).toBe(`${HEADER_SET}const http = require("http")`);
     expect(asked[0]!.reason).toContain('Where Trimates has its own edits for a finding, it puts those in first, without asking Claude Code.');
     const rec = JSON.parse(readFileSync(join(home, '.trimates', 'runs', outcome.run!.plan.id, 'record.json'), 'utf8')) as RunRecord;
-    expect(rec.changes).toEqual([{ kind: 'fix', held: true, mends: [{ inspector: 'kerckhoffs', rule: 'csp-missing', file: 'server.js', line: 2 }], commit: git(project, 'rev-parse', branch), patch: `${rec.id}/fixes/1-csp-missing.patch`, before: { how: 'probe', found: true, answers: [{ route: 'GET /', status: 200 }] }, after: { how: 'probe', found: false, answers: [{ route: 'GET /', status: 200 }] }, lock: { read: 'Trimates still reports this check in that file after the fix' } }]);
+    expect(rec.changes).toEqual([{ kind: 'fix', held: true, mends: [{ inspector: 'kerckhoffs', rule: 'csp-missing', file: 'server.js', line: 2, print: expect.any(String) }], commit: git(project, 'rev-parse', branch), patch: `${rec.id}/fixes/1-csp-missing.patch`, before: { how: 'probe', found: true, answers: [{ route: 'GET /', status: 200 }] }, after: { how: 'probe', found: false, answers: [{ route: 'GET /', status: 200 }] }, lock: { read: 'Trimates still reports this check in that file after the fix' } }]);
   });
 
   it('asks the model once the edits did not hold, with why', async () => {
@@ -3193,7 +3193,7 @@ describe('start_run fixing what it proves', () => {
     const rec = recordOf(home, id);
     expect(rec).toMatchObject({ version: 1, id, folder: project, repo: project, head, start: 'npm start', inspectors: ['kerckhoffs'], fix: true, phase: 'result', state: 'finished', proved: true, branch, fixHead: commit, chain: [commit] });
     expect(rec.findings).toEqual([
-      { inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'server.js', line: 2, message: 'No Content-Security-Policy.', proof: { state: 'proved' }, seen: { where: ['GET /'], seen: ['GET /'] }, fix: { state: 'fixed', attempts: 0, checked, commit, patch: `${id}/fixes/1-csp-missing.patch` } },
+      { inspector: 'kerckhoffs', rule: 'csp-missing', severity: 'medium', file: 'server.js', line: 2, print: expect.any(String), message: 'No Content-Security-Policy.', proof: { state: 'proved' }, seen: { where: ['GET /'], seen: ['GET /'] }, fix: { state: 'fixed', attempts: 0, checked, commit, patch: `${id}/fixes/1-csp-missing.patch` } },
     ]);
     expect(readFileSync(join(dir, 'fixes', '1-csp-missing.patch'), 'utf8')).toContain("+res.setHeader('Content-Security-Policy'");
     expect(rec.control).toMatchObject({ salt: expect.stringMatching(/^[0-9a-f]{32}$/), left: [], baselines: { 'GET /': { status: 200 } } });

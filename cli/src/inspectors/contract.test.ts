@@ -82,21 +82,22 @@ describe('finding the inspectors', () => {
     expect(inspectorOf('itten')).toBe(ITTEN);
     expect(inspectorOf('erlang')).toBe(ERLANG);
     expect(inspectorOf('k6')).toBeUndefined();
-    expect(KERCKHOFFS.args({ target: '.', out: '/tmp/r.json', folder: '/tmp/shop' })).toEqual(['.', '--out', '/tmp/r.json']);
+    expect(KERCKHOFFS.args({ target: '.', out: '/tmp/r.json', folder: '/tmp/shop' })).toEqual(['.', '--places', '--out', '/tmp/r.json']);
   });
 });
 
 describe('reading report/1', () => {
   it('takes each finding with its rule, severity, place and message, wherever the place is', () => {
     const r = readReport(JSON.stringify(FINDINGS));
+    const print = expect.stringMatching(/^[0-9a-f]{16}$/);
     expect(r).toEqual({
       status: 'complete',
       unread: 0,
       findings: [
-        { rule: 'brief-missing', severity: 'medium', file: 'supabase/migrations/001.sql', line: 2, message: 'public.payouts has no entry in the brief.' },
-        { rule: 'rls-disabled', severity: 'high', file: 'supabase/migrations/001.sql', line: 2, message: 'Row-level security is off on public.payouts.' },
-        { rule: 'csrf', severity: 'high', file: 'POST /orders', message: 'A cross-site form can post to it with the session cookie.' },
-        { rule: 'firebase-rules-permissive', severity: 'info', file: 'table storage/{all=**}', message: 'Reads only.' },
+        { rule: 'brief-missing', severity: 'medium', file: 'supabase/migrations/001.sql', line: 2, print, message: 'public.payouts has no entry in the brief.' },
+        { rule: 'rls-disabled', severity: 'high', file: 'supabase/migrations/001.sql', line: 2, print, message: 'Row-level security is off on public.payouts.' },
+        { rule: 'csrf', severity: 'high', file: 'POST /orders', print, message: 'A cross-site form can post to it with the session cookie.' },
+        { rule: 'firebase-rules-permissive', severity: 'info', file: 'table storage/{all=**}', print, message: 'Reads only.' },
       ],
     });
   });
@@ -153,7 +154,7 @@ describe("Kerckhoffs' exit codes", () => {
 
   it('64, 70, an unknown code or none is an error, never findings, that does not quote what it printed: that can quote a file it read', () => {
     expect(parseKerckhoffs({ code: 70, lines: ['kerckhoffs: internal failure during the scan (TypeError: x), so no report can be relied on'], report: empty }).error).toBe("The security check failed (exit 70); what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read.");
-    expect(parseKerckhoffs({ code: 64, lines: ['usage: node bin/kerckhoffs.js <dir>'] }).error).toBe("The security check was given a wrong argument (exit 64); what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read.");
+    expect(parseKerckhoffs({ code: 64, lines: ['usage: node bin/kerckhoffs.js <dir>'] }).error).toBe("The security check was given a wrong argument (exit 64), as one that TRIMATES_KERCKHOFFS names is when it is too old to know --places; what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read.");
     expect(parseKerckhoffs({ code: 5, lines: ['TOKEN=abcdefgh12345678'] }).error).toBe("The security check ended with exit 5, which it never uses; what it printed is with the run's output on the user's screen, not here, since it can quote a file that was read.");
     expect(parseKerckhoffs({ code: 5, lines: [] }).status).toBe('error');
     expect(parseKerckhoffs({ code: null, lines: [] }).error).toBe('The security check ended without an exit code');
@@ -182,7 +183,7 @@ describe('one run, end to end', () => {
     expect(r).toMatchObject({ status: 'findings', counts: { high: 2, medium: 1, info: 1 } });
     expect(r.raw).toEqual(['error   rls-disabled  supabase/migrations/001.sql:2  Row-level security is off.']);
     const call = fake.calls()[0]!;
-    expect(call.argv).toEqual(['.', '--out', call.out]);
+    expect(call.argv).toEqual(['.', '--places', '--out', call.out]);
     expect(call.cwd).toBe(project);
     expect(dirname(call.out!)).toMatch(/trimates-report-/);
     expect(existsSync(dirname(call.out!))).toBe(false);

@@ -1,6 +1,7 @@
 // The contract every inspector meets, whatever it inspects: Kerckhoffs, Itten and Erlang. The runner, the
 // tool and the screen know only this.
 
+import type { Places } from '../run/seen-places.js';
 import type { Beside } from '../run/control.js';
 import type { Inspector } from '../ui/theme.js';
 
@@ -20,6 +21,8 @@ export type Finding = {
   // resource it is on (GET /orders, table public.payouts).
   file: string;
   line?: number;
+  // Tells it from another report of its check on the same line (print.ts).
+  print?: string;
   message: string;
   // Set on the places an inspector reports as one fault, alike on each of them. Each is proved and fixed on its
   // own, since what was seen at one place says nothing of the others; only the counts take them as one.
@@ -140,6 +143,8 @@ export type InspectorResult = {
   // Where the secrets it found sit, places only and never a value, so what else is said of the same code can
   // hide them too.
   located?: Located[];
+  // Where each finding is, in all its places and none of its words: what a copy shows is joined to it.
+  places?: Places;
   // The routes the code shows, as METHOD /path, when the inspector lists them: what a fix run compares.
   routes?: string[];
   // How many it lists, 0 included: routes is cut at what a fix run can compare.

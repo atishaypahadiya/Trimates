@@ -587,6 +587,48 @@ export async function changedSince(wt: RunWorktree, base: string, options: Workt
   return r.code === 0 ? { files: r.stdout.split('\0').filter(Boolean) } : { error: r.stopped ?? `git could not list the changed files: ${firstLine(r.stderr)}` };
 }
 
+// For a line of the checkout as it stands, the line it had at base: nothing where a change since touched it, or where git
+// does not say.
+export async function linesSince(wt: RunWorktree, base: string, options: WorktreeOptions = {}): Promise<((file: string, line: number) => number | undefined) | undefined> {
+  const changed = await changedSince(wt, base, options);
+  if ('error' in changed) return undefined;
+  const files = new Set(changed.files);
+  const r = files.size ? await inCheckout(wt, ['diff', '--unified=0', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', base, 'HEAD'], options) : { code: 0, stdout: '' };
+  if (r.code !== 0) return undefined;
+  const hunks = new Map<string, { from: number; gone: number; to: number; came: number }[]>();
+  let here: { from: number; gone: number; to: number; came: number }[] | undefined;
+  // How many lines of a change are still to come: none of them is read as a head, whatever it says.
+  let inside = 0;
+  for (const l of r.stdout.split('\n')) {
+    if (inside > 0) {
+      if (!l.startsWith('\\')) inside--;
+      continue;
+    }
+    if (l.startsWith('diff --git ')) here = undefined;
+    const file = /^\+\+\+ b\/(.+?)\t?$/.exec(l)?.[1];
+    if (file) hunks.set(file, (here = []));
+    const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l);
+    if (!h) continue;
+    const [from, gone, to, came] = [Number(h[1]), Number(h[2] ?? 1), Number(h[3]), Number(h[4] ?? 1)];
+    here?.push({ from, gone, to, came });
+    inside = gone + came;
+  }
+  return (file, line) => {
+    if (!files.has(file)) return line;
+    const list = hunks.get(file);
+    if (!list) return undefined;
+    let moved = 0;
+    for (const h of list) {
+      // With no line of its own, a change is named by the line before it.
+      const starts = h.came ? h.to : h.to + 1;
+      if (line < starts) break;
+      if (line < starts + h.came) return undefined;
+      moved += h.gone - h.came;
+    }
+    return line + moved;
+  };
+}
+
 const MAX_ENTRIES = 200_000;
 
 // git ls-tree -z, or ls-files -s -z, as each path's mode and object.

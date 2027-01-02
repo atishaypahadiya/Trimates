@@ -1,3 +1,4 @@
+import { oneOf } from '../run/one-of.js';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { READ_AGAIN_SAID, stillToCheck } from '../run/control.js';
@@ -197,7 +198,7 @@ function designLines(d: NonNullable<RecordFinding['design']>, whole: boolean): s
 }
 
 function explained(rec: RunRecord, f: RecordFinding, moved: boolean, whole = false): string[] {
-  const offer = rec.changes?.find((c) => c.offer && !c.held && c.mends.some((m) => m.inspector === f.inspector && m.rule === f.rule && m.file === f.file && m.line === f.line && m.app === f.app))?.offer;
+  const offer = rec.changes?.find((c) => c.offer && !c.held && oneOf(c.mends.filter((m) => m.app === f.app), f, rec.findings.filter((x) => x.app === f.app)))?.offer;
   const proof =
     f.proof.state === 'proved'
       ? f.counted

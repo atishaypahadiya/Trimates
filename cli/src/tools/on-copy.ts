@@ -13,9 +13,10 @@ import { developed, productionOf } from '../run/production-headers.js';
 import type { ControlInput } from '../run/control.js';
 import { findApps, type FoundApp, MADE_HERE, madeUpValue, type Reach } from '../run/apps.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
+import { inCommit, joinSeen, type Places } from '../run/seen-places.js';
 import { type FailedStart, keepStartLog } from '../run/start-logs.js';
 import { recordVmTime } from '../run/vm-times.js';
-import { probeRows, proveLive, seenLive } from '../run/live-proof.js';
+import { otherApp, probeRows, proveLive, seenLive } from '../run/live-proof.js';
 import { askAgain, mostAgain, otherWay } from '../run/ask-again.js';
 import { atFullStrength, doubtsOf, givenOf, type Held, heldBack, onTheWay, runsInProduction, secretsOf, MADE_UP } from '../run/full-strength.js';
 import { maybeUnset } from '../run/set-at-all.js';
@@ -74,7 +75,7 @@ export type ProvingApp = { dir: string; key: string; from: string; guess: boolea
 // which the person agreed to. checked: whether the project has checks of its own to run, as the question says.
 // turns: the settings whose other value the copy may be started with once more, by name, as the question says.
 // answered: what answered on the copy, once something did. notUp: why nothing did, as the person was told it.
-export type Proving = { answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
+export type Proving = { places?: Places; answered?: Answered; notUp?: string; turns?: Record<string, (string | null)[]>; unset?: true; prover: Prover; start: string; save: boolean; checked?: boolean; tool: { dir: string; script: string }; avoid: string[]; hosts: string[]; github?: { repo: string; commit: string }[]; step?: (said: string | undefined) => void; made?: VmMade[]; startLog?: string; invented?: string[]; fonts?: true; recipe?: AppRecipe; app?: ProvingApp; checks?: { list: ProjectCheck[]; left: string[]; before?: (CheckResult | undefined)[] }; base?: string; browser?: string; plans?: StartPlan[]; model?: TryModel; from?: string; sure?: boolean; kept?: SavedRecipe | null; said?: string };
 type TryModel = { name: string; brain: Brain };
 // The person's own start command for each app, by its folder from the top of the repository, "." for the top;
 // or why they cannot be read.
@@ -567,12 +568,18 @@ async function againOn(judged: ProvedFinding[], seen: ProvedFinding[], copy: Exc
 
 export async function proveOnCopy(part: PartResult, located: Located[], proving: Proving, wt: RunWorktree, folder: string, rel: string, ctx: ToolContext, control?: ControlInput, counting?: Counting): Promise<Proof> {
   const all = (reason: string): PartResult => ({ ...part, unproved: reason, findings: part.findings.map((f) => ({ ...f, proof: { state: 'couldnt-test', reason } })) });
-  const tried = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control, undefined, undefined, undefined, counting);
+  const made = await tryCopy(proving, wt, folder, rel, 'proof', ctx, located, control, undefined, undefined, undefined, counting);
+  const scopeIn = (seen: Seen | undefined) => (proving.app ? scopeOf(proving, folder, rel, seen) : appScope(folder, proving.start, seen, rel));
+  const joined = <C extends { report: string; head: string; seen?: Seen }>(c: C): C => {
+    const scope = scopeIn(c.seen);
+    return { ...c, report: joinSeen(c.report, proving.places, inCommit(commitFiles(wt.path, c.head), rel), (file) => !otherApp({ file }, scope)) };
+  };
+  const tried = !('error' in made) ? joined(made) : made.rest ? { ...made, rest: joined(made.rest) } : made;
   const copy = 'error' in tried && tried.rest ? tried.rest : tried;
   if ('error' in copy) proving.notUp = copy.error;
   if ('error' in copy) return { part: all(copy.error), ...(copy.ask ? { ask: copy.ask } : {}) };
   const own = part.findings.map(({ inspector: _i, proof: _p, ...f }) => f);
-  const scope = proving.app ? scopeOf(proving, folder, rel, copy.seen) : appScope(folder, proving.start, copy.seen, rel);
+  const scope = scopeIn(copy.seen);
   const which = startedApp(proving, folder, rel, copy.seen);
   if (which) return { part: all(which) };
   if (proving.answered) scope.answered = proving.answered;

@@ -4,6 +4,7 @@ import { SECRET_CHECKS } from '../inspectors/kerckhoffs.js';
 import type { Located } from '../inspectors/types.js';
 import { accountsFor, accountsIn } from '../run/accounts.js';
 import { commitFiles, type CommitFiles } from '../run/commit-files.js';
+import { oneOf, type Stood } from '../run/one-of.js';
 import { type Reading, type ReadFinding, readingOf, tallyKey } from '../run/fix-loop.js';
 import type { Judge } from '../run/held.js';
 import type { HandedFinding } from '../run/handed.js';
@@ -47,7 +48,8 @@ type Asked = {
 };
 export type LocksPut = { head: string; moved: Map<string, string>; changes: RecordChange[]; notes: string[] };
 
-export const planOf = (m: Mend, handed: HandedFinding[]): LockPlan | undefined => handed.find((h) => h.plan && h.inspector === m.inspector && h.rule === m.rule && h.file === m.file && h.line === m.line)?.plan;
+// all: what was read before any fix, where m comes from. A handed plan that does not say which of two it is for goes to neither.
+export const planOf = (m: Mend, handed: HandedFinding[], all: Stood[]): LockPlan | undefined => oneOf(handed.filter((h) => !h.print || !m.print || h.print === m.print), m, all)?.plan;
 
 // Each fix that held gets its lock, in its own commit, once the lock was seen to tell the code without the fix from the code
 // with it. Whatever stands in the way costs the lock, and never the fix.
@@ -191,7 +193,7 @@ async function tryLocks(open: RecordChange[], there: Try[], o: Asked): Promise<{
   const not = (c: RecordChange, why: string) => void said.set(c, why);
   for (const change of open)
     for (const mend of change.mends) {
-      const plan = planOf(mend, o.handed);
+      const plan = planOf(mend, o.handed, o.first.all ?? []);
       if (!plan) continue;
       let n = 1;
       const name = () => `${mend.rule.slice(0, 50)}-${n}`;
