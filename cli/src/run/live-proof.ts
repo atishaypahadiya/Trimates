@@ -271,7 +271,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   // read: that one is joined, with both places named. What is proved is that the app does it on that route. The report keeps its line, by which it is known from run
   // to run and where a fix begins, and says that the line may not be the one behind it.
   const inOne = (h: Finding): ProvedFinding | undefined => {
-    const loose = (x: Finding) => x.rule === h.rule && !otherApp(x, scope) && entries.some((e) => !onlyLive(e) && !e.detection.includes('live') && !e.routes.length && samePlace(e.place, x));
+    const loose = (x: Finding) => x.rule === h.rule && !otherApp(x, scope) && entries.some((e) => !onlyLive(e) && !e.detection.includes('live') && !e.routes.length && !e.cut && samePlace(e.place, x));
     if (ROUTE_FREE.has(h.rule) || !LIVE.has(h.rule) || !loose(h) || host.filter(loose).length > 1) return undefined;
     const sightings = entries.filter((e) => onlyLive(e) && e.finding.rule === h.rule);
     const atRoute = (e: Entry) => e.place.line === undefined && e.routes.includes(e.place.file);
@@ -285,8 +285,8 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     const on = seen.routes[0]!;
     const several = entries.some((e) => !onlyLive(e) && e.several && samePlace(e.place, h));
     const place = atRoute(seen) ? '' : `${seen.place.file}${seen.place.line === undefined ? '' : `:${seen.place.line}`}`;
-    const others = seen.routes.length - 1;
-    const where = !place ? on : others ? `${on} and ${others} more route${others === 1 ? '' : 's'} (in the code: ${place})` : `${on} (${place})`;
+    const others = seen.cut ? Math.max(seen.routes.length - 1, 1) : seen.routes.length - 1;
+    const where = !place ? on : others ? `${on} and ${seen.cut ? 'at least ' : ''}${others} more route${others === 1 ? '' : 's'} (in the code: ${place})` : `${on} (${place})`;
     return { ...rest, severity, message: `Seen on ${where}: ${seen.finding.message} Trimates read ${several ? 'this line and others' : 'this line'} for it, and can't tell whether the fault on ${on} comes from ${several ? 'one of them' : 'here'}: ${h.message}`, inspector: 'kerckhoffs', proof, seen: seen.routes };
   };
 

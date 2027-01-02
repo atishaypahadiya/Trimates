@@ -211,6 +211,15 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(of(read(2), seen([4, 6])).told).toEqual([[2, 'proved', `Seen on GET /orders/:id (a.js:4): Seen. It was seen at a.js:6 as well. ${end}`]]);
     const more = of(read(2), seen([4], { endpoints: [...GET, { method: 'GET', route: '/b' }] }));
     expect(more).toEqual({ told: [[2, 'proved', `Seen on GET /orders/:id and 1 more route (in the code: a.js:4): Seen. ${end}`]], routes: [['GET /orders/:id', 'GET /b']] });
+    // A route too long to be kept is one that was named all the same.
+    const LONG = { method: 'GET', route: `/${'a'.repeat(400)}` };
+    expect(of(read(2), seen([4, 6], { endpoints: [...GET, LONG] })).told).toEqual([[2, 'proved', `Seen on GET /orders/:id and at least 1 more route (in the code: a.js:4): Seen. It was seen at a.js:6 as well. ${end}`]]);
+    expect(of(read(2), seen([4], { endpoints: [...GET, { method: 'GET', route: '/b' }, { method: 'GET', route: '/c' }, LONG] })).told[0]![2]).toMatch(/^Seen on GET \/orders\/:id and at least 2 more routes \(in the code: a\.js:4\): /);
+    expect(of(read(2, { endpoints: [LONG] }), seen([4])).told.map((f) => f.slice(0, 2))).toEqual([[2, 'couldnt-test'], [4, 'proved']]);
+    for (const kind of ['cors-origin', 'error-detail']) {
+      const out = proveLive(report([{ check: kind, detection: ['static'], file: 'a.js', endpoints: [LONG], message: 'Read.' }, { check: kind, detection: ['live'], endpoints: GET, message: 'Seen.' }]), 1);
+      expect('error' in out ? out : out.findings.map((f) => f.proof.state)).toEqual(['couldnt-test', 'proved']);
+    }
     const apart = [[2, 'couldnt-test', 'Read.'], [3, 'couldnt-test', 'Read.'], [4, 'proved', 'Seen.']];
     expect(of(read(2), read(3), seen([4])).told).toEqual(apart);
     expect(of(read(2), seen([4]), seen([6])).told).toEqual([[2, 'couldnt-test', 'Read.'], [4, 'proved', 'Seen.'], [6, 'proved', 'Seen.']]);
