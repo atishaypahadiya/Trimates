@@ -87,4 +87,5 @@ export function weigh(framework, f, doubt = null) {
 export function assure(f) {
   f.message = f.message.replace(/^Check by hand: /, '').replace(/ This is not counted as a problem: [^]*$/, '');
   delete f.kerckhoffs.byHand;
+  delete f.kerckhoffs.aside;
 }

@@ -18,7 +18,7 @@ const raw = (f: Raw) => ({
   severity: f.severity ?? 'warning',
   message: f.message ?? `${f.check} found`,
   detection: f.detection,
-  where: f.endpoints ? { endpoints: f.endpoints } : { locations: [{ file: f.file ?? 'server.js', line: 2 }] },
+  where: { ...(f.endpoints ? { endpoints: f.endpoints } : {}), ...(f.file || !f.endpoints ? { locations: [{ file: f.file ?? 'server.js', line: 2 }] } : {}) },
 });
 const report = (findings: Raw[], over: { status?: string; reason?: string; live?: unknown } = {}) =>
   JSON.stringify({
@@ -111,17 +111,17 @@ describe('proving Kerckhoffs findings from its live report', () => {
     const byHand = (check: string, at: Partial<Finding> = {}): Finding => ({ rule: check, severity: 'info', file: 'server.js', line: 2, message: `Check by hand: ${check} found. This is not counted as a problem: 9 of 10 were wrong.`, look: 'by-hand', ...at });
     const json = report([
       { check: 'csrf', severity: 'error', detection: ['static', 'live'], message: 'csrf found. Confirmed live: seen.' },
-      { check: 'cors-origin', severity: 'info', detection: ['static'] },
-      { check: 'cors-origin', severity: 'warning', detection: ['live'], endpoints: GET },
+      { check: 'csp-missing', severity: 'info', detection: ['static'] },
+      { check: 'csp-missing', severity: 'warning', detection: ['live'], endpoints: GET },
       { check: 'html-sink', severity: 'info', detection: ['static'] },
     ]);
-    const out = proveLive(json, 1, ['csrf', 'cors-origin', 'html-sink'].map((c) => byHand(c)));
+    const out = proveLive(json, 1, ['csrf', 'csp-missing', 'html-sink'].map((c) => byHand(c)));
     if ('error' in out) throw new Error(out.error);
     const high = readFinding(raw({ check: 'csrf', severity: 'error', detection: [] }))!.severity;
     const medium = readFinding(raw({ check: 'csrf', severity: 'warning', detection: [] }))!.severity;
     expect(out.findings.map((f) => [f.rule, f.proof.state, f.severity, f.look, f.message])).toEqual([
       ['csrf', 'proved', high, undefined, 'csrf found.'],
-      ['cors-origin', 'proved', medium, undefined, 'cors-origin found.'],
+      ['csp-missing', 'proved', medium, undefined, 'csp-missing found.'],
       ['html-sink', 'couldnt-test', 'info', 'by-hand', byHand('html-sink').message],
     ]);
   });
@@ -138,6 +138,60 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(states(out)).toEqual(['frame-ancestors proved']);
   });
 
+  it('proves a report of several places at the one it was seen at, and tells one that no report starts at by itself', () => {
+    const at = (line: number): Partial<Finding> => ({ rule: 'error-detail', severity: 'medium', file: 'server.js', line, message: 'm' });
+    const json = JSON.parse(report([4, 5, 6].map((line) => ({ check: 'error-detail', detection: line === 6 ? ['static', 'live'] : ['static'] }))));
+    json.findings.forEach((f: { where: object }, i: number) => (f.where = { locations: [{ file: 'server.js', line: i + 4 }] }));
+    const lines = (host: Partial<Finding>[]) => { const out = proveLive(JSON.stringify(json), 1, host as Finding[]); return 'error' in out ? out.error : out.findings.map((f) => `${f.line} ${f.proof.state}`); };
+    expect(lines([at(4), at(5), at(6)])).toEqual(['4 couldnt-test', '5 couldnt-test', '6 proved']);
+    expect(lines([at(4)])).toEqual(['4 couldnt-test', '6 proved']);
+  });
+  it('names no place in an app that was not started, and tells what was seen by its route', () => {
+    const json = JSON.parse(report(['y', 'x'].map((app, i) => ({ check: 'mass-assignment', detection: i ? ['static'] : ['static', 'live'], endpoints: [{ method: 'POST', route: '/orders' }], message: i ? 'x reads it.' : 'apps/y/server.js:3 reads it. Confirmed live: POST /orders took it.' }))));
+    json.findings.forEach((f: { where: object }, i: number) => (f.where = { ...f.where, locations: [{ file: `apps/${'yx'[i]}/server.js`, line: 3 }] }));
+    const at = (app: string): Finding => ({ rule: 'mass-assignment', severity: 'medium', file: `apps/${app}/server.js`, line: 3, message: 'm' });
+    const told = (started: string) => { const out = proveLive(JSON.stringify(json), 1, [at('x')], { started, ownerOf: (f) => f.split('/').slice(0, 2).join('/') }); return 'error' in out ? out.error : out.findings.slice(1).map((f) => [f.file, f.line, f.proof.state, f.message]); };
+    expect(told('apps/x')).toEqual([['POST /orders', undefined, 'proved', 'POST /orders took it.']]);
+    expect(told('apps/y')).toEqual([['apps/y/server.js', 3, 'proved', 'apps/y/server.js:3 reads it. Confirmed live: POST /orders took it.']]);
+  });
+  it('keeps the other places of a doubt named once the first is proved', () => {
+    const f: Finding = { rule: 'csrf', severity: 'info', file: 'server.js', line: 2, message: 'Check by hand: a is open. This is not counted as a problem: b was not followed. The same is so at 2 more places: x.js:1, y.js:2.', look: 'by-hand' };
+    const out = proveLive(report([{ check: 'csrf', severity: 'error', detection: ['static', 'live'] }]), 1, [f]);
+    expect('error' in out ? out : out.findings[0]!.message).toBe('a is open. The same is so at 2 more places: x.js:1, y.js:2. Each of those is still to be looked at by itself.');
+  });
+  it('says of each finding where it was seen itself, not where another of its check in the same file was', () => {
+    const seen = [['/verify', 915], ['/password', 994], ['/v1/password', 994]] as const;
+    const json = JSON.parse(report(seen.map(([route]) => ({ check: 'limiter-spoofable-key', detection: ['live'], endpoints: [{ method: 'POST', route }], message: `POST ${route} counts` }))));
+    json.findings.forEach((f: { where: object }, i: number) => (f.where = { ...f.where, locations: [{ file: 'devices.ts', line: seen[i]![1] }] }));
+    const out = proveLive(JSON.stringify(json), 1, []);
+    if ('error' in out) throw new Error(out.error);
+    expect(out.findings.map((f) => f.line)).toEqual([915, 994, 994]);
+    expect(routesProved(JSON.stringify(json), out.findings, TEXT)).toEqual([['POST /verify'], ['POST /password'], ['POST /v1/password']]);
+    expect(routesProved(JSON.stringify(json), [{ ...out.findings[1]!, message: 'in other words' }], TEXT)).toEqual([['POST /password', 'POST /v1/password']]);
+  });
+  it('makes one report of a fault read at no route and seen at no line, and says that its line may not be the one', () => {
+    for (const check of ['error-detail', 'cors-origin', 'cookie-flags']) {
+      const json = report([{ check, detection: ['static'], file: 'a.js', message: 'Read.' }, { check, detection: ['live'], endpoints: GET, message: 'Seen.' }]);
+      const out = proveLive(json, 1);
+      if ('error' in out) throw new Error(out.error);
+      expect(out.findings.map((f) => [f.file, f.line, f.proof.state, f.message])).toEqual([['a.js', 2, 'proved', "Seen on GET /orders/:id: Seen. Trimates read this line for it, and can't tell whether the fault on GET /orders/:id comes from here: Read."]]);
+      expect(routesProved(json, out.findings, TEXT)).toEqual([['GET /orders/:id']]);
+    }
+  });
+  it('proves no report by a sighting that may be of another, and leaves no sighting out', () => {
+    const check = 'error-detail';
+    const two = proveLive(report([{ check, detection: ['static'], file: 'a.js' }, { check, detection: ['static'], file: 'b.js' }, { check, detection: ['live'], endpoints: GET }]), 1);
+    const why = `${check} couldnt-test: Trimates saw this on GET /orders/:id, and the report doesn't say that it comes from this place`;
+    expect(states(two)).toEqual([why, why, `${check} proved`]);
+    const twice = proveLive(report([{ check, detection: ['static'], file: 'a.js' }, { check, detection: ['live'], endpoints: GET }, { check, detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }]), 1);
+    expect(states(twice)).toEqual([`${check} proved`, `${check} proved`]);
+    const same = proveLive(report([{ check, detection: ['static'], file: 'a.js' }, { check, detection: ['static'], file: 'b.js' }, { check, detection: ['live'], file: 'b.js', endpoints: GET }]), 1);
+    expect(states(same).slice(1)).toEqual([`${check} proved`]);
+  });
+  it('proves a header by any answer without it', () => {
+    const header = proveLive(report([{ check: 'csp-missing', detection: ['static'] }, { check: 'csp-missing', detection: ['live'], endpoints: GET }]), 1);
+    expect(states(header)).toEqual(['csp-missing proved']);
+  });
   it('never proves a static finding on a route by a live one on the same check elsewhere', () => {
     const out = proveLive(report([{ check: 'cors-origin', detection: ['static'], endpoints: GET }, { check: 'cors-origin', detection: ['live'], endpoints: [{ method: 'GET', route: '/' }] }]), 1);
     expect(states(out)[0]).toMatch(/^cors-origin couldnt-test: /);
