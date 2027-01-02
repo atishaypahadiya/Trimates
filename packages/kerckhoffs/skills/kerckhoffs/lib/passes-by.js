@@ -12,18 +12,37 @@ const NAME = /^[A-Za-z_$][\w$]*$/;
 const REQUEST = /^(?:query|body|params|headers|cookies|searchParams|url|originalUrl)$/;
 const APART = { query: /^(?:body|params|headers|cookies|method|ip|session|user|log)$/, body: /^(?:query|params|headers|cookies|method|ip|session|user|log|url|originalUrl)$/, params: /^(?:query|body|headers|cookies|method|ip|session|user|log)$/, headers: /^(?:query|body|params|method|ip|session|user|log)$/, cookies: /^(?:query|body|params|method|ip|session|user|log)$/ };
 const WHOLE = /^(?:url|href|search|searchParams|originalUrl|_parsedUrl|rawHeaders|rawBody|raw|req|request|nativeEvent|event)$/;
-const another = (key, wanted) => (REQUEST.test(wanted) ? !!APART[wanted]?.test(key) : !WHOLE.test(key));
+// What the parts of an address say of each other: who asks for its host has asked about its href.
+const ADDRESS = /^(?:href|url|uri|link|host|hostname|origin|pathname|path|search|searchParams|hash|protocol|port|username|password|domain)$/;
+// Headers in which a browser or a proxy repeats the address that was asked for.
+const REPEATS = /referr?er|x-(?:original|forwarded|rewrite)-(?:url|uri)|x-url/i;
+const another = (key, wanted) => (ADDRESS.test(wanted) && ADDRESS.test(key) ? false : REQUEST.test(wanted) ? !!APART[wanted]?.test(key) : !WHOLE.test(key));
 const SAME_KEY = (a, b) => a === b || b === '*' && /^\d+$/.test(a);
 
 // call: the call that is asked, and at: the places of its arguments that hold the value, which stands in them under path.
 export function passesBy(flow, { call, f, at }, path) {
   const d = flow.def(call.callee, f);
-  if (!isFn(d?.node) || !at.length || !d.f.file) return false;
+  if (!isFn(d?.node) || !at.length || !d.f.file || writtenBefore(f, call)) return false;
   const word = [...path].reverse().find((p) => NAME.test(p));
   // What else it is given may bring the same value by another way, so then its name may not stand anywhere in there.
   const more = call.arguments.some((a, i) => !at.includes(i) && !/Literal$/.test(bare(a).type));
   if (more && (!word || names(flow, d, word))) return false;
   return at.every((i) => unread(flow, d, i, path, 0));
+}
+
+// Whether the function around a call puts something into any thing before it: the value may stand under another name then.
+function writtenBefore(f, call) {
+  const around = ownerOf(f, call);
+  let found = false;
+  if (around) every(around.body, (n) => {
+    if (found || n.start >= call.start) return;
+    if (n.type === 'AssignmentExpression' && isMember(bare(n.left)) || n.type === 'AssignmentExpression' && /Pattern$/.test(n.left.type)) found = true;
+    if (isCall(n) && isMember(bare(n.callee)) && n.arguments.length) {
+      const { object, property } = bare(n.callee);
+      found = bare(object).name === 'Object' && /^(?:assign|definePropert)/.test(property.name ?? '') || /^(?:set|put|push|unshift|add|append|store|save|write|flash)$/i.test(property.name ?? '');
+    }
+  });
+  return found;
 }
 
 // Whether a function, or one of the project that it calls, has a word in it. One that can't be read may have it.
@@ -54,7 +73,7 @@ function unread(flow, d, index, path, depth) {
 // Whether a function may have the value without being handed it: from a function around it, from what it belongs to, from
 // a name that is written again as the app runs, or from a call that is given nothing.
 function reachesOut(flow, { node, f }) {
-  let out = false;
+  let out = REPEATS.test(f.text.slice(node.start, node.end));
   every(node, (n) => {
     if (out) return;
     if (n.type === 'ThisExpression' || n.type === 'Identifier' && n.name === 'arguments') { out = true; return; }
@@ -64,10 +83,22 @@ function reachesOut(flow, { node, f }) {
     if (isMember(up) && up.property === n && !up.computed) return;
     for (let s = flow.scopeOf(f, n), inside = true; s; s = s.up) {
       if (s === f.scope.get(node)?.up) inside = false;
-      if (s.names.has(n.name)) { if (!inside && (s !== f.top || s.names.get(n.name).writes?.length)) out = true; break; }
+      if (!s.names.has(n.name)) continue;
+      const b = s.names.get(n.name);
+      if (!inside && (s !== f.top || b.writes?.length || mayHold(b, n, up, f))) out = true;
+      break;
     }
   });
   return out;
+}
+
+// A name of the module that is no plain word, number or function can be filled from elsewhere. Of what comes from a
+// package only its functions are used, and of another file of the project only what is called by its name.
+function mayHold(b, n, up, f) {
+  if (b.kind === 'fn' || b.kind === 'class') return isMember(up) && up.object === n;
+  if (b.kind === 'import') return !(isCall(up) && up.callee === n) && !(!/^[.@~#]/.test(b.from ?? '.') && isMember(up) && isCall(f.parent.get(up)) && f.parent.get(up).callee === up);
+  const init = bare(b.init);
+  return !/^(?:String|Numeric|Boolean|Null|RegExp)Literal$|^(?:Arrow)?FunctionExpression$/.test(init?.type ?? '') && !(init?.type === 'TemplateLiteral' && !init.expressions.length);
 }
 
 // A name, or names taken out of it, that hold the value under path from here on.

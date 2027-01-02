@@ -546,6 +546,13 @@ for (const [name, helper, more] of [
   ['a name that is written as the app runs', 'let last;\nfunction sameForm(r) { return r.headers.form === kept && seen(last); }', { inside: 'last = req.query.to;' }],
   ['what a call without a word gives', "import { current } from './gone';\nfunction sameForm(r) { return r.headers.form === kept && seen(current()); }"],
   ['the request that its answer knows', 'function sameForm(b, r) { return b.form === kept && seen(r.req.originalUrl); }', { inside: 'const b = req.query;', call: 'sameForm(b, res)', from: 'b.to' }],
+  ['the host of it, parsed', 'function sameForm(u) { return u.hostname === kept; }', { inside: 'const u = new URL(req.query.to);', call: 'sameForm(u)', from: 'u.href' }],
+  ['the host of one from the body', 'function sameForm(u) { return u.host === kept; }', { inside: 'const u = req.body.link;', call: 'sameForm(u)', from: 'u.href' }],
+  ['what was put into its session before', 'function sameForm(r) { return seen(r.session.back); }', { inside: 'req.session.back = req.query.to;' }],
+  ['the same, put there by a call', "function sameForm(r) { return seen(r.session.get('back')); }", { inside: "req.session.set('back', req.query.to);" }],
+  ['a thing of the module that was filled before', 'const last = {};\nfunction sameForm(r) { return r.headers.form === kept && seen(last.back); }', { inside: 'keep(last, req.query.to);' }],
+  ['a thing of another file', "import { last } from './last';\nfunction sameForm(r) { return r.headers.form === kept && seen(last.back); }"],
+  ['the page before, which has the address in it', "function sameForm(r) { return seen(r.headers.referer); }"],
   ['the request, handed on beside it', "import { seen } from './gone';\nfunction sameForm(b, r) { return b.form === kept && seen(r); }", { inside: 'const b = req.query;', call: 'sameForm(b, req)', from: 'b.to' }],
 ]) { const f = OF_REQUEST(helper, more); say(!!f && !/is not about it/.test(f.message), `a request asked about ${name}: not said to be about something else`, f?.message); }
 for (const [name, helper, more] of [
