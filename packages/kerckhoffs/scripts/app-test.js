@@ -16,7 +16,7 @@ import { covers, mergePath, plain, prefix } from '../lib/app/paths.js';
 import { Evaluator } from '../lib/app/evaluate.js';
 import { apps } from '../lib/app/index.js';
 import { adminAt, authAt, answers, limitedAt, place, signUp, writes } from '../lib/app/judge.js';
-import { unsafe } from '../lib/app/send.js';
+import { holdsToItsRow, unsafe } from '../lib/app/send.js';
 import { notACopy } from '../lib/copy.js';
 import { scan } from '../bin/kerckhoffs.js';
 import { weigh } from '../lib/app/weigh.js';
@@ -267,6 +267,40 @@ for (const [name, line] of [
     ['const n = await prisma.note.findFirst({ where: { id: { not: id } } }); if (!n) return c.notFound(); await prisma.note.delete({ where: { id: n.id } })', false],
     ['const n = await prisma.note.findFirst({ where: { id } }); if (!n) return c.notFound(); await prisma.note.delete({ where: { id: n.id } })', true],
   ]) { const why = reason(code, 'id'); ok(`probe: ${sent ? 'sent' : 'never sent'}: ${code.slice(0, 90)}`, (why === null) === sent, String(why)); }
+  // A change is sent to a record of the tests' own only where the code shows that it can reach no other.
+  const reach = (code, { pre = '', path = '/notes/:id', method = 'put' } = {}) => { const r = build({ 'src/index.ts': `${H}import { and, eq, ne, or, sql } from 'drizzle-orm'\nimport { drizzle } from 'drizzle-orm/node-postgres'\nimport { pgTable, text } from 'drizzle-orm/pg-core'\nimport { PrismaClient } from '@prisma/client'\nimport pg from 'pg'\nimport { billing } from 'acme-billing'\nconst pool = new pg.Pool()\nconst db = drizzle(pool)\nconst prisma = new PrismaClient()\nconst notes = pgTable('notes', { id: text('id'), title: text('title'), owner: text('owner') })\nconst tags = pgTable('tags', { id: text('id'), note: text('note') })\n${pre}\nconst app = new Hono()\napp.use(async (c, next) => { c.set('userId', c.req.header('x-user')); await next() })\napp.${method}('${path}', async (c) => { const id = c.req.param('id'); const body = await c.req.json(); ${code}; return c.json({ ok: true }) })\nexport default app\n` }); return holdsToItsRow(r.routes[0].trace); };
+  for (const [code, yes, o] of [
+    ['await db.update(notes).set({ title: body.title }).where(eq(notes.id, id))', true],
+    ['await db.update(notes).set({ title: body.title }).where(eq(notes.id, id))', true, { method: 'patch' }],
+    ["await db.update(notes).set({ title: body.title }).where(and(eq(notes.id, id), eq(notes.owner, c.get('userId'))))", true],
+    ["await pool.query('update notes set title = $1 where id = $2', [body.title, id])", true],
+    ['await prisma.note.update({ where: { id }, data: { title: body.title } })', true],
+    ['const [n] = await db.select().from(notes).where(eq(notes.id, id)); if (!n) return c.notFound(); await db.update(notes).set({ title: body.title }).where(eq(notes.id, id))', true],
+    ['await db.update(notes).set({ title: body.title })', false],
+    ['await db.update(notes).set({ title: body.title }).where(ne(notes.id, id))', false],
+    ['await db.update(notes).set({ title: body.title }).where(or(eq(notes.id, id), eq(notes.owner, id)))', false],
+    ['await db.update(notes).set({ title: body.title }).where(eq(notes.id, body.id))', false],
+    ["await db.update(notes).set({ title: body.title }).where(eq(notes.owner, c.get('userId')))", false],
+    ['await db.update(notes).set({ title: body.title }).where(eq(notes.id, id)); await db.delete(tags).where(eq(tags.note, id))', false],
+    ['await db.update(notes).set({ title: body.title }).where(eq(notes.id, id)); await db.update(tags).set({ note: id })', false],
+    ['await db.delete(notes).where(eq(notes.id, id))', false],
+    ['await db.insert(notes).values({ id, title: body.title })', false],
+    ["await pool.query('update notes set title = $1 where id = $2; delete from tags', [body.title, id])", false],
+    ["await pool.query('update notes set title = $1', [body.title])", false],
+    ["await pool.query('with gone as (delete from tags returning id) update notes set title = $1 where id = $2', [body.title, id])", false],
+    ["await pool.query('update notes set title = drop_tags($1) where id = $2', [body.title, id])", false],
+    ["await pool.query(process.env.A ? 'update notes set title = $1 where id = $2' : 'delete from notes', [body.title, id])", false],
+    ['await prisma.note.update({ where: { id }, data: body })', false],
+    ['await prisma.note.update({ where: { id }, data: { tags: { deleteMany: {} } } })', false],
+    ['await prisma.note.updateMany({ data: { title: body.title } })', false],
+    ['await db.update(notes).set({ title: sql`drop_tags()` }).where(eq(notes.id, id))', false],
+    ['await db.update(notes).set({ title: body.title }).where(eq(notes.id, id)); await billing.charge(id)', false],
+    ["await db.update(notes).set({ title: body.title }).where(eq(notes.id, id)); await fetch('https://api.example.com/x', { method: 'POST' })", false],
+    ['await db.update(notes).set({ title: body.title }).where(eq(notes.id, id)); await rm(id)', false, { pre: "import { rm } from 'node:fs/promises'" }],
+    ["if (body.all) await db.delete(tags); await db.update(notes).set({ title: body.title }).where(eq(notes.id, id))", false],
+    ["if (c.get('userId') === 'x') await db.delete(tags); await db.update(notes).set({ title: body.title }).where(eq(notes.id, id))", false],
+    ['', false],
+  ]) { const why = reach(code, o); ok(`a change that ${yes ? 'reaches its own record alone is sent' : 'may reach more, or is none, is not'}: ${code || 'nothing'}`, yes ? why === null : typeof why === 'string', String(why)); }
   // In a copy that is thrown away: a look at a file, and the app's default settings, whose row is not there yet. No other route that writes, and nowhere else.
   const first = (code) => { const r = build({ 'src/index.ts': `${H}import { existsSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs'\nimport { eq, sql } from 'drizzle-orm'\nimport { drizzle } from 'drizzle-orm/node-postgres'\nimport { pgTable, integer, text } from 'drizzle-orm/pg-core'\nimport { PrismaClient } from '@prisma/client'\nimport { Pool } from 'pg'\nimport { DEFAULTS } from 'acme-defaults'\nimport { z } from 'zod'\nconst pool = new Pool()\nconst prisma = new PrismaClient()\nconst settings = pgTable('settings', { id: integer('id').primaryKey(), name: text('name') })\nconst orders = pgTable('orders', { id: integer('id').primaryKey(), name: text('name') })\nconst orm = drizzle(process.env.DATABASE_URL)\nconst app = new Hono()\napp.get('/hello', async (c) => { ${code}; return c.json({}) })\nexport default app\n` }); return [false, true].map((copy) => unsafe(r.routes[0].trace, 'id', { copy }) === null); };
   const LOOKED = 'const [row] = await orm.select().from(settings).where(eq(settings.id, 1)).limit(1); ';
