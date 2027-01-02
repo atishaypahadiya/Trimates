@@ -78,13 +78,13 @@ function sightingsAt(entries: Entry[], h: Finding, host?: Finding[]): Entry[] {
   return severalAt(entries, h, host) ? here.filter((e) => e.routes.some((r) => on.includes(r))) : here;
 }
 
-// Kerckhoffs ran in the VM on the same commit, its static checks and its live probe together, and wrote one
+// This Mac read the commit, and Kerckhoffs in the VM only asked the running app; seen-places.ts joins the two into one
 // report: a static finding the probe confirmed carries detection "live", and what the probe saw on its own
 // is a finding of its own. The findings are the static run's on this Mac, since the copy lacks the history
 // and the .env files; each is looked up in that report by check and place.
 // probed: each check and route the probe ran (Kerckhoffs 0.7.1), absent from an older Kerckhoffs.
 type Probed = { check: string; route: string; outcome: 'seen' | 'not-seen' | 'skipped' | 'unclear'; reason?: string };
-type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; probed?: Probed[]; lost: number; left?: Set<string> };
+type Live = { entries: Entry[]; partial?: string; unread: number; requests: number; notes: string[]; unjoined?: string; probed?: Probed[]; lost: number; left?: Set<string> };
 const OUTCOMES = new Set(['seen', 'not-seen', 'skipped', 'unclear']);
 
 // One live report as Kerckhoffs in the VM wrote it, read as far as it can be relied on.
@@ -125,6 +125,7 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     ...(probed ? { probed } : {}),
     lost: probed ? (live.probed as unknown[]).length - probed.length : 0,
     requests: typeof live.requests === 'number' ? live.requests : 0,
+    ...(typeof live.unjoined === 'string' ? { unjoined: live.unjoined === 'commit' ? 'Git could not list the files of the commit' : 'the security check of this Mac did not say where its findings are' } : {}),
     notes: (strings(live.notes) ?? []).slice(0, MAX_LIST).map((n) => clean(n, text, 500)),
     ...(r.status === 'partial' || probeExit === 3 ? { partial: reason || 'not everything could be probed', ...leftOf(r, text) } : {}),
   };
@@ -199,7 +200,7 @@ function notRun(rule: string, live: Live): string | undefined {
 
 // Why a finding cannot be judged by what the started app sent: it is in another app, or which app was started is
 // not known. A live finding is the started app's by being seen there.
-function otherApp(h: Finding, scope: AppScope): string | undefined {
+export function otherApp(h: { file: string }, scope: AppScope): string | undefined {
   const owner = scope.ownerOf(h.file);
   if (typeof scope.started !== 'string') return `Trimates can’t tell which app this run started (${scope.started.why}), so it can’t say whether ${appName(owner)} was running`;
   if (owner === scope.started) return undefined;
@@ -248,6 +249,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     const elsewhere = otherApp(h, scope);
     if (elsewhere) return { state: 'couldnt-test', reason: elsewhere };
     const own = ownEntry(entries, h, host);
+    if (!own && read.unjoined) return { state: 'couldnt-test', reason: `${read.unjoined}, so what the copy showed could not be matched to it` };
     if (!own) return { state: 'couldnt-test', reason: 'the copy in the VM has no git history or .env files, and Trimates did not find it there' };
     if (own.detection.includes('live')) {
       levelOf.set(h, own.finding.severity);
@@ -301,7 +303,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     const { look: _, joined: _j, ...rest } = h;
     const severity = [h.severity, seen.finding.severity].sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!;
     const on = seen.routes[0]!;
-    const several = entries.some((e) => !onlyLive(e) && e.several && samePlace(e.place, h));
+    const several = MORE_PLACES.test(h.message) || entries.some((e) => !onlyLive(e) && e.several && samePlace(e.place, h));
     const place = atRoute(seen) ? '' : `${seen.place.file}${seen.place.line === undefined ? '' : `:${seen.place.line}`}`;
     const others = seen.cut ? Math.max(seen.routes.length - 1, 1) : seen.routes.length - 1;
     const where = !place ? on : others ? `${on} and ${seen.cut ? 'at least ' : ''}${others} more route${others === 1 ? '' : 's'} (in the code: ${place})` : `${on} (${place})`;
