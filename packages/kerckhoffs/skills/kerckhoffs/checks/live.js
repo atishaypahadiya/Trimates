@@ -31,7 +31,7 @@ import { MISSING_ID, absent, limitsIn, unsafe } from '../lib/app/send.js';
 import { covers } from '../lib/app/paths.js';
 import { meetAll } from '../lib/app/values.js';
 import { networkInterfaces } from 'node:os';
-import { besideLoopback, privateAddress, client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
+import { clears, besideLoopback, privateAddress, client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
 import { byHand } from '../lib/by-hand.js';
 import { perFile } from '../lib/isolate.js';
@@ -1048,11 +1048,11 @@ export async function probe(root, { target, live = null, env = process.env, only
     const seen = new Map();
     const signInResponses = [];
     if (live?.signIn) for (const name of ['a', 'b']) { const r = http.log.find((x) => x.as === name && x.path === live.signIn.path); if (r) signInResponses.push(r); }
-    for (const r of pageResponses) for (const c of r.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r });
+    for (const r of pageResponses) for (const c of r.cookies) if (!clears(c) && !seen.has(c.name)) seen.set(c.name, { c, r });
     // Of the sign-in at the start: another one now would meet the limits that were just tried.
     if (entered) {
       ran('cookie-flags', live.signIn.method, live.signIn.path);
-      for (const c of entered.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r: { method: live.signIn.method, path: live.signIn.path, as: 'a', status: entered.status } });
+      for (const c of entered.cookies) if (!clears(c) && !seen.has(c.name)) seen.set(c.name, { c, r: { method: live.signIn.method, path: live.signIn.path, as: 'a', status: entered.status } });
     }
     for (const [name, { c, r }] of seen) {
       // The name goes into the fingerprint and the message: a cookie token
