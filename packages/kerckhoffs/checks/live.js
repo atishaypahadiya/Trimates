@@ -377,14 +377,19 @@ export async function probe(root, { target, live = null, env = process.env, only
 
   // Sessions for the two test accounts, when the brief names them.
   const sessions = {};
+  let entered = null;
   if (live?.accounts && live?.signIn) {
     for (const name of ['a', 'b']) {
       const s = await http.signIn(name, live, env).catch((e) => ({ ok: false, why: why(e) }));
       sessions[name] = s.ok;
+      if (name === 'a' && s.ok) entered = s.response;
       if (!s.ok) notes.push(`live: account ${name} could not sign in (${s.why}); probes that need it are not run`);
     }
   } else notes.push('live: the brief names no test accounts (live.accounts, live.signIn), so probes that need a signed-in caller are not run: object-ownership, mass-assignment, client-derived-value, input-bounds, csrf');
   const signed = (name) => sessions[name] === true;
+
+  // What can hurt people is asked first, since the time may end before the rest: files and records that are handed out
+  // or changed, then the sign-in and its limits, and the headers of pages last.
 
   // ---- served-dotfiles (k14, SEC-06) ----
   if (wants('served-dotfiles')) await tryRun('served-dotfiles', async () => {
@@ -395,152 +400,6 @@ export async function probe(root, { target, live = null, env = process.env, only
       add('served-dotfiles', { key: `GET ${d.path}`, endpoints: [{ method: 'GET', route: d.path }], requests: [r],
         message: `GET ${d.path} answers 200 with the file itself: the server serves ${d.path.startsWith('/.git') ? 'the git repository' : 'an environment file'} to anyone who asks. Treat every secret in it as leaked and roll it.`,
         note: `Serve a dedicated directory of public files only (public/, build/), never the app's root; then roll every secret ${d.path} held.` });
-    });
-  });
-
-  // ---- Headers on pages (k20-k22, k24-k26) ----
-  const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/' && !(r.app && r.may('read', false))).sort((x, y) => shownTo(x) - shownTo(y)).map((r) => r.path)])];
-  for (const r of routes) if (r.app && r.method === 'GET' && !r.path.includes(':') && r.may('read', false)) notes.push(`live headers: GET ${r.path} is not read: ${r.may('read', false)}`);
-  const pages = allPages.slice(0, 20);
-  if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
-  const pageResponses = [];
-  const pagesFrom = http.log.length;
-  for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { pageResponses.push(await send({ path: p })); });
-  spans.set('pages', [pagesFrom, http.log.length]);
-  const headerFinding = (check, hits, message, note) => {
-    if (!hits.length || !wants(check)) return;
-    add(check, { key: check === 'stack-headers' ? hits.map((h) => h.name).filter((v, i, a) => a.indexOf(v) === i).join('+') : 'pages', endpoints: hits.map((h) => ({ method: 'GET', route: h.r.path })), requests: hits.map((h) => h.r), message: message(hits), note });
-  };
-  const served = pageResponses.filter((r) => r.status < 300);
-  const html = served.filter(isHtml);
-  // What a redirect lacks says nothing of the page it leads to, and no redirect is followed.
-  for (const r of pageResponses) if (moved(r.status)) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', `it answered ${r.status}, which sends the caller elsewhere, so no page was read`);
-  for (const r of pageResponses) if (r.status === 429) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', TURNED_AWAY);
-  const policyOf = (r) => [r.headers['content-security-policy']].flat().filter(Boolean).join(', ');
-  for (const r of html) {
-    ran('csp-missing', 'GET', r.path);
-    for (const check of ['csp-unsafe', 'frame-ancestors']) {
-      if (policyOf(r)) ran(check, 'GET', r.path);
-      else ran(check, 'GET', r.path, 'skipped', 'it sends no Content-Security-Policy header to read');
-    }
-    ran('referrer-policy', 'GET', r.path);
-  }
-  for (const r of pageResponses) {
-    if (served.includes(r)) ran('nosniff', 'GET', r.path);
-    ran('stack-headers', 'GET', r.path);
-    ran('cookie-flags', 'GET', r.path);
-  }
-  headerFinding('csp-missing', html.filter((r) => !policyOf(r) && !metaCsp(r.text)).map((r) => ({ r })),
-    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'serves' : 'serve'} HTML with no Content-Security-Policy.`, 'Send a Content-Security-Policy on every HTML response, starting from default-src \'self\'; script-src \'self\' with nonces; frame-ancestors \'none\'.');
-  headerFinding('csp-unsafe', html.filter((r) => unsafeScripts(policyOf(r))).map((r) => ({ r })),
-    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'sends' : 'send'} a Content-Security-Policy that lets inline script run ('unsafe-inline' with no nonce or hash), which undoes what the policy is for.`, 'Replace \'unsafe-inline\' in script-src with per-response nonces (and \'strict-dynamic\').');
-  headerFinding('frame-ancestors', html.filter((r) => policyOf(r) && !/frame-ancestors/i.test(policyOf(r))).map((r) => ({ r })),
-    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'sends' : 'send'} a Content-Security-Policy with no frame-ancestors, so any site can frame the page (clickjacking).`, 'Add frame-ancestors \'none\' (or \'self\') to the Content-Security-Policy header.');
-  headerFinding('nosniff', served.filter((r) => String(r.headers['x-content-type-options'] ?? '').toLowerCase() !== 'nosniff').map((r) => ({ r })),
-    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'answers' : 'answer'} without X-Content-Type-Options: nosniff.`, 'Send X-Content-Type-Options: nosniff on every response.');
-  headerFinding('referrer-policy', html.filter((r) => { const v = String(r.headers['referrer-policy'] ?? '').toLowerCase(); return !v || /unsafe-url|no-referrer-when-downgrade/.test(v); }).map((r) => ({ r })),
-    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'serves' : 'serve'} HTML with no Referrer-Policy, or one that sends full URLs to other sites.`, 'Send Referrer-Policy: strict-origin-when-cross-origin.');
-  const stack = [];
-  for (const r of pageResponses) {
-    if (r.headers['x-powered-by']) stack.push({ r, name: 'X-Powered-By' });
-    if (/\d/.test(String(r.headers.server ?? ''))) stack.push({ r, name: 'Server' });
-  }
-  headerFinding('stack-headers', stack, (h) => `${[...new Set(h.map((x) => `${x.name}: ${shown(x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by'])}`))].join(', ')} ${new Set(h.map((x) => `${x.name}: ${x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by']}`)).size === 1 ? 'is' : 'are'} sent (${[...new Set(h.map((x) => `GET ${x.r.path}`))].join(', ')}), naming ${h.some((x) => /\d/.test(x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by'])) ? 'the server software and its version' : 'the server software'} to anyone who asks.`, 'Turn off X-Powered-By (app.disable(\'x-powered-by\')) and send no version in Server.');
-
-  // ---- cookie-flags (k27, HDR-10 to HDR-12) ----
-  if (wants('cookie-flags')) await tryRun('cookie-flags', async () => {
-    const seen = new Map();
-    const signInResponses = [];
-    if (live?.signIn) for (const name of ['a', 'b']) { const r = http.log.find((x) => x.as === name && x.path === live.signIn.path); if (r) signInResponses.push(r); }
-    for (const r of pageResponses) for (const c of r.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r });
-    // Sign-in again only to read its Set-Cookie: the probes above kept the
-    // session, not the headers.
-    if (live?.signIn && signed('a')) await each(`cookie-flags ${live.signIn.method} ${live.signIn.path}`, async () => {
-      const s = await http.signIn('a', live, env);
-      if (s.ok) ran('cookie-flags', live.signIn.method, live.signIn.path);
-      if (s.ok) for (const c of s.response.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r: { method: live.signIn.method, path: live.signIn.path, as: 'a', status: s.response.status } });
-    });
-    for (const [name, { c, r }] of seen) {
-      // The name goes into the fingerprint and the message: a cookie token
-      // of at most 128 characters, or it is not judged.
-      if (!COOKIE_NAME.test(name)) { notes.push(`live cookie-flags: ${r.method} ${r.path} sets a cookie whose name is not a token of at most 128 characters; it is not judged`); continue; }
-      const credential = /sess|(?:^|[^a-z])sid(?:$|[^a-z])|auth|token|jwt|login|remember|refresh|access|identity/i.test(name);
-      const missing = [];
-      if (credential && !c.attrs.httponly) missing.push('HttpOnly');
-      if (credential && target.protocol === 'https:' && !c.attrs.secure) missing.push('Secure');
-      const ss = String(c.attrs.samesite ?? '').toLowerCase();
-      if (!ss) missing.push('SameSite');
-      else if (ss === 'none' && !c.attrs.secure) missing.push('Secure with SameSite None');
-      if (!missing.length) continue;
-      const error = missing.some((m) => m === 'HttpOnly' || m === 'Secure');
-      add('cookie-flags', { key: name, severity: error ? 'error' : 'warning', endpoints: [{ method: r.method, route: r.path }], requests: [r],
-        rules: [...new Set(missing.map((m) => (m === 'HttpOnly' ? 'HDR-11' : m === 'Secure' ? 'HDR-10' : 'HDR-12')))],
-        message: `${r.method} ${r.path} sets the cookie ${name} without ${missing.join(', ')}.${credential ? ' It looks like a session or credential cookie: without HttpOnly, any script on the page (an XSS) can read it.' : ''}${target.protocol === 'http:' ? ' Secure is not judged over http.' : ''}`,
-        note: `Set ${name} with ${credential ? 'HttpOnly; Secure; ' : ''}SameSite=Lax (or Strict), and Path=/.` });
-    }
-  });
-
-  // ---- cors-origin (k38, HDR-08) ----
-  if (wants('cors-origin')) await tryRun('cors-origin', async () => {
-    const hits = [];
-    const all = [...new Map(routes.filter((r) => !r.path.includes(':')).map((r) => [r.path, r])).values()];
-    const targets = all.slice(0, 30);
-    if (all.length > targets.length) notes.push(`live cors-origin: ${all.length} paths, and the first 30 are asked; not asked: ${all.slice(30).map((x) => x.path).join(', ')}`);
-    for (const r of targets) await each(`cors-origin ${r.path}`, async () => {
-      const res = await send({ path: r.path, method: 'OPTIONS', headers: { origin: PROBE_ORIGIN, 'access-control-request-method': r.method } });
-      const get = r.method === 'GET' && !(r.app && r.may('read', signed('a'))) ? await send({ path: r.path, headers: { origin: PROBE_ORIGIN }, as: signed('a') ? 'a' : null }) : null;
-      ran('cors-origin', r.method, r.path);
-      for (const x of [res, get].filter(Boolean)) {
-        const acao = x.headers['access-control-allow-origin'];
-        const creds = String(x.headers['access-control-allow-credentials'] ?? '').toLowerCase() === 'true';
-        if ((acao === PROBE_ORIGIN || acao === 'null') && creds) { hits.push({ r, x, why: 'reflects it with credentials allowed' }); break; }
-        if (acao === '*' && creds) { hits.push({ r, x, why: 'answers * with credentials allowed' }); break; }
-      }
-    });
-    if (hits.length) add('cors-origin', { key: 'origin', endpoints: hits.map((h) => ({ method: h.r.method, route: h.r.path })), locations: hits.map((h) => at(h.r)).flat(), requests: hits.map((h) => ({ ...h.x, header: `Origin: ${PROBE_ORIGIN}` })),
-      message: `Asked from the origin ${PROBE_ORIGIN}, ${hits.map((h) => `${h.x.method} ${h.r.path} ${h.why}`).join('; ')}: any site can read signed-in responses from a visitor's browser.`,
-      note: 'Allow a fixed list of origins and compare the request\'s Origin exactly against it; never echo it back, and never allow credentials with *.' });
-  });
-
-  // ---- error-detail (k39, ERR-01) ----
-  if (wants('error-detail')) await tryRun('error-detail', async () => {
-    for (const r of routes) await each(`error-detail ${r.method} ${r.path}`, async () => {
-      let res = null;
-      const as = r.signedIn && signed('a') ? 'a' : null;
-      if (['POST', 'PUT', 'PATCH'].includes(r.method)) { if (may('error-detail', r, 'json', as)) res = await send({ method: r.method, path: askedAt(r), body: '{"kerckhoffs":', raw: true, as }); } else if (r.method === 'GET' && r.path.includes(':') && may('error-detail', r, 'id', as)) res = await send({ path: askedAt(r), as });
-      if (res) ran('error-detail', r.method, r.path);
-      if (!res || res.status < 400) return;
-      const text = textOf(res);
-      const shows = hasStack(text) ? 'a stack trace' : DRIVER.test(text) ? 'the database driver\'s error text' : null;
-      if (!shows) return;
-      add('error-detail', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
-        message: `${res.method} ${res.path}${['POST', 'PUT', 'PATCH'].includes(r.method) ? ' with a malformed JSON body' : ' for an id that does not exist'} answers ${res.status} with ${shows} in the body, telling an attacker the code paths, files or queries behind the app.`,
-        note: 'Log the error with a reference id and send the caller a generic message and that id only.' });
-    });
-  });
-
-  // ---- unauthenticated-write (k07, AUZ-02) ----
-  if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
-    for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
-      if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
-      if (!may('unauthenticated-write', r, 'id')) return;
-      const opts = { body: r.method === 'DELETE' ? undefined : {} };
-      const res = await ask(r, opts);
-      if (![401, 403, 405, 429].includes(res.status) && await unreached('unauthenticated-write', r, res, opts)) return;
-      if ([401, 403, 405, 429].includes(res.status)) { ran('unauthenticated-write', r.method, r.path); return; }
-      const open = (why) => { ran('unauthenticated-write', r.method, r.path, 'unclear', why); notes.push(`live unauthenticated-write: ${r.method} ${r.path}: ${why}`); };
-      const short = nothingShown(res, 'with no credentials');
-      if (short) { open(short); return; }
-      if (forVisitors(r)) { open(`it answers a stranger ${res.status}, and its name says that a visitor with no account, or another service, is meant to call it`); return; }
-      if (!signed('a')) { open(`it answers a stranger ${res.status}, and no test account is signed in to compare that with`); return; }
-      const kept = r.app && r.may('id', true);
-      if (kept) { open(`it answers a stranger ${res.status}, and a signed-in request to compare that with is not sent: ${kept}`); return; }
-      const theirs = [];
-      for (let i = 0; i < 2; i++) theirs.push(await send({ method: r.method, path: res.path, ...opts, as: 'a' }));
-      if (!alike(res, ...theirs)) { open(`it answers a stranger ${res.status}, and test account a otherwise, so nothing shows that the write ran`); return; }
-      ran('unauthenticated-write', r.method, r.path);
-      add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res, ...theirs],
-        message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status} as it does for test account a when signed in: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
     });
   });
 
@@ -571,6 +430,31 @@ export async function probe(root, { target, live = null, env = process.env, only
       }
     });
     if (routes.some((x) => x.signedIn && x.method !== 'GET' && x.path.includes(':'))) notes.push('live object-ownership: write routes are not replayed across accounts (they would change account b\'s records); the static half judges them');
+  });
+
+  // ---- unauthenticated-write (k07, AUZ-02) ----
+  if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
+    for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
+      if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
+      if (!may('unauthenticated-write', r, 'id')) return;
+      const opts = { body: r.method === 'DELETE' ? undefined : {} };
+      const res = await ask(r, opts);
+      if (![401, 403, 405, 429].includes(res.status) && await unreached('unauthenticated-write', r, res, opts)) return;
+      if ([401, 403, 405, 429].includes(res.status)) { ran('unauthenticated-write', r.method, r.path); return; }
+      const open = (why) => { ran('unauthenticated-write', r.method, r.path, 'unclear', why); notes.push(`live unauthenticated-write: ${r.method} ${r.path}: ${why}`); };
+      const short = nothingShown(res, 'with no credentials');
+      if (short) { open(short); return; }
+      if (forVisitors(r)) { open(`it answers a stranger ${res.status}, and its name says that a visitor with no account, or another service, is meant to call it`); return; }
+      if (!signed('a')) { open(`it answers a stranger ${res.status}, and no test account is signed in to compare that with`); return; }
+      const kept = r.app && r.may('id', true);
+      if (kept) { open(`it answers a stranger ${res.status}, and a signed-in request to compare that with is not sent: ${kept}`); return; }
+      const theirs = [];
+      for (let i = 0; i < 2; i++) theirs.push(await send({ method: r.method, path: res.path, ...opts, as: 'a' }));
+      if (!alike(res, ...theirs)) { open(`it answers a stranger ${res.status}, and test account a otherwise, so nothing shows that the write ran`); return; }
+      ran('unauthenticated-write', r.method, r.path);
+      add('unauthenticated-write', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res, ...theirs],
+        message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status} as it does for test account a when signed in: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
+    });
   });
 
   // ---- mass-assignment, client-derived-value, input-bounds (k15-k17) ----
@@ -616,59 +500,6 @@ export async function probe(root, { target, live = null, env = process.env, only
     }
   });
   else if (!examples.length && (wants('mass-assignment') || wants('client-derived-value') || wants('input-bounds'))) notes.push('live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed');
-
-  // ---- ssrf (k18, INJ-06) ----
-  if (wants('ssrf')) await tryRun('ssrf', async () => {
-    const c = await canary();
-    try {
-      let n = 0;
-      for (const r of routes.filter((x) => SSRF_PATH.test(x.path) && ['GET', 'POST'].includes(x.method))) await each(`ssrf ${r.method} ${r.path}`, async () => {
-        const id = `p${n++}`;
-        const url = c.url(`/r/${id}`);
-        const as = r.signedIn && signed('a') ? 'a' : null;
-        if (!may('ssrf', r, r.method === 'GET' ? 'read' : 'post', as)) return;
-        const res = r.method === 'GET'
-          ? await send({ path: `${askedAt(r)}?${URL_FIELDS.map((f) => `${f}=${encodeURIComponent(url)}`).join('&')}`, as })
-          : await send({ method: 'POST', path: askedAt(r), body: Object.fromEntries(URL_FIELDS.map((f) => [f, url])), as });
-        ran('ssrf', r.method, r.path);
-        if (!c.hit(`/r/${id}`)) return;
-        const followed = c.hit(`/t/${id}`);
-        add('ssrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
-          message: `${r.method} ${r.path}, given a URL on a listener Kerckhoffs ran on 127.0.0.1, fetched it from the server${followed ? ', and followed its redirect' : ''}: a caller chooses where the server sends requests, internal addresses and cloud metadata included.`,
-          note: 'Allow only fixed hosts (compare the parsed URL\'s host with an allow-list), resolve and refuse private, loopback and link-local addresses, and do not follow redirects. Where the app has to reach a server of its own there, take that one address from a setting and never from the request.' });
-      });
-    } finally { await c.close(); }
-  });
-
-  // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
-  const kept = signed('a') ? http.heldBack('a') : null;
-  if (wants('csrf') && signed('a') && !live?.signIn?.token && kept) {
-    for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) ran('csrf', r.method, r.path, 'skipped', kept);
-    notes.push(`live csrf: no route is sent a request from another site: ${kept}`);
-  } else if (wants('csrf') && signed('a') && !live?.signIn?.token) await tryRun('csrf', async () => {
-    for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) await each(`csrf ${r.method} ${r.path}`, async () => {
-      if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); ran('csrf', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
-      if (!may('csrf', r, 'id', 'a')) return;
-      const crossed = { origin: PROBE_ORIGIN, 'sec-fetch-site': 'cross-site' };
-      // A page elsewhere can send only a form's kind of POST unasked: before
-      // any other the browser asks, and sends nothing when it is told no.
-      const simple = r.app && r.method === 'POST';
-      if (r.app && !simple) {
-        const { headers: h } = await send({ method: 'OPTIONS', path: askedAt(r), headers: { ...crossed, 'access-control-request-method': r.method, 'access-control-request-headers': 'content-type' } });
-        if (h['access-control-allow-origin'] !== PROBE_ORIGIN || h['access-control-allow-credentials'] !== 'true' || !String(h['access-control-allow-methods'] ?? '').split(',').some((m) => m.trim().toUpperCase() === r.method)) { ran('csrf', r.method, r.path); return; }
-      }
-      const opts = { body: r.method === 'DELETE' ? undefined : simple ? '{}' : {}, raw: simple, as: 'a', elsewhere: true, headers: { ...crossed, ...(simple ? { 'content-type': 'text/plain' } : {}) } };
-      const res = await ask(r, opts);
-      if (![401, 403, 405].includes(res.status) && await unreached('csrf', r, res, opts)) return;
-      if ([401, 403, 405].includes(res.status)) { ran('csrf', r.method, r.path); return; }
-      const short = nothingShown(res, 'sent from another origin');
-      ran('csrf', r.method, r.path, ...(short ? ['unclear', short] : []));
-      if (short) { notes.push(`live csrf: ${r.method} ${r.path}: ${short}`); return; }
-      add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
-        message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
-        note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite Lax.' });
-    });
-  });
 
   // The probe asks from the app's own machine, and an app may believe X-Forwarded-For from there alone, where its own
   // proxy stands. In a copy the same is asked again from the machine's other address: plainly until the count falls or
@@ -1014,6 +845,180 @@ export async function probe(root, { target, live = null, env = process.env, only
           note: 'Limit attempts per account and per address (for example 5 a minute, then a growing delay), answering 429.' });
       }
       });
+    }
+  });
+
+  paced = true;
+
+  // ---- ssrf (k18, INJ-06) ----
+  if (wants('ssrf')) await tryRun('ssrf', async () => {
+    const c = await canary();
+    try {
+      let n = 0;
+      for (const r of routes.filter((x) => SSRF_PATH.test(x.path) && ['GET', 'POST'].includes(x.method))) await each(`ssrf ${r.method} ${r.path}`, async () => {
+        const id = `p${n++}`;
+        const url = c.url(`/r/${id}`);
+        const as = r.signedIn && signed('a') ? 'a' : null;
+        if (!may('ssrf', r, r.method === 'GET' ? 'read' : 'post', as)) return;
+        const res = r.method === 'GET'
+          ? await send({ path: `${askedAt(r)}?${URL_FIELDS.map((f) => `${f}=${encodeURIComponent(url)}`).join('&')}`, as })
+          : await send({ method: 'POST', path: askedAt(r), body: Object.fromEntries(URL_FIELDS.map((f) => [f, url])), as });
+        ran('ssrf', r.method, r.path);
+        if (!c.hit(`/r/${id}`)) return;
+        const followed = c.hit(`/t/${id}`);
+        add('ssrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
+          message: `${r.method} ${r.path}, given a URL on a listener Kerckhoffs ran on 127.0.0.1, fetched it from the server${followed ? ', and followed its redirect' : ''}: a caller chooses where the server sends requests, internal addresses and cloud metadata included.`,
+          note: 'Allow only fixed hosts (compare the parsed URL\'s host with an allow-list), resolve and refuse private, loopback and link-local addresses, and do not follow redirects. Where the app has to reach a server of its own there, take that one address from a setting and never from the request.' });
+      });
+    } finally { await c.close(); }
+  });
+
+  // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
+  const kept = signed('a') ? http.heldBack('a') : null;
+  if (wants('csrf') && signed('a') && !live?.signIn?.token && kept) {
+    for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) ran('csrf', r.method, r.path, 'skipped', kept);
+    notes.push(`live csrf: no route is sent a request from another site: ${kept}`);
+  } else if (wants('csrf') && signed('a') && !live?.signIn?.token) await tryRun('csrf', async () => {
+    for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) await each(`csrf ${r.method} ${r.path}`, async () => {
+      if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); ran('csrf', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
+      if (!may('csrf', r, 'id', 'a')) return;
+      const crossed = { origin: PROBE_ORIGIN, 'sec-fetch-site': 'cross-site' };
+      // A page elsewhere can send only a form's kind of POST unasked: before
+      // any other the browser asks, and sends nothing when it is told no.
+      const simple = r.app && r.method === 'POST';
+      if (r.app && !simple) {
+        const { headers: h } = await send({ method: 'OPTIONS', path: askedAt(r), headers: { ...crossed, 'access-control-request-method': r.method, 'access-control-request-headers': 'content-type' } });
+        if (h['access-control-allow-origin'] !== PROBE_ORIGIN || h['access-control-allow-credentials'] !== 'true' || !String(h['access-control-allow-methods'] ?? '').split(',').some((m) => m.trim().toUpperCase() === r.method)) { ran('csrf', r.method, r.path); return; }
+      }
+      const opts = { body: r.method === 'DELETE' ? undefined : simple ? '{}' : {}, raw: simple, as: 'a', elsewhere: true, headers: { ...crossed, ...(simple ? { 'content-type': 'text/plain' } : {}) } };
+      const res = await ask(r, opts);
+      if (![401, 403, 405].includes(res.status) && await unreached('csrf', r, res, opts)) return;
+      if ([401, 403, 405].includes(res.status)) { ran('csrf', r.method, r.path); return; }
+      const short = nothingShown(res, 'sent from another origin');
+      ran('csrf', r.method, r.path, ...(short ? ['unclear', short] : []));
+      if (short) { notes.push(`live csrf: ${r.method} ${r.path}: ${short}`); return; }
+      add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
+        message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
+        note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite Lax.' });
+    });
+  });
+
+  // ---- error-detail (k39, ERR-01) ----
+  if (wants('error-detail')) await tryRun('error-detail', async () => {
+    for (const r of routes) await each(`error-detail ${r.method} ${r.path}`, async () => {
+      let res = null;
+      const as = r.signedIn && signed('a') ? 'a' : null;
+      if (['POST', 'PUT', 'PATCH'].includes(r.method)) { if (may('error-detail', r, 'json', as)) res = await send({ method: r.method, path: askedAt(r), body: '{"kerckhoffs":', raw: true, as }); } else if (r.method === 'GET' && r.path.includes(':') && may('error-detail', r, 'id', as)) res = await send({ path: askedAt(r), as });
+      if (res) ran('error-detail', r.method, r.path);
+      if (!res || res.status < 400) return;
+      const text = textOf(res);
+      const shows = hasStack(text) ? 'a stack trace' : DRIVER.test(text) ? 'the database driver\'s error text' : null;
+      if (!shows) return;
+      add('error-detail', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
+        message: `${res.method} ${res.path}${['POST', 'PUT', 'PATCH'].includes(r.method) ? ' with a malformed JSON body' : ' for an id that does not exist'} answers ${res.status} with ${shows} in the body, telling an attacker the code paths, files or queries behind the app.`,
+        note: 'Log the error with a reference id and send the caller a generic message and that id only.' });
+    });
+  });
+
+  // ---- cors-origin (k38, HDR-08) ----
+  if (wants('cors-origin')) await tryRun('cors-origin', async () => {
+    const hits = [];
+    const all = [...new Map(routes.filter((r) => !r.path.includes(':')).map((r) => [r.path, r])).values()];
+    const targets = all.slice(0, 30);
+    if (all.length > targets.length) notes.push(`live cors-origin: ${all.length} paths, and the first 30 are asked; not asked: ${all.slice(30).map((x) => x.path).join(', ')}`);
+    for (const r of targets) await each(`cors-origin ${r.path}`, async () => {
+      const res = await send({ path: r.path, method: 'OPTIONS', headers: { origin: PROBE_ORIGIN, 'access-control-request-method': r.method } });
+      const get = r.method === 'GET' && !(r.app && r.may('read', signed('a'))) ? await send({ path: r.path, headers: { origin: PROBE_ORIGIN }, as: signed('a') ? 'a' : null }) : null;
+      ran('cors-origin', r.method, r.path);
+      for (const x of [res, get].filter(Boolean)) {
+        const acao = x.headers['access-control-allow-origin'];
+        const creds = String(x.headers['access-control-allow-credentials'] ?? '').toLowerCase() === 'true';
+        if ((acao === PROBE_ORIGIN || acao === 'null') && creds) { hits.push({ r, x, why: 'reflects it with credentials allowed' }); break; }
+        if (acao === '*' && creds) { hits.push({ r, x, why: 'answers * with credentials allowed' }); break; }
+      }
+    });
+    if (hits.length) add('cors-origin', { key: 'origin', endpoints: hits.map((h) => ({ method: h.r.method, route: h.r.path })), locations: hits.map((h) => at(h.r)).flat(), requests: hits.map((h) => ({ ...h.x, header: `Origin: ${PROBE_ORIGIN}` })),
+      message: `Asked from the origin ${PROBE_ORIGIN}, ${hits.map((h) => `${h.x.method} ${h.r.path} ${h.why}`).join('; ')}: any site can read signed-in responses from a visitor's browser.`,
+      note: 'Allow a fixed list of origins and compare the request\'s Origin exactly against it; never echo it back, and never allow credentials with *.' });
+  });
+
+  // ---- Headers on pages (k20-k22, k24-k26) ----
+  const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/' && !(r.app && r.may('read', false))).sort((x, y) => shownTo(x) - shownTo(y)).map((r) => r.path)])];
+  for (const r of routes) if (r.app && r.method === 'GET' && !r.path.includes(':') && r.may('read', false)) notes.push(`live headers: GET ${r.path} is not read: ${r.may('read', false)}`);
+  const pages = allPages.slice(0, 20);
+  if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
+  const pageResponses = [];
+  const pagesFrom = http.log.length;
+  for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { pageResponses.push(await send({ path: p })); });
+  spans.set('pages', [pagesFrom, http.log.length]);
+  const headerFinding = (check, hits, message, note) => {
+    if (!hits.length || !wants(check)) return;
+    add(check, { key: check === 'stack-headers' ? hits.map((h) => h.name).filter((v, i, a) => a.indexOf(v) === i).join('+') : 'pages', endpoints: hits.map((h) => ({ method: 'GET', route: h.r.path })), requests: hits.map((h) => h.r), message: message(hits), note });
+  };
+  const served = pageResponses.filter((r) => r.status < 300);
+  const html = served.filter(isHtml);
+  // What a redirect lacks says nothing of the page it leads to, and no redirect is followed.
+  for (const r of pageResponses) if (moved(r.status)) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', `it answered ${r.status}, which sends the caller elsewhere, so no page was read`);
+  for (const r of pageResponses) if (r.status === 429) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', TURNED_AWAY);
+  const policyOf = (r) => [r.headers['content-security-policy']].flat().filter(Boolean).join(', ');
+  for (const r of html) {
+    ran('csp-missing', 'GET', r.path);
+    for (const check of ['csp-unsafe', 'frame-ancestors']) {
+      if (policyOf(r)) ran(check, 'GET', r.path);
+      else ran(check, 'GET', r.path, 'skipped', 'it sends no Content-Security-Policy header to read');
+    }
+    ran('referrer-policy', 'GET', r.path);
+  }
+  for (const r of pageResponses) {
+    if (served.includes(r)) ran('nosniff', 'GET', r.path);
+    ran('stack-headers', 'GET', r.path);
+    ran('cookie-flags', 'GET', r.path);
+  }
+  headerFinding('csp-missing', html.filter((r) => !policyOf(r) && !metaCsp(r.text)).map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'serves' : 'serve'} HTML with no Content-Security-Policy.`, 'Send a Content-Security-Policy on every HTML response, starting from default-src \'self\'; script-src \'self\' with nonces; frame-ancestors \'none\'.');
+  headerFinding('csp-unsafe', html.filter((r) => unsafeScripts(policyOf(r))).map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'sends' : 'send'} a Content-Security-Policy that lets inline script run ('unsafe-inline' with no nonce or hash), which undoes what the policy is for.`, 'Replace \'unsafe-inline\' in script-src with per-response nonces (and \'strict-dynamic\').');
+  headerFinding('frame-ancestors', html.filter((r) => policyOf(r) && !/frame-ancestors/i.test(policyOf(r))).map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'sends' : 'send'} a Content-Security-Policy with no frame-ancestors, so any site can frame the page (clickjacking).`, 'Add frame-ancestors \'none\' (or \'self\') to the Content-Security-Policy header.');
+  headerFinding('nosniff', served.filter((r) => String(r.headers['x-content-type-options'] ?? '').toLowerCase() !== 'nosniff').map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'answers' : 'answer'} without X-Content-Type-Options: nosniff.`, 'Send X-Content-Type-Options: nosniff on every response.');
+  headerFinding('referrer-policy', html.filter((r) => { const v = String(r.headers['referrer-policy'] ?? '').toLowerCase(); return !v || /unsafe-url|no-referrer-when-downgrade/.test(v); }).map((r) => ({ r })),
+    (h) => `${h.map((x) => `GET ${x.r.path}`).join(', ')} ${h.length === 1 ? 'serves' : 'serve'} HTML with no Referrer-Policy, or one that sends full URLs to other sites.`, 'Send Referrer-Policy: strict-origin-when-cross-origin.');
+  const stack = [];
+  for (const r of pageResponses) {
+    if (r.headers['x-powered-by']) stack.push({ r, name: 'X-Powered-By' });
+    if (/\d/.test(String(r.headers.server ?? ''))) stack.push({ r, name: 'Server' });
+  }
+  headerFinding('stack-headers', stack, (h) => `${[...new Set(h.map((x) => `${x.name}: ${shown(x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by'])}`))].join(', ')} ${new Set(h.map((x) => `${x.name}: ${x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by']}`)).size === 1 ? 'is' : 'are'} sent (${[...new Set(h.map((x) => `GET ${x.r.path}`))].join(', ')}), naming ${h.some((x) => /\d/.test(x.name === 'Server' ? x.r.headers.server : x.r.headers['x-powered-by'])) ? 'the server software and its version' : 'the server software'} to anyone who asks.`, 'Turn off X-Powered-By (app.disable(\'x-powered-by\')) and send no version in Server.');
+
+  // ---- cookie-flags (k27, HDR-10 to HDR-12) ----
+  if (wants('cookie-flags')) await tryRun('cookie-flags', async () => {
+    const seen = new Map();
+    const signInResponses = [];
+    if (live?.signIn) for (const name of ['a', 'b']) { const r = http.log.find((x) => x.as === name && x.path === live.signIn.path); if (r) signInResponses.push(r); }
+    for (const r of pageResponses) for (const c of r.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r });
+    // Of the sign-in at the start: another one now would meet the limits that were just tried.
+    if (entered) {
+      ran('cookie-flags', live.signIn.method, live.signIn.path);
+      for (const c of entered.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r: { method: live.signIn.method, path: live.signIn.path, as: 'a', status: entered.status } });
+    }
+    for (const [name, { c, r }] of seen) {
+      // The name goes into the fingerprint and the message: a cookie token
+      // of at most 128 characters, or it is not judged.
+      if (!COOKIE_NAME.test(name)) { notes.push(`live cookie-flags: ${r.method} ${r.path} sets a cookie whose name is not a token of at most 128 characters; it is not judged`); continue; }
+      const credential = /sess|(?:^|[^a-z])sid(?:$|[^a-z])|auth|token|jwt|login|remember|refresh|access|identity/i.test(name);
+      const missing = [];
+      if (credential && !c.attrs.httponly) missing.push('HttpOnly');
+      if (credential && target.protocol === 'https:' && !c.attrs.secure) missing.push('Secure');
+      const ss = String(c.attrs.samesite ?? '').toLowerCase();
+      if (!ss) missing.push('SameSite');
+      else if (ss === 'none' && !c.attrs.secure) missing.push('Secure with SameSite None');
+      if (!missing.length) continue;
+      const error = missing.some((m) => m === 'HttpOnly' || m === 'Secure');
+      add('cookie-flags', { key: name, severity: error ? 'error' : 'warning', endpoints: [{ method: r.method, route: r.path }], requests: [r],
+        rules: [...new Set(missing.map((m) => (m === 'HttpOnly' ? 'HDR-11' : m === 'Secure' ? 'HDR-10' : 'HDR-12')))],
+        message: `${r.method} ${r.path} sets the cookie ${name} without ${missing.join(', ')}.${credential ? ' It looks like a session or credential cookie: without HttpOnly, any script on the page (an XSS) can read it.' : ''}${target.protocol === 'http:' ? ' Secure is not judged over http.' : ''}`,
+        note: `Set ${name} with ${credential ? 'HttpOnly; Secure; ' : ''}SameSite=Lax (or Strict), and Path=/.` });
     }
   });
 

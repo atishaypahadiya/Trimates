@@ -937,6 +937,28 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       const first = asked.slice(0, 20);
       ok('live: of many pages those open to everybody that answer HTML are read first', first[0] === '/' && first[1] === '/about' && first[2] === '/plain' && first.length === 20 && !asked.includes('/mine'), asked.join(' '));
     }
+    {
+      // What can hurt people is asked first: where the time ends early, it is the headers of pages that are left over.
+      const whole = join(UNIT, 'live-harm-first');
+      mkdirSync(whole, { recursive: true });
+      writeFileSync(join(whole, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+      writeFileSync(join(whole, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/', (req, res) => res.send('<p>hi</p>'));\napp.get('/about', (req, res) => res.send('<p>about</p>'));\napp.get('/health', (req, res) => res.send('ok'));\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.post('/notes', (req, res) => res.json({ ok: true }));\napp.put('/notes/:id', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+      const came = [];
+      const own = createServer((q, r) => { came.push({ at: `${q.method} ${q.url}`, origin: q.headers.origin }); q.resume(); r.writeHead(q.url === '/login' ? 401 : 200, { 'content-type': 'text/html' }); setTimeout(() => r.end('<p>x</p>'), 6); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const target = parseTarget(`http://127.0.0.1:${own.address().port}`).target;
+      const first = (f) => came.findIndex(f);
+      const all = await probe(whole, { target, env: {} });
+      const order = [first((c) => c.at === 'GET /.env'), first((c) => c.at.startsWith('PUT /notes/')), first((c) => c.at === 'POST /login'), first((c) => c.at === 'POST /notes'), first((c) => c.origin && c.at.startsWith('OPTIONS')), came.findLastIndex((c) => c.at === 'GET /about')];
+      ok('live: files and records first, then the sign-in and its limits, then the rest, and the headers of pages last', order.every((n, i) => n >= 0 && (!i || n > order[i - 1])), JSON.stringify(order));
+      ok('live: and every check still has its say', ['served-dotfiles', 'unauthenticated-write', 'auth-rate-limit', 'error-detail', 'cors-origin', 'csp-missing'].every((c) => all.probed.some((x) => x.check === c)), [...new Set(all.probed.map((x) => x.check))].join(' '));
+      came.length = 0;
+      giveTime(0.4, performance.now(), true);
+      const short = await probe(whole, { target, env: {} });
+      giveTime(null);
+      await new Promise((down) => own.close(down));
+      ok('live: a short time leaves the headers over, and not the writes of a stranger', came.some((c) => c.at.startsWith('PUT /notes/')) && !came.some((c) => c.at === 'GET /about' && !c.origin) && short.left?.routes.some((r) => r.path === '/about') && !short.left.routes.some((r) => r.method === 'PUT'), JSON.stringify([came.length, short.left]));
+    }
     for (const [what, answer] of [
       ['a refusal that only carries a new form token', () => [401, { error: 'invalid credentials', csrfToken: 'f00d' }]],
       ['a token refused at the last attempt alone', (n) => (n < 1 ? [401, { error: 'invalid credentials' }] : [403, { error: 'csrf_invalid' }])],
