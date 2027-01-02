@@ -1392,6 +1392,7 @@ export const startRun: Tool = {
               : undefined;
             if (design) designFixed(design.fixes);
             if (design?.apart) fixNotes.push(`Measuring the design edits took longer: they could not be tried one after the other in one VM, because ${design.apart}.`);
+            if (design?.recheck) fixNotes.push(`One more VM measured the app without the design edits: with them, ${design.recheck}. Only a VM like the one with them tells whether they did it.`);
             chosen?.settle(design?.fixes);
             if (design?.head) {
               fixHead = design.head;

@@ -57,7 +57,7 @@ export type DesignToPut = {
   // The pages as the VM that proved the app showed them, which holds while the branch has nothing on top of what it ran.
   proof?: { seen: PagesSeen; report: string } & NonNullable<Proof['ran']>;
 };
-export type DesignPutIn = { fixes: Map<ProvedFinding, FixState>; head?: string; proof?: BranchProof; compared?: ComparedSummary; rounds: number; apart?: string; by: { model: boolean; edits: boolean } };
+export type DesignPutIn = { fixes: Map<ProvedFinding, FixState>; head?: string; proof?: BranchProof; compared?: ComparedSummary; rounds: number; apart?: string; recheck?: string; by: { model: boolean; edits: boolean } };
 
 export type PagesSeen = { looks?: Looks; error?: string };
 // last: nothing more is asked of the app as it runs then.
@@ -105,6 +105,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   let copies = 0;
   let without: Ran | undefined;
   let fromProof = false;
+  let recheck: string | undefined;
 
   const measure = async (before?: Measured, own = false): Promise<Measured | { error: string }> => {
     if (!before && !own && o.proof) {
@@ -152,6 +153,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
     // The VM that proved answered other requests first than one that only measures, so an edit is blamed only beside a VM like its own.
     if (broke && fromProof) {
       fromProof = false;
+      recheck = broke;
       const back = await rebuildRunWorktree(wt, wt.head, [], opts);
       if (!('error' in back) && !('error' in (await measure(undefined, true)))) broke = wentWrong();
     }
@@ -293,5 +295,5 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   }
   const model = [...r.points.values()].some((p) => p.kept && !p.settled);
   const edits = [...r.outcomes.values()].some((p) => p.kept);
-  return { fixes, by: { model, edits }, rounds: r.rounds, ...(r.apart ? { apart: r.apart } : {}), ...(r.head ? { head: r.head, ...(compared && held && !held.unsure && !held.broken.size ? { compared: summaryOf(compared) } : {}), proof: !held || held.unsure ? 'not-reproved' : leftToCheck(checked) ? 'to-check' : 'proved' } : {}) };
+  return { fixes, by: { model, edits }, rounds: r.rounds, ...(r.apart ? { apart: r.apart } : {}), ...(recheck ? { recheck } : {}), ...(r.head ? { head: r.head, ...(compared && held && !held.unsure && !held.broken.size ? { compared: summaryOf(compared) } : {}), proof: !held || held.unsure ? 'not-reproved' : leftToCheck(checked) ? 'to-check' : 'proved' } : {}) };
 }

@@ -2636,10 +2636,12 @@ describe('start_run fixing what it proves', () => {
           return { ...got, report: JSON.stringify(report) };
         };
         const { outcome } = await go(made.ctx);
-        return [n, designOf(outcome)[0]![1]];
+        return [n, designOf(outcome)[0]![1], outcome.run!.notes?.find((x) => x.startsWith('One more VM')) ?? ''];
       };
-      expect(await ran([2, 3])).toEqual([3, 'fixed']);
-      expect(await ran([2])).toEqual([3, 'open']);
+      const why = 'One more VM measured the app without the design edits: with them, the security check saw rate-limit on GET /, and did not without it. Only a VM like the one with them tells whether they did it.';
+      expect(await ran([2, 3])).toEqual([3, 'fixed', why]);
+      expect(await ran([2])).toEqual([3, 'open', why]);
+      expect(await ran([])).toEqual([2, 'fixed', '']);
     });
 
     describe('and the code that can be read for a lock', () => {
