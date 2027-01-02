@@ -3,6 +3,7 @@
 import { bare, children } from './flow.js';
 import { read } from './lets-through.js';
 import { importOf } from './own-throws.js';
+import { swap } from './said.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -145,7 +146,7 @@ export function sayWhichErrors(root, files, f) {
   if (byStatus) {
     const got = narrowed(places, (test, yes) => under500(test, yes, places.names), () => true);
     if (!got) return;
-    f.message = f.message.replace(STATUS_ASKED, () => `${got[2] ? 'only an error with a status under 500 gets to this line' : 'what an error says is sent only where its status is under 500'} (${at.file}:${got[1]}), and whether ${byStatus[1]}, which is used on these routes, gives one of its own such a status was not followed. Where it does, see what that error says: if it names tables, files or queries, answer it with a message of your own.`);
+    swap(f, STATUS_ASKED, () => `${got[2] ? 'only an error with a status under 500 gets to this line' : 'what an error says is sent only where its status is under 500'} (${at.file}:${got[1]}), and whether ${byStatus[1]}, which is used on these routes, gives one of its own such a status was not followed. Where it does, see what that error says: if it names tables, files or queries, answer it with a message of your own.`);
     if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = `Keep the status as it is: 500 for all of these would tell callers that the server failed. Where ${byStatus[1]} puts a status under 500 on an error of its own, give that one a message of yours, and log what it said. The errors you raise for the caller on purpose may say what they say.`;
     return;
   }
@@ -157,6 +158,6 @@ export function sayWhichErrors(root, files, f) {
   const made = [];
   if (!from || /^[./]/.test(from)) for (const file of files) { const it = read(root, file); if (it?.text.includes(`class ${name}`)) every(it.program, (n) => { if (/^Class/.test(n.type) && n.id?.name === name) made.push(`${file}:${line(n)}`); }); }
   const which = made.length === 1 ? ` (${made[0]})` : from && !/^[./]/.test(from) ? ` of ${from}` : '';
-  f.message = f.message.replace(FIELD_ASKED, () => `${got[2] ? `only ${one(name)}${which} gets to this line (${at.file}:${got[1]}), and what ${byField[1]} of it says was not seen` : `${byField[1]} is sent only where the error is ${one(name)}${which}, asked at ${at.file}:${got[1]}, and what it says there was not seen`}. If that repeats what a database or a library said, it is a problem: it can name tables, files or queries. Then log it on the server, and give a text of your own there.`);
+  swap(f, FIELD_ASKED, () => `${got[2] ? `only ${one(name)}${which} gets to this line (${at.file}:${got[1]}), and what ${byField[1]} of it says was not seen` : `${byField[1]} is sent only where the error is ${one(name)}${which}, asked at ${at.file}:${got[1]}, and what it says there was not seen`}. If that repeats what a database or a library said, it is a problem: it can name tables, files or queries. Then log it on the server, and give a text of your own there.`);
   if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = `Look at what ${one(name)} is given as ${byField[3]} where one is made. Where that is what a database or a library said, log it on the server and give a text of your own instead. Otherwise nothing is to be changed.`;
 }

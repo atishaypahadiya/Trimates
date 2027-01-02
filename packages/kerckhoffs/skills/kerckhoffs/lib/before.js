@@ -15,6 +15,7 @@ import { nestOf } from './nest.js';
 import { currentScan } from './scope.js';
 import { OwnThrows, runsThere, settledError } from './own-throws.js';
 import { comesFrom, forgetRead, HIDDEN, holdsOwn, letsThrough } from './lets-through.js';
+import { reword, swap } from './said.js';
 
 const AWAY = [401, 403, 429];
 const HARMLESS = new Set(['cors', 'helmet', 'logger', 'secureHeaders', 'prettyJSON', 'compress', 'etag', 'timing', 'requestId']);
@@ -267,7 +268,7 @@ function inTwoApps(root, f) {
   if (!open || !shut) return;
   const i = f.message.indexOf(ASIDE);
   const text = ` The route hangs in more than one app: in the one at ${shut[0]} ${shut[1]}, and in the one at ${open[0]} nothing was seen to refuse a request. See what stands in front of that one.`;
-  f.message = i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`;
+  reword(f, i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`);
   const { fix } = f.kerckhoffs;
   if (/^unauthenticated-/.test(f.check) && fix?.note && /(?:^|: )Authenticate first/.test(fix.note)) fix.note = `See who can send a request to the app at ${open[0]}. Where a stranger can, put the same check there that the app at ${shut[0]} has. Where none can, change nothing.`;
   return true;
@@ -293,8 +294,8 @@ function whatItTurnsOn(root, f) {
   const where = it.on.length ? `it lets a request on at ${it.on.length > 3 ? `line ${it.on[0]} and ${it.on.length - 1} other places` : it.on.map((l) => `line ${l}`).join(' and ')}` : null;
   const placed = it.cond && it.ways.some((w) => w.after) ? pastIt(it, ASKS[f.check], it.from ? comesFrom(root, m[1], Number(m[2]), it.from.name) : '') : null;
   const text = placed ? ` At ${m[1]}:${m[2]} a request is refused where \`${it.cond}\`, and ${placed.says}.` : ` At ${m[1]}:${m[2]} a request is refused ${it.cond ? `where \`${it.cond}\`${where ? `, and ${where}` : ''}` : `, and ${where}`}: ${ASKS[f.check] ?? 'see that no stranger gets past that'}.`.replace('refused ,', 'refused,').replace('refused, and null', 'refused').concat(it.hidden ? ` Of what it asks there, ${HIDDEN}.` : '');
-  f.message = (i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`).replace(' See that nobody gets to the change without it.', '');
-  if (placed) f.message = f.message.replace(', and whether it keeps every stranger from the change was not settled', '').replace('the check that stands before it was not judged', placed.open);
+  reword(f, (i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`).replace(' See that nobody gets to the change without it.', ''));
+  if (placed) { swap(f, ', and whether it keeps every stranger from the change was not settled', ''); swap(f, 'the check that stands before it was not judged', placed.open); }
   // A check is there: to ask for another would send its reader the wrong way.
   const { fix } = f.kerckhoffs;
   if (/^unauthenticated-/.test(f.check) && fix?.note && /(?:^|: )Authenticate first/.test(fix.note)) fix.note = `Look at ${m[1]}:${m[2]}${it.on.length ? ` and at ${it.on.length > 3 ? 'every line there that lets a request on' : it.on.map((l) => `line ${l}`).join(' and ')}` : ''}. Where a stranger gets past, close that way in the check itself. Where none does, change nothing.`;
@@ -307,11 +308,11 @@ export function nameGuards(root, findings) {
   for (const f of findings) if (f.check === 'error-detail' && f.kerckhoffs?.byHand) {
     const settled = settledError(own, f);
     if (settled) {
-      f.message = `${f.message.slice(0, f.message.indexOf(ASIDE))}${ASIDE} ${settled}. Nothing is to be changed for it.`;
+      reword(f, `${f.message.slice(0, f.message.indexOf(ASIDE))}${ASIDE} ${settled}. Nothing is to be changed for it.`);
       if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = 'Change nothing here as long as those texts are ones a caller may read. Where a call of a database or a library is added there, answer with a message of your own.';
       continue;
     }
-    f.message = f.message.replace(/(the error may come from (?:[\w$]+\.)*([\w$]+)\(\) \(line (\d+)\)(.*?))(, and what it says then was not followed)/, (all, head, name, line, rest, tail) => {
+    swap(f, /(the error may come from (?:[\w$]+\.)*([\w$]+)\(\) \(line (\d+)\)(.*?))(, and what it says then was not followed)/, (all, head, name, line, rest, tail) => {
       const other = / of (\S+)$/.exec(rest)?.[1];
       const runs = runsThere(own, other ?? f.where.locations[0].file, Number(line), name);
       const held = runs === false ? '' : holdsOwn(root, jsFiles(root), name);
@@ -337,17 +338,17 @@ export function nameGuards(root, findings) {
     const common = [...times.values()].filter((g) => g.times * 2 > ends.length);
     // What stands nearest to the handler says most of this route, and what was seen to refuse more than a name.
     const fresh = common.toReversed().sort((a, b) => !b.helper - !a.helper && (b.helper ? 1 : -1) || !a.answers.length - !b.answers.length).filter((g) => !f.message.includes(g.name && !g.own ? g.name.split('(')[0] : `${g.file}:${g.line}`) && !(g.at && f.message.includes(`${g.at.file}:${g.at.line}`)));
-    const put = (text) => { const i = f.message.indexOf(ASIDE); f.message = i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`; };
+    const put = (text) => { const i = f.message.indexOf(ASIDE); reword(f, i < 0 ? `${f.message}${text}` : `${f.message.slice(0, i)}${text}${f.message.slice(i)}`); };
     if (fresh.length) {
       if (kind === 'often' && fresh.some((g) => g.answers.includes(429))) {
         const was = f.message;
-        f.message = f.message.replace(/, and no rate limit was found (?:in front of it or in what it runs|before that)\. With none,.*?(?:say what the limits are|in a day)\./s, HOLDS);
+        swap(f, /, and no rate limit was found (?:in front of it or in what it runs|before that)\. With none,.*?(?:say what the limits are|in a day)\./s, HOLDS);
         if (f.message !== was && f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = MORE_LIMIT;
       }
-      if (kind === 'often') f.message = f.message.replace(/ and no rate limit was found (?:in front of it or in what it runs|before that)\. With none,/, ' and whether what limits it is enough was not settled. Without a limit,').replace(NO_LIMIT, ' This is not counted as a problem: how many requests the limit lets by, and whom it counts them for, was not judged.');
-      f.message = f.message.replace(/ and never compares what it reaches at (\S+) with the signed-in caller: if it belongs/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised. If it belongs`);
+      if (kind === 'often') { swap(f, / and no rate limit was found (?:in front of it or in what it runs|before that)\. With none,/, ' and whether what limits it is enough was not settled. Without a limit,'); swap(f, NO_LIMIT, ' This is not counted as a problem: how many requests the limit lets by, and whom it counts them for, was not judged.'); }
+      swap(f, / and never compares what it reaches at (\S+) with the signed-in caller: if it belongs/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised. If it belongs`);
       // Shutting out whoever a role lets in is no mend.
-      if (kind === 'who' && /^\S.*reaches it\. Scope the query to the caller/s.test(f.message)) f.message = f.message.replace('reaches it. Scope the query to the caller', 'reaches it: then scope the query to the caller').replace(/(and answer 404 when nothing matches\.)(?! If it is there for a role)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.');
+      if (kind === 'who' && /^\S.*reaches it\. Scope the query to the caller/s.test(f.message)) { swap(f, 'reaches it. Scope the query to the caller', 'reaches it: then scope the query to the caller'); swap(f, /(and answer 404 when nothing matches\.)(?! If it is there for a role)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.'); }
       // An owner in the query would shut out the staff that the route is for.
       if (kind === 'who' && f.check === 'object-ownership' && f.message.includes('If it is there for a role') && /^Add the owner to the query/.test(f.kerckhoffs.fix?.note ?? '')) f.kerckhoffs.fix.note = `Where the record is there for a role, or for everyone who is signed in, change nothing. Where it belongs to one user: a${f.kerckhoffs.fix.note.slice(1)}`;
       const more = fresh.length - 3;
@@ -356,7 +357,7 @@ export function nameGuards(root, findings) {
         const { file, line, said: each } = only.out;
         const some = ends.length > 1;
         put(` Before ${some ? (only.times === ends.length ? 'all of them' : `${only.times} of them`) : 'it'} stands ${said({ ...only, some: false })}. It leaves out ${each.length > 8 ? `${each.slice(0, 8).join(', ')} and ${each.length - 8} more` : each.join(', ')} (${file}:${line}), and asks every other request for a sign-in: see whether ${some ? 'one of these routes' : 'this route'} is among them and is not meant for everyone.`);
-        if (some) f.message = f.message.replace(/^(Check by hand: )?For (\d+ routes?) it could not be told whether a stranger is turned away:/, (_, c) => `${c ?? ''}${only.times === ends.length ? 'These' : 'Most of these'} ${ends.length} routes ask for a sign-in, save for what a list leaves out:`);
+        if (some) reword(f, f.message.replace(/^(Check by hand: )?For (\d+ routes?) it could not be told whether a stranger is turned away:/, (_, c) => `${c ?? ''}${only.times === ends.length ? 'These' : 'Most of these'} ${ends.length} routes ask for a sign-in, save for what a list leaves out:`));
         continue;
       }
       put(` Before ${ends.length === 1 ? 'it' : (([least, most]) => (least === most ? `${most === ends.length ? 'all' : most} of them` : 'most of them'))([Math.min(...fresh.map((g) => g.times)), Math.max(...fresh.map((g) => g.times))])} ${fresh.length > 1 ? 'stand' : 'stands'} ${fresh.slice(0, 3).map(said).join('; ')}${more > 0 ? `; and ${more} more` : ''}: see ${kind === 'often' ? 'how many requests it lets by and whom it counts them for' : `whom ${fresh.length > 1 ? 'each of them' : 'it'} turns away`}.`);
@@ -374,14 +375,14 @@ export function nameGuards(root, findings) {
         const open = [!turnsOn.ends && 'it does not leave there, so what comes after it runs all the same', set?.alone && `nothing else in that file is called on \`${set.name}\`: see that a wrong try is added to it`, set?.header && `a client can write ${set.header} itself, and each new value has a fresh allowance where no proxy writes over it`].filter(Boolean);
         put(` It answers 429 where \`${turnsOn.cond}\` (${where.file}:${where.line})${set ? `. It goes by ${set.said.join(', ')} (line ${set.line})${set.by ? `, and is asked with ${set.by}` : ''}` : ''}.${open.length ? ` ${open.map((q) => q[0].toUpperCase() + q.slice(1)).join('. ')}.` : ''}`);
         if (set) {
-          f.message = f.message.replace(/: see how many requests it lets by and whom it counts them for\./, '.').replace('how many requests the limit lets by, and whom it counts them for, was not judged', open.length ? 'whether the limit holds was not settled' : 'whether these numbers are meant is not said in the code');
+          swap(f, /: see how many requests it lets by and whom it counts them for\./, '.'); swap(f, 'how many requests the limit lets by, and whom it counts them for, was not judged', open.length ? 'whether the limit holds was not settled' : 'whether these numbers are meant is not said in the code');
           if (f.kerckhoffs.fix?.note === MORE_LIMIT) f.kerckhoffs.fix.note = `${open.length ? 'Mend first what is said of the limit that stands there. ' : ''}Where its numbers are meant, change nothing. Where they are not, change them at ${where.file}:${set.line} rather than adding another limit.`;
         }
       }
       const marks = kind === 'who' && ends.length === 1 ? here[0].marks ?? [] : [];
       if (marks.length) put(` The route is marked ${marks.map((m) => `${m.text} (${here[0].file}:${m.line})`).join(' and ')}${here[0].asked ? ': see who is given that' : ', and no guard before it was seen to read that: see what does, since a mark by itself holds nobody back'}.`);
     } else if (f.check === 'unauthenticated-write' && !common.length && here.every((w) => w.bare && !w.list.length) && f.message.includes(MAY_STAND)) {
-      f.message = f.message.replace(MAY_STAND, 'nothing in the code that was read stands before it and asks who is calling, and whether it is meant for everyone is not said there');
+      swap(f, MAY_STAND, 'nothing in the code that was read stands before it and asks who is calling, and whether it is meant for everyone is not said there');
     }
   }
 }

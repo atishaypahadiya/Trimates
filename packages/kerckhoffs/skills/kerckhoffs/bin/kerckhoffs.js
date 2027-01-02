@@ -86,6 +86,7 @@ import * as securityHeaders from '../checks/security-headers.js';
 import * as cookieFlags from '../checks/cookie-flags.js';
 import * as rateLimits from '../checks/rate-limits.js';
 import { nameGuards } from '../lib/before.js';
+import { add, partOf, spoken } from '../lib/said.js';
 import { sayDone } from '../lib/settled.js';
 import { tellThere } from '../lib/stands-there.js';
 import { jsFiles } from '../lib/routes.js';
@@ -243,6 +244,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   if (measured) { enter(root, scope.exclude, scope.word, asked); try { sayDone(root, noted); } finally { leave(); } }
   // What a probe saw is proved place by place.
   const said = measured && !live && !liveDb ? gathered(noted) : noted;
+  for (const f of said) { const says = spoken(f); if (says && f.kerckhoffs) f.kerckhoffs.says = says; }
   // A route at no known address cannot be told from the others by whoever reads this, so then the list is not whole.
   if (left.said.length) {
     const named = new Map(left.routes.filter(Boolean).map((r) => [`${r.method} ${r.path}`, r]));
@@ -285,7 +287,7 @@ export function mergeLive(findings, live, answersAt = new Map()) {
     const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`)))
       ?? (lf.check === 'error-detail' ? findings.find((x) => x.check === lf.check && x.detection.includes('static') && x.where.locations?.some((l) => eps.some((e) => answersAt.get(e)?.has(`${l.file}:${l.line}`)))) : null) : null;
     if (f?.kerckhoffs?.live && lf.severity !== 'info' && eps.every((e) => answersAt.has(e))) {
-      f.message = `${f.message} The same on ${eps.join(', ')}.`;
+      add(f, ` The same on ${eps.join(', ')}.`, partOf(f, 'live') ? 'live' : 'what');
       name(f, lf);
       f.kerckhoffs.live = { ...f.kerckhoffs.live, requests: [...f.kerckhoffs.live.requests, ...lf.kerckhoffs.live.requests] };
       continue;
@@ -295,7 +297,7 @@ export function mergeLive(findings, live, answersAt = new Map()) {
     if (!f.where.endpoints) name(f, lf);
     if (RANK[lf.severity] > RANK[f.severity]) f.severity = lf.severity;
     if (f.kerckhoffs?.byHand) assure(f);
-    f.message = `${f.message} Confirmed live: ${lf.message}`;
+    add(add(f, ' Confirmed live: ', 'live-lead'), lf.message, 'live');
     f.kerckhoffs = { ...(f.kerckhoffs ?? {}), live: lf.kerckhoffs.live };
   }
 }

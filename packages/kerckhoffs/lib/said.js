@@ -32,6 +32,16 @@ export function put(f, text, name = 'more') {
   const at = parts.findIndex(([n]) => n === 'doubt');
   return say(f, at < 0 ? [...parts, [name, text]] : [...parts.slice(0, at), [name, text], ...parts.slice(at)]);
 }
+// A message changed in one place: the parts it still begins and ends with stay, and what is new belongs to the one
+// between, or is a part of its own where none is.
+export function reword(f, message) {
+  const parts = partsOf(f);
+  let from = 0, to = parts.length, rest = message;
+  while (from < to && rest.startsWith(parts[from][1])) rest = rest.slice(parts[from++][1].length);
+  while (to > from && rest.endsWith(parts[to - 1][1])) rest = rest.slice(0, rest.length - parts[--to][1].length);
+  return say(f, [...parts.slice(0, from), [parts[from < to ? from : -1]?.[0] ?? 'more', rest], ...parts.slice(to)]);
+}
+export const swap = (f, was, text) => reword(f, f.message.replace(was, text));
 export const add = (f, text, name) => say(f, [...partsOf(f), [name, text]]);
 
 // For whoever reads the report: what was found without the doubt around it,

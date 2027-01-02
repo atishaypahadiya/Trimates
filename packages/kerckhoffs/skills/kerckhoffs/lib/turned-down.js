@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { isSettled } from './app/weigh.js';
 import { byHand } from './by-hand.js';
 import { leftOpen } from './open-part.js';
+import { partsOf, reword, say } from './said.js';
 
 // Of the reports read, how many were wrong, and what is open of one of them where
 // the check itself kept no reason. Said of the one finding, so it holds for each:
@@ -101,7 +102,7 @@ export function turnDown(f, root = null) {
   if (f.severity === 'info') return f;
   if (PRACTICE.has(f.check)) {
     f.severity = 'info';
-    f.message = `Good practice, not a problem: ${f.message}`;
+    say(f, [['lead', 'Good practice, not a problem: '], ...partsOf(f)]);
     f.kerckhoffs = { ...f.kerckhoffs, goodPractice: true };
     return f;
   }
@@ -113,7 +114,7 @@ export function turnDown(f, root = null) {
   if (open) {
     const { seen, harm } = wordsOf(f) ?? {};
     const why = reasonOf(f) ?? open(f);
-    if (seen) f.message = seen;
+    if (seen) reword(f, seen);
     return leftOpen(f, why, harm);
   }
   if (f.check === 'secret-in-repo') return doubtOfKept(f);

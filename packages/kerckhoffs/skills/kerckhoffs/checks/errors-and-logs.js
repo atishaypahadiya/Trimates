@@ -52,6 +52,7 @@
 // Messages name the token that matched (NODE_ENV=development, next dev),
 // never the whole script or line: other inline assignments may be secrets.
 
+import { add } from '../lib/said.js';
 import { notReadFindings } from '../lib/route-frameworks.js';
 import { readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -154,7 +155,7 @@ export function run(root) {
     }), doubt);
     const why = doubt || person;
     findings.push(sign ? aside(f, sign) : why ? byHand(f, why) : framework ? f : keepReason(f, open));
-    if (harm && f.kerckhoffs.byHand) f.message += ` ${harm}`;
+    if (harm && f.kerckhoffs.byHand) add(f, ` ${harm}`, 'harm');
   };
   const codeFiles = walk(root, (n) => CODE.test(n)).filter((f) => outside(f) && !TESTY.test(f));
   const texts = new ErrorText(root, codeFiles);

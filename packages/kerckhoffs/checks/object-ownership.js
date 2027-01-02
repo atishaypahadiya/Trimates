@@ -51,6 +51,7 @@ import { asksAbout, stagesOf } from '../lib/nest-handlers.js';
 import { argsOf, asksRank, changesMembers, changesPlan, heldBy, opensBilling, ranks, sentNames, underAnother, untied, usesCaller } from '../lib/standing.js';
 import { aside, Quiet } from '../lib/quiet.js';
 import { comparedWithCaller, adminFor, askedByOwner, bestOf, eachFrom, everyPlace, heldByLayers, heldToThem } from '../lib/proofs.js';
+import { reword, swap } from '../lib/said.js';
 
 export const CHECK = 'object-ownership';
 // Where nothing was found, it is the whole route that shows it, and not the one
@@ -1349,7 +1350,7 @@ export function run(root) {
         const owner = source(ctx.text, tokens, ...beside.owner).replace(/\s+/g, ' ');
         const sentBy = source(ctx.text, tokens, ...beside.caller).replace(/\s+/g, ' ');
         const more = tokens.slice(beside.cond[0], beside.cond[1] + 1).some((t) => isPunct(t, '&&')) ? ', with more asked in the same condition' : '';
-        f.message = `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${ctx.file}:${read.line}). At line ${beside.line} a request is turned away where \`${owner}\` is not \`${sentBy}\`${more}. ${comesFrom(root, ctx.file, beside.line, /^[\w$]+/.exec(owner)?.[0]).trimStart().replace(/(?<=.)$/, ' ')}See that this is the owner of what is reached at line ${access.line}.${change <= to && change < beside.at ? ` ${tokens[change].value}() at line ${tokens[change].line} runs before that: see that it changes nothing.` : ''}`;
+        reword(f, `${r.method} ${r.path} ${verb} ${table ? `the ${table} row` : 'the record'} whose id the request names (${read.field}, ${ctx.file}:${read.line}). At line ${beside.line} a request is turned away where \`${owner}\` is not \`${sentBy}\`${more}. ${comesFrom(root, ctx.file, beside.line, /^[\w$]+/.exec(owner)?.[0]).trimStart().replace(/(?<=.)$/, ' ')}See that this is the owner of what is reached at line ${access.line}.${change <= to && change < beside.at ? ` ${tokens[change].value}() at line ${tokens[change].line} runs before that: see that it changes nothing.` : ''}`);
         f.kerckhoffs.fix.note = `Where \`${owner}\` is the owner of another record than the one reached, compare the owner of that one too. Otherwise nothing is to be changed.`;
         byHand(f, `which record \`${owner}\` (line ${beside.line}) is the owner of was not followed`);
       } else if (notBuilt(follow, home, r)) byHand(findings.at(-1), NOT_BUILT);
@@ -1378,7 +1379,7 @@ export function run(root) {
   // Left to a person, it says what was looked for and not that there is none.
   for (const f of findings) if (f.kerckhoffs.byHand && bars.has(f)) {
     const bar = bars.get(f);
-    f.message = f.message.replace(/ and never compares what it reaches at (\S+) with the signed-in caller: if it belongs to one user, any other who changes the id reaches it\. Scope the query/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised.${bar ? ` ${bar} to some requests: see whether that is for a record that is not theirs.` : ''} If it belongs to one user, any other who changes the id reaches it: then scope the query`).replace(/(and answer 404 when nothing matches\.)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.');
+    swap(f, / and never compares what it reaches at (\S+) with the signed-in caller: if it belongs to one user, any other who changes the id reaches it\. Scope the query/, (_, at) => `, and no check that what it reaches at ${at} is the caller's own was recognised.${bar ? ` ${bar} to some requests: see whether that is for a record that is not theirs.` : ''} If it belongs to one user, any other who changes the id reaches it: then scope the query`); swap(f, /(and answer 404 when nothing matches\.)/, '$1 If it is there for a role, or for everyone who is signed in, nothing is to be changed.');
   }
   return { findings, run: { judged, notes, quiet: quietOf(apps(root), CHECK) }, incomplete: gaps };
 }

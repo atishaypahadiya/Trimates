@@ -35,6 +35,7 @@ import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
 import { scan as scanned } from '../bin/kerckhoffs.js';
+import { add, doubted, partsOf, put, reword, say, spoken, swap } from '../lib/said.js';
 import { aside } from '../lib/quiet.js';
 import { MEASURED, TURNED_DOWN, turnDown } from '../lib/turned-down.js';
 import { gathered } from '../lib/gathered.js';
@@ -673,6 +674,20 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
 }
 
 // ---- lib/git.js ----
+{
+  // The parts of a report stay what they are when a later look changes its words in one place.
+  const made = () => doubted(say({ message: '' }, [['what', 'The heron stands. It waits.']]), 'nobody asked');
+  const names = (f) => partsOf(f).map(([n, t]) => `${n}:${t.trim()}`).join('|');
+  const DOUBT = 'doubt:This is not counted as a problem: nobody asked.';
+  for (const [what, f, want, plain] of [
+    ['a word in what was found', swap(made(), 'heron', 'stork'), `lead:Check by hand:|what:The stork stands. It waits.|${DOUBT}`, 'The stork stands. It waits.'],
+    ['a word in the doubt', swap(made(), 'nobody', 'no one'), `lead:Check by hand:|what:The heron stands. It waits.|${DOUBT.replace('nobody', 'no one')}`, 'The heron stands. It waits.'],
+    ['a sentence before the doubt', put(made(), ' It fishes.'), `lead:Check by hand:|what:The heron stands. It waits.|more:It fishes.|${DOUBT}`, 'The heron stands. It waits. It fishes.'],
+    ['the same, by the whole message', reword(made(), made().message.replace(' This is', ' It fishes. This is')), `lead:Check by hand:|what:The heron stands. It waits.|more:It fishes.|${DOUBT}`, 'The heron stands. It waits. It fishes.'],
+    ['nothing at all', swap(made(), 'crane', 'stork'), names(made()), 'The heron stands. It waits.'],
+    ['a sentence after it all', add(made(), ' Seen twice.', 'harm'), `${names(made())}|harm:Seen twice.`, 'The heron stands. It waits.'],
+  ]) ok(`said: ${what} leaves every other part as it is`, names(f) === want && spoken(f).plain === plain && f.message === partsOf(f).map(([, t]) => t).join(''), names(f));
+}
 {
   const dir = join(UNIT, 'git');
   mkdirSync(join(dir, 'server', 'logs'), { recursive: true });

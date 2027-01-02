@@ -50,6 +50,7 @@ import { sentNames, usesSent } from '../lib/standing.js';
 import { Quiet } from '../lib/quiet.js';
 import { mayTurnAway, sentElsewhere } from '../lib/callers.js';
 import { asksForCaller, bestOf, callerFor, programFor } from '../lib/proofs.js';
+import { reword, swap } from '../lib/said.js';
 
 const TEST = outsideRoutes(TESTS);
 export const CHECK = 'unauthenticated-write';
@@ -468,7 +469,7 @@ export function run(root) {
     if (some.length > A_FEW) {
       for (const [f] of some) findings.splice(findings.indexOf(f), 1);
       findings.push(...untoldFindings(root, CHECK, meta, some.map(([, at]) => at), 'change data, and something that stands before the change looks like a check of who is calling. Whether it turns away everyone who is not signed in was not followed', null, 'check-not-followed'));
-    } else for (const [f, { why }] of some) if (f.kerckhoffs.byHand) f.message = f.message.replace(OPENS, (all, by, route, at) => `${by}${route} changes data (${at}), and what stands before the change was not followed to its end: ${why}. See that it turns away everyone who is not signed in.`);
+    } else for (const [f, { why }] of some) if (f.kerckhoffs.byHand) swap(f, OPENS, (all, by, route, at) => `${by}${route} changes data (${at}), and what stands before the change was not followed to its end: ${why}. See that it turns away everyone who is not signed in.`);
   }
   findings.push(...notReadFindings(root, CHECK, meta, 'which of its routes change data with no sign-in'));
   for (const f of openWriters(root, notes)) perFile(gaps, f.file, () => {
@@ -494,10 +495,10 @@ export function run(root) {
     const said = f.message.match(OPENS);
     const seen = said && leftToSee(said[4], f.kerckhoffs.byHand.why, turnedBy.get(f));
     const other = said && asksOf.get(f);
-    if (other) { f.message = `${said[1]}${said[2]} asks another server for a change (${said[3]}) through ${other.name} (${other.file}:${other.line}), and no check of who is calling was recognised before it here. See that the other server turns away whoever is not signed in, and that what is sent along says who that is.${f.message.slice(said[0].length)}`; continue; }
-    if (seen) f.message = `${said[1]}${said[2]} changes data (${said[3]})${seen}${f.message.slice(said[0].length)}`;
+    if (other) { reword(f, `${said[1]}${said[2]} asks another server for a change (${said[3]}) through ${other.name} (${other.file}:${other.line}), and no check of who is calling was recognised before it here. See that the other server turns away whoever is not signed in, and that what is sent along says who that is.${f.message.slice(said[0].length)}`); continue; }
+    if (seen) reword(f, `${said[1]}${said[2]} changes data (${said[3]})${seen}${f.message.slice(said[0].length)}`);
     // What may stand in front was just named.
-    if (seen && (turnedBy.get(f) || said[4].startsWith(STANDS))) f.message = f.message.replace(UNSURE[CHECK], 'the check that stands before it was not judged');
+    if (seen && (turnedBy.get(f) || said[4].startsWith(STANDS))) swap(f, UNSURE[CHECK], 'the check that stands before it was not judged');
   }
   return { findings, run: { judged, notes, quiet: kept(apps(root), CHECK) }, incomplete: gaps };
 }
