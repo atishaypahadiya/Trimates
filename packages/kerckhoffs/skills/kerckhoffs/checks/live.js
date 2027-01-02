@@ -30,13 +30,12 @@ import { answers, authAt } from '../lib/app/judge.js';
 import { MISSING_ID, absent, limitsIn, unsafe } from '../lib/app/send.js';
 import { covers } from '../lib/app/paths.js';
 import { meetAll } from '../lib/app/values.js';
-import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
-import { join } from 'node:path';
 import { besideLoopback, privateAddress, client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
 import { byHand } from '../lib/by-hand.js';
-import { decode, perFile } from '../lib/isolate.js';
+import { perFile } from '../lib/isolate.js';
+import { proxyOf, saidIn } from '../lib/in-front.js';
 import { noTime, PROBING, timeFor } from '../lib/room.js';
 import { lacksFormToken } from '../lib/form-token.js';
 import { pace } from '../lib/pace.js';
@@ -666,8 +665,8 @@ export async function probe(root, { target, live = null, env = process.env, only
   // A proxy adds the address it was asked from at the end of the list, and an app that trusts so many proxies counts from
   // there. What it takes is then the caller's own only where the caller reaches it past them.
   // The copy starts the app with HOSTNAME set to this machine alone, so one that reads it may listen to others elsewhere.
-  let reads = null;
-  const handedHost = () => (reads ??= [...jsFiles(root), 'package.json'].some((f) => { try { return /\bHOSTNAME\b|["']next["']\s*:/.test(decode(readFileSync(join(root, f)))); } catch { return true; } }));
+  let stands = null;
+  const inFront = () => (stands ??= proxyOf(root));
   const PROXIES = '198.51.100.21, 198.51.100.22, 198.51.100.23';
   const besides = async (r, n, policy, from) => {
     const asked = [];
@@ -700,14 +699,14 @@ export async function probe(root, { target, live = null, env = process.env, only
     // An app that listens on its own machine alone is reached by others through a proxy there, which adds the address it was
     // asked from behind what the caller wrote. So it is asked from there as such a proxy would pass it on.
     const passedOn = async () => {
-      if (handedHost()) return end('unknown', 'the app listens only on its own machine, and may do so only because the copy tells it to');
+      if (inFront().told) return end('unknown', 'the app listens only on its own machine, and may do so only because the copy tells it to');
       const told = policy !== null;
       const list = (front) => `${front}, ${PROXIES}`;
       // Whether it is the very last one that counts, by writing others in front of that.
       const last = async (left) => {
         const now = await post(`${madeUp()}, ${madeUp()}, ${madeUp()}, ${PROXIES.split(', ').at(-1)}`, false);
         const is = now.left(policy);
-        if (told ? is !== null && is < left : now.no) return end('last');
+        if (told ? is !== null && is < left : now.no) return await trusted(is ?? left);
         if (noAnswer(now.status) || now.status >= 500 || told && is === null) return end('unknown', 'its answer did not say which address of the header it takes');
         return end('unknown', "it takes an address counted from the end of the list, and not the last one. That is right only behind as many proxies of your own as it counts, and with fewer a caller can write it");
       };
@@ -725,6 +724,16 @@ export async function probe(root, { target, live = null, env = process.env, only
         if ((await post(madeUp(), false)).no) return end('unknown', ANOTHER);
       }
       let least = null;
+      const fixed = PROXIES.split(', ').at(-1);
+      // Whom it believes: one that trusts its own machine alone looks past an address of that, and not past a private one.
+      // It takes nothing from a caller who reaches it past the proxy, wherever it listens.
+      const trusted = async (left) => {
+        const past = async (address) => { const now = await post(`${madeUp()}, ${fixed}, ${address}`, false); return noAnswer(now.status) || now.status >= 500 ? null : told ? now.left(policy) !== null && now.left(policy) < left : now.no; };
+        const own = await past('127.0.0.77');
+        if (own && await past('10.77.0.9') === false) return end('trusted');
+        const { elsewhere } = inFront();
+        return elsewhere ? end('unknown', `it takes the last address in the header, which is right only where every caller comes through a proxy, and the project sets another address to listen on at ${saidIn(elsewhere)}, where a caller may reach it past that`) : end('last');
+      };
       for (let k = 0; k < most; k++) {
         const now = await post(list(madeUp()), false);
         const left = told ? now.left(policy) : null;
@@ -733,7 +742,9 @@ export async function probe(root, { target, live = null, env = process.env, only
         if (least !== null && left < least) return await last(left);
         least = left;
       }
-      return end('passed');
+      const { adds, anew } = inFront();
+      if (adds && !anew) return end('passed', saidIn(adds));
+      return end('unknown', `it takes the first address in the header, which is right only behind a proxy that writes the header anew${anew ? `, as the one at ${saidIn(anew)} does` : ''}. One that adds to what it was sent, as $proxy_add_x_forwarded_for does, lets a caller choose it`);
     };
     try {
       let had = null;
@@ -780,13 +791,16 @@ export async function probe(root, { target, live = null, env = process.env, only
     if (from.beside) notes.push(`live: POST ${r.path} was asked ${from.beside} ${from.beside === 1 ? 'time' : 'times'} from ${besideLoopback(interfaces)}, which is this machine's own address and not loopback`);
     const all = [...requests, ...(b?.asked ?? [])];
     if (/^(?:seen|passed)$/.test(b?.from) && row) { delete row.outcome; delete row.reason; }
-    if (!b || b.from === 'seen' || b.from === 'passed') add('limiter-spoofable-key', { ...said, requests: all, note, message: `${what}: the limiter keys on a header any caller writes.${!b ? '' : b.from === 'seen' ? ' Asked from another address, it did the same.' : ' The app listens only on its own machine, so it was asked again as a proxy there would pass it on, with other addresses behind the made-up one, and it did the same.'}` });
+    if (!b || b.from === 'seen' || b.from === 'passed') add('limiter-spoofable-key', { ...said, requests: all, note, message: `${what}: the limiter keys on a header any caller writes.${!b ? '' : b.from === 'seen' ? ' Asked from another address, it did the same.' : ` The app listens only on its own machine, so it was asked again as a proxy there would pass it on, with other addresses behind the made-up one, and it did the same. The proxy of this project adds to the header: ${b.why}.`}` });
     else if (b.from === 'own') {
       if (row) Object.assign(row, { outcome: 'not-seen', reason: 'the app believes X-Forwarded-For only from its own machine' });
       add('limiter-spoofable-key', { ...said, severity: 'info', requests: all, beside: 'own', message: `POST ${r.path} counts attempts by X-Forwarded-For only for a request from the app's own machine. Asked from another address, the header changed nothing. That is as it should be where your own proxy runs on that machine and writes the header itself.`, note: 'Nothing to change where the only way to the app is a proxy on the same machine that writes X-Forwarded-For anew. Look at how yours sets it.' });
+    } else if (b.from === 'trusted') {
+      if (row) Object.assign(row, { outcome: 'not-seen', reason: 'the app believes X-Forwarded-For only from its own machine' });
+      add('limiter-spoofable-key', { ...said, severity: 'info', requests: all, beside: 'last', message: `POST ${r.path} counts attempts by the last address in X-Forwarded-For that is not its own machine's, so it believes only a proxy that runs there. Asked as such a proxy would pass it on, what a caller wrote in front changed nothing.`, note: 'Nothing to change where your proxy runs on the same machine and adds the address of the caller to X-Forwarded-For, or writes it anew. One that hands the header on as it came lets a caller choose it.' });
     } else if (b.from === 'last') {
       if (row) Object.assign(row, { outcome: 'not-seen', reason: 'the app listens only on its own machine, and counts by the last address in X-Forwarded-For, which a proxy there adds' });
-      add('limiter-spoofable-key', { ...said, severity: 'info', requests: all, beside: 'last', message: `POST ${r.path} counts attempts by the last address in X-Forwarded-For, and the app listens only on its own machine. Asked as a proxy there would pass it on, with its own address last, what a caller wrote in front changed nothing. That is right behind a proxy that adds the address it was asked from.`, note: 'Nothing to change where the only way to the app is a proxy on the same machine that adds the address of the caller to X-Forwarded-For, or writes it anew. Look at how yours sets it: one that hands the header on as it came lets a caller choose it.' });
+      add('limiter-spoofable-key', { ...said, severity: 'info', requests: all, beside: 'last', message: `POST ${r.path} counts attempts by the last address in X-Forwarded-For, and the app listens only on its own machine, as the code sets it. Asked as a proxy there would pass it on, with the address of its caller last, what a caller wrote in front changed nothing. That is right behind a proxy that adds the address it was asked from.`, note: 'Nothing to change where the only way to the app is a proxy on the same machine that adds the address of the caller to X-Forwarded-For, or writes it anew. Look at how yours sets it: one that hands the header on as it came lets a caller choose it.' });
     } else {
       const why = `the trick works from the app's own machine, and whether it works for any caller is not known: ${b.why}`;
       if (row) Object.assign(row, { outcome: 'unclear', reason: why });
