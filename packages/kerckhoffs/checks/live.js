@@ -32,7 +32,7 @@ import { MISSING_ID, absent, limitsIn, unsafe } from '../lib/app/send.js';
 import { covers } from '../lib/app/paths.js';
 import { meetAll } from '../lib/app/values.js';
 import { networkInterfaces } from 'node:os';
-import { COPY_ONLY, LOOKS, besideLoopback, privateAddress, client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
+import { COPY_ONLY, LOOKS, clears, besideLoopback, privateAddress, client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
 import { byHand } from '../lib/by-hand.js';
 import { perFile } from '../lib/isolate.js';
@@ -249,7 +249,7 @@ export const RATE_BUDGET = 5 * ROUTE_MOST;
 
 class TimeOver extends Error {}
 
-export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false, interfaces = networkInterfaces, isPrivate = privateAddress, unfollowed = 'last' } = {}) {
+export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false, interfaces = networkInterfaces, isPrivate = privateAddress, unfollowed = 'last', sleep } = {}) {
   const gaps = [];
   const notes = [];
   const out = [];
@@ -286,7 +286,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   const found = (p) => out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route));
   // The checks about limits are there to reach them, and so are not held back.
   let paced = true;
-  const limit = pace({ may: (ms) => timeFor(PROBING, ms), say: (n) => notes.push(`live: the app's answers said that its limit on requests was used up, and Kerckhoffs waited ${n} s before it asked more`) });
+  const limit = pace({ ...(sleep ? { sleep } : {}), may: (ms) => timeFor(PROBING, ms), say: (n) => notes.push(`live: the app's answers said that its limit on requests was used up, and Kerckhoffs waited ${n} s before it asked more`) });
   const once = async (opts) => {
     const at = `${opts.method ?? 'GET'} ${(opts.path ?? '/').split('?')[0]}`;
     if (paced) await limit.room(at);
@@ -1070,11 +1070,11 @@ export async function probe(root, { target, live = null, env = process.env, only
     const seen = new Map();
     const signInResponses = [];
     if (live?.signIn) for (const name of ['a', 'b']) { const r = http.log.find((x) => x.as === name && x.path === live.signIn.path); if (r) signInResponses.push(r); }
-    for (const r of pageResponses) for (const c of r.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r });
+    for (const r of pageResponses) for (const c of r.cookies) if (!clears(c) && !seen.has(c.name)) seen.set(c.name, { c, r });
     // Of the sign-in at the start: another one now would meet the limits that were just tried.
     if (entered) {
       ran('cookie-flags', live.signIn.method, live.signIn.path);
-      for (const c of entered.cookies) if (!seen.has(c.name)) seen.set(c.name, { c, r: { method: live.signIn.method, path: live.signIn.path, as: 'a', status: entered.status } });
+      for (const c of entered.cookies) if (!clears(c) && !seen.has(c.name)) seen.set(c.name, { c, r: { method: live.signIn.method, path: live.signIn.path, as: 'a', status: entered.status } });
     }
     for (const [name, { c, r }] of seen) {
       // The name goes into the fingerprint and the message: a cookie token
@@ -1096,11 +1096,15 @@ export async function probe(root, { target, live = null, env = process.env, only
     }
   });
 
+  const notFollowed = routes.filter((r) => !r.app && r.method === 'GET' && http.log.some((q) => q.method === 'GET' && q.path.split('?')[0] === askedAt(r))).map((r) => `GET ${r.path}`);
+  if (!copy && notFollowed.length) notes.push(`live: Not checked: whether reading ${notFollowed.slice(0, 3).join(', ')}${notFollowed.length > 3 ? ` and ${notFollowed.length - 3} more` : ''} changes something in the app, since the code there could not be followed`);
+
   // ---- Last of all: writes to made-up ids on routes whose code is not followed ----
   if (copy && unfollowed === 'leave') {
     const why = 'its code could not be followed, so a write to it is asked last, after everything else';
     for (const r of last) for (const check of ['unauthenticated-write', ...(r.signedIn ? ['csrf'] : []), 'error-detail']) ran(check, r.method, r.path, 'skipped', why);
   } else {
+    if (copy && last.length) await limit.last(http.log.slice(-5).some((q) => q.status === 429));
     await strangerWrites(last);
     await tryExamples(given.filter(unproved));
     await crossSite(last);

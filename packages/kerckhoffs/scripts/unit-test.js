@@ -984,6 +984,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const plainly = await asks({});
     const rows = plainly.k.live?.probed ?? [];
     ok('live: what was not sent there is skipped, and says why', plainly.all > 0 && ['auth-rate-limit', 'limiter-spoofable-key', 'unauthenticated-write'].every((c) => rows.some((p) => p.check === c && p.outcome === 'skipped' && /only to a throwaway copy/.test(p.reason))) && !rows.some((p) => p.method !== 'GET' && ['seen', 'not-seen'].includes(p.outcome) && p.check !== 'cors-origin'), JSON.stringify(rows.filter((p) => p.method !== 'GET')).slice(0, 700));
+    ok('live: and that reading a page whose code is not followed may change something is told there as not checked', (plainly.k.live?.notes ?? []).some((n) => /^live: Not checked: whether reading .*GET \/.* changes something/.test(n)), JSON.stringify(plainly.k.live?.notes));
     const word = 'a'.repeat(32);
     const told = (plainly.k.live?.notes ?? []).filter((n) => /throwaway copy/.test(n));
     ok('live: one sentence says what was not tried there, and that Trimates tries it in a copy', told.length === 1 && /sign in/.test(told[0]) && /wrong passwords/.test(told[0]) && /Trimates tries (?:these|them) in a throwaway copy/.test(told[0]), told.join(' | '));
@@ -1032,6 +1033,26 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const before = await login((n) => (n < 9 ? [403, { error: 'csrf_invalid' }] : [429, {}]));
     ok('live: a limit that stands before the token is still met', before.probed[0].outcome === 'not-seen', JSON.stringify(before.probed));
     {
+      const out = join(UNIT, 'live-cookie-cleared');
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(out, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+      writeFileSync(join(out, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/about', (req, res) => res.send('hi'));\napp.get('/logout', (req, res) => res.send('bye'));\napp.listen(3000);\n");
+      const PAST = 'Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+      for (const [what, cookies, found] of [
+        ['one that is cleared as Fastify and Express do', { '/logout': [`sid=; Path=/; ${PAST}`] }, 0],
+        ['one that is cleared by Max-Age alone', { '/logout': ['sid=gone; Path=/; Max-Age=0'] }, 0],
+        ['one that is cleared by a date alone', { '/logout': [`sid=gone; Path=/; ${PAST}`] }, 0],
+        ['one that is set', { '/logout': ['sid=abc; Path=/'] }, 1],
+        ['one whose Max-Age outweighs a date in the past', { '/logout': [`sid=abc; Path=/; Max-Age=600; ${PAST}`] }, 1],
+        ['one that is cleared and then set in the same answer', { '/logout': [`sid=; Path=/; ${PAST}`, 'sid=abc; Path=/'] }, 1],
+        ['one that is cleared on one page and set on another', { '/about': [`sid=; Path=/; ${PAST}`], '/logout': ['sid=abc; Path=/'] }, 1],
+      ]) {
+        const own = createServer((q, r) => { q.resume(); r.writeHead(200, { 'content-type': 'text/html', ...(cookies[q.url] ? { 'set-cookie': cookies[q.url] } : {}) }); r.end('<p>x</p>'); });
+        await new Promise((up) => own.listen(0, '127.0.0.1', up));
+        const got = await probe(out, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['cookie-flags'], env: {} });
+        await new Promise((down) => own.close(down));
+        ok(`live: cookie-flags ${found ? 'tells of' : 'says nothing of'} ${what}`, got.findings.length === found, JSON.stringify(got.findings.map((f) => f.message.slice(0, 120))));
+      }
       const many = join(UNIT, 'live-page-order');
       mkdirSync(many, { recursive: true });
       writeFileSync(join(many, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28"}}\n');
@@ -1067,6 +1088,19 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       came.length = 0;
       const alone = await probe(whole, { ...COPY, target, env: {}, unfollowed: 'only' });
       ok('live: and asked alone then', came.some((c) => made.test(c.at)) && came.every((c) => made.test(c.at) || c.at === 'GET /') && alone.probed.every((x) => x.route.includes(':') && x.method !== 'GET'), came.map((c) => c.at).join(' '));
+      // A limit for the whole app that the sign-in attempts use up, and that names no time.
+      for (const [told, why] of [[false, 'names no time'], [true, 'names the time, after two waits already']]) {
+        let n = 0; let waits = 0; let turned = 0;
+        const held = createServer((q, r) => { q.resume(); q.on('end', () => {
+          const over = ++n > 100; if (over) turned++;
+          r.writeHead(over ? 429 : q.url === '/login' ? 401 : 200, { 'content-type': 'application/json', ...(over && told ? { 'retry-after': '55' } : {}) }); r.end('{"a":1}'); }); });
+        await new Promise((up) => held.listen(0, '127.0.0.1', up));
+        const sleep = async (ms) => { waits++; if (ms >= 50_000 && (!told || waits > 2)) n = 0; };
+        const late = await probe(whole, { ...COPY, sleep, target: parseTarget(`http://127.0.0.1:${held.address().port}`).target, env: {} });
+        await new Promise((down) => held.close(down));
+        const row = late.probed.find((x) => x.check === 'unauthenticated-write' && x.route === '/notes/:id');
+        ok(`live: the last writes are still answered where a limit ${why}`, turned > 0 && row?.answered !== 429 && !/429/.test(row?.reason ?? '429'), JSON.stringify([waits, row]));
+      }
       ok('live: and every check still has its say', ['served-dotfiles', 'unauthenticated-write', 'auth-rate-limit', 'error-detail', 'cors-origin', 'csp-missing'].every((c) => all.probed.some((x) => x.check === c)), [...new Set(all.probed.map((x) => x.check))].join(' '));
       came.length = 0;
       giveTime(0.4, performance.now(), true);

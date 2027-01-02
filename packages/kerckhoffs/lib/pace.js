@@ -8,6 +8,8 @@ import { limitHeaders } from './live.js';
 const EACH = 65_000;
 // All the waits of one run together, in ms.
 const ALL = 120_000;
+// Where the app refused and named no time.
+const MINUTE = 61_000;
 // A time in whole seconds can end a little before the app lets go.
 const SPARE = 300;
 // A reset of more seconds than a day is the second of the clock it ends at.
@@ -24,6 +26,13 @@ export function pace({ may = () => true, say = () => {}, now = Date.now, sleep =
   // By name and number allowed, since a route may have a limit of its own beside the app's.
   const limits = new Map();
   let used = 0;
+  let most = ALL;
+  const wait = async (ms) => {
+    if (used + ms > most || !may(ms)) return;
+    used += ms;
+    say(Math.ceil(ms / 1000));
+    await sleep(ms);
+  };
   const hear = (key, at, next) => {
     const had = limits.get(key) ?? { on: new Map(), last: null, all: false };
     // Only a count that goes on falling from one route to the next is the app's. Two routes may have a limit alike.
@@ -50,11 +59,13 @@ export function pace({ may = () => true, say = () => {}, now = Date.now, sleep =
         // One that lasts longer is not waited for, and is no reason to run into the others.
         .filter((ms) => ms <= EACH);
       if (!waits.length) return;
-      const ms = Math.max(...waits);
-      if (used + ms > ALL || !may(ms)) return;
-      used += ms;
-      say(Math.ceil(ms / 1000));
-      await sleep(ms);
+      await wait(Math.max(...waits));
+    },
+    // Before what is asked last, which the waits of the rest must not cost its answer: one wait more may be used.
+    // refused: the app was just turning requests away.
+    async last(refused) {
+      most = ALL + EACH;
+      if (refused && ![...limits.values()].some((l) => l.last.left < 1 && l.last.until > now())) await wait(MINUTE);
     },
   };
 }

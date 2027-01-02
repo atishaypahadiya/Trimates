@@ -90,6 +90,13 @@ export function parseSetCookie(lines) {
   }).filter((c) => c.name);
 }
 
+// Whether a Set-Cookie only takes the cookie away: no value, or a time that is over. Max-Age outweighs Expires (RFC 6265).
+export function clears({ value, attrs }, now = Date.now()) {
+  if (!value || value === '""') return true;
+  const age = String(attrs['max-age'] ?? '');
+  return /^-?\d+$/.test(age) ? Number(age) <= 0 : Date.parse(String(attrs.expires ?? '')) <= now;
+}
+
 // A client for one target. Every request: { method, path, headers, body,
 // as } -> { status, headers, text, json, ms, cookies }. as names a session
 // (a cookie jar or a bearer token, from signIn); log records each request
@@ -167,7 +174,7 @@ export function client(target, { resolver = lookup, timeoutMs = TIMEOUT, interfa
     const cookies = parseSetCookie(res.headers['set-cookie']);
     if (session) for (const c of cookies) {
       session.held[/^(?:lax|strict)$/i.test(String(c.attrs.samesite ?? '')) ? 'add' : 'delete'](c.name);
-      if (c.value && !/^(?:0|-\d+)$/.test(String(c.attrs['max-age'] ?? '1'))) session.saved.set(c.name, c.value); else session.saved.delete(c.name);
+      if (!clears(c)) session.saved.set(c.name, c.value); else session.saved.delete(c.name);
     }
     let json = null;
     // A cut body is not parsed: half a JSON document is not the answer.
