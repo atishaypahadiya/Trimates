@@ -224,6 +224,12 @@ describe('what an answer and a plan say', () => {
   });
 });
 
+// Skipped in silence, nobody would see that the counting is not tested.
+it.runIf(process.env.GITHUB_ACTIONS)('has a Postgres to count on, on GitHub', () => {
+  expect(BINS.length && existsSync(join(BINS[0]!, 'initdb'))).toBe(true);
+  expect(PSQL && existsSync(PSQL)).toBe(true);
+});
+
 describe.skipIf(!BINS.length || !PSQL)('counting on a real Postgres', { timeout: 120_000 }, () => {
   let dir: string;
   let server: ChildProcess;
