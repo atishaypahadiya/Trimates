@@ -5,6 +5,7 @@
 // person to look at.
 
 import { byHand } from './by-hand.js';
+import { add } from './said.js';
 
 // Every report kept back in this run, for the run's data: { check, file, line, route, says, at }.
 let ledger = [];
@@ -64,7 +65,7 @@ export function together(findings) {
     if (!more.length) continue;
     const places = more.flatMap((f) => f.where.locations ?? []);
     const shown = places.slice(0, 8).map((l) => (l.line ? `${l.file}:${l.line}` : l.file));
-    first.message += ` The same is so at ${places.length} more ${places.length === 1 ? 'place' : 'places'}: ${shown.join(', ')}${places.length > shown.length ? ' and others, each named with this report' : ''}.`;
+    add(first, ` The same is so at ${places.length} more ${places.length === 1 ? 'place' : 'places'}: ${shown.join(', ')}${places.length > shown.length ? ' and others, each named with this report' : ''}.`, 'others');
     first.where = { ...first.where, locations: [...first.where.locations, ...places] };
     if (more.some((f) => f.where.endpoints)) first.where.endpoints = [first, ...more].flatMap((f) => f.where.endpoints ?? []);
     for (const f of more) gone.add(f);

@@ -9,7 +9,9 @@ export type BrainChoice =
   // Signed in with ChatGPT: the tokens are in the Keychain.
   | { kind: 'chatgpt'; model: string }
   // The person's own Claude Code, signed in with its own login, which Trimates never holds.
-  | { kind: 'claude-code'; model: string };
+  | { kind: 'claude-code'; model: string }
+  // The person chose to go on without one.
+  | { kind: 'none' };
 
 export type UserConfig = {
   trustedFolders: string[];

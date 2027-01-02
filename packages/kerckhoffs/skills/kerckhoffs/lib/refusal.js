@@ -3,9 +3,10 @@
 // said. It proves nothing and lowers nothing.
 import { refusals } from './app/judge.js';
 import { isName, isPunct } from './js.js';
+import { answersWith } from './sentences.js';
 
 const THROWN = [[/^Unauthori[sz]ed(?:Exception|Error)$/, 401], [/^Forbidden(?:Exception|Error)$/, 403], [/^BadRequest(?:Exception|Error)?$/, 400], [/^NotFound(?:Exception|Error)$/, 404], [/^TooManyRequests(?:Exception|Error)?$/, 429]];
-const say = (file, line, status) => ({ file, line, status, says: `${file}:${line} answers ${status} before that` });
+const say = (file, line, status) => ({ file, line, status, says: `${answersWith(file, line, status)} before that` });
 // if (e.status === 403) reads an answer and gives none.
 const compared = (t) => ['===', '==', '!==', '!=', '<', '>', '<=', '>='].some((p) => isPunct(t, p)) || isName(t, ['case']);
 

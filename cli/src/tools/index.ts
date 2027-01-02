@@ -3,6 +3,7 @@ import { cleanPages, type DesignSaid, type Finding, namedPlaces, type ToldEdit }
 import type { PartResult, RunPlan } from '../run/types.js';
 import { scrub } from '../term/errors.js';
 import { failed, FS_TOOLS } from './fs.js';
+import { cleanParts } from '../inspectors/report.js';
 import { COMMAND_TOOLS } from './commands.js';
 import { WEB_TOOLS } from './web.js';
 import { AGENT_IDS, type AgentId } from '../agents/agents.js';
@@ -64,7 +65,7 @@ export async function runTool(call: ToolCall, ctx: ToolContext): Promise<{ outco
   // Those of a design finding no run applies, so the person is told them, as words and never as edits.
   const cleanTold = (list: ToldEdit[] | undefined) => list?.map((e) => ({ ...e, file: clean(e.file), from: clean(e.from), to: clean(e.to) }));
   const cleanDesign = ({ edits, offered, ...d }: DesignSaid): DesignSaid => ({ ...d, head: clean(d.head), change: clean(d.change), pages: d.pages.map(clean), ...(edits ? { edits: cleanTold(edits)! } : {}), ...(offered ? { offered: cleanTold(offered)! } : {}), ...(d.rest ? { rest: clean(d.rest) } : {}), ...(d.unready ? { unready: clean(d.unready) } : {}), ...namedPlaces(d, clean) });
-  const cleanFinding = <F extends Finding>({ ready: _, offer: _o, work: _w, ...f }: F): Omit<F, 'ready' | 'offer' | 'work'> => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...(f.snippet ? { snippet: clean(f.snippet) } : {}), ...(f.design ? { design: cleanDesign(f.design) } : {}) });
+  const cleanFinding = <F extends Finding>({ ready: _, offer: _o, work: _w, ...f }: F): Omit<F, 'ready' | 'offer' | 'work'> => ({ ...f, rule: clean(f.rule), file: clean(f.file), message: clean(f.message), ...cleanParts(f, clean), ...(f.snippet ? { snippet: clean(f.snippet) } : {}), ...(f.design ? { design: cleanDesign(f.design) } : {}) });
   const cleanPlan = (plan: RunPlan): RunPlan => ({ ...plan, scope: clean(plan.scope), parts: plan.parts.map((p) => ({ ...p, ...(p.reads ? { reads: clean(p.reads) } : {}) })), ...(plan.leftOut ? { leftOut: clean(plan.leftOut) } : {}) });
   const cleanPart = (p: PartResult): PartResult => ({ ...p, findings: p.findings.map(cleanFinding), ...(p.couldntTest ? { couldntTest: clean(p.couldntTest) } : {}), ...(p.partial ? { partial: clean(p.partial) } : {}), ...(p.pages ? { pages: cleanPages(p.pages, clean) } : {}), ...(p.unproved ? { unproved: clean(p.unproved) } : {}), ...(p.unfinished ? { unfinished: clean(p.unfinished) } : {}) });
   // What it tells the screen as it goes is scrubbed as its outcome is.

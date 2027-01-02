@@ -14,6 +14,7 @@ import { handlerOf, isFn } from './rows.js';
 import { layerProves, nextOnlyAfter, strangersStopped } from './proofs.js';
 import { stagesOf } from './nest-handlers.js';
 import { closedBy } from '../checks/unauthenticated-read.js';
+import { answersWith, mayAsk } from './sentences.js';
 
 const WRITES = /^(?:insert\w*|update\w*|upsert\w*|delete(?:One|Many|From)?|remove|destroy|create(?:Many\w*)?|save|bulkWrite|bulkCreate|findOneAnd\w+|findByIdAnd\w+|set|add|put|increment)$/;
 const READS = /^(?:find(?!Index|Last)\w*|select\w*|count\w*|aggregate|groupBy|from|query\w*|execute|raw|\$queryRaw\w*|\$executeRaw\w*|rpc|getDocs?|all|get|run|scan|exec)$/;
@@ -156,7 +157,7 @@ function firstHolding(ctx, from, w, test) {
 
 // What a NestJS route is sent that may be what lets the caller in, on any stage of its work.
 const KEY = /^(?:[\w-]*(?:token|password|secret|signature)(?:_?header)?|credential|assertion)$/i;
-const toldKey = ({ key, turns }) => `it reads ${key} from the request${turns ? ` and turns some callers away (${turns})` : ''}, and whether ${turns ? 'each wrong one is among them' : 'a wrong one is refused'} was not followed`;
+const toldKey = ({ key, turns }) => mayAsk(`it reads ${key} from the request${turns ? ` and turns some callers away (${turns})` : ''}, and whether ${turns ? 'each wrong one is among them' : 'a wrong one is refused'} was not followed`);
 function sentKey(follow, home, route) {
   const stages = stagesOf(follow, home, route);
   const turns = () => { for (const { r: { handler: { from, to } }, ctx: { file, tokens } } of stages) for (let i = from; i <= to; i++) if (isName(tokens[i], 'throw') && isName(tokens[i + 1], 'new') && isName(tokens[i + 2], ['UnauthorizedException', 'ForbiddenException'])) return `${file}:${tokens[i].line}`; return null; };
@@ -173,7 +174,7 @@ function sentKey(follow, home, route) {
 // Why a NestJS route that seems to ask nobody may turn some away after all, or null.
 export function mayTurnAway(follow, home, route) {
   const guard = route.guard?.marks.find((m) => /Guard$/.test(m) && !/throttl|limit/i.test(m));
-  if (guard) return `${guard} runs before it, and whom it lets through was not followed`;
+  if (guard) return mayAsk(`${guard} runs before it, and whom it lets through was not followed`);
   // The first password of an account has nothing to be wrong against.
   const key = /set-?up|sign-?_?up|regist(?:er|ration)/i.test(route.path) ? null : sentKey(follow, home, route);
   return key ? toldKey(key) : null;
@@ -276,7 +277,7 @@ const asksElsewhere = (follow, reach) => reach.lost.some((c) => c.name === 'fetc
 
 const refusalIn = (reach) => {
   for (const { ctx, range } of reach.bodies) for (const t of ctx.tokens.slice(range[0], range[1] + 1)) {
-    if (t.type === 'num' && /^40[13]$/.test(t.value) || t.type === 'name' && /^(?:Unauthorized|Forbidden)(?:Exception|Error)$/.test(t.value)) return `${ctx.file}:${t.line} answers ${/^(?:401|Un)/.test(t.value) ? 401 : 403}`;
+    if (t.type === 'num' && /^40[13]$/.test(t.value) || t.type === 'name' && /^(?:Unauthorized|Forbidden)(?:Exception|Error)$/.test(t.value)) return answersWith(ctx.file, t.line, /^(?:401|Un)/.test(t.value) ? 401 : 403);
   }
   return null;
 };

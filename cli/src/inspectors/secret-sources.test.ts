@@ -82,6 +82,10 @@ describe('what is passed on of a run that read them', () => {
     expect(got).toMatchObject({ status: 'findings', counts: { medium: 1 }, partial: expect.stringContaining('could not judge everything') });
   });
 
+  it('keeps what it could do to people, so it stands in its place in the report', () => {
+    expect(both(of([]), of([f('src/rotate-secret.ts', { harm: 'down' })])).findings.map((x) => x.harm)).toEqual(['down']);
+  });
+
   it('keeps the words of the run with them closed, and drops what that one was wrong about', () => {
     const plain = { ...f('src/pay.ts'), message: 'said without them' };
     const got = both(of([plain, { ...plain, line: 9 }], { partial: 'src/rotate-secret.ts could not be read' }), of([f('src/pay.ts')]));

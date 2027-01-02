@@ -22,6 +22,7 @@ import { Component, type ReactNode, useCallback, useContext, useEffect, useMemo,
 import type { Brain } from '../brain/brain.js';
 import { revoke, savedCredential } from '../auth/chatgpt.js';
 import { provider, type ProviderId, PROVIDERS } from '../brain/providers.js';
+import { NO_MODEL } from '../brain/no-model.js';
 import { resumeBrain } from '../brain/resume.js';
 import type { BrainChoice } from '../config/store.js';
 import { isTrusted, trust } from '../config/trust.js';
@@ -59,7 +60,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 // Shown under the working line when nothing on the screen calls for a tip of its own; one a turn.
 const TIPS = ['Start a message with ! to run a shell command yourself', 'Keep typing: a message sent now waits its turn', '/permissions lists what runs without asking this session'];
 const providerName = (choice: Exclude<BrainChoice, { kind: 'local' }>) =>
-  choice.kind === 'chatgpt' ? 'ChatGPT plan' : choice.kind === 'claude-code' ? 'Claude Code' : (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider);
+  choice.kind === 'none' ? 'nothing: /model connects a model' : choice.kind === 'chatgpt' ? 'ChatGPT plan' : choice.kind === 'claude-code' ? 'Claude Code' : (PROVIDERS.find((p) => p.id === choice.provider)?.name ?? choice.provider);
 
 type LocalChoice = Extract<BrainChoice, { kind: 'local' }>;
 // back: the brain in use when the person chose another provider from /model, kept until they pick one.
@@ -181,6 +182,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         const config = services.config.read();
         const brain = talking.current;
         if ((config.agent !== undefined && !always) || !brain || !config.brain) return undefined;
+        if (config.brain.kind === 'none') return { kind: 'none' };
         if (config.brain.kind === 'claude-code') return { kind: 'agent', agent: 'claude' };
         if (config.brain.kind === 'local') return { kind: 'talks-only', name: modelName(brain.model) };
         return { kind: 'brain', name: modelName(brain.model), brain };
@@ -297,7 +299,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     const stopped = stoppedJobs.current ? [{ text: `Stopped ${plural(stoppedJobs.current, 'background job')}`, dim: true }] : [];
     if (!convo.messages.current.length) return { lines: stopped };
     const n = sentHere.current;
-    const model = stage.name === 'chat' ? modelName(stage.brain.model) : undefined;
+    const model = stage.name === 'chat' && stage.brain.provider !== NO_MODEL ? modelName(stage.brain.model) : undefined;
     const summary = n ? `${plural(n, 'message')}${model ? ` with ${model}` : ''} · ${duration(Date.now() - startedAt.current)}` : 'No new messages.';
     return { lines: [{ text: summary, dim: true }, ...stopped, { text: 'Resume with trimates --continue' }] };
   };
@@ -415,7 +417,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     services.config.write(choice === 'same' ? rest : { ...rest, agent: choice });
     setAgentChoice(choice);
     // Picking an agent never changes who the person talks to; it says so, since the footer names only the model.
-    const talking = stage.name === 'chat' ? ` You're still talking to ${modelName(stage.brain.model)}.` : '';
+    const talking = stage.name === 'chat' && stage.brain.provider !== NO_MODEL ? ` You're still talking to ${modelName(stage.brain.model)}.` : '';
     const off = choice === 'claude' && !services.claudeCode;
     convo.append({ kind: 'note', text: choice === 'none' ? 'No coding agent now: runs only report.' : choice === 'same' ? 'What you talk to writes the fixes too.' : off ? `${CLAUDE_CODE_OFF} Your choice is saved; a run that fixes will ask whether the model you talk to can write the fixes instead.` : `${AGENTS[choice].name} will write the fixes.${talking}` });
   };
@@ -426,6 +428,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     const shown = cwd === home || cwd.startsWith(`${home}/`) ? `~${cwd.slice(home.length)}` : cwd;
     if (stage.name !== 'chat') return { folder: shown };
     const choice = services.config.read().brain;
+    if (stage.brain.provider === NO_MODEL) return { model: 'no model', folder: shown };
     const where = choice?.kind === 'local' ? (SERVER_NAMES[choice.server as ServerKind] ?? choice.server) : choice ? providerName(choice) : undefined;
     return { ...(where ? { where } : {}), model: modelName(stage.brain.model), folder: shown };
   }, [stage, cwd, services.config]);
@@ -472,7 +475,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         return true;
       }
       case '/model':
-        setPicking(true);
+        // No provider to list models of: the choice of one comes first.
+        if (brain.provider === NO_MODEL) setStage({ name: 'setup', back: brain });
+        else setPicking(true);
         return true;
       case '/agent':
         setPickingAgent(true);
@@ -554,6 +559,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
 
   const agentStatus = (): string => {
     if (agentChoice === 'none') return 'none';
+    if (agentChoice === 'same' && services.config.read().brain?.kind === 'none') return 'none: fixes need a model (/model) or a coding agent (/agent)';
     if (agentChoice === 'same') return services.config.read().brain?.kind === 'local' ? 'none: a local model only talks (/agent or /model for fixes)' : 'the same as /model, for fixes';
     const name = AGENTS[agentChoice].name;
     if (agentChoice === 'claude' && !services.claudeCode) return `${name}, turned off in this version of Trimates`;
@@ -747,7 +753,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
       notes.push(`Disconnected from ${SERVER_NAMES[choice.server as ServerKind] ?? choice.server}`);
     } else if (choice?.kind === 'claude-code') {
       notes.push('Trimates no longer runs on Claude Code. Claude Code itself stays signed in: to sign it out, run claude and /logout there.');
-    } else notes.push('Nothing was signed in');
+    } else notes.push(choice?.kind === 'none' ? 'No model was connected' : 'Nothing was signed in');
     for (const text of notes) convo.append({ kind: 'note', text });
     setStage({ name: 'setup' });
   };
@@ -771,7 +777,7 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
     setPicking(false);
     if (model === brain.model) return;
     const config = services.config.read();
-    if (config.brain) services.config.write({ ...config, brain: { ...config.brain, model } });
+    if (config.brain && config.brain.kind !== 'none') services.config.write({ ...config, brain: { ...config.brain, model } });
     convo.append({ kind: 'note', text: `Now talking to ${modelName(model)}.` });
     setStage({ name: 'chat', brain: brain.withModel(model) });
   };
@@ -810,9 +816,9 @@ function Shell({ version, folder, services, resume = false, dev = false, onRepor
         <Setup
           services={services}
           {...(stage.restart ? { restart: stage.restart } : {})}
-          {...(stage.back ? { keep: { name: modelName(stage.back.model), back: () => setStage({ name: 'chat', brain: stage.back! }) } } : {})}
+          {...(stage.back ? { keep: { name: stage.back.provider === NO_MODEL ? 'going without one' : modelName(stage.back.model), back: () => setStage({ name: 'chat', brain: stage.back! }) } } : {})}
           onDone={(brain) => {
-            if (stage.back) convo.append({ kind: 'note', text: `Now talking to ${modelName(brain.model)}.${stillSignedIn(stage.was, services.config.read().brain)}` });
+            if (stage.back) convo.append({ kind: 'note', text: `${brain.provider === NO_MODEL ? 'No model now. /run still checks this folder.' : `Now talking to ${modelName(brain.model)}.`}${stillSignedIn(stage.was, services.config.read().brain)}` });
             setStage({ name: 'chat', brain });
           }}
         />

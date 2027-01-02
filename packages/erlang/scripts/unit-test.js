@@ -11,7 +11,8 @@ import { writeFileSync, mkdirSync, rmSync, readFileSync, cpSync, existsSync, sym
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { scan } from '../lib/erlang.js';
+import { CHECKS as EVERY_CHECK, namesOf, scan } from '../lib/erlang.js';
+import { harmOf, KINDS } from '../lib/harm.js';
 import { apply, syntaxErrors, fileOf } from '../lib/fix.js';
 import { describe, Plain } from '../lib/isolate.js';
 import * as TJ from '../lib/trace-judge.js';
@@ -2430,6 +2431,13 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   const f = FM.fitMargin([0.93], 0.9, false);
   const g = FM.fitMargin([0.89], 0.9, false);
   ok('fit margin in one trace run: the bar only, 0.93 an outlier, 0.89 a failure', f.ok && f.outliers.join() === '0' && !g.ok);
+}
+
+{
+  const all = EVERY_CHECK.flatMap(namesOf);
+  const none = all.filter((check) => !KINDS.includes(harmOf({ check })));
+  ok('harm: every check has a kind, so whoever orders reports can place each', all.length > 15 && !none.length);
+  ok('harm: what is only good practice is that in any check', harmOf({ check: 'no-timeout', erlang: { goodPractice: true } }) === 'practice');
 }
 
 console.log(failed ? `\n${failed} unit case(s) failed` : '\nevery unit case holds');

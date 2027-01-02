@@ -10,11 +10,11 @@ import { join } from 'node:path';
 import { isSettled } from './app/weigh.js';
 import { byHand } from './by-hand.js';
 import { leftOpen } from './open-part.js';
+import { meaningIn, partsOf, reword, say } from './said.js';
 
 // Of the reports read, how many were wrong, and what is open of one of them where
 // the check itself kept no reason. Said of the one finding, so it holds for each:
 // what was most often wrong in others is no reason to doubt this one.
-const reads = (f, re) => re.test(f.message);
 const DOWN = {
   'client-derived-value': [9, 11, () => 'whether whoever gets this far may choose it was not followed'],
   'cookie-flags': [12, 21, cookie],
@@ -23,7 +23,7 @@ const DOWN = {
   'dockerfile-copies-env': [16, 28, () => 'who can pull the image, and whether a value in that file opens anything, the code does not say'],
   'dynamic-eval': [26, 29, () => 'where the text comes from was not followed'],
   'html-sink': [57, 60, () => 'where the value comes from was not followed'],
-  'input-bounds': [50, 65, (f) => (reads(f, /\bthe schema at line\b/) ? 'whether a request is read with this schema, and what is done with the number, was not followed' : 'what is done with the number, and whether something further on refuses it, was not followed')],
+  'input-bounds': [50, 65, (f) => (meaningIn('unnamed-schema', f.message) ? 'whether a request is read with this schema, and what is done with the number, was not followed' : 'what is done with the number, and whether something further on refuses it, was not followed')],
   'live-key-in-tests': [8, 13, () => 'a made-up key can look just like this, and only the one who issued it can tell'],
   'mass-assignment': [12, 15, () => 'which of the fields the table takes, and whether a caller gains by one of them, was not followed'],
   'missing-package': [40, 60, () => 'whether the name is found in another way where this is built was not followed'],
@@ -39,11 +39,11 @@ const DOWN = {
 };
 // Each flag that is missing counts only together with something the code of the app does not show.
 function cookie(f) {
-  const lacks = / without ([^.:]*)/.exec(f.message)?.[1] ?? '';
+  const lacks = meaningIn('cookie-lacks', f.message) ?? {};
   const needs = [
-    [/\bSecure\b(?!-)/.test(lacks.replace(/__\w+-/g, '')), 'whether the site is ever reached over plain HTTP'],
-    [/__Host-/.test(lacks), 'whether somebody else runs a page on a subdomain beside it'],
-    [/SameSite/.test(lacks), 'whether a browser that takes a cookie without SameSite for Lax is the only kind in use'],
+    [lacks.secure, 'whether the site is ever reached over plain HTTP'],
+    [lacks.prefix, 'whether somebody else runs a page on a subdomain beside it'],
+    [lacks.sameSite, 'whether a browser that takes a cookie without SameSite for Lax is the only kind in use'],
   ].filter(([is]) => is).map(([, says]) => says);
   return needs.length ? `${needs.length > 1 ? `${needs.slice(0, -1).join(', ')} and ${needs.at(-1)}` : needs[0]}, which is what would make it count, the code does not say` : 'whether a proxy in front of the app adds what is missing the code does not say';
 }
@@ -101,7 +101,7 @@ export function turnDown(f, root = null) {
   if (f.severity === 'info') return f;
   if (PRACTICE.has(f.check)) {
     f.severity = 'info';
-    f.message = `Good practice, not a problem: ${f.message}`;
+    say(f, [['lead', 'Good practice, not a problem: '], ...partsOf(f)]);
     f.kerckhoffs = { ...f.kerckhoffs, goodPractice: true };
     return f;
   }
@@ -113,7 +113,7 @@ export function turnDown(f, root = null) {
   if (open) {
     const { seen, harm } = wordsOf(f) ?? {};
     const why = reasonOf(f) ?? open(f);
-    if (seen) f.message = seen;
+    if (seen) reword(f, seen);
     return leftOpen(f, why, harm);
   }
   if (f.check === 'secret-in-repo') return doubtOfKept(f);

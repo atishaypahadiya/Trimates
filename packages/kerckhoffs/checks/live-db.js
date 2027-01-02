@@ -12,6 +12,7 @@ import { read as readMigrations } from '../lib/migrations.js';
 import { lex } from '../lib/sql.js';
 import { quoteIdent } from '../lib/pgwire.js';
 import { rollbackUnsafe, touches } from '../lib/rollback.js';
+import { reword } from '../lib/said.js';
 
 const older = (functions) => [...functions].map(([id, f]) => [id, { ...f, older: true }]);
 const TIMED_OUT = ['57014', '55P03'];
@@ -1128,7 +1129,7 @@ export function settle(f, { merged = null, entry = null, attempts = null, skippe
       ? `${entry.why}${guard.length ? `, and every attempt on it was refused with a permission error (42501) in a transaction that was rolled back` : ''}`
       : `the database refused every attempt with a permission error (42501), in transactions that were rolled back (${own.map((a) => shown(k, a)).join('; ')})`;
     k.liveDb.contradicts = true;
-    f.message = [f.message, reset, standing(why)].filter(Boolean).join(' ');
+    reword(f, [f.message, reset, standing(why)].filter(Boolean).join(' '));
     return why;
   }
   const said = [];
@@ -1140,9 +1141,9 @@ export function settle(f, { merged = null, entry = null, attempts = null, skippe
   const confirmed = Boolean(merged) && (own.length === 0 || own.some((a) => a.outcome === 'allowed'));
   if (weighty && !confirmed) {
     const reasons = [entry?.why, ...guard.filter((a) => !clean(a)).map((a) => told(k, a)), ...(quiet ? targets.filter((t) => !t.attempts.length).map((t) => t.untried) : [])].filter(Boolean);
-    f.message = [f.message, reset, ...said, undecided(reasons.join('; ') || 'no attempt settled it')].filter(Boolean).join(' ');
+    reword(f, [f.message, reset, ...said, undecided(reasons.join('; ') || 'no attempt settled it')].filter(Boolean).join(' '));
     return null;
   }
-  f.message = [f.message, timedOutSaid(own), reset, ...said].filter(Boolean).join(' ');
+  reword(f, [f.message, timedOutSaid(own), reset, ...said].filter(Boolean).join(' '));
   return null;
 }

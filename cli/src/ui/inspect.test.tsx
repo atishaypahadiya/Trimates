@@ -337,8 +337,8 @@ describe('a Kerckhoffs scan of a repository with a .env committed', () => {
     git('add', '.env');
     git('commit', '-qm', 'init');
     const report = report1([
-      { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe} in STRIPE_SECRET_KEY, and the file is committed.`, kerckhoffs: { basis: 'value', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', test: false, prefix: 'sk_live_', length: stripe.length } } },
-      { check: 'secret-in-repo', severity: 'warning', file: '.env', line: 2, message: `.env:2 sets DATABASE_URL to ${url}, and the file is committed.`, kerckhoffs: { basis: 'name', variable: 'DATABASE_URL' } },
+      { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe} in STRIPE_SECRET_KEY, and the file is committed.`, kerckhoffs: { basis: 'value', stands: 'committed', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', test: false, prefix: 'sk_live_', length: stripe.length } } },
+      { check: 'secret-in-repo', severity: 'warning', file: '.env', line: 2, message: `.env:2 sets DATABASE_URL to ${url}, and the file is committed.`, kerckhoffs: { basis: 'name', stands: 'committed', variable: 'DATABASE_URL' } },
     ]);
     const fake = fakeInspector(mkdtempSync(join(dir, `fake-${n++}-`)), { report, exit: 1, lines: [`error   secret-in-repo  .env:1  .env:1 holds ${stripe}`, `warning secret-in-repo  .env:2  DATABASE_URL is ${url}`, `connected to ${url} as ${password}`] });
     const script: FakeBrainScript = { replies: [[{ tool: 'run_inspector', input: { inspector: 'kerckhoffs' } }], ['Kerckhoffs found a live Stripe key committed in .env.']] };

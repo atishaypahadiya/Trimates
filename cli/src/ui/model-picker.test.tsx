@@ -124,7 +124,7 @@ describe('/model', () => {
     await say(r, '/model');
     expect(await at(r, (f) => f.includes(PICKER) && /❯ qwen3:8b/.test(f), DOWN)).not.toContain('nomic-embed-text');
     await at(r, /❯ llama3\.2:3b/, '\r');
-    await shows(r, () => s.config.read().brain?.model === 'llama3.2:3b');
+    await shows(r, () => (s.config.read().brain as typeof local).model === 'llama3.2:3b');
     expect(s.config.read().brain).toEqual({ ...local, model: 'llama3.2:3b' });
   }, SCREEN_TEST_MS);
 });

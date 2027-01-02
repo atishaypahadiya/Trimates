@@ -5,6 +5,7 @@
 import { DB, dataOp, find, opens } from './judge.js';
 import { HARMLESS, WORKS_OUT, specOf } from './known.js';
 import { SIGN_IN, UNDEF, chain, isStr, reaches, seeks, settled, shape } from './values.js';
+import { bindingTakes, codeElsewhere, handedGives, handedTakes, packageGives, packageTakes } from '../sentences.js';
 
 // Packages whose calls work on what they are given and reach nothing outside.
 // A model answers what it is asked, and what that costs is costly-unlimited's to say.
@@ -85,7 +86,7 @@ export function unread(e, asks) {
   if (v.missing && v.recv && !v.recv.call && TEXT.test(v.name ?? '')) return null;
   // response.text(), of whatever answered: what was already sent is read.
   if (!asks && v.recv && !v.args?.length && /^(?:text|json|clone|arrayBuffer|blob|formData)$/.test(v.name ?? '')) return null;
-  if (v.missing) return `what ${nameOf(v)}() does (${e.file}:${e.line}) could not be followed: its code is not in the project`;
+  if (v.missing) return codeElsewhere(nameOf(v), e.file, e.line);
   const spec = specOf(v);
   // request.log.info({ url: request.url }) keeps an address, and asks nothing of it.
   if (LOGS.test(v.name ?? '') && chain(v).some((l) => /^(?:log|logger)$/i.test(l.name ?? ''))) return null;
@@ -93,7 +94,7 @@ export function unread(e, asks) {
   // fetch(USERS_API + id, { method: 'DELETE' }): what the other service does with it is out of sight.
   if (!spec && v.name === 'fetch' && !v.recv && !asks) return sendsOn(v) ? `what is changed by the ${sendsOn(v)} sent at ${e.file}:${e.line} is up to the service it goes to` : null;
   // rm('/data/uploads'), client.flushAll(): nothing of the request in it, and a change all the same.
-  if (ofBinding(v)) return asks ? (says(v) ? `what ${nameOf(v)}() of ${chain(v)[1].name} does with what it is sent (${e.file}:${e.line}) is up to who takes it` : null) : ASKS.test(v.name ?? '') && v.name !== 'fetch' ? null : `what ${nameOf(v)}() of ${chain(v)[1].name} does (${e.file}:${e.line}) is up to who takes it`;
+  if (ofBinding(v)) return asks ? (says(v) ? bindingTakes(nameOf(v), chain(v)[1].name, e.file, e.line) : null) : ASKS.test(v.name ?? '') && v.name !== 'fetch' ? null : `what ${nameOf(v)}() of ${chain(v)[1].name} does (${e.file}:${e.line}) is up to who takes it`;
   if (ofRuntime(v) && !asks) return `what ${chain(v).map((l) => l.name).join('.')}() changes on the machine it runs on (${e.file}:${e.line}) is not known here`;
   // db.transaction().execute(fn): nothing happens before execute(), whose body is followed.
   if (/^kysely(?:$|\/)/.test(spec ?? '') && (v.name === 'transaction' && !v.args?.length || v.name === 'execute' && v.recv?.name === 'transaction' && settled(v.args?.[0] ?? UNDEF).k === 'fn')) return null;
@@ -121,9 +122,8 @@ export function unread(e, asks) {
   if (v.made || !asks && ASKS.test((v.name ?? '').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())) && !(INERT.test(spec) && ACTS.test(v.name))) return null;
   const whole = cutFrom(v);
   const made = HANDS_OUT.test(spec) && chain(whole ?? v).length > 2;
-  if (whole) return `what ${nameOf(whole)}()${made ? '' : ` of ${spec}`} gives back was not followed${made ? ` (${spec} hands out the object it is called on)` : ''}, and ${nameOf(v)}() (${e.file}:${e.line}) takes a part of it`;
-  if (made) return `what ${nameOf(v)}() does with what it is sent (${e.file}:${e.line}) was not followed: ${spec} hands out the object it is called on`;
-  return `what ${nameOf(v)}() of ${spec} does with what it is sent (${e.file}:${e.line}) is not known here`;
+  if (whole) return (made ? handedGives : packageGives)(nameOf(whole), spec, `, and ${nameOf(v)}() (${e.file}:${e.line}) takes a part of it`);
+  return (made ? handedTakes : packageTakes)(nameOf(v), spec, e.file, e.line);
 }
 
 // leftOver(trace, past): the first thing the route does that no check looked

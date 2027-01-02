@@ -481,7 +481,7 @@ export function run(root, { handlers: brief = [] } = {}) {
         : guided([node], `Set ${missing.join(' and ')} in this ${kind}'s config.`);
     const name = symbolAt(node);
     const what = [query === 'absent' ? 'no statement_timeout or query_timeout, so a slow query can run forever' : null, connect === 'absent' ? (kind === 'Pool' ? 'no connectionTimeoutMillis, so waiting for a free connection can last forever' : 'no connectionTimeoutMillis, so connecting can wait forever') : null].filter(Boolean);
-    add(make(node, 'pg', 'error', `The pg ${kind}${name ? ` ${name}` : ''} sets ${what.join(', and ')}; pg's default for each is no timeout.`, fix));
+    add(make(node, 'pg', 'error', `The pg ${kind}${name ? ` ${name}` : ''} sets ${what.join(', and ')}; pg's default for each is no timeout.`, fix, { lacks: missing }));
   }
 
   // -- mail --
@@ -608,7 +608,7 @@ export function run(root, { handlers: brief = [] } = {}) {
       detection: ['static'],
       rules: RULES,
       where: { locations: f.locations },
-      extension: { strength: STRENGTH, client: f.client, ...(f.extra.unresolved ? { unresolved: true } : {}), ...(f.extra.calls ? { calls: f.extra.calls } : {}), fix: f.fix },
+      extension: { strength: STRENGTH, client: f.client, ...(f.extra.lacks ? { lacks: f.extra.lacks } : {}), ...(f.extra.unresolved ? { unresolved: true } : {}), ...(f.extra.calls ? { calls: f.extra.calls } : {}), fix: f.fix },
     });
     if (f.doubt) doubts.set(made.fingerprint, f.doubt);
     return made;

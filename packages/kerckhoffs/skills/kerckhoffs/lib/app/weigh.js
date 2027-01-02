@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { projectOf } from '../refs.js';
+import { doubted, put, undoubted } from '../said.js';
 import { currentScan } from '../scope.js';
 import { apps } from './index.js';
 
@@ -72,20 +73,20 @@ export const isSettled = (f) => settled.has(f);
 // doubt: what this one finding is unsure of, in a check that is sure enough;
 // false where the code settles it in a check that otherwise is not.
 export function weigh(framework, f, doubt = null) {
-  if (framework && placeless(f)) f.message += ' The code that mounts its router was not reached, so there may be more in front of this address.';
+  if (framework && placeless(f)) put(f, ' The code that mounts its router was not reached, so there may be more in front of this address.');
   const stray = framework ? null : unreached(f);
   if (!framework && !stray) return f;
   const why = stray ? UNREACHED : doubt === false ? null : doubt ?? UNSURE[f.check];
   if (!why) { settled.add(f); return f; }
   f.severity = 'info';
-  f.message = `Check by hand: ${f.message} This is not counted as a problem: ${why}.`;
+  doubted(f, why);
   f.kerckhoffs.byHand = { framework: framework ?? stray, why };
   return f;
 }
 
 // Seen on the running app: no longer in doubt.
 export function assure(f) {
-  f.message = f.message.replace(/^Check by hand: /, '').replace(/ This is not counted as a problem: [^]*$/, '');
+  undoubted(f);
   delete f.kerckhoffs.byHand;
   delete f.kerckhoffs.aside;
 }

@@ -5,6 +5,7 @@
 import { settled } from './values.js';
 import { HARMLESS, specOf } from './known.js';
 import { find } from './judge.js';
+import { because, means } from '../said.js';
 
 const BUILT_IN = /^(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|EvalError|URIError|AggregateError|DOMException|Object)$/;
 const LEAVES = new Set(['ReturnStatement', 'ThrowStatement', 'ContinueStatement', 'BreakStatement']);
@@ -130,11 +131,12 @@ export const FOR_ALL = /^(?:hono(?!\/client)(?:\/.*)?|@hono\/.*|fastify|@fastify
 // What a schema says of what it was given, which is the caller's own input
 // unless the try block has it read something else.
 export const SCHEMAS = /^(?:zod(?:\/.*)?|valibot|yup|joi|ajv(?:-.*)?|superstruct|arktype|@sinclair\/typebox(?:\/.*)?)$/;
+export const KEPT = because('schema', 'it is what a schema says of something the server keeps, which names its fields and may have a part of it');
 export function ofSchema(thrown) {
   const read = (thrown?.parsed ?? []).filter((p) => p.name === 'a schema');
   // Where all of it was read and no schema reads a thing, none can fail there.
-  if (!read.length && (!thrown || thrown.lost.size || stranger(thrown.outside.keys()))) return 'it is what a schema says, and no schema was seen to read what the caller sent there';
-  return read.some((p) => p.from.has('server')) ? 'it is what a schema says of something the server keeps, which names its fields and may have a part of it' : read.some((p) => p.from.has('unknown')) ? 'it is what a schema says of something, and whether that is what the caller sent was not seen' : safe('schema-of-the-callers-input', read[0]?.node ?? null);
+  if (!read.length && (!thrown || thrown.lost.size || stranger(thrown.outside.keys()))) return because('schema', 'it is what a schema says, and no schema was seen to read what the caller sent there');
+  return read.some((p) => p.from.has('server')) ? KEPT : read.some((p) => p.from.has('unknown')) ? because('schema', 'it is what a schema says of something, and whether that is what the caller sent was not seen') : safe('schema-of-the-callers-input', read[0]?.node ?? null);
 }
 // A text saying what is unsure of it, where that cannot be told.
 export function ownError(program, at, name, wraps, texts = [], thrown = null, named = NOTHING, part = 'message') {
@@ -883,7 +885,7 @@ export function wordsOf(thrown, cls, part) {
     const from = new Set([...(part === 'message' || own ? n.message : []), ...(part === 'json' || part === 'field' ? n.fields : [])]);
     if (from.has('secret')) return null;
     if (from.has('server')) doubt = 'the text is the project\'s own, and has something in it that came from a store or another service';
-    else if (from.has('unknown')) doubt ??= 'the text is the project\'s own, and where a part of it comes from was not seen';
+    else if (from.has('unknown')) doubt ??= because('part', 'the text is the project\'s own, and where a part of it comes from was not seen');
   }
   return doubt ?? safe(part === 'json' ? 'empty-as-json' : 'own-words', at ?? thrown.block);
 }
@@ -1014,12 +1016,14 @@ export function tryAround(program, at, name) {
   return null;
 }
 
+// One class of the project's whose errors may repeat a library's text.
+export const repeatsOne = (name) => { const rest = "repeats a library's text, and whether one of those reaches this answer was not seen"; return means('repeats', because('another', `some ${name} in this project ${rest}`), { name, rest }); };
 // Whether an error of a class, caught after what was read, may have been given
 // another's text: true, null, or a text saying why that is not known.
 export function given(thrown, name, wraps, cls = null) {
   if (!thrown) return wraps.has(name) || null;
   for (const c of thrown.made) for (let at = c; at; at = at.sup) if (cls ? at.node === cls.node : at.name === name) return true;
-  return thrown.lost.size && wraps.has(name) ? `some ${name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : null;
+  return thrown.lost.size && wraps.has(name) ? repeatsOne(name) : null;
 }
 
 // Whether what is named at an offset stands by itself as a value of the JSON

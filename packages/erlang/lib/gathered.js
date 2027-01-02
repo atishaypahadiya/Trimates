@@ -36,11 +36,12 @@ export function gathered(findings) {
     if (all.length < 2) continue;
     const [first, ...more] = all;
     const told = more.slice(0, TOLD).map(placed).join(', ');
+    const others = ` The same is so at ${more.length} more ${more.length === 1 ? 'place' : 'places'}: ${told}${more.length > TOLD ? ' and others, each named with this report' : ''}.`;
     const whole = {
       ...first,
-      message: `${first.message} The same is so at ${more.length} more ${more.length === 1 ? 'place' : 'places'}: ${told}${more.length > TOLD ? ' and others, each named with this report' : ''}.`,
+      message: `${first.message}${others}`,
       where: { ...first.where, locations: [...first.where.locations, ...more.map((f) => f.where.locations[0])], ...(all.some((f) => f.where.endpoints) ? { endpoints: all.flatMap((f) => f.where.endpoints ?? []) } : {}) },
-      erlang: { ...first.erlang, same: more.map((f) => ({ fingerprint: f.fingerprint, message: f.message, locations: f.where.locations, ...(f.where.endpoints ? { endpoints: f.where.endpoints } : {}), ...(f.erlang.fix ? { fix: f.erlang.fix } : {}) })) },
+      erlang: { ...first.erlang, says: { plain: first.message, others }, same: more.map((f) => ({ fingerprint: f.fingerprint, message: f.message, locations: f.where.locations, ...(f.where.endpoints ? { endpoints: f.where.endpoints } : {}), ...(f.erlang.fix ? { fix: f.erlang.fix } : {}) })) },
     };
     for (const f of all) instead.set(f, f === first ? whole : null);
   }

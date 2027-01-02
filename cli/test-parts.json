@@ -204,6 +204,7 @@
     "src/ui/typing-ahead.test.tsx",
     "src/ui/window.test.ts",
     "src/inspectors/design-secrets.test.ts",
-    "src/inspectors/design-harm.test.ts"
+    "src/inspectors/design-harm.test.ts",
+    "src/ui/setup/no-model.test.tsx"
   ]
 }

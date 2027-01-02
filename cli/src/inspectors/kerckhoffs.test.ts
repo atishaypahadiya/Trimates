@@ -26,8 +26,8 @@ const session = randomBytes(16).toString('hex');
 
 // A Kerckhoffs that slipped: its words quote the value, as its own check would refuse to.
 const slipped = report1([
-  { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe} in STRIPE_SECRET_KEY, and the file is committed.`, kerckhoffs: { basis: 'value', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', test: false, prefix: 'sk_live_', length: stripe.length } } },
-  { check: 'secret-in-repo', severity: 'warning', file: '.env', line: 2, message: `.env:2 sets SESSION_SECRET to ${session}, and the file is not committed yet, but no .gitignore rule keeps it out of the next git add.`, kerckhoffs: { basis: 'name', variable: 'SESSION_SECRET' } },
+  { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe} in STRIPE_SECRET_KEY, and the file is committed.`, kerckhoffs: { basis: 'value', stands: 'committed', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', test: false, prefix: 'sk_live_', length: stripe.length } } },
+  { check: 'secret-in-repo', severity: 'warning', file: '.env', line: 2, message: `.env:2 sets SESSION_SECRET to ${session}, and the file is not committed yet, but no .gitignore rule keeps it out of the next git add.`, kerckhoffs: { basis: 'name', stands: 'uncommitted', variable: 'SESSION_SECRET' } },
   { check: 'secret-in-history', severity: 'error', file: 'config/old.env', message: `A key ${stripe} was committed in a1b2c3d.`, kerckhoffs: { basis: 'value', secret: { issuer: 'stripe', kind: 'secret key', prefix: 'sk_live_', length: stripe.length } } },
   { check: 'rls-disabled', severity: 'error', file: 'supabase/migrations/001.sql', line: 2, message: 'Row-level security is off on public.payouts.' },
 ]);
@@ -178,7 +178,7 @@ describe('a Kerckhoffs scan of a project with secrets committed, through Trimate
     writeFileSync(join(project, 'src', 'pay.ts'), `${code}\n`);
     const report = report1(
       [
-        { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe}, and the file is committed.`, kerckhoffs: { basis: 'value', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', prefix: 'sk_live_', length: stripe.length } } },
+        { check: 'secret-in-repo', severity: 'error', file: '.env', line: 1, column: 19, message: `.env:1 holds ${stripe}, and the file is committed.`, kerckhoffs: { basis: 'value', stands: 'committed', variable: 'STRIPE_SECRET_KEY', secret: { issuer: 'stripe', kind: 'secret key', prefix: 'sk_live_', length: stripe.length } } },
         { check: 'secret-in-repo', severity: 'warning', file: '.env', line: 2, message: `.env:2 sets SESSION_SECRET to ${session}.`, kerckhoffs: { basis: 'name', variable: 'SESSION_SECRET' } },
         { check: 'secret-in-repo', severity: 'error', file: 'src/pay.ts', line: 1, column: code.indexOf(inCode) + 1, message: `src/pay.ts:1 holds ${inCode}.`, kerckhoffs: { basis: 'value', secret: { issuer: 'stripe', kind: 'secret key', prefix: 'sk_live_', length: inCode.length } } },
         // A finding about no secret that quotes one anyway: its words are kept, with every value in them hidden.
@@ -279,7 +279,7 @@ describe('a Kerckhoffs check that did not run', () => {
 
   it('takes a fault in many places apart, each in its own words, and counts it once', () => {
     const at = (file: string, message: string, more = {}) => ({ fingerprint: file, message, locations: [{ file, line: 4, column: 3 }], ...more });
-    const one = { specialist: 'kerckhoffs', check: 'error-detail', severity: 'warning', message: 'a.js tells. The same is so at 2 more places: b.js:4, c.js:4.', where: { locations: [{ file: 'a.js', line: 2 }, { file: 'b.js', line: 4 }] }, kerckhoffs: { same: [at('b.js', 'b.js tells.'), at('c.js', 'c.js tells.', { endpoints: [{ method: 'GET', route: '/c' }] })] } };
+    const one = { specialist: 'kerckhoffs', check: 'error-detail', severity: 'warning', message: 'a.js tells. The same is so at 2 more places: b.js:4, c.js:4.', where: { locations: [{ file: 'a.js', line: 2 }, { file: 'b.js', line: 4 }] }, kerckhoffs: { says: { plain: 'a.js tells.', others: ' The same is so at 2 more places: b.js:4, c.js:4.' }, same: [at('b.js', 'b.js tells.'), at('c.js', 'c.js tells.', { endpoints: [{ method: 'GET', route: '/c' }] })] } };
     const report = readReport(JSON.stringify({ schema: 'report/1', status: 'complete', findings: [one, { ...one, message: 'd.js tells.', where: { locations: [{ file: 'd.js', line: 1 }] }, kerckhoffs: {} }] }));
     if ('error' in report) throw new Error(report.error);
     expect(report.findings.map((f) => [f.file, f.line, f.message, f.routes, f.joined])).toEqual([
@@ -295,7 +295,7 @@ describe('a Kerckhoffs check that did not run', () => {
     const pin = (ghsa: string) => ({ advisory: { ghsa, package: 'next', version: '14.2.1' } });
     const own = 'package-lock.json:3 pins next 14.2.1, which GHSA-a covers.';
     for (const more of ['The table has 1 more advisory for the same pin: GHSA-b.', 'The table has 2 more advisories for the same pin: GHSA-b, GHSA-c. The table also covers axios 1.6.0 (package-lock.json:9) with 1 advisory.', 'The table also covers axios 1.6.0 (package-lock.json:9) with 1 advisory.']) {
-      const one = { specialist: 'kerckhoffs', check: 'dependency-advisory', severity: 'error', message: `${own} ${more}`, where: { locations: [{ file: 'package-lock.json', line: 3 }] }, kerckhoffs: { ...pin('GHSA-a'), same: [{ fingerprint: 'b', message: 'It is covered by GHSA-b.', locations: [{ file: 'package-lock.json', line: 3 }] }] } };
+      const one = { specialist: 'kerckhoffs', check: 'dependency-advisory', severity: 'error', message: `${own} ${more}`, where: { locations: [{ file: 'package-lock.json', line: 3 }] }, kerckhoffs: { ...pin('GHSA-a'), says: { plain: own, others: ` ${more}` }, same: [{ fingerprint: 'b', message: 'It is covered by GHSA-b.', locations: [{ file: 'package-lock.json', line: 3 }] }] } };
       const report = readReport(JSON.stringify({ schema: 'report/1', status: 'complete', findings: [one] }));
       if ('error' in report) throw new Error(report.error);
       expect(report.findings.map((f) => f.message)).toEqual([own, 'It is covered by GHSA-b.']);

@@ -176,7 +176,7 @@ export function withSecretSources({ folder, name, checks, shut, open }: { folder
       return [];
     }
     const title = titleOf(f.rule);
-    const own = { rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), message: `${title}. It shows once the files with "secret" in their path are read, so ${name}'s own words are left out: they could quote one.`, ...(f.look ? { look: f.look } : {}), ...(f.joined !== undefined ? { joined: group(f.joined) } : {}) };
+    const own = { rule: f.rule, severity: f.severity, ...(f.harm ? { harm: f.harm } : {}), file: f.file, ...(f.line ? { line: f.line } : {}), message: `${title}. It shows once the files with "secret" in their path are read, so ${name}'s own words are left out: they could quote one.`, ...(f.look ? { look: f.look } : {}), ...(f.joined !== undefined ? { joined: group(f.joined) } : {}) };
     added.push(own);
     return [own];
   });

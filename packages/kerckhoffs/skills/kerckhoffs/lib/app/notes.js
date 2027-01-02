@@ -3,27 +3,21 @@
 
 import { finding, fingerprint } from '../../core/finding.js';
 import { checked } from '../extension.js';
+import { meaning, meaningsIn } from '../said.js';
+import { ADDED_UNSEEN, addedUnseen } from '../sentences.js';
 import { standing, weights } from './judge.js';
 
 export const CHECK = 'routes-not-judged';
 const LISTED = 200;
 // Two checks ask whether a route is meant to be open: one says so for both.
 const OPEN = ['unauthenticated-write', 'deny-by-default'];
-const sameDoubt = (check, why) => OPEN.includes(check) && /^(?:its path says |anyone (?:may|can) )/.test(why);
-export const byDefault = (app) => `the Fastify app at ${app.file}:${app.line} has no error handler that was seen, so the message of an error that a route does not catch is sent to whoever asked`;
+const sameDoubt = (check, why) => OPEN.includes(check) && meaning('meant-open', why) !== null;
 // The reason without its places and names, so that routes held up by one thing
 // are one line: [cause, the package it is about].
 function causeOf(why) {
-  const of = why.match(/^what \S+\(\) of (\S+) does with what it is sent/)?.[1];
-  if (of) return ['what a package does with what it is sent is not known here', of];
-  const hands = why.match(/: (\S+) hands out the object it is called on$|\((\S+) hands out the object it is called on\)/);
-  if (hands) return ['what an object that a container hands out does was not followed', hands[1] ?? hands[2]];
-  const gave = why.match(/^what \S+\(\) of (\S+) gives back was not followed/)?.[1];
-  if (gave) return ['what a package gives back was not followed', gave];
-  return [why.replace(/^the Fastify app at \S+ has/, 'the app has').replace(/ \([^()\s]+:\d+\)/g, '').replace(/,? (?:at|from) [^\s,]+:\d+(?=[\s,)]|$)/g, '').replace(/ from line \d+/g, '')
-    .replace(/^\S+\(\) adds it to an app it is given, and nothing in the project was found to call \S+\(\)$/, 'a function adds it to an app it is given, and nothing was found to call that function')
-    .replace(/with what \S+:\d+ sends it/, 'with what it is sent')
-    .replace(/^what \S+\(\) does could/, 'what a call does could').replace(/in [\d,]+ ways/, 'in over a thousand ways')];
+  const known = [...meaningsIn('reason', why), ...meaningsIn('not-followed', why)].find((m) => m.at === 0);
+  if (known) return [known.cause, known.by];
+  return [why.replace(/ \([^()\s]+:\d+\)/g, '').replace(/,? (?:at|from) [^\s,]+:\d+(?=[\s,)]|$)/g, '').replace(/ from line \d+/g, '')];
 }
 
 export function gather(findings) {
@@ -63,6 +57,7 @@ export function gather(findings) {
     const files = new Set(list.filter((r) => !r.method && !r.path).map((r) => `${r.file}:${r.line}`)).size;
     const places = new Set(list.map((r) => `${r.method} ${r.path} ${r.file}:${r.line}`)).size;
     const at = (r) => `${[r.method, r.path].filter(Boolean).join(' ') || 'code outside any known route'} (${r.file}:${r.line}${standing.get(r) ? `, where ${standing.get(r)}` : ''})`;
+    const saidAt = (r) => (r.why === ADDED_UNSEEN && !standing.get(r) ? `${[r.method, r.path].filter(Boolean).join(' ') || 'code outside any known route'} ${addedUnseen(r.file, r.line)}` : `${at(r)}: ${r.why}`);
     const causes = new Map();
     for (const r of list) {
       const [cause, by = null] = causeOf(r.why);
@@ -75,11 +70,11 @@ export function gather(findings) {
     for (const c of causes.values()) c.look = c.all.map((r, i) => [r, i]).sort(([a, i], [b, j]) => (weights.get(b) ?? 0) - (weights.get(a) ?? 0) || i - j).slice(0, 3).map(([r]) => r);
     const lines = [...causes.values()].sort((a, b) => b.routes.size - a.routes.size);
     const few = (names) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
-    const line = (c) => (c.routes.size === 1 && places === 1 ? `${at(c.all[0])}: ${c.all[0].why}` : `${c.routes.size} ${c.all.some((r) => r.method || r.path) ? 'route' : 'place'}${c.routes.size === 1 ? '' : 's'}: ${c.by.size ? c.cause.replace('a package', few([...c.by])) : c.cause}, at ${[...c.routes].join(', ')}`);
+    const line = (c) => (c.routes.size === 1 && places === 1 ? saidAt(c.all[0]) : `${c.routes.size} ${c.all.some((r) => r.method || r.path) ? 'route' : 'place'}${c.routes.size === 1 ? '' : 's'}: ${c.by.size ? c.cause.replace('a package', few([...c.by])) : c.cause}, at ${[...c.routes].join(', ')}`);
     // Of many, a person is told how many and where to begin; the list is in the report, for whoever goes through them.
     const begin = [];
     for (const r of list.map((r, i) => [r, i]).sort(([a, i], [b, j]) => (weights.get(b) ?? 0) - (weights.get(a) ?? 0) || Boolean(b.method || b.path) - Boolean(a.method || a.path) || i - j).map(([r]) => r)) if (begin.length < 3 && !begin.some((b) => at(b) === at(r))) begin.push(r);
-    const told = places > 3 && lines.length === 1 ? `: ${lines[0].by.size ? lines[0].cause.replace('a package', few([...lines[0].by])) : lines[0].cause}. Look first at ${begin.map(at).join(', ')}` : places > 3 ? `, for ${lines.length} reasons. Look first at ${begin.map((r) => `${at(r)}: ${r.why}`).join('; ')}` : `: ${lines.map(line).join('; ')}`;
+    const told = places > 3 && lines.length === 1 ? `: ${lines[0].by.size ? lines[0].cause.replace('a package', few([...lines[0].by])) : lines[0].cause}. Look first at ${begin.map(at).join(', ')}` : places > 3 ? `, for ${lines.length} reasons. Look first at ${begin.map((r) => saidAt(r)).join('; ')}` : `: ${lines.map(line).join('; ')}`;
     const by = first.where.locations[0];
     // The two that are read and the rest are not the same silence.
     const all = !whole.length ? '' : ['Hono', 'Fastify'].includes(framework) ? `No ${framework} route was found in ${where}, so none was judged by ${whole.join(', ')}. ${by.file}:${by.line} depends on ${framework}: if that code serves requests, its routes stand somewhere this scan did not find them.`
