@@ -925,6 +925,26 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const before = await login((n) => (n < 9 ? [403, { error: 'csrf_invalid' }] : [429, {}]));
     ok('live: a limit that stands before the token is still met', before.probed[0].outcome === 'not-seen', JSON.stringify(before.probed));
     {
+      const out = join(UNIT, 'live-cookie-cleared');
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(out, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+      writeFileSync(join(out, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/about', (req, res) => res.send('hi'));\napp.get('/logout', (req, res) => res.send('bye'));\napp.listen(3000);\n");
+      const PAST = 'Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+      for (const [what, cookies, found] of [
+        ['one that is cleared as Fastify and Express do', { '/logout': [`sid=; Path=/; ${PAST}`] }, 0],
+        ['one that is cleared by Max-Age alone', { '/logout': ['sid=gone; Path=/; Max-Age=0'] }, 0],
+        ['one that is cleared by a date alone', { '/logout': [`sid=gone; Path=/; ${PAST}`] }, 0],
+        ['one that is set', { '/logout': ['sid=abc; Path=/'] }, 1],
+        ['one whose Max-Age outweighs a date in the past', { '/logout': [`sid=abc; Path=/; Max-Age=600; ${PAST}`] }, 1],
+        ['one that is cleared and then set in the same answer', { '/logout': [`sid=; Path=/; ${PAST}`, 'sid=abc; Path=/'] }, 1],
+        ['one that is cleared on one page and set on another', { '/about': [`sid=; Path=/; ${PAST}`], '/logout': ['sid=abc; Path=/'] }, 1],
+      ]) {
+        const own = createServer((q, r) => { q.resume(); r.writeHead(200, { 'content-type': 'text/html', ...(cookies[q.url] ? { 'set-cookie': cookies[q.url] } : {}) }); r.end('<p>x</p>'); });
+        await new Promise((up) => own.listen(0, '127.0.0.1', up));
+        const got = await probe(out, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['cookie-flags'], env: {} });
+        await new Promise((down) => own.close(down));
+        ok(`live: cookie-flags ${found ? 'tells of' : 'says nothing of'} ${what}`, got.findings.length === found, JSON.stringify(got.findings.map((f) => f.message.slice(0, 120))));
+      }
       const many = join(UNIT, 'live-page-order');
       mkdirSync(many, { recursive: true });
       writeFileSync(join(many, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28"}}\n');

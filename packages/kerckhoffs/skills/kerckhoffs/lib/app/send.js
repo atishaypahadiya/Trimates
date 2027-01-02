@@ -114,9 +114,17 @@ const ONE_INSERT = new RegExp(`^\\s*insert\\s+(?:(?:or\\s+)?ignore\\s+)?into\\s+
 const COMPUTES = /^(?:Date|now|toISOString|getTime|randomUUID|String|Number|Boolean|trim|toLowerCase|toUpperCase|toString)$/;
 const READS_ENV = /^(?:zod|valibot|envalid|dotenv|@t3-oss\/env-\w+|(?:node:)?crypto|nanoid|uuid)$/;
 const foreign = (n) => !!n.tagged || (n.ext ? !READS_ENV.test(n.ext.spec ?? '') : !!n.call && !COMPUTES.test(n.name ?? ''));
+// What a schema read from the app's own environment is a setting, whatever its
+// checks compute: they ran as the app started. A query made in one is none.
+const READS = /^(?:safe)?parse(?:Async)?$/i;
+const isSetting = (v) => {
+  let q = v;
+  while (q?.k === 'x' && !q.call && q.recv) q = settled(q.recv);
+  return q !== v && q?.k === 'x' && !!q.call && READS.test(q.name ?? '') && READS_ENV.test(q.ext?.spec ?? '') && q.args?.length === 1 && !!settled(q.args[0]).env && !find(q, (w) => !!w.tagged);
+};
 // Prisma reads an object within a row as writes to other tables, so a field
 // there must be known to be none.
-const plainField = (v, prisma) => alts(settled(v)).every(({ v: w }) => { const q = settled(w); return q.k === 'c' || q.k === 'x' && !foreign(q) && !find(q, foreign) && (!prisma || !q.ext && (!q.call || COMPUTES.test(q.name ?? ''))); });
+const plainField = (v, prisma) => alts(settled(v)).every(({ v: w }) => { const q = settled(w); return q.k === 'c' || q.k === 'x' && (isSetting(q) || !foreign(q) && !find(q, foreign)) && (!prisma || !q.ext && (!q.call || COMPUTES.test(q.name ?? ''))); });
 const declared = (v) => v.k === 'x' && !!v.call && /(?:Table|table|collection|model)$/.test(v.name ?? '');
 function plainRows(op) {
   const rows = op.rows.map(settled).filter((v) => !declared(v));
