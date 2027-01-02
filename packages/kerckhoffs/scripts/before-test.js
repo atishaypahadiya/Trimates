@@ -308,7 +308,7 @@ onlyOf('the others only written down', "    if (!(error instanceof BerthFull)) c
 const tagged = reported({ react: '19.0.0' }, { 'src/Notice.tsx': 'export function Notice({ text }: { text: string }) {\n  return <p dangerouslySetInnerHTML={{ __html: text }} />;\n}\n', 'src/page.astro': "---\nimport { Notice } from './Notice';\n---\n<Notice\n  client:load\n  text=\"\"\n/>\n" }, 'html-sink')[0]?.message ?? 'nothing';
 is('a page whose tag ends its line is told as well', /who calls Notice was not followed, and its name stands at src\/page\.astro:4/.test(tagged), tagged);
 // The same, in a function that is handed the error beside other things.
-const handed = (body, says) => {
+const saidOf = (body, says) => {
   const dir = mkdtempSync(join(tmpdir(), 'before-'));
   try {
     const text = body.join('\n'); writeFileSync(join(dir, 'told.js'), text);
@@ -320,7 +320,7 @@ const handed = (body, says) => {
 };
 const CAN = 'berth-scan is used on these routes, and whether an error of it that has a status can get here was not followed. If an error of a database or a library gets here it is a problem: its text can name tables, files or queries. Log that on the server, and answer with a message of your own.';
 const SAYS = 'what err.message says was not seen. If it repeats what a database or a library said, it is a problem: that can name tables, files or queries. Log that on the server, and answer with a message of your own.';
-const toldOf = (name, yes, body, says = CAN) => { const t = handed(body, says); is(`${name}: ${yes ? 'the report says which errors get there' : 'the old words stay'}`, /gets to this line \(told\.js:\d+\)/.test(t) === yes, t); };
+const toldOf = (name, yes, body, says = CAN) => { const t = saidOf(body, says); is(`${name}: ${yes ? 'the report says which errors get there' : 'the old words stay'}`, /gets to this line \(told\.js:\d+\)/.test(t) === yes, t); };
 toldOf('the status of the answer', false, ['function tell(res, err) {', '  if (res.statusCode < 500) {', '    res.json({ error: err.message });', '  }', '}']);
 toldOf('the class of the answer', false, ['function tell(res, err) {', '  if (res instanceof Response) {', '    res.json({ error: err.message });', '  }', '}'], SAYS);
 toldOf('the status of the error, handed second', true, ['function tell(res, err) {', '  if (err.statusCode < 500) {', '    res.json({ error: err.message });', '  }', '}']);
