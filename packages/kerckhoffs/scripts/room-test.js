@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { scan, scanLive } from '../bin/kerckhoffs.js';
 import { apps, followings } from '../lib/app/index.js';
 import { judgeApps } from '../lib/app/judge.js';
-import { giveTime, NoRoom } from '../lib/room.js';
+import { FOLLOWING, giveTime, noTime, NoRoom, PROBING, timeFor } from '../lib/room.js';
 import { Binary, perFile } from '../lib/isolate.js';
 import { currentScan, enter, leave } from '../lib/scope.js';
 
@@ -82,6 +82,9 @@ try {
   const unasked = await gone(70, () => scanLive(dir, 'http://127.0.0.1:9', { env: {}, only: ['csp-missing', 'error-detail'] }));
   is('no request is sent once the time for them is over, and the routes left are counted', /live: no time was left to ask \d+ routes?, so/.test(unasked.reason) && !/ECONNREFUSED/.test(unasked.reason) && unasked.kerckhoffs.live.requests === 0, unasked.reason?.slice(0, 500));
   is('each route not asked is listed, and a page with them', unasked.kerckhoffs.left?.only === true && unasked.kerckhoffs.left.routes.some((r) => r.method === 'GET' && r.path === '/'), JSON.stringify(unasked.kerckhoffs.left)?.slice(0, 300));
+  const shares = (ago, requestsOnly) => { giveTime(100, performance.now() - ago * 1000, requestsOnly); try { return [noTime(FOLLOWING), noTime(PROBING), timeFor(PROBING, 20000)]; } finally { giveTime(null); } };
+  is('requests alone may have the time that the checks would need', String(shares(70, true)) === 'false,false,true' && String(shares(70, false)) === 'true,true,false', `${shares(70, true)} ${shares(70, false)}`);
+  is('and they end, with every wait for a limit, before the run does', String(shares(80, true)) === 'false,false,false' && String(shares(96, true)) === 'true,true,false', `${shares(80, true)} ${shares(96, true)}`);
   const cli = (...more) => spawnSync(process.execPath, [new URL('../bin/kerckhoffs.js', import.meta.url).pathname, join(dir, 'nothing-here'), '--out', join(dir, 'r.json'), ...more], { encoding: 'utf8' });
   is('--time takes whole seconds from 10', ['', '9', '-5', '10.5', '1e3', '86401'].every((t) => cli('--time', t).status === 64) && cli('--time').status === 64 && cli('--time', '10').status === 2, `${cli('--time', '10').status}`);
   // Whoever scans twice in one process has both readings in it, one after the other.

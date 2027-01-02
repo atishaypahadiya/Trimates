@@ -17,11 +17,13 @@ export const CHECKING = 0.9;
 // left after the checks is for writing the report.
 export const PROBING = 0.65;
 const SHARES = { [FOLLOWING]: 0.45, [PROBING]: PROBING, [CHECKING]: 0.92 };
+// With --requests-only no check comes after the requests, so they may have its time.
+const REQUESTS_ONLY = { [FOLLOWING]: 0.85, [PROBING]: 0.95, [CHECKING]: 1 };
 let given = null;
-export const giveTime = (seconds, from = performance.now()) => { given = seconds === null ? null : { from, ms: seconds * 1000 }; };
-export const noTime = (share) => given !== null && performance.now() - given.from >= SHARES[share] * given.ms;
+export const giveTime = (seconds, from = performance.now(), requestsOnly = false) => { given = seconds === null ? null : { from, ms: seconds * 1000, shares: requestsOnly ? REQUESTS_ONLY : SHARES }; };
+export const noTime = (share) => given !== null && performance.now() - given.from >= given.shares[share] * given.ms;
 // Whether waiting this long leaves that share its time.
-export const timeFor = (share, ms) => given === null || performance.now() - given.from + ms < SHARES[share] * given.ms;
+export const timeFor = (share, ms) => given === null || performance.now() - given.from + ms < given.shares[share] * given.ms;
 // A check is stopped for time, and what joins the findings afterwards is not.
 let checking = false;
 export const inCheck = (fn) => { checking = true; try { return fn(); } finally { checking = false; } };

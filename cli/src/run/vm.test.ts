@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { findLimactl, kerckhoffsTool, LAUNCHER, runInVm, vmUnavailable } from './vm.js';
+import { findLimactl, kerckhoffsTool, LAUNCHER, PROBE_SECONDS, runInVm, vmUnavailable } from './vm.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-vm-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -106,7 +106,7 @@ describe('running a copy in the VM', () => {
 
   it('writes the recipe it was given, with the probe as Kerckhoffs on the copy and its address', async () => {
     await run(`echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`);
-    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: ['/'], egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only'] });
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: ['/'], egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only', '--time', '570'] });
   });
 
   it("gives the VM the project's own checks with their time, and reads back only whether each ran and passed", async () => {
@@ -306,6 +306,10 @@ esac
 });
 
 describe('whether a copy can be run here', () => {
+  it('has the live check stop by itself before the VM ends it', () => {
+    const end = /timeout --kill-after=10 (\d+) env [^\n]*\/opt\/vmrun\/tool\//.exec(readFileSync(new URL('../../vmrun/guest/guest.sh', import.meta.url), 'utf8'))?.[1];
+    expect(Number(end)).toBeGreaterThanOrEqual(PROBE_SECONDS + 20);
+  });
   it('needs a Mac with Apple silicon and Lima', () => {
     expect(vmUnavailable({ PATH: '/usr/bin' }, [], 'linux', 'x64')).toMatch(/Apple silicon only/);
     expect(vmUnavailable({ PATH: '/nowhere' }, [], 'darwin', 'arm64')).toMatch(/Lima is not installed/);

@@ -290,6 +290,8 @@ function installLast(lines: string[], code: number | null, recipe: AppRecipe): W
   if (Object.hasOwn(CODES_SAID, last)) return why(`${CODES_SAID[last]} (${last})`);
   return why(`it stopped with ${KNOWN_CODES.has(last) || /^YN\d{4}$/.test(last) ? last : 'an error code Trimates does not know'}; ${itself}`, tail);
 }
+// guest.sh ends the live check after 600 s, and its report with it: it stops by itself before, and names what is left.
+export const PROBE_SECONDS = 570;
 const KNOWN_CODES = new Set([
   'E401', 'E403', 'E404', 'E500', 'EACCES', 'EAI_AGAIN', 'EBADENGINE', 'EBADPLATFORM', 'ECONNREFUSED', 'ECONNRESET', 'EEXIST', 'EINTEGRITY', 'EJSONPARSE', 'ELIFECYCLE', 'ENOENT', 'ENOSPC', 'ENOTFOUND', 'ENOTSUP', 'ENOVERSIONS', 'EOVERRIDE', 'EPERM', 'ETARGET', 'ETIMEDOUT', 'EUSAGE',
   'ERR_PNPM_FETCH_404', 'ERR_PNPM_FETCH_401', 'ERR_PNPM_FETCH_403', 'ERR_PNPM_LOCKFILE_CONFIG_MISMATCH', 'ERR_PNPM_NO_MATCHING_VERSION', 'ERR_PNPM_PEER_DEP_ISSUES', 'ERR_PNPM_UNSUPPORTED_ENGINE', 'ERR_PNPM_WORKSPACE_PKG_NOT_FOUND', 'ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL', 'ERR_PNPM_LIFECYCLE', 'ERR_PNPM_META_FETCH_FAIL', 'ERR_PNPM_ENOENT',
@@ -411,7 +413,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.bun ? { bun: true } : {}),
       ...(r.recipe.shapes && Object.keys(r.recipe.shapes).length ? { shapes: r.recipe.shapes } : {}),
       ...(r.log ? { log: true } : {}),
-      probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only'],
+      probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only', '--time', String(PROBE_SECONDS)],
       ...(r.control ? { control: r.control } : {}),
       ...(r.carry?.routes.length ? { carry: r.carry } : {}),
       ...(r.plans?.plans.length ? { plans: r.plans } : {}),

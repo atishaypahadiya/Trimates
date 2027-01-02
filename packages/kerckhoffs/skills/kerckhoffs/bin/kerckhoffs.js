@@ -574,7 +574,7 @@ if (process.argv[1] && invoked()) {
   const time = given.has('--time') ? given.get('--time') : null;
   if (time !== null && !(/^\d{2,5}$/.test(time ?? '') && Number(time) >= 10 && Number(time) <= 86400)) usage('--time takes whole seconds, from 10 to 86400');
   // Since the process started, as whoever waits for it counts.
-  if (time !== null) giveTime(Number(time), 0);
+  if (time !== null) giveTime(Number(time), 0, requestsOnly);
   const outProblem = hasOut && unwritable(out);
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
