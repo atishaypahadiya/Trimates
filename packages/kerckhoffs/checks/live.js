@@ -33,7 +33,9 @@ import { meetAll } from '../lib/app/values.js';
 import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
 import { perFile } from '../lib/isolate.js';
-import { noTime, PROBING } from '../lib/room.js';
+import { noTime, PROBING, timeFor } from '../lib/room.js';
+import { lacksFormToken } from '../lib/form-token.js';
+import { pace } from '../lib/pace.js';
 import { isAside } from '../lib/aside.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -266,8 +268,15 @@ export async function probe(root, { target, live = null, env = process.env, only
   const ran = (check, method, route, outcome = null, reason = null) => {
     if (wants(check) && !probed.some((p) => p.check === check && p.method === method && p.route === route)) probed.push({ check, method, route, ...(outcome ? { outcome } : {}), ...(reason ? { reason } : {}) });
   };
+  // The checks about limits are there to reach them, and so are not held back.
+  let paced = true;
+  const limit = pace({ may: (ms) => timeFor(PROBING, ms), say: (n) => notes.push(`live: the app's answers said that its limit on requests was used up, and Kerckhoffs waited ${n} s before it asked more`) });
   const send = async (opts) => {
+    const at = `${opts.method ?? 'GET'} ${(opts.path ?? '/').split('?')[0]}`;
+    if (paced) await limit.room(at);
     const r = await http.request(opts);
+    limit.heard(at, r.status, r.headers);
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(opts.method ?? 'GET') && !opts.elsewhere && lacksFormToken(r)) http.log.at(-1).noToken = true;
     return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
   };
   // A followed route is asked only what its code shows to be harmless.
@@ -332,7 +341,12 @@ export async function probe(root, { target, live = null, env = process.env, only
   };
   const at = (r) => (r.file ? [{ file: r.file, line: r.line }] : []);
   const ep = (r) => [{ method: r.method, route: r.path }];
-  const tryRun = async (name, fn) => { try { await fn(); } catch (e) { gaps.push(`live ${name}: stopped by an error (${why(e)}); what it would have found is not reported`); } };
+  // A limit of the whole app turns away whoever asked too much, and says nothing of the route behind it.
+  const NO_TOKEN = 'refused for the missing form token, so the sign-in was not tried';
+  const TURNED_AWAY = 'it answered 429: a limit of the app turned the request away, so nothing shows what the route does';
+  // Which of the requests in the log each part sent, to lay an answer to the check that asked.
+  const spans = new Map();
+  const tryRun = async (name, fn) => { const from = http.log.length; try { await fn(); } catch (e) { gaps.push(`live ${name}: stopped by an error (${why(e)}); what it would have found is not reported`); } finally { spans.set(name, [from, http.log.length]); } };
   // One route's or path's requests: an answer that cannot be read (headers
   // over 16 KB, no complete answer in 10 s, a reset connection) stops that
   // one only, says so, and leaves every other verdict as it was.
@@ -370,7 +384,9 @@ export async function probe(root, { target, live = null, env = process.env, only
   const pages = allPages.slice(0, 20);
   if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
   const pageResponses = [];
+  const pagesFrom = http.log.length;
   for (const p of [...new Set(pages)]) await each(`GET ${p}`, async () => { pageResponses.push(await send({ path: p })); });
+  spans.set('pages', [pagesFrom, http.log.length]);
   const headerFinding = (check, hits, message, note) => {
     if (!hits.length || !wants(check)) return;
     add(check, { key: check === 'stack-headers' ? hits.map((h) => h.name).filter((v, i, a) => a.indexOf(v) === i).join('+') : 'pages', endpoints: hits.map((h) => ({ method: 'GET', route: h.r.path })), requests: hits.map((h) => h.r), message: message(hits), note });
@@ -379,6 +395,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   const html = served.filter(isHtml);
   // What a redirect lacks says nothing of the page it leads to, and no redirect is followed.
   for (const r of pageResponses) if (moved(r.status)) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', `it answered ${r.status}, which sends the caller elsewhere, so no page was read`);
+  for (const r of pageResponses) if (r.status === 429) for (const check of ['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff']) ran(check, 'GET', r.path, 'unclear', TURNED_AWAY);
   const policyOf = (r) => [r.headers['content-security-policy']].flat().filter(Boolean).join(', ');
   for (const r of html) {
     ran('csp-missing', 'GET', r.path);
@@ -643,6 +660,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   // the timing read: every round slowed is a delay (info), none slowed is
   // no limit (a finding), a mix is "Timing unreliable" (info).
   if (wants('auth-rate-limit') || wants('limiter-spoofable-key')) await tryRun('rate limits', async () => {
+    paced = false;
     const auth = routes.filter((r) => r.method === 'POST' && AUTH_PATH.test(r.path) && !r.path.includes(':'));
     // The control: a cheap route no limiter on a sign-in route covers, a
     // GET with no parameter, outside sign-in, needing no session and naming
@@ -734,6 +752,20 @@ export async function probe(root, { target, live = null, env = process.env, only
         notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
         return;
       }
+      // A limit that is used up before the first attempt is not one that these attempts met.
+      if (limited?.status === 429 && attempts === 1) {
+        const why = 'its first attempt was answered 429 already, so a limit was used up before it, and whether it limits attempts to sign in is not judged';
+        for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) ran(check, r.method, r.path, 'unclear', why);
+        notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
+        return;
+      }
+      // Turned away for want of the form token each time: a limit that stands behind that was never reached.
+      if (!limited && !fell && answer && lacksFormToken(answer)) {
+        const why = `its ${attempts} attempts were refused for the missing form token, so whether it limits attempts to sign in is not judged`;
+        for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) { ran(check, r.method, r.path, 'unclear', why); probed.at(-1).lacked = 'form-token'; }
+        notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
+        return;
+      }
       // Asked last: an attempt more would count against a limiter that is there.
       if (!r.app && !limited && !fell && await missed(() => answer, { body })) return;
       const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
@@ -812,9 +844,21 @@ export async function probe(root, { target, live = null, env = process.env, only
     // A label without a method is of a path asked in more than one way.
     left = { said, routes: late.map((l) => / (?:([A-Z]+) )?(\/\S*)$/.exec(` ${l}`)).map((m) => (m ? { method: m[1] ?? 'ALL', path: m[2] } : null)) };
   }
+  const PART = { 'auth-rate-limit': 'rate limits', 'limiter-spoofable-key': 'rate limits', 'mass-assignment': 'example requests', 'client-derived-value': 'example requests', 'input-bounds': 'example requests' };
+  const PAGE_CHECKS = new Set(['csp-missing', 'csp-unsafe', 'frame-ancestors', 'referrer-policy', 'nosniff', 'stack-headers', 'cookie-flags']);
   for (const p of probed) {
     if (p.outcome) continue;
-    p.outcome = out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route)) ? 'seen' : 'not-seen';
+    if (out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route))) { p.outcome = 'seen'; continue; }
+    p.outcome = 'not-seen';
+    // For the two checks about limits a 429 is the answer.
+    if (PART[p.check] === 'rate limits') continue;
+    const like = new RegExp(`^${p.route.split('/').map((s) => (s.startsWith(':') ? '[^/]+' : s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/')}$`);
+    const asked = [PART[p.check] ?? p.check, ...(PAGE_CHECKS.has(p.check) ? ['pages'] : [])].flatMap((s) => http.log.slice(...(spans.get(s) ?? [0, 0]))).filter((q) => like.test(q.path.split('?')[0]));
+    const mine = asked.filter((q) => q.method === p.method);
+    if (mine.length) p.answered = mine.at(-1).status;
+    if (p.check !== 'csrf' && mine.at(-1)?.noToken) Object.assign(p, { outcome: 'unclear', reason: NO_TOKEN, lacked: 'form-token' });
+    // An OPTIONS is asked for the method it names.
+    else if (asked.some((q) => q.status === 429 && (q.method === p.method || q.method === 'OPTIONS'))) Object.assign(p, { outcome: 'unclear', reason: TURNED_AWAY });
   }
   return { findings: out, notes, gaps, left, requests: http.log.length, probed, answersAt: new Map(routes.filter((r) => r.app).map((r) => [`${r.method} ${r.path}`, r.answersAt])) };
 }
