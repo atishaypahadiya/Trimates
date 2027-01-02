@@ -194,6 +194,68 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(of(one, [{ file: 'b.js' }])).toEqual([['a.js', 2, 'couldnt-test', 'Read.'], ['b.js', undefined, 'proved', 'Seen.']]);
     expect(of(group, [{ file: 'a.js', line: 6 }])).toEqual([['a.js', 2, 'couldnt-test', 'Read.'], ['a.js', 6, 'proved', 'Seen.']]);
   });
+  it('names the other lines of a sighting of several routes, also where a report stands at the first', () => {
+    const at = (...lines: number[]) => lines.map((line) => ({ file: 'a.js', line }));
+    const of = (read: object[], seen: object[]) => {
+      const json = JSON.parse(report([{ check: 'cors-origin', detection: ['static'], message: 'Read.' }, { check: 'cors-origin', detection: ['live'], endpoints: GET, message: 'Seen.' }]));
+      json.findings[0].where.locations = read;
+      json.findings[1].where.locations = seen;
+      const out = proveLive(JSON.stringify(json), 1);
+      if ('error' in out) throw new Error(out.error);
+      expect(routesProved(JSON.stringify(json), out.findings, TEXT).at(-1)).toEqual(['GET /orders/:id']);
+      return out.findings.map((f) => [f.line, f.proof.state, f.message]);
+    };
+    expect(of(at(2), at(4, 6, 6, 9))).toEqual([[2, 'couldnt-test', 'Read.'], [4, 'proved', 'Seen. It was seen at a.js:6 and a.js:9 as well.']]);
+    expect(of(at(4), at(4, 6))).toEqual([[4, 'proved', 'Read. It was seen at a.js:6 as well.']]);
+  });
+  it('names every line that was seen, and proves no line that was not, over made-up reports and sightings', () => {
+    // The same sets on every run, so that one that fails can be read again.
+    let seed = 20270101;
+    const upTo = (n: number) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 16) % n; };
+    const one = <T,>(of: T[]): T => of[upTo(of.length)]!;
+    const wrong: string[] = [];
+    let named = 0;
+    for (let set = 0; set < 4000; set++) {
+      const used = new Set<string>();
+      const place = () => ({ file: one(['a.js', 'b.js', 'c.js']), ...(upTo(12) ? { line: one([2, 4, 6, 9]) } : {}) });
+      const findings = Array.from({ length: 1 + upTo(5) }, (_, i) => {
+        const check = one(['error-detail', 'error-detail', 'cookie-flags', 'csp-missing']);
+        const detection = one([['static'], ['static'], ['live'], ['live'], ['static', 'live']]);
+        // The live probe asks for a header on the whole app and never names a line for it.
+        const locations = detection.includes('static') || (upTo(2) && check !== 'csp-missing') ? Array.from({ length: one([1, 1, 2, 3]) }, place) : [];
+        const endpoints = !locations.length || upTo(3) === 0 ? [{ method: 'GET', route: one(['/', '/a', '/b']) }] : [];
+        return { check, severity: 'warning', message: `F${i}.`, detection, where: { ...(locations.length ? { locations } : {}), ...(endpoints.length ? { endpoints } : {}) } };
+      }).filter((f) => {
+        // A report is known by its check and its first place, so no two of one run stand at the same one.
+        const at = `${f.check} ${JSON.stringify(f.where.locations?.[0])}`;
+        return !f.detection.includes('static') || (!used.has(at) && Boolean(used.add(at)));
+      });
+      if (!findings.length) continue;
+      const json = JSON.stringify({ ...JSON.parse(report([])), findings });
+      const out = proveLive(json, 1);
+      if ('error' in out) throw new Error(out.error);
+      const at = (check: string, p: { file: string; line?: number }) => `${check} ${p.file}:${p.line}`;
+      const seen = findings.filter((f) => f.detection.includes('live')).flatMap((f) => (f.where.locations ? [at(f.check, f.where.locations[0]!)] : []));
+      const proved = out.findings.filter((f) => f.proof.state === 'proved');
+      const told = proved.map((f) => at(f.rule, f));
+      named += seen.length;
+      for (const s of seen) if (!told.includes(s)) wrong.push(`not told: ${s} in ${json}`);
+      // A sighting of several routes names a line for each; those after the first stand in its words.
+      for (const f of findings) {
+        if (f.detection.includes('static')) continue;
+        for (const l of f.where.locations?.slice(1) ?? []) {
+          const name = l.line === undefined ? l.file : `${l.file}:${l.line}`;
+          if (!told.includes(at(f.check, l)) && !proved.some((o) => o.rule === f.check && (o.message.includes(f.message) || at(o.rule, o) === at(f.check, f.where.locations![0]!)) && o.message.includes(name))) wrong.push(`left out: ${f.check} ${name} in ${json}`);
+        }
+      }
+      for (const f of proved) {
+        // A header is the whole app's, so a sighting on any route proves the one report of it.
+        if (f.line !== undefined && !seen.includes(at(f.rule, f)) && !/can't tell whether the fault on .* comes from/.test(f.message) && f.rule !== 'csp-missing') wrong.push(`proved and not seen: ${at(f.rule, f)} in ${json}`);
+      }
+    }
+    expect(named).toBeGreaterThan(1000);
+    expect(wrong.slice(0, 3)).toEqual([]);
+  });
   it('speaks of one of several lines where the report it joins has more than one', () => {
     const json = JSON.parse(report([{ check: 'error-detail', detection: ['static'], file: 'a.js', message: 'Read.' }, { check: 'error-detail', detection: ['live'], endpoints: GET, message: 'Seen.' }]));
     json.findings[0].where.locations = [2, 4, 6].map((line) => ({ file: 'a.js', line }));
