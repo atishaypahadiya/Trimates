@@ -3037,6 +3037,7 @@ describe('start_run fixing what it proves', () => {
     });
 
     const SAID = 'To see whether a design fix holds, Trimates opens the fixed page from the VM in a hidden browser on this Mac. For that it opens one port on 127.0.0.1, only while it measures, and the VM gets no way back to this Mac.';
+    const ELSEWHERE = "Trimates also fixes the same mistake on pages it didn't open, and tells you how many.";
     it('says the one port in the first question, and only where a design edit may be measured', async () => {
       const ask = async (look: boolean, input: Record<string, unknown>) => {
         const made = look ? designSetup([FIELD], { report: looksAt([]) }, undefined, { answer: 'no' }) : fixSetup({ fixes: {} }, { files: FILES, itten: { pages: pages([FIELD]) }, answer: 'no' });
@@ -3045,12 +3046,12 @@ describe('start_run fixing what it proves', () => {
         return { reason: made.asked[0]!.reason!, costs: Object.fromEntries(made.asked[0]!.facts!).Costs };
       };
       const yes = await ask(true, { fix: true });
-      expect(yes.reason.split(SAID)).toHaveLength(2);
+      expect(yes.reason.split(`${SAID} ${ELSEWHERE}`)).toHaveLength(2);
       expect(yes.costs).toContain('up to 10 more VMs to measure design fixes');
       expect(yes.reason).toContain('For design points without a ready edit, Claude Code gets the point, the sizes and colours around it, and the code it comes from. It gets no picture, and at most 2 tries a point.');
       expect(yes.reason).toMatch(/its attempts are kept as patches in \S+\/patches, except edits for design points, which are not kept\. The fixes that hold/);
       expect((await ask(true, { fix: true, inspectors: ['kerckhoffs'] })).reason).toMatch(/kept as patches in \S+\/patches\. The fixes that hold/);
-      for (const no of [await ask(true, {}), await ask(true, { fix: true, inspectors: ['kerckhoffs'] }), await ask(false, { fix: true })]) expect(no.reason + no.costs).not.toMatch(/127\.0\.0\.1|measure design fixes/);
+      for (const no of [await ask(true, {}), await ask(true, { fix: true, inspectors: ['kerckhoffs'] }), await ask(false, { fix: true })]) expect(no.reason + no.costs).not.toMatch(/127\.0\.0\.1|measure design fixes|pages it didn't open/);
     });
 
     it('tells the model which design fixes stayed, and no words of the pages', async () => {

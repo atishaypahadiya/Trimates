@@ -134,6 +134,7 @@ function filesIn(target: string, home: string): ProjectFiles | undefined {
 export const VM_SIZE = '2 CPUs and 4 GiB';
 
 const MEASURES = 'To see whether a design fix holds, Trimates opens the fixed page from the VM in a hidden browser on this Mac. For that it opens one port on 127.0.0.1, only while it measures, and the VM gets no way back to this Mac.';
+const ELSEWHERE = "Trimates also fixes the same mistake on pages it didn't open, and tells you how many.";
 
 // The one question a run asks, every run and in every mode: it writes git's record of the checkout to the
 // repository's .git, and an Itten in it opens a page at an address the model chose.
@@ -198,7 +199,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
         : page
           ? `For ${checksNamed(['itten'])}, Trimates opens ${pageUrl} in a headless browser, which can reach port ${page.page!.port} on this computer and nothing else.`
           : '',
-      measures ? `${MEASURES}${fixing ? ` For design points without a ready edit, ${fixing.name} gets the point, the sizes and colours around it, and the code it comes from. It gets no picture, and at most ${MODEL_TRIES} tries a point.` : ''}` : '',
+      measures ? `${MEASURES}${fixing ? ` ${ELSEWHERE} For design points without a ready edit, ${fixing.name} gets the point, the sizes and colours around it, and the code it comes from. It gets no picture, and at most ${MODEL_TRIES} tries a point.` : ''}` : '',
       chromium ? chromium.disclosure : '',
       proving
         ? `${vm.why}${saving ? ` It saves ${several ? 'each start command that worked' : 'that start command'} to TRIMATES.md, changing nothing else there.` : ''}`
