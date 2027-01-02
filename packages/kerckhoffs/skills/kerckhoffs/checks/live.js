@@ -174,10 +174,23 @@ export function routeTable(root, gaps = [], every = [], lost = [], apart = [], c
 
 // A route that takes any path under a folder would take one made up too: why
 // one is not sent there, or null.
-const caught = (root, method, path, copy) => {
-  const r = apps(root).routes.find((x) => x.path?.includes('*') && [method, 'ALL'].includes(x.method) && covers(x.entry.path, path) !== 'no' && unsafe(x.trace, 'id', { copy }));
-  return r ? `what the app answers for a path it does not have was not asked: ${r.method} ${r.path} takes every such path, and ${unsafe(r.trace, 'id', { copy })}` : null;
+const caught = (wide, method, path) => {
+  const r = wide.find((x) => [method, 'ALL'].includes(x.method) && covers(x.under, path) !== 'no');
+  return r ? `what the app answers for a path it does not have was not asked: ${r.method} ${r.path} takes every such path, and ${r.why}` : null;
 };
+// All that the probe takes from the code: read here, or handed over by a run that read the same code (lib/handed.js).
+// wide and inFront are worked out when they are first asked.
+export function factsOf(root, copy = false) {
+  const gaps = [];
+  const routes = routeTable(root, gaps, [], [], [], copy);
+  let wide = null;
+  let stands = null;
+  return {
+    routes, gaps, unread: apps(root).unread, anchor: serverAnchor(root, gaps),
+    wide: () => (wide ??= apps(root).routes.filter((r) => r.path?.includes('*')).map((r) => ({ method: r.method, path: r.path, under: r.entry.path, why: unsafe(r.trace, 'id', { copy }) })).filter((r) => r.why)),
+    inFront: () => (stands ??= proxyOf(root)),
+  };
+}
 // ALL is asked as GET and as POST.
 // The checks of a page's headers need an answer in HTML that anybody gets. Only so many are read.
 const pageRank = (trace) => { const kinds = trace.events.filter((e) => e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 300)).map((e) => e.v.type); return kinds.includes('html') ? 0 : kinds.length && kinds.every((k) => k === 'json') ? 2 : 1; };
@@ -206,6 +219,8 @@ export function unsafeScripts(policy) {
 }
 
 // The first place the code starts a server (createServer, app.listen).
+// Where the server is made: the place a header, cookie or static-file fix
+// goes when the finding has no route of its own.
 export function serverAnchor(root, gaps = []) {
   for (const file of jsFiles(root)) {
     let found = null;
@@ -249,12 +264,13 @@ export const RATE_BUDGET = 5 * ROUTE_MOST;
 
 class TimeOver extends Error {}
 
-export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false, interfaces = networkInterfaces, isPrivate = privateAddress, unfollowed = 'last', sleep } = {}) {
+export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false, interfaces = networkInterfaces, isPrivate = privateAddress, unfollowed = 'last', sleep, facts = factsOf(root, copy) } = {}) {
   const gaps = [];
   const notes = [];
   const out = [];
   const http = client(target, { ...(resolver ? { resolver } : {}), ...(copy ? { interfaces, changes: true } : {}) });
-  let routes = routeTable(root, gaps, [], [], [], copy);
+  gaps.push(...facts.gaps);
+  let { routes } = facts;
   // One target serves one app. With routes in more than one project, which
   // one it serves is not known, and probing another's routes would read
   // its 404s as findings: the route probes are not run.
@@ -263,12 +279,9 @@ export async function probe(root, { target, live = null, env = process.env, only
     gaps.push(`live: routes are read from ${projects.length} projects (${projects.slice(0, 4).join(', ')}${projects.length > 4 ? ', ...' : ''}), and which one ${target.href} serves is not known; the route probes were not run. Run --live on the directory of the project it serves.`);
     routes = [];
   }
-  const { unread } = apps(root);
+  const { unread, anchor } = facts;
   if (projects.length < 2) for (const u of unread.slice(0, 20)) notes.push(`live: ${u.method ?? ''} ${u.path ?? 'a route'} (${u.file}:${u.line}) is not sent anything: ${u.why}`.replace('live:  ', 'live: '));
   if (projects.length < 2 && unread.length > 20) notes.push(`live: ${unread.length - 20} more routes could not be read and are not sent anything`);
-  // Where the server is made: the place a header, cookie or static-file
-  // fix goes when the finding has no route of its own.
-  const anchor = serverAnchor(root, gaps);
   // Nothing shows that a route whose code is not followed holds to a made-up id, and one that does not may delete or change
   // any record. So such writes are asked after everything else, where they can spoil no other answer. unfollowed: 'leave'
   // leaves them out, for one who counts in the same copy after this, and 'only' asks them alone.
@@ -377,7 +390,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     const path = `/${first.startsWith(':') ? '' : `${first}/`}kerckhoffs-no-such-path/a/b/c/d`;
     const key = `${r.method} ${opts.as ?? ''} ${path}`;
     if (!strangers.has(key)) {
-      const why = caught(root, r.method, path, copy);
+      const why = caught(facts.wide(), r.method, path);
       strangers.set(key, why ? { why } : { said: same(await send({ method: r.method, path, ...opts })) });
     }
     const { why, said } = strangers.get(key);
@@ -574,8 +587,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   // A proxy adds the address it was asked from at the end of the list, and an app that trusts so many proxies counts from
   // there. What it takes is then the caller's own only where the caller reaches it past them.
   // The copy starts the app with HOSTNAME set to this machine alone, so one that reads it may listen to others elsewhere.
-  let stands = null;
-  const inFront = () => (stands ??= proxyOf(root));
+  const { inFront } = facts;
   const PROXIES = '198.51.100.21, 198.51.100.22, 198.51.100.23';
   const besides = async (r, n, policy, from, inFrontOfToken) => {
     const asked = [];

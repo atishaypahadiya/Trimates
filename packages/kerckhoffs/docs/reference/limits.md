@@ -9,7 +9,7 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `ROUTES_LISTED` | `500` | The most routes kerckhoffs.routes lists, in the route table's order, so a report stays small on an app with thousands of generated routes; the rest are not listed. A caller asks far fewer of them (Trimates asks at most 60). |
-| `LEFT_LISTED` | `5000` | The most routes kerckhoffs.routes lists, in the route table's order, so a report stays small on an app with thousands of generated routes; the rest are not listed. A caller asks far fewer of them (Trimates asks at most 60). |
+| `LEFT_LISTED` | `5000` | Of a project that another run followed: what that one says of it is in its own report. |
 
 ## lib/alike.js
 

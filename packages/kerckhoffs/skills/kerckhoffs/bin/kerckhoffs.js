@@ -25,7 +25,7 @@
 // Precedence 70, 1, 75, 3, 0. Errors and warnings fail a run; info findings
 // are reported and never move the exit code.
 
-import { readFileSync, statSync, realpathSync, accessSync, constants } from 'node:fs';
+import { readFileSync, statSync, realpathSync, accessSync, constants, writeFileSync } from 'node:fs';
 import { resolve, relative, basename, join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -52,7 +52,8 @@ import { USAGE, parseArgs } from '../lib/options.js';
 import { notACopy } from '../lib/copy.js';
 import { briefFor } from '../lib/brief.js';
 import { connect, parseDatabaseUrl } from '../lib/pgwire.js';
-import { probe as liveProbe, routeTable } from '../checks/live.js';
+import { factsOf, probe as liveProbe, routeTable } from '../checks/live.js';
+import { MOST, taken, written } from '../lib/handed.js';
 import { probe as liveDbProbe, settle, contradictionKey } from '../checks/live-db.js';
 import * as secretPublicPrefix from '../checks/secret-public-prefix.js';
 import * as secretInBundle from '../checks/secret-in-bundle.js';
@@ -119,6 +120,9 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 // report stays small on an app with thousands of generated routes; the rest
 // are not listed. A caller asks far fewer of them (Trimates asks at most 60).
 const ROUTES_LISTED = 500;
+const tooLong = (root, table) => [...new Set(table.filter((r) => !r.app).map((r) => r.file))].filter((file) => readJs(root, file, [])?.text.length > LARGEST);
+// Of a project that another run followed: what that one says of it is in its own report.
+const NOTHING = { used: [], routes: [], unread: [], judged: false };
 const LEFT_LISTED = 5000;
 
 // `only` limits the run to the named checks (the fixture test scans each
@@ -133,7 +137,7 @@ const LEFT_LISTED = 5000;
 // `measured: false` leaves out lib/turned-down.js, so a test sees what a check
 // read and not how often it was right.
 
-export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true, reading = null, apart = false, places = false } = {}) {
+export function scan(dir, { started = new Date(), only = null, modules = CHECKS, live = null, liveDb = null, refuse = null, measured = true, reading = null, apart = false, places = false, handOver = null, facts = null } = {}) {
   const given = resolve(dir);
   const base = { specialist: SPECIALIST, version: VERSION, subject: subjectOf(given), started };
   let root;
@@ -171,15 +175,18 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     const routes = new Map();
     const lost = [];
     const nowhere = [];
-    const table = routeTable(root, [], known, lost, nowhere);
+    const table = facts ? facts.routes : routeTable(root, [], known, lost, nowhere);
     atEach(findings, known);
     if (asRead) { atEach(asRead.places, known); run.asRead = asRead; }
-    known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
+    if (facts) known.push(...facts.routes);
+    else known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(r.behind ? { behind: r.behind } : {}) });
     // Said by checks, and here none of them ran.
-    if (apart) for (const file of new Set(table.filter((r) => !r.app).map((r) => r.file))) if (readJs(root, file, [])?.text.length > LARGEST) incomplete.push(`${file}: too large to follow, so what its routes answer with was not judged`);
-    followed = apps(root).used.length > 0;
-    const all = apps(root).routes;
+    if (apart) for (const file of facts ? facts.large : tooLong(root, table)) incomplete.push(`${file}: too large to follow, so what its routes answer with was not judged`);
+    const seen = facts ? NOTHING : apps(root);
+    followed = facts ? facts.reading.followed : seen.used.length > 0;
+    const all = seen.routes;
+    if (facts) { left.said.push(...facts.reading.left.said); left.routes.push(...facts.reading.left.routes); }
     for (const why of ['time the run was given', 'memory there is']) {
       const past = all.filter((r) => r.trace.spent?.endsWith(`past the ${why}`));
       if (!past.length) continue;
@@ -191,10 +198,10 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     let partly = short.length;
     const inPart = short.map((why) => ({ why, at: [] }));
     // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
-    if (apps(root).judged) {
-      const { places, notes, inPart: all } = apps(root).short();
+    if (facts ? facts.reading.short : seen.judged) {
+      const { places, notes, inPart: all } = facts ? facts.reading.short : seen.short();
       inPart.push(...all);
-      run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes)];
+      run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : facts ? facts.reading.notes : seen.notes)];
       partly += places;
       short.push(...notes);
     }
@@ -204,16 +211,19 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
     // Written in the code beside those: at an address that was not worked out,
     // or for any method or path, so there is no one address to list.
-    const rest = new Set([...known.filter((r) => !routes.has(`${r.method} ${r.path}`) && !(r.method === 'ALL' && routes.has(`GET ${r.path}`))), ...nowhere, ...apps(root).unread].map((r) => `${r.file}:${r.line}:${r.method}`)).size;
+    const rest = new Set([...known.filter((r) => !routes.has(`${r.method} ${r.path}`) && !(r.method === 'ALL' && routes.has(`GET ${r.path}`))), ...nowhere, ...seen.unread].map((r) => `${r.file}:${r.line}:${r.method}`)).size;
     if (rest) run.routesApart = rest;
+    if (facts?.reading.routesApart) run.routesApart = facts.reading.routesApart;
     // Only where an app is followed is it known where the reading of a route stopped.
     const ends = new Map();
-    for (const r of apps(root).routes) { const at = `${r.method} ${r.path}`; ends.set(at, Math.max(ends.get(at) ?? 0, r.trace.spent || r.trace.opaque ? 2 : r.trace.cut ? 1 : 0)); }
+    for (const r of seen.routes) { const at = `${r.method} ${r.path}`; ends.set(at, Math.max(ends.get(at) ?? 0, r.trace.spent || r.trace.opaque ? 2 : r.trace.cut ? 1 : 0)); }
     const traced = [...routes.keys()].filter((at) => ends.has(at)).map((at) => ends.get(at));
+    if (facts?.reading.routesFollowed) run.routesFollowed = facts.reading.routesFollowed;
     if (traced.length) run.routesFollowed = { of: traced.length, toTheEnd: traced.filter((n) => n < 2).length, withDoubt: traced.filter((n) => n === 1).length };
     // Written in the code, and at no address a caller could ask.
-    const unplaced = [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...nowhere];
+    const unplaced = facts ? facts.reading.unplaced : [...lost.map(({ method, path, file, line, why }) => ({ method, path, file, line, why })), ...nowhere];
     if (unplaced.length) run.unplaced = unplaced.slice(0, ROUTES_LISTED);
+    if (handOver) handOver(written(root, { ...factsOf(root, true), large: tooLong(root, table), reading: { followed, left, short: seen.judged ? seen.short() : null, notes: seen.notes, routesApart: run.routesApart ?? 0, routesFollowed: run.routesFollowed ?? null, unplaced: unplaced.slice(0, ROUTES_LISTED) } }, VERSION));
     const proven = takeProved();
     if (proven.length) run.proved = proven;
   } finally { leave(); }
@@ -362,7 +372,7 @@ export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
 // catalogue reads included, and not only the client's own timeout.
 const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
 
-async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, requestsOnly = false, copy = null, copyAt, interfaces, unfollowed } = {}) {
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, requestsOnly = false, copy = null, copyAt, interfaces, unfollowed, handed = null } = {}) {
   if (copy !== null) {
     const not = liveUrl === null ? 'it is given without --live' : notACopy(copy, copyAt);
     if (not) return scan(dir, { started, refuse: `--in-copy: ${not}; nothing was sent` });
@@ -395,15 +405,18 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
   takeProved();
   let live = null;
   let fromDb = null;
+  let facts = null;
   try {
     if (d) fromDb = await readDatabase(root, raw, d.target, { brief, only, resolver });
     if (t && !fromDb?.refuse) {
-      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver, copy: copy !== null, ...(interfaces ? { interfaces } : {}), ...(unfollowed ? { unfollowed } : {}) });
-      live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...r.notes] };
+      const given = handed === null ? null : taken(root, handed, VERSION);
+      facts = given?.facts ?? null;
+      const r = await liveProbe(root, { ...(facts ? { facts } : {}), target: t.target, live: brief?.live ?? null, env, only, resolver, copy: copy !== null, ...(interfaces ? { interfaces } : {}), ...(unfollowed ? { unfollowed } : {}) });
+      live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...(given?.why ? [`live: the routes were followed here, since what was handed over of them was not used: ${given.why}`] : []), ...r.notes] };
     }
   } finally { leave(); }
   if (fromDb?.refuse) return scan(dir, { started, refuse: fromDb.refuse });
-  return scan(dir, { started, only, modules: requestsOnly ? [] : modules, live, liveDb: fromDb, measured, reading, apart: requestsOnly });
+  return scan(dir, { started, only, modules: requestsOnly ? [] : modules, live, liveDb: fromDb, measured, reading, apart: requestsOnly, facts });
 }
 
 // What checks/live-db.js reads over one connection. A database that can't be
@@ -567,6 +580,11 @@ if (process.argv[1] && invoked()) {
   const unfollowed = given.has('--unfollowed-writes') ? given.get('--unfollowed-writes') : undefined;
   if (given.has('--unfollowed-writes') && (!['leave', 'only'].includes(unfollowed) || copy === null)) usage('--unfollowed-writes takes leave or only, and needs --in-copy');
   const liveDb = given.has('--live-db');
+  const handOver = given.has('--hand-over') ? given.get('--hand-over') : null;
+  const handedAt = given.has('--handed') ? given.get('--handed') : null;
+  if (given.has('--hand-over') && (!handOver || handOver.startsWith('--') || hasLive || liveDb)) usage('--hand-over takes a file, and is for a run that sends nothing');
+  // What may be sent is judged there for a copy alone.
+  if (given.has('--handed') && (!handedAt || handedAt.startsWith('--') || copy === null || !given.has('--requests-only'))) usage('--handed takes a file, and needs --in-copy and --requests-only');
   const requestsOnly = given.has('--requests-only');
   const places = given.has('--places');
   if (places && (hasLive || liveDb)) usage('--places is for a run that sends nothing');
@@ -579,9 +597,14 @@ if (process.argv[1] && invoked()) {
   if (time !== null) giveTime(Number(time), 0, requestsOnly);
   const outProblem = hasOut && unwritable(out);
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
+  const handProblem = handOver && unwritable(handOver);
+  if (handProblem) { console.error(`--hand-over ${handOver}: ${handProblem}`); process.exit(64); }
+  let handed = null;
+  if (handedAt) try { handed = statSync(handedAt).size > MOST ? '' : readFileSync(handedAt, 'utf8'); } catch (e) { console.error(`--handed ${handedAt}: it cannot be read (${e.code ?? e.message})`); process.exit(64); }
+  const toFile = (text) => { if (text === null) console.error(`--hand-over ${handOver}: not written, since it would be larger than ${MOST / 2 ** 20} MB`); else writeFileSync(handOver, text, { mode: 0o600 }); };
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
-  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy, unfollowed }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy, requestsOnly, unfollowed }) : scan(dir, { places }); } catch (e) { internal(e, 'the scan'); }
+  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy, unfollowed }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy, requestsOnly, unfollowed, handed }) : scan(dir, { places, handOver: handOver && toFile }); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   // Piped into head: it closes early, and the report is already on disk.
   process.stdout.on('error', (e) => (e.code === 'EPIPE' ? process.exit(exitCode(r)) : internal(e, 'writing the output')));

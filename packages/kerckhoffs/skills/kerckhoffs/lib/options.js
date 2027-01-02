@@ -14,6 +14,8 @@ export const OPTIONS = [
   { flag: '--time', value: '<seconds>', description: 'The time for the whole run, between 10 and 86400 seconds. Routes and checks there is no time for are counted and named in the report. With `--requests-only` the requests may have the time that the checks would need.' },
   { flag: '--in-copy', value: '<word>', description: 'For Trimates\' launcher alone, with `--live`: the app is a copy that is thrown away after, so a route that only reads files or makes the app\'s own missing default settings row is asked too, and so is, from another address of this machine, whether a limiter believes the caller\'s own header. Refused, and nothing is sent, unless `/run/trimates/copy` is root\'s own and holds the same word.' },
   { flag: '--unfollowed-writes', value: '<leave or only>', description: 'With `--in-copy`: writes to made-up ids on routes whose code is not followed are asked last. `leave` leaves them out, for whoever still has something to ask the same copy, and `only` asks them alone.' },
+  { flag: '--hand-over', value: '<file>', description: 'Also writes what the code says of each route to this file: its address and place, and whether a request may be sent to it in a copy, or why not. It holds no value of the code.' },
+  { flag: '--handed', value: '<file>', description: 'With `--in-copy` and `--requests-only`: the file that `--hand-over` wrote for the same code, so the project is not followed again. Where a file of the code differs, or another version wrote it, the project is followed as without it, and the report says so.' },
   { flag: '--version', alone: true, description: 'Prints the version and the commit of this checkout on standard output.' },
 ];
 
