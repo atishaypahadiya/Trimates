@@ -320,14 +320,14 @@ const handed = (body, says) => {
 };
 const CAN = 'berth-scan is used on these routes, and whether an error of it that has a status can get here was not followed. If an error of a database or a library gets here it is a problem: its text can name tables, files or queries. Log that on the server, and answer with a message of your own.';
 const SAYS = 'what err.message says was not seen. If it repeats what a database or a library said, it is a problem: that can name tables, files or queries. Log that on the server, and answer with a message of your own.';
-const beside = (name, yes, body, says = CAN) => { const t = handed(body, says); is(`${name}: ${yes ? 'the report says which errors get there' : 'the old words stay'}`, /gets to this line \(told\.js:\d+\)/.test(t) === yes, t); };
-beside('the status of the answer', false, ['function tell(res, err) {', '  if (res.statusCode < 500) {', '    res.json({ error: err.message });', '  }', '}']);
-beside('the class of the answer', false, ['function tell(res, err) {', '  if (res instanceof Response) {', '    res.json({ error: err.message });', '  }', '}'], SAYS);
-beside('the status of the error, handed second', true, ['function tell(res, err) {', '  if (err.statusCode < 500) {', '    res.json({ error: err.message });', '  }', '}']);
-beside('the status of the error, handed first', true, ['function tell(err, res) {', '  if (err.statusCode < 500) {', '    res.json({ error: err.message });', '  }', '}']);
-beside('the status of another error that was caught', false, ['function tell(res, err) {', '  try { note(err); } catch (e) {', '    if (e.statusCode < 500) res.json({ error: err.message });', '  }', '}']);
-beside('a status put on it before', false, ['function tell(err, res) {', '  Object.assign(err, { statusCode: 400 });', '  if (err.statusCode < 500) res.json({ error: err.message });', '}']);
-beside('a status put on it under another name', false, ['function tell(err, res) {', '  const e = err;', '  e.statusCode = 400;', '  if (err.statusCode < 500) res.json({ error: err.message });', '}']);
+const toldOf = (name, yes, body, says = CAN) => { const t = handed(body, says); is(`${name}: ${yes ? 'the report says which errors get there' : 'the old words stay'}`, /gets to this line \(told\.js:\d+\)/.test(t) === yes, t); };
+toldOf('the status of the answer', false, ['function tell(res, err) {', '  if (res.statusCode < 500) {', '    res.json({ error: err.message });', '  }', '}']);
+toldOf('the class of the answer', false, ['function tell(res, err) {', '  if (res instanceof Response) {', '    res.json({ error: err.message });', '  }', '}'], SAYS);
+toldOf('the status of the error, handed second', true, ['function tell(res, err) {', '  if (err.statusCode < 500) {', '    res.json({ error: err.message });', '  }', '}']);
+toldOf('the status of the error, handed first', true, ['function tell(err, res) {', '  if (err.statusCode < 500) {', '    res.json({ error: err.message });', '  }', '}']);
+toldOf('the status of another error that was caught', false, ['function tell(res, err) {', '  try { note(err); } catch (e) {', '    if (e.statusCode < 500) res.json({ error: err.message });', '  }', '}']);
+toldOf('a status put on it before', false, ['function tell(err, res) {', '  Object.assign(err, { statusCode: 400 });', '  if (err.statusCode < 500) res.json({ error: err.message });', '}']);
+toldOf('a status put on it under another name', false, ['function tell(err, res) {', '  const e = err;', '  e.statusCode = 400;', '  if (err.statusCode < 500) res.json({ error: err.message });', '}']);
 // gets here: end
 const settles = (name, got, re) => is(`${name}: the report says what it can say, and asks nothing`, got.length === 1 && re.test(got[0].message) && SETTLED.test(got[0].message) && /^Change nothing here/.test(got[0].kerckhoffs.fix.note), got[0]?.message ?? 'gone');
 const asks = (name, got, re = /was not followed/) => is(`${name}: the question stays`, got.length === 1 && !SETTLED.test(got[0].message) && re.test(got[0].message), got[0]?.message ?? 'gone');
