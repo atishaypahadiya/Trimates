@@ -10,7 +10,9 @@ import { join } from 'node:path';
 import { scan, scanLive } from '../bin/kerckhoffs.js';
 import { apps, followings } from '../lib/app/index.js';
 import { judgeApps } from '../lib/app/judge.js';
-import { NoRoom } from '../lib/room.js';
+import { giveTime, NoRoom } from '../lib/room.js';
+import { Binary, perFile } from '../lib/isolate.js';
+import { currentScan, enter, leave } from '../lib/scope.js';
 
 let failed = 0;
 const is = (name, ok, more = '') => { if (!ok) failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  ${more}`}`); };
@@ -52,7 +54,31 @@ try {
     const told = (one) => JSON.stringify([one.kerckhoffs.scope, one.kerckhoffs.routes, one.kerckhoffs.proved]);
     const [whole, probed] = [scan(kiln), await scanLive(kiln, 'http://127.0.0.1:9', { env: {} })].map(told);
     is('what the reading noted before the probe is still told', /notes\.js/.test(whole) && probed === whole, `${probed}\n${whole}`);
+    enter(kiln, []);
+    perFile([], 'seen-before.bin', () => { throw new Binary('it is binary'); });
+    const reading = { scan: currentScan(), scope: { config: null, exclude: [], notes: [], word: { publicRoutes: [], adminChecks: [] } } };
+    leave();
+    is('a file noted as skipped before the report begins is in it', /seen-before\.bin: skipped/.test(told(scan(kiln, { modules: [], reading }))) && !/seen-before/.test(told(scan(kiln, { modules: [] }))));
   } finally { rmSync(kiln, { recursive: true, force: true }); }
+  // So many seconds ago, as if the run had begun then.
+  const gone = async (ago, fn) => { giveTime(100, performance.now() - ago * 1000); try { return await fn(); } finally { giveTime(null); } };
+  const late = await gone(50, () => scan(dir, { only: ['object-ownership'] }));
+  const notes = late.findings.filter((f) => f.kerckhoffs.notJudged).map((f) => f.message).join(' ');
+  is('routes that there is no time to follow are left, and the report a person reads says how many', /for 300 of the Fastify routes in this project.*this one was past the time the run was given/.test(notes), notes.slice(0, 500));
+  is('so does the line that says why the report is partial', late.status === 'partial' && /300 of 300 routes were not followed to their end, since they were past the time the run was given/.test(late.reason), late.reason?.slice(0, 400));
+  is('and each is listed, as the only thing the report lacks', late.kerckhoffs.left?.only === true && late.kerckhoffs.left.routes.length === 300 && late.kerckhoffs.left.routes.every((r) => r.method && r.path), JSON.stringify(late.kerckhoffs.left)?.slice(0, 200));
+  const over = await gone(95, () => scan(dir, { only: ['object-ownership', 'csrf'] }));
+  is('a check that no time is left for is named, and the report is partial', over.status === 'partial' && /object-ownership: [^;]*there was no time left for it/.test(over.reason) && /csrf: [^;]*there was no time left for it/.test(over.reason), over.reason?.slice(0, 500));
+  is('the routes left are not all that the report lacks when a check is missing too', over.kerckhoffs.left?.only !== true, JSON.stringify(over.kerckhoffs.left)?.slice(0, 200));
+  let n = 0;
+  const midway = await gone(10, () => scan(dir, { modules: [{ CHECK: 'five', run: (root) => ({ findings: judgeApps(root, 'five', meta, 'anything', () => { if (++n === 3) giveTime(100, performance.now() - 95000); return false; }), run: {}, incomplete: [] }) }] }));
+  const five = midway.findings.find((f) => f.kerckhoffs.notJudged);
+  is('a check whose time ends leaves the routes it did not come to, each with why', n === 3 && five?.kerckhoffs.notJudged.routes.some((q) => q.why === 'there was no time left to judge it'), `${n} ${five?.message.slice(0, 300)}`);
+  const unasked = await gone(70, () => scanLive(dir, 'http://127.0.0.1:9', { env: {}, only: ['csp-missing', 'error-detail'] }));
+  is('no request is sent once the time for them is over, and the routes left are counted', /live: no time was left to ask \d+ routes?, so/.test(unasked.reason) && !/ECONNREFUSED/.test(unasked.reason) && unasked.kerckhoffs.live.requests === 0, unasked.reason?.slice(0, 500));
+  is('each route not asked is listed, and a page with them', unasked.kerckhoffs.left?.only === true && unasked.kerckhoffs.left.routes.some((r) => r.method === 'GET' && r.path === '/'), JSON.stringify(unasked.kerckhoffs.left)?.slice(0, 300));
+  const cli = (...more) => spawnSync(process.execPath, [new URL('../bin/kerckhoffs.js', import.meta.url).pathname, join(dir, 'nothing-here'), '--out', join(dir, 'r.json'), ...more], { encoding: 'utf8' });
+  is('--time takes whole seconds from 10', ['', '9', '-5', '10.5', '1e3', '86401'].every((t) => cli('--time', t).status === 64) && cli('--time').status === 64 && cli('--time', '10').status === 2, `${cli('--time', '10').status}`);
   // Whoever scans twice in one process has both readings in it, one after the other.
   const twice = `import { apps } from ${JSON.stringify(new URL('../lib/app/index.js', import.meta.url).href)}; import { enter, leave } from ${JSON.stringify(new URL('../lib/scope.js', import.meta.url).href)};
     const read = () => { enter(${JSON.stringify(dir)}, []); try { const { routes } = apps(${JSON.stringify(dir)}); return routes.flatMap((r) => [new WeakRef(r), ...r.trace.events.flatMap((e) => [e, e.facts, ...(e.v ? [e.v] : [])].map((o) => new WeakRef(o)))]); } finally { leave(); } };
@@ -63,7 +89,7 @@ try {
   const run = (most) => spawnSync(process.execPath, [`--max-old-space-size=${most}`, '--input-type=module', '-e', go], { encoding: 'utf8', timeout: 300000, maxBuffer: 1e9 });
   const [small, large] = [run(200), run(4000)];
   is('routes that there is no memory to follow are left, and the scan ends', small.status === 0, `${small.status} ${small.signal} ${small.stderr.slice(0, 300)}`);
-  is('which the report says', /past the memory there is/.test(small.stdout));
+  is('which the report says, with their number', /\d+ of 300 routes were not followed to their end, since they were past the memory there is/.test(small.stdout));
   is('with memory enough nothing is left', large.status === 0 && !/memory/.test(large.stdout));
 } finally { rmSync(dir, { recursive: true, force: true }); }
 

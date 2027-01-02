@@ -9,6 +9,8 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 ### Baseline-affecting
 
 - **Most checks read more before they speak.** Some findings go away, some are now to check by hand with the reason, and some are new. Findings that stay keep their fingerprints.
+- **A fix speaks the language of the framework that serves the route.** It names `hono-rate-limiter` in a Hono app, `@fastify/rate-limit` in a Fastify app and `@nestjs/throttler` in a Nest app, and no package where more than one server could be meant.
+- **A report names what stands before the route.** A sign-in, a role, a limit or a helper that is given the record and the caller is named with its line, for you to look at. None of them makes a report go away by standing there.
 - **`cookie-flags` is to check by hand**, like the 19 checks before it ([how often it was wrong](docs/explanation/how-sure.md)).
 - **Good practice is said apart.** `referrer-policy`, `nosniff` and `brief-missing` are info and no longer fail a run.
 - **A report says what it saw, and no more.** `dependency-advisory` names the other advisories of one pin and a version that none of them covers, and says when the lockfile is out of date. The header checks name the server or the file that sets none. `secret-in-url` and `pii-in-url` say whether the address is of a request or opens in the browser. A by-hand report opens with what is in the code.
@@ -49,6 +51,7 @@ When Kerckhoffs says there is a problem, it is right more often, because it foll
 
 ### Added
 
+- **`--time <seconds>`** gives the whole run a time. What there is no time for is left, and the report says how many routes that is.
 - **`route-callers`.** One note for a project, with every route whose code never asks who is calling. The routes where it does are in the report with the line of the check. It reads Express and Next.js.
 - **Five checks for what a route gives away**: `unauthenticated-read`, `password-hash-sent`, `mail-relay`, `sign-in-unproven` and `redirect-filter` ([what each finds](docs/reference/checks.md)).
 

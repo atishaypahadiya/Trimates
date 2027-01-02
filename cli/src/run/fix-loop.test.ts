@@ -3,7 +3,9 @@ import type { Finding } from '../inspectors/types.js';
 import { commitMessage, type FixSteps, fixLoop, fixPrompt, MAX_VMS, type ReadFinding, RETRY } from './fix-loop.js';
 import type { Unreads } from './unread.js';
 import { type Baselines, comparedSet, type Plan, planFor } from './control.js';
+import type { AgainSaid } from './count-again.js';
 import { proveLive, routesProved } from './live-proof.js';
+import type { Sizes } from './sizes.js';
 
 const TEXT = (s: string) => s;
 type Raw = { check: string; detection: string[]; endpoints?: { method: string; route: string }[] };
@@ -45,7 +47,7 @@ type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
-function world(script: Record<string, Move[]>, over: { files?: (vm: number) => { checked: number; before: number; unchecked: number }; breaks?: (vm: number) => string | undefined; blocks?: (vm: number) => boolean; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController; own?: (vm: number) => { broken?: string; passed: number; unchecked: string[] } | undefined; refuses?: string; reads?: (chain: Commit[]) => ReadFinding[] | string; partly?: (chain: Commit[]) => string | undefined; unread?: (chain: Commit[]) => Unreads; altered?: string[] } = {}) {
+function world(script: Record<string, Move[]>, over: { files?: (vm: number) => { checked: number; before: number; unchecked: number }; breaks?: (vm: number) => string | undefined; blocks?: (vm: number) => boolean; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; left?: { only: boolean; routes: { method: string; path: string }[] }; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController; own?: (vm: number) => { broken?: string; passed: number; unchecked: string[] } | undefined; refuses?: string; reads?: (chain: Commit[]) => ReadFinding[] | string; partly?: (chain: Commit[]) => string | undefined; unread?: (chain: Commit[]) => Unreads; altered?: string[]; sizes?: Sizes } = {}) {
   let chain: Commit[] = [];
   let made: { rule: string; move: Move; attempt: number } | undefined;
   let n = 0;
@@ -62,6 +64,7 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
     const r = JSON.parse(report(checks.filter((f) => live(f.check) && f.check !== skipped), over.partial?.(vms) ? 'partial' : 'complete'));
     if (skipped) r.kerckhoffs.live.notes = [`${skipped}: no route answered`];
     r.kerckhoffs.live.probed = checks.filter((f) => f.check !== skipped).flatMap((f) => f.endpoints!.map((e) => ({ check: f.check, method: e.method, route: e.route, outcome: live(f.check) ? 'seen' : 'not-seen' })));
+    if (over.left) r.kerckhoffs.left = over.left;
     return JSON.stringify(r);
   };
   // The control's comparison: every route answers as before, except one the scenario breaks with a 404.
@@ -139,7 +142,7 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
       log.push(`vm ${treeOf(chain)}`);
       const failed = over.reprove?.(vms);
       const own = over.own?.(vms);
-      return failed ? { error: failed } : { report: seen(), exit: over.partial?.(vms) ? 3 : 1, tree: treeOf(chain), control: control(), ...(own ? { own } : {}) };
+      return failed ? { error: failed } : { report: seen(), exit: over.partial?.(vms) ? 3 : 1, tree: treeOf(chain), control: control(), ...(own ? { own } : {}), ...(over.sizes ? { sizes: over.sizes } : {}) };
     },
     tell() {},
   };
@@ -322,6 +325,28 @@ describe('the fix loop', () => {
     expect(r).toEqual({ outcomes: [FIXED, FIXED], head: expect.any(String), proof: 'proved', vms: 2, notes: [] });
     expect(w.prompts[2]).toContain(`An earlier attempt did not hold: ${RETRY.unsure}.`);
     expect(w.prompts.join('\n')).not.toContain('the app stopped answering');
+  });
+
+  const ONCE = { 'cors-origin': ['fix'] as Move[], 'csp-missing': ['fix'] as Move[] };
+  it('takes the fixes for held when all that the probe lacked is a route that none of them is on', async () => {
+    const r = await run(world(ONCE, { partial: () => true, left: { only: true, routes: [{ method: 'GET', path: '/reports' }] } }));
+    expect(r).toMatchObject({ outcomes: [FIXED, FIXED], proof: 'proved', vms: 1 });
+  });
+
+  it.each([['GET'], ['ALL']])('never takes the fix on a route for held that was left, listed as %s, and keeps the other', async (method) => {
+    const script = { 'cors-origin': ['fix', 'fix', 'fix', 'fix'] as Move[], 'csp-missing': ['fix'] as Move[] };
+    const r = await run(world(script, { partial: () => true, left: { only: true, routes: [{ method, path: '/orders' }] } }));
+    expect(r.outcomes).toEqual([expect.objectContaining({ state: 'open' }), FIXED]);
+  });
+
+  it.each([
+    ['the report lacks more than the routes it lists', { only: false, routes: [{ method: 'GET', path: '/reports' }] }],
+    ['it lists none', { only: true, routes: [] }],
+    ['one of them cannot be read', { only: true, routes: [{ method: 'GET', path: '/reports' }, { method: 'GET', path: 7 as unknown as string }] }],
+  ])('takes no fix for held when %s', async (_, left) => {
+    const script = { 'cors-origin': ['fix', 'fix', 'fix', 'fix'] as Move[], 'csp-missing': ['fix', 'fix', 'fix', 'fix'] as Move[] };
+    const r = await run(world(script, { partial: () => true, left }));
+    expect(r.outcomes.map((o) => o.state)).toEqual(['open', 'open']);
   });
 
   it('keeps no branch when the checkout could not be rebuilt, since what it holds is then unknown', async () => {
@@ -547,6 +572,17 @@ describe('a finding made by reading, which nobody proved', () => {
     expect(w.log.filter((l) => l.startsWith('vm'))).toEqual(['vm cors-origin:fix:1|csp-missing:fix:1', 'vm cors-origin:fix:1|csp-missing:fix:1|no-timeout:fix:1']);
   });
 
+  it('keeps both sizes beside the change that compresses, and beside no other', async () => {
+    const sizes = { files: 2, before: 680_000, after: 204_000, packed: 2, newly: 2 };
+    const big: ReadFinding = { ...TIMEOUT, rule: 'oversized-payload', about: { payload: 'uncompressed' }, ready: edits('oversized-payload', 'fix') };
+    const w = world({}, { sizes, reads: (c) => [TIMEOUT, big].filter((f) => !c.some((x) => x.rule === f.rule)) });
+    const r = await fixLoop([], BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [TIMEOUT, big] });
+    expect(r.outcomes.map((o) => o.state === 'fixed' && o.checked.sizes)).toEqual([undefined, { ...sizes, others: true }]);
+    const alone = await fixLoop([], BEFORE, TEXT, world({}, { sizes, reads: (c) => (c.length ? [] : [big]) }).steps, undefined, [], COMPARED, undefined, { reading: [big] });
+    expect(alone.outcomes).toMatchObject([{ checked: { sizes } }]);
+    expect(JSON.stringify(alone.outcomes)).not.toContain('others');
+  });
+
   it('is fixed in a run whose VM proved nothing', async () => {
     const w = world({}, { reads });
     const r = await fixLoop([], BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [TIMEOUT] });
@@ -632,6 +668,101 @@ describe('a finding made by reading, which nobody proved', () => {
     expect(after.prompts.join('\n')).not.toContain(words);
     const always = world({}, { reads, partly: () => 'two files could not be read' });
     expect((await loop(always)).outcomes[2]).toEqual({ state: 'open', attempts: 0, reason: expect.stringContaining('two files could not be read'), patches: [] });
+  });
+
+  describe('on a folder that was read only in part', () => {
+    const OLD = { by: 'kerckhoffs' as const, why: "the old commits weren't there", files: [] };
+    const LOOP = { by: 'kerckhoffs' as const, why: 'this loop was followed for one round only', files: ['src/a.ts:4'] };
+    const only = async (unread: (fixed: boolean) => Unreads) => {
+      const w = world({ 'no-timeout': ['none', 'none', 'none'] }, { reads, partly: () => 'x', unread: (c) => unread(gone(c)) });
+      const reasons = reasonsOf(w);
+      const fix = (await loop(w)).outcomes[2]!;
+      return { fix, said: [...reasons, ...(fix.state === 'open' ? [fix.reason] : [])].join('\n') };
+    };
+    const changed = (fixed: boolean) => (fixed ? ['api/pay.js'] : []);
+    it('is fixed when exactly the same was left out before it, and names that', async () => {
+      const r = await only((fixed) => ({ before: [OLD, LOOP], now: [LOOP, OLD], changed: changed(fixed) }));
+      expect(r.fix).toMatchObject({ state: 'fixed', checked: { read: 'erlang', notRead: ["Kerckhoffs: the old commits weren't there", 'Kerckhoffs: this loop was followed for one round only: src/a.ts:4'] } });
+    });
+    it.each<[string, string, (fixed: boolean) => Unreads]>([
+      ['more was left out after it', 'not the same parts', (fixed) => ({ before: [OLD], now: fixed ? [OLD, LOOP] : [OLD], changed: changed(fixed) })],
+      ['less was', 'not the same parts', (fixed) => ({ before: [OLD, LOOP], now: fixed ? [OLD] : [OLD, LOOP], changed: changed(fixed) })],
+      ['another file was left out in place of one', 'not the same parts', (fixed) => ({ before: [LOOP], now: [fixed ? { ...LOOP, files: ['src/b.ts:4'] } : LOOP], changed: changed(fixed) })],
+      ['the same file was, for another reason', 'not the same parts', (fixed) => ({ before: [LOOP], now: [fixed ? { ...LOOP, why: 'it ran out of time' } : LOOP], changed: changed(fixed) })],
+      ['it touches a file that was not read', 'changes a file', (fixed) => ({ before: [LOOP], now: [LOOP], changed: fixed ? ['src/a.ts'] : [] })],
+      ['it touches one, in an app of a larger repository', 'changes a file', (fixed) => ({ before: [LOOP], now: [LOOP], changed: fixed ? ['apps/web/src/a.ts'] : [] })],
+      ['the trade that found it did not read every file', 'did not read everything itself', (fixed) => ({ before: [{ ...LOOP, by: 'erlang' }], now: [{ ...LOOP, by: 'erlang' }], changed: changed(fixed) })],
+      ['what was left out before is not known', 'could not tell', (fixed) => ({ now: [OLD], changed: changed(fixed) })],
+      ['what was left out after it is not known', 'could not tell', (fixed) => ({ before: [OLD], ...(fixed ? {} : { now: [OLD] }), changed: changed(fixed) })],
+    ])('is not fixed when %s', async (_, why, unread) => {
+      const r = await only(unread);
+      expect(r.fix.state).toBe('open');
+      expect(r.said).toContain('only part of the code was read');
+      expect(r.said).toContain(why);
+    });
+  });
+
+  describe('that counting rows proved', () => {
+    const AGAIN = { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } };
+    const held = { state: 'fixed' as const, on: ['GET /orders'], counted: AGAIN };
+    const other: ReadFinding = { ...TIMEOUT, file: 'api/ship.js', rule: 'retry-policy', ready: edits('retry-policy', 'fix') };
+    // said: what the count with the change in says; undefined where it says nothing of it.
+    const counted = async (said: AgainSaid | undefined, over: Parameters<typeof world>[1] = {}, reading = [TIMEOUT]) => {
+      const w = world({ 'no-timeout': ['none', 'none', 'none'] }, { reads, partly: () => 'two files could not be read', ...over });
+      const { reprove } = w.steps;
+      w.steps.byCount = (f) => f.rule === 'no-timeout';
+      w.steps.reprove = async (on) => ((r) => ('error' in r ? r : { ...r, counted: () => said }))(await reprove(on));
+      return loop(w, readyFor('fix', 'fix'), reading);
+    };
+    it('is fixed by the count, where only part of the code could be read', async () => {
+      expect((await counted(held)).outcomes[2]).toMatchObject({ state: 'fixed', checked: { routes: ['GET /orders'], counted: AGAIN } });
+    });
+    it.each<[string, AgainSaid | undefined]>([['says nothing', undefined], ['cannot tell', { state: 'unsure', reason: 'x' }], ['still sees it', { state: 'still', reason: 'x' }]])('is not fixed when the count %s', async (_, said) => {
+      expect((await counted(said)).outcomes[2]!.state).toBe('open');
+    });
+    it('is not fixed when what was read shows something new', async () => {
+      expect((await counted(held, { reads: (c) => (gone(c) ? [other] : [TIMEOUT]) })).outcomes[2]!.state).toBe('open');
+    });
+    it('stays open where its one change is also for something that was only read', async () => {
+      const same = { ...other, ready: TIMEOUT.ready! };
+      const r = await counted(held, { reads: (c) => [...reads(c), same] }, [TIMEOUT, same]);
+      expect(r.outcomes.slice(2).map((o) => o.state)).toEqual(['open', 'open']);
+    });
+    describe('with no security report from before the fixes', () => {
+      // failed: the edits do not take it out of the code, so a model would be asked next.
+      const alone = async (unprobed: boolean, failed = false, partly?: () => string) => {
+        const w = world({ 'no-timeout': ['fix', 'fix', 'fix'] }, { reads: (c) => (failed && !w.prompts.length ? [TIMEOUT] : reads(c)), ...(partly ? { partly } : {}) });
+        const { reprove } = w.steps;
+        w.steps.byCount = () => true;
+        w.steps.reprove = async (on) => ((r) => ('error' in r ? r : { ...r, ...(unprobed ? { report: '' } : {}), counted: () => held }))(await reprove(on));
+        const r = await fixLoop([], unprobed ? '' : BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [TIMEOUT], unprobed });
+        return { w, r };
+      };
+      it('keeps what the count bears out, as one to check, and never as proved', async () => {
+        const { r } = await alone(true);
+        expect(r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { unprobed: true, counted: AGAIN } });
+        expect(r.proof).toBe('to-check');
+        const seen = await alone(false);
+        expect(seen.r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { counted: AGAIN } });
+        expect(JSON.stringify(seen.r)).not.toContain('unprobed');
+        expect(seen.r.proof).toBe('proved');
+      });
+      it('says so where only part of the code was read again', async () => {
+        const some = () => 'two files could not be read';
+        expect((await alone(true, false, some)).r.outcomes[0]).toMatchObject({ state: 'fixed', checked: { unprobed: 'read-in-part' } });
+        expect(JSON.stringify((await alone(false, false, some)).r)).not.toContain('read-in-part');
+      });
+      it('asks no model when the edits do not hold', async () => {
+        const { w, r } = await alone(true, true);
+        expect([w.prompts, r.outcomes[0]!.state]).toEqual([[], 'open']);
+        expect((await alone(false, true)).w.prompts.length).toBeGreaterThan(0);
+      });
+    });
+    it('leaves what was only read beside it open', async () => {
+      const r = await counted(held, { reads: (c) => [...reads(c), other] }, [TIMEOUT, other]);
+      expect(r.outcomes[2]!.state).toBe('fixed');
+      expect(r.outcomes[3]).toMatchObject({ state: 'open', reason: expect.stringContaining('two files could not be read') });
+    });
   });
 
   it('is taken back when the app then answers otherwise, and what the VM proved stays fixed', async () => {
@@ -762,6 +893,21 @@ describe('an offer the person took', () => {
     expect(undone.head).toBeUndefined();
     const unsure = await take(world({}, { ...holds, unsureRule: () => 'csp-missing' }), { standing });
     expect(unsure.outcomes[0]!.state).toBe('open');
+  });
+
+  // A list that the client chose the length of, mended and counted again beside a fix that the probe proved, on an app that
+  // is too large to follow every route of.
+  it.each([
+    ['is kept with nothing else standing, whatever the probe lacked', [], undefined, 'fixed'],
+    ['is kept when the fix that stood is on none of the routes that were left', ['csp'], { only: true, routes: [{ method: 'GET', path: '/reports' }] }, 'fixed'],
+    ['is taken back when the fix that stood is on one', ['csp'], { only: true, routes: [{ method: 'GET', path: '/' }] }, 'open'],
+    ['is taken back when the probe does not say what it left', ['csp'], undefined, 'open'],
+  ])('that was counted in rows %s', async (_, stood, left, state) => {
+    const w = world({}, { reads, partly: () => '77 places were read in part', partial: () => true, left, seen: (__: number, rule: string) => (rule === 'csp-missing' ? false : undefined) });
+    const { reprove } = w.steps;
+    w.steps.byCount = () => true;
+    w.steps.reprove = async (on) => ((r) => ('error' in r ? r : { ...r, counted: () => ({ state: 'fixed' as const, on: ['GET /orders'], counted: { of: 'rows' as const, before: { few: 750, many: 2250 }, after: { few: 200, many: 200 } } }) }))(await reprove(on));
+    expect((await take(w, { standing: stood.map(() => ({ finding: csp, plan: cspPlan })) })).outcomes[0]!.state).toBe(state);
   });
 
   it('says apart that it could not be tried, when its VM did not come up', async () => {

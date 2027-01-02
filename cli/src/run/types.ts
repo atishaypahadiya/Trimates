@@ -1,5 +1,6 @@
 import type { UnreadCode } from './unread-code.js';
 import type { Checked } from './control.js';
+import type { CountProof } from './count-again.js';
 import type { Finding, PagesRead, RoutesFollowed, Unread } from '../inspectors/types.js';
 import type { Inspector } from '../ui/theme.js';
 
@@ -23,7 +24,8 @@ export type FixState = { state: 'fixed'; checked?: Checked } | { state: 'open'; 
 // seen: the routes the live probe saw a static finding on, when its own live findings proved it.
 // app: the folder of the app the finding is in, from the top of the repository, set only when a run proved more
 // than one app.
-export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[]; app?: string };
+// counted: what proved it, where rows did: what a fix for it is counted against.
+export type ProvedFinding = Finding & { inspector: Inspector; proof: ProofState; fix?: FixState; seen?: string[]; app?: string; counted?: CountProof };
 
 // A report-only run makes no branch: each part says instead what it reads, the folder or the page.
 export type RunPart = { inspector: Inspector; branch?: string; reads?: string };
@@ -36,7 +38,8 @@ export type RunPlan = { id: string; scope: string; parts: RunPart[]; phases: rea
 // couldntTest is set when nothing the inspector said can be relied on, and says why; partial, when it judged
 // only some of the folder, and says what it left out; unproved, when its findings stand but the copy of the app
 // they were to be tried on could not be, and why.
-export type PartResult = { inspector: Inspector; findings: ProvedFinding[]; couldntTest?: string; nothing?: true; partial?: string; notRead?: Unread[]; unproved?: string; routesSeen?: number; routesFollowed?: RoutesFollowed; routesApart?: number; pages?: PagesRead };
+// unfinished: why the security check gave nothing on a copy of the app that answered, said near the top.
+export type PartResult = { inspector: Inspector; findings: ProvedFinding[]; couldntTest?: string; nothing?: true; partial?: string; notRead?: Unread[]; unproved?: string; unfinished?: string; routesSeen?: number; routesFollowed?: RoutesFollowed; routesApart?: number; pages?: PagesRead };
 
 // A part of a run while it goes: waiting its turn, reading, or done with what it found.
 export type LivePart = { inspector: Inspector; state: 'waiting' | 'reading' } | { inspector: Inspector; state: 'done'; result: PartResult };

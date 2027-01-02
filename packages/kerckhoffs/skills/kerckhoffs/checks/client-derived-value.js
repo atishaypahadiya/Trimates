@@ -78,6 +78,7 @@ const FROM = {
   'a score or plan': 'Work it out on the server, from your own records.',
 };
 
+const FROM_RECORD = 'Take the owner from the record that was made when this was asked for, by the id that comes back.';
 // Write calls in from..to: [{ at, from, to }] with their argument range.
 function writes(tokens, from, to) {
   const out = [];
@@ -609,6 +610,8 @@ export function run(root) {
     const last = write?.file === r.file ? tokens.findIndex((t) => t.line >= write.line) : close;
     return close < 0 ? null : found(open, Math.min(close, last < open ? close : last), (t, k) => isPunct(tokens[k + 1], '('));
   };
+  // A server that calls back has no session to take anything from.
+  const calledBack = (r) => /web-?hook|call-?back|\/hooks?(?:\/|$)/i.test(r.path);
   const report = (r, fields, locations, doubt = null, { asked = null, picks = false, turned = null } = {}) => {
     const kinds = [...new Set(fields.map(KIND))];
     const guard = guardBy(r, locations[0]);
@@ -624,8 +627,8 @@ export function run(root) {
       check: CHECK,
       severity: 'error',
       fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-      message: picks ? `${r.method} ${r.path} picks the rows it changes by ${fields[0]} as the request gives it (${at}): an owner. ${before}. Where nothing makes sure of that, any sender reaches the rows of whoever they name. Take the owner from the session.`
-        : `${r.method} ${r.path} writes ${fields.join(', ')} as the request gives ${them} (${at}): ${kinds.join(' and ')}. ${before}. Where nothing makes sure of that, any sender sets ${them} at will. ${kinds.map((k) => FROM[k]).join(' ')}`,
+      message: picks ? `${r.method} ${r.path} picks the rows it changes by ${fields[0]} as the request gives it (${at}): an owner. ${before}. Where nothing makes sure of that, any sender reaches the rows of whoever they name. ${calledBack(r) ? FROM_RECORD : FROM['an owner']}`
+        : `${r.method} ${r.path} writes ${fields.join(', ')} as the request gives ${them} (${at}): ${kinds.join(' and ')}. ${before}. Where nothing makes sure of that, any sender sets ${them} at will. ${kinds.map((k) => (k === 'an owner' && calledBack(r) ? FROM_RECORD : FROM[k])).join(' ')}`,
       floor: 'security',
       detection: ['static'],
       rules: ['INP-03'],
@@ -635,7 +638,7 @@ export function run(root) {
         cwe: ['CWE-602', 'CWE-639'],
         asvs: ['v5.0.0-2.2.2', 'v5.0.0-8.3.1'],
         top10: ['A06:2025', 'A01:2025'],
-        fix: { kind: 'guided', locations, note: 'Stop reading the value from the request. Compute it on the server: look prices up by product id and add them up, take the owner from the session, keep roles in your own table, and mark orders paid only from the payment provider\'s verified webhook. A value the client sends for these may be compared and rejected, never used.' },
+        fix: { kind: 'guided', locations, note: calledBack(r) && kinds.every((k) => k === 'an owner') ? 'Keep who it is for with the record that is made when the work is handed out, and read it from there by the id that comes back. Until then, let nobody call this who cannot show the secret or the signature of the service that calls it, also where that secret is not set.' : 'Stop reading the value from the request. Compute it on the server: look prices up by product id and add them up, take the owner from the session, keep roles in your own table, and mark orders paid only from the payment provider\'s verified webhook. A value the client sends for these may be compared and rejected, never used.' },
       }, r.file),
     }), open), open));
   };

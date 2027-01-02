@@ -9,7 +9,8 @@ import { secretSetting } from './recipe-model.js';
 // trimates.lock.json, at the top of the inspected folder: what a run mended, for a later one to see when it comes back.
 // read: a tool reports nothing of this check in this file. The tool's own check is the rule, and the entry only says which
 // report means that something mended is broken again. tries: requests with made-up people and values that only a running
-// copy can answer. It is written with the fix alone, so it never says where an open hole is.
+// copy can answer. unread: what the tool left out when the lock was written, so that nobody takes it for a reading of all
+// there is; without it, nothing was. It is written with the fix alone, so it never says where an open hole is.
 export const LOCK_FILE = 'trimates.lock.json';
 // Whether a path is the lock file's, or lies under its name, by any spelling a file system could take for it.
 export const isLockPath = (path: string) => path.split('/').some((p) => foldName(p) === LOCK_FILE);
@@ -40,7 +41,7 @@ const MAX_TEXT = 1_000_000;
 const CHECK = /^[a-z0-9][a-z0-9-]{0,59}$/;
 export const isCheck = (v: unknown): v is string => typeof v === 'string' && CHECK.test(v);
 
-export type ReadLock = { by: (typeof READERS)[number]; check: string; file: string };
+export type ReadLock = { by: (typeof READERS)[number]; check: string; file: string; unread?: string[] };
 export type LockPlan = Omit<Plan, 'claim' | 'at' | 'partly'>;
 // app: the folder of the app it is sent to, where a project holds several.
 export type Try = { by: (typeof TRIERS)[number]; check: string; app?: string; plan: LockPlan };
@@ -162,6 +163,7 @@ export async function lockedPlan(plan: unknown, id: string): Promise<{ plan: Loc
   return why ? { refused: why } : { plan: kept };
 }
 
+const isWords = (v: unknown): boolean => Array.isArray(v) && v.length > 0 && v.length <= 10 && v.every((w) => typeof w === 'string' && w.trim() !== '' && w.length <= 300 && !/[\u0000-\u001f\u007f]/.test(w));
 const readKey = (l: ReadLock) => JSON.stringify([l.file, l.by, l.check]);
 const tryKey = (l: Try) => JSON.stringify([l.app ?? '', l.by, l.check, l.plan.people ?? null, l.plan.parts]);
 const byKey = <T>(list: T[], key: (l: T) => string) => [...new Map(list.map((l) => [key(l), l])).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, l]) => l);
@@ -174,7 +176,7 @@ export function keepsAll(was: Lock | undefined, now: Lock): boolean {
 
 // The file with more in it; what is there stays as it is.
 export function lockText(was: Lock | undefined, more: Lock): string {
-  const read = byKey([...(was?.read ?? []), ...more.read], readKey).map(({ by, check, file }) => ({ by, check, file }));
+  const read = byKey([...(was?.read ?? []), ...more.read], readKey).map(({ by, check, file, unread }) => ({ by, check, file, ...(unread?.length ? { unread } : {}) }));
   const tries = byKey([...more.tries, ...(was?.tries ?? [])], tryKey).map(({ by, check, app, plan }) => ({ by, check, ...(app !== undefined ? { app } : {}), plan }));
   return `${JSON.stringify({ format: FORMAT, read, tries }, null, 2)}\n`;
 }
@@ -194,7 +196,7 @@ export async function readLock(text: string): Promise<{ lock: Lock } | { wrong: 
   if (r.read.length + r.tries.length > MAX_LOCKS) return { wrong: `it holds more than ${MAX_LOCKS} locks` };
   for (const [i, v] of r.read.entries()) {
     const l = obj(v);
-    if (!only(l, ['by', 'check', 'file']) || !isReader(l.by) || !isCheck(l.check) || !isFile(l.file) || (l.by === 'itten' && !DESIGN_CHECKS.includes(l.check))) return { wrong: `entry ${i + 1} of read is not a tool, a check and a file this Trimates knows${NEWER}` };
+    if (!only(l, ['by', 'check', 'file', 'unread']) || !(l.unread === undefined || isWords(l.unread)) || !isReader(l.by) || !isCheck(l.check) || !isFile(l.file) || (l.by === 'itten' && !DESIGN_CHECKS.includes(l.check))) return { wrong: `entry ${i + 1} of read is not a tool, a check and a file this Trimates knows${NEWER}` };
   }
   for (const [i, v] of r.tries.entries()) {
     const l = obj(v);

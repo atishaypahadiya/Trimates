@@ -410,6 +410,15 @@ function services(recipe, needs) {
     const up = sh('systemctl', ['start', 'postgresql']);
     const psql = (sql) => sh('runuser', ['-u', 'postgres', '--', 'psql', '-v', 'ON_ERROR_STOP=1', '-qc', sql]);
     if (up.status !== 0 || psql("CREATE ROLE app LOGIN PASSWORD 'app' CREATEDB").status !== 0 || psql('CREATE DATABASE app OWNER app').status !== 0) needs.push('Postgres could not be set up in the VM');
+    // What count.mjs knows this database by, and what counts its statements. Where one of these fails it finds no mark
+    // and counts nothing, and the app runs as it would have.
+    if (/^[0-9a-f]{32}$/.test(recipe.mark ?? '')) {
+      psql("ALTER SYSTEM SET shared_preload_libraries = 'pg_stat_statements'");
+      sh('systemctl', ['restart', 'postgresql']);
+      psql('CREATE DATABASE trimates');
+      sh('runuser', ['-u', 'postgres', '--', 'psql', '-d', 'trimates', '-qc', 'CREATE EXTENSION pg_stat_statements']);
+      psql(`ALTER DATABASE app SET trimates.copy TO '${recipe.mark}'`);
+    }
   }
   if (want.includes('mysql')) {
     const up = sh('systemctl', ['start', 'mysql']);
@@ -706,7 +715,7 @@ export async function main(recipePath, resultPath, secretsPath, how, at) {
     return answer(recipe, Math.min(WAIT_MS, left), look);
   }, journal);
   leave();
-  if (recipe.plans) writeFileSync(join(dirname(resultPath), '.env-used'), JSON.stringify(appEnv(recipe, added)), { mode: 0o600 });
+  if (recipe.plans || recipe.count || recipe.accounts) writeFileSync(join(dirname(resultPath), '.env-used'), JSON.stringify(appEnv(recipe, added)), { mode: 0o600 });
   if (result.state !== 'up') {
     const unserved = staticExport(log, dir, () => runAs('runuser', ['-u', APP_USER, '--', 'head', '-c', '4096', join(dir, '.next/export-detail.json')]).stdout);
     // Last, after what failed before the app was started: the first thing that failed is said first, on the Mac too.

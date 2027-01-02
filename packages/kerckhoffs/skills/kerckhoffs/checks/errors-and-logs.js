@@ -62,6 +62,7 @@ import { perFile, decode } from '../lib/isolate.js';
 import { bodyOfSignIn, carryNames, databaseIsAFile, heldAt, inHook, isCredential, linkHanded, saysCredential, takenOut, takesPassword } from '../lib/logged.js';
 import { keepReason } from '../lib/reasons.js';
 import { byHand } from '../lib/by-hand.js';
+import { nothingToDo, turnedBack } from '../lib/settled.js';
 import { aside, proved } from '../lib/quiet.js';
 import { SESSION, fromSignIn, MAY_BE_A_RECORD } from '../lib/session-id.js';
 import { around, IN_DEVELOPMENT, onlyInDevelopment } from '../lib/runs-when.js';
@@ -83,6 +84,7 @@ import { onlyHere } from '../lib/headers.js';
 import { COMPOSE } from '../lib/compose.js';
 import { get, parse as parseYaml } from '../lib/yaml.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
+import { failsWith, servedBy } from '../lib/served.js';
 
 export const CHECKS = ['error-detail', 'debug-mode', 'secret-in-log'];
 export const META = {
@@ -137,6 +139,7 @@ export function run(root) {
   const read = found.ev?.files;
   const push = (check, file, loc, message, note, detection = 'static', doubt = null, person = null, sign = null) => {
     const m = META[check];
+    if (typeof note === 'function') note = note(servedBy(root, file));
     const key = `${check}|${file}`;
     counts[key] = (counts[key] ?? 0) + 1;
     const locations = [{ file, line: loc.line, ...(loc.column ? { column: loc.column } : {}) }];
@@ -189,7 +192,13 @@ export function run(root) {
     }
   });
   debugConfig(root, push, gaps);
-  for (const l of leaks) sayLeak(push, l.at, l.verb, l.leak, l.doubt, l.said, l.from);
+  for (const l of leaks) {
+    const had = findings.length;
+    sayLeak(push, l.at, l.verb, l.leak, l.doubt, l.said, l.from);
+    const f = findings.length > had ? findings.at(-1) : null;
+    const why = f?.kerckhoffs.byHand && !l.met.includes('') && turnedBack(root, codeFiles, l.at, l.met.map((m) => { const [, file, line] = /^(.*):(\d+)$/.exec(m); return { file, line: Number(line) }; }));
+    if (why) nothingToDo(f, why);
+  }
   // An app kept both as source and as what it compiles to: a line is said once.
   const twice = copied(root, found, findings.filter((f) => f.check === 'error-detail'));
   if (twice.size) findings.splice(0, findings.length, ...findings.filter((f) => !twice.has(f)));
@@ -567,7 +576,7 @@ function repeated(facts, v, part) {
 const elsewhere = (c) => (reading?.wraps().has(c.name) && (partly || !seen.has(c)) ? `some ${c.name} in this project repeats a library's text, and whether one of those reaches this answer was not seen` : '');
 // { text, doubt }: what is sent, and what is unsure of it. json: whether what
 // is sent goes through JSON.stringify(), to which an Error is an empty object.
-function leakOf(body, facts, json = false, quiet = []) {
+function leakOf(body, facts, json = false, quiet = [], met = null) {
   const dev = (held) => { if (!inDevelopment(held)) return false; quiet.push(safe('only-in-development', held.find ? held.find((f) => inDevelopment([f])) : [...held].find((f) => inDevelopment([f])))); return true; };
   if (dev(facts)) return null;
   // What was gone through already with nothing more known: once is enough.
@@ -575,6 +584,7 @@ function leakOf(body, facts, json = false, quiet = []) {
   let maybe = null;
   // An error, or a part of one, unless the project wrote it or it says nothing.
   const told = (text, err, known, part = 'message') => {
+    met?.add(err?.file && err.line ? `${err.file}:${err.line}` : '');
     const by = raised(known, err);
     // What tells it apart is only a guess: the whole try may still be harmless.
     const alone = by.reason ? null : harmless(err, part);
@@ -674,6 +684,8 @@ function reshaped(status, routes) {
 function leaksOf(root) {
   const followed = new Map();
   const leaks = new Map();
+  // By answer: where every error that one of its ways may hold was caught.
+  const caught = new Map();
   // Each answer of a trace, or of an error handler: { e, leak, quiet }, quiet
   // being why what it has of an error is not reported.
   const answered = new Map();
@@ -739,15 +751,17 @@ function leaksOf(root) {
     if (!at?.file) continue;
     if (!t.spent && at === e) { if (!followed.has(e.file)) followed.set(e.file, new Set()); followed.get(e.file).add(e.line); }
     const why = [];
+    const key = `${at.file}:${at.line}`;
+    if (!caught.has(key)) caught.set(key, new Set());
+    const met = caught.get(key);
     // c.json(body, 500, { 'x-why': err.message })
     const beside = e.type === 'respond' && e.v.headers?.k ? e.v.headers : e.type === 'cookie' && e.args?.length > 3 ? { k: 'arr', items: e.args.slice(3) } : null;
-    const leak = body && leakOf(body, e.facts, e.type === 'respond' && e.v.type === 'json' && !reshaped(e.v.status, t.entry?.r ? [t.entry.r] : found.routes.map((r) => r.entry)), why) || beside && leakOf(beside, e.facts, false, why);
-    const key = `${at.file}:${at.line}`;
+    const leak = body && leakOf(body, e.facts, e.type === 'respond' && e.v.type === 'json' && !reshaped(e.v.status, t.entry?.r ? [t.entry.r] : found.routes.map((r) => r.entry)), why, met) || beside && leakOf(beside, e.facts, false, why, met);
     if (!answered.has(of)) answered.set(of, []);
     answered.get(of).push({ e: at, leak, lost: leak ? null : lostIn(beside, e) ?? lostIn(body ?? (e.type === 'respond' && e.v.k === 'x' ? e.v : null), e), quiet: why, failed: left || !!e.node && !!found.ev.files.get(e.file)?.program && failing(found.ev.files.get(e.file).program, e.node.start) });
     if (leak && (!leaks.has(key) || leaks.get(key).doubt && !leak.doubt)) leaks.set(key, { at, verb: 'sends', leak: leak.text, doubt: leak.doubt, from: whenceErr(leak, e, found), ...whence(leak, at, e, found, t) });
   } }
-  return { followed, leaks: [...leaks.values()], answered };
+  return { followed, leaks: [...leaks.entries()].map(([key, l]) => ({ ...l, met: [...caught.get(key)] })), answered };
 }
 
 // Where the error in a followed answer may come from: what stands around the answer, or around the place that takes it.
@@ -782,7 +796,7 @@ const offset = (text, { line, column = 1 }) => { let at = 0; for (let n = 1; n <
 
 // What is open of every such answer in a Hono or Fastify app, where nothing more is known of this one.
 export const UNFOLLOWED = [
-  'no place that takes this error was seen, and what writes its text was not followed',
+  'where this error is made or taken, and what writes its text, was not followed',
   'nothing was seen that keeps it to development, and a setting outside the code that was read may',
 ];
 const NAMED_SECRET = 'that it is a secret is read from its name, and what the value is was not followed';
@@ -824,7 +838,7 @@ function sayLeak(push, at, verb, leak, doubt = null, said = `${verb} ${leak} to 
     fault: `${at.file}:${at.line} ${said}. Error text can name the query, the table, the file and the framework, and a stack trace shows the server's code: it tells an attacker where to aim. Log the error on the server with a reference id, and answer with a generic message and that id.`,
     open: stack ? UNFOLLOWED[1] : from ?? UNFOLLOWED[0],
     harm: stack ? STACK_SHOWN : HARMS.find(([re]) => re.test(doubt ?? ''))[1],
-  }, "Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); res.status(500).json({ error: 'Something went wrong', ref }). Send details only for errors you raise for the client on purpose (validation), never for caught ones.", 'static', doubt);
+  }, (by) => `Replace the body with a generic message and a reference: const ref = crypto.randomUUID(); console.error(ref, err); ${failsWith(by, "{ error: 'Something went wrong', ref }")} Send details only for errors you raise for the client on purpose (validation), never for caught ones.`, 'static', doubt);
 }
 
 function errorNames(tokens) {
@@ -1271,8 +1285,16 @@ function debugConfig(root, push, gaps) {
       const dev = typeof start === 'string' ? start.match(DEV_START)?.[0].trim() : null;
       const siteOnly = /^vite$|^vite\s+(?:dev|serve)$/.test(dev ?? '') && /\bvite\s+build\b/.test(pkg.scripts.build ?? '') && !startIsRun(posix.dirname(file));
       const unsure = !dev ? null : siteOnly ? 'the site is what the build script writes, and nothing that was read runs start where it is served' : WATCHER.test(dev) ? WATCHES : null;
+      const forProduction = (() => {
+        const dir = posix.dirname(file);
+        const [name] = Object.entries(pkg.scripts ?? {}).find(([k, v]) => k !== 'start' && /prod/i.test(k) && !/build|test|lint|migrat|deploy|install/i.test(k) && typeof v === 'string' && !DEV_START.test(v)) ?? [];
+        if (!name) return null;
+        const runs = new RegExp(`\\b(?:npm|yarn|pnpm|bun)["',\\s]+(?:run["',\\s]+)?${name.replace(/[^\w-]/g, '\\$&')}(?![\\w:-])`);
+        const by = files.filter((f) => posix.dirname(f) === dir && /^Dockerfile$/.test(posix.basename(f))).flatMap((f) => saidLast(read(f).split('\n')).flatMap((i) => { const ls = read(f).split('\n'); let k = i; while (/\\\s*$/.test(ls[k] ?? '') && !runs.test(ls[k])) k++; return runs.test(ls[k] ?? '') ? [`${f}:${k + 1}`] : []; }))[0];
+        return { name, line: lineOf(new RegExp(`"${name.replace(/[^\w-]/g, '\\$&')}"\\s*:`)), by };
+      })();
       if (/^vite\s+preview\b/.test(start ?? '')) proved({ check: 'debug-mode', file, line: lineOf(/"start"\s*:/) }, 'vite preview serves what was built, and is not the development server', { file, line: lineOf(/"start"\s*:/) });
-      if (dev) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script ${unsure === WATCHES ? 'starts the app under a watcher' : 'runs in development mode'} (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production unless told otherwise. ${unsure === WATCHES ? 'A watcher is made for the developer who changes the files, and does no work on a server' : servesPages(deps) ? 'A development server shows stack traces and source to the browser, and skips production optimisations' : 'Libraries that look at NODE_ENV then act as in development, where error answers often say more'}. Start the production build (NODE_ENV=production, next start, node on the built server).`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config', unsure);
+      if (dev) push('debug-mode', file, { line: lineOf(/"start"\s*:/) }, `${file}: the start script ${unsure === WATCHES ? 'starts the app under a watcher' : 'runs in development mode'} (${start.match(DEV_START)[0].trim()}), and start is what hosts run in production unless told otherwise. ${unsure === WATCHES ? 'A watcher is made for the developer who changes the files, and does no work on a server' : servesPages(deps) ? 'A development server shows stack traces and source to the browser, and skips production optimisations' : 'Libraries that look at NODE_ENV then act as in development, where error answers often say more'}. ${forProduction ? `The script ${forProduction.name} (line ${forProduction.line}) is by its name the one for production${forProduction.by ? `, and ${forProduction.by} runs it` : ''}: see that the place it is hosted runs that one and not start` : 'Start the production build (NODE_ENV=production, next start, node on the built server)'}.`, 'Set start to the production command (NODE_ENV=production node server.js, next start, vite preview is not a server either) and keep the development one under dev.', 'config', unsure);
       if (deps['react-scripts'] && typeof pkg.scripts?.build === 'string' && !/GENERATE_SOURCEMAP=false/.test(pkg.scripts.build)) {
         const dir = posix.dirname(file) === '.' ? '' : `${posix.dirname(file)}/`;
         const envs = walk(root, (n) => /^\.env(?:\.production)?$/.test(n)).filter((f) => f.startsWith(dir) && !f.slice(dir.length).includes('/'));

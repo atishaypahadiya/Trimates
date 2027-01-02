@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { report, write } from '../core/report.js';
 import { describe, takeSkipped } from '../lib/isolate.js';
-import { CHECKING, memory, NoRoom, noRoom } from '../lib/room.js';
+import { CHECKING, checkIsLate, giveTime, inCheck, memory, NoRoom, noRoom } from '../lib/room.js';
 import { letGo } from '../lib/app/values.js';
 import { readScope, currentScan, enter, leave, resume } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
@@ -85,6 +85,10 @@ import * as csrf from '../checks/csrf.js';
 import * as securityHeaders from '../checks/security-headers.js';
 import * as cookieFlags from '../checks/cookie-flags.js';
 import * as rateLimits from '../checks/rate-limits.js';
+import { nameGuards } from '../lib/before.js';
+import { sayDone } from '../lib/settled.js';
+import { tellThere } from '../lib/stands-there.js';
+import { jsFiles } from '../lib/routes.js';
 import * as injection from '../checks/injection.js';
 import * as dependencies from '../checks/dependencies.js';
 import * as corsOrigin from '../checks/cors-origin.js';
@@ -112,6 +116,7 @@ const subjectOf = (dir) => { const r = relative(process.cwd(), dir); return r ==
 // report stays small on an app with thousands of generated routes; the rest
 // are not listed. A caller asks far fewer of them (Trimates asks at most 60).
 const ROUTES_LISTED = 500;
+const LEFT_LISTED = 5000;
 
 // `only` limits the run to the named checks (the fixture test scans each
 // check's pair with that check alone); by default every check runs.
@@ -140,6 +145,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   if (scope.error) return report({ ...base, status: 'refused', reason: `${scope.error}; what is in scope is unknown, so nothing was scanned` });
   const findings = [];
   const incomplete = [];
+  const left = { said: [], routes: [] };
   const run = { scope: { config: scope.config, exclude: scope.exclude, notes: scope.notes }, checks: {} };
   const asked = reading?.scan.asked ?? new Map();
   if (reading) resume(reading.scan);
@@ -153,7 +159,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   let followed = false;
   try {
     read = walk(root).length;
-    runChecks(root, { only, modules, findings, incomplete, run, started });
+    runChecks(root, { only, modules, findings, incomplete, run, started, apart: !!live });
     // The routes the code shows, for a caller that checks the running app (Trimates compares each one's
     // ordinary answer before and after a fix). A file it could not read is a gap a check already said.
     const routes = new Map();
@@ -164,16 +170,26 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
     for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(r.behind ? { behind: r.behind } : {}) });
     followed = apps(root).used.length > 0;
+    const all = apps(root).routes;
+    for (const why of ['time the run was given', 'memory there is']) {
+      const past = all.filter((r) => r.trace.spent?.endsWith(`past the ${why}`));
+      if (!past.length) continue;
+      left.said.push(`${past.length} of ${all.length} routes were not followed to their end, since they were past the ${why}`);
+      left.routes.push(...past.map((r) => (r.method && r.path ? { method: r.method, path: r.path } : null)));
+    }
+    incomplete.push(...left.said);
     const short = Object.values(run.checks).flatMap((c) => c?.short ?? []);
     let partly = short.length;
+    const inPart = short.map((why) => ({ why, at: [] }));
     // deny-by-default says what of the apps was read in part. Without it, it is still to be said.
     if (apps(root).judged) {
-      const { places, notes } = apps(root).short();
+      const { places, notes, inPart: all } = apps(root).short();
+      inPart.push(...all);
       run.scope.notes = [...run.scope.notes, ...(run.checks['deny-by-default'] ? [] : apps(root).notes)];
       partly += places;
       short.push(...notes);
     }
-    if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; }
+    if (partly) { run.scope.notes = [...run.scope.notes, ...short]; run.scope.partly = partly; run.scope.short = short; run.scope.inPart = inPart; }
     if (live) run.memory = memory();
     run.routes = [...routes.values()].slice(0, ROUTES_LISTED);
     if (routes.size > ROUTES_LISTED) run.routesTotal = routes.size;
@@ -204,6 +220,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     mergeLive(findings, only ? live.findings.filter((f) => only.includes(f.check)) : live.findings, live.answersAt);
     run.live = { target: live.target, requests: live.requests, notes: live.notes, probed: live.probed ?? [] };
     incomplete.push(...live.gaps);
+    if (live.left) { left.said.push(live.left.said); left.routes.push(...live.left.routes); }
   }
   if (liveDb) {
     const contradicted = mergeLiveDb(findings, only ? liveDb.findings.filter((f) => only.includes(f.check)) : liveDb.findings, liveDb);
@@ -214,16 +231,23 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     for (const f of findings) turnDown(f, root);
     enter(root, scope.exclude, scope.word, asked);
     try { findings.splice(0, findings.length, ...lower(root, findings)); } finally { leave(); }
-  }
+  } else if (live) findings.splice(0, findings.length, ...together(findings));
   const word = [];
   enter(root, scope.exclude, scope.word, asked);
-  try { heed(findings, known, word); } finally { leave(); }
+  try { if (measured) nameGuards(root, findings); heed(findings, known, word); } finally { leave(); }
   if (word.length) run.scope.notes = [...run.scope.notes, ...word];
   // A run of some checks answers for those: each says what it left. Where only
   // Express and Next.js are read, so does every other run.
   const noted = only || !followed ? findings : gather(findings);
+  if (measured && noted !== findings) { enter(root, scope.exclude, scope.word, asked); try { tellThere(root, jsFiles(root), noted); } finally { leave(); } }
+  if (measured) { enter(root, scope.exclude, scope.word, asked); try { sayDone(root, noted); } finally { leave(); } }
   // What a probe saw is proved place by place.
   const said = measured && !live && !liveDb ? gathered(noted) : noted;
+  // A route at no known address cannot be told from the others by whoever reads this, so then the list is not whole.
+  if (left.said.length) {
+    const named = new Map(left.routes.filter(Boolean).map((r) => [`${r.method} ${r.path}`, r]));
+    run.left = { only: left.routes.every(Boolean) && named.size <= LEFT_LISTED && incomplete.every((g) => left.said.includes(g)), routes: [...named.values()].slice(0, LEFT_LISTED) };
+  }
   // Checks that share a reader report the same gaps; each is said once.
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });
   return report({ ...base, findings: said, run });
@@ -388,18 +412,22 @@ async function readDatabase(root, raw, target, { brief, only, resolver }) {
 
 // Each check gets the root and the scan's start time (rules that compare
 // with the time, such as Firebase's test mode, are judged at that moment).
-function runChecks(root, { only, modules, findings, incomplete, run, started }) {
+function runChecks(root, { only, modules, findings, incomplete, run, started, apart }) {
   for (const c of only ? modules.filter((x) => namesOf(x).some((n) => only.includes(n))) : modules) {
     let r;
     try {
-      if (noRoom(CHECKING, letGo)) throw new NoRoom('there was no memory left for it');
-      r = c.run(root, { started, only });
+      r = inCheck(() => {
+        if (checkIsLate()) throw new NoRoom('there was no time left for it');
+        if (noRoom(CHECKING, letGo)) throw new NoRoom('there was no memory left for it');
+        return c.run(root, { started, only });
+      });
     } catch (e) {
       if (e instanceof NoRoom) letGo();
       incomplete.push(`${namesOf(c).join('+')}: stopped by an error outside any one file, so nothing it would have found is reported (${describe(e)})`);
       continue;
     }
-    const found = together(r.findings);
+    // What is seen live is joined place by place, so those under one doubt are made one after that.
+    const found = apart ? r.findings : together(r.findings);
     findings.push(...(only ? found.filter((f) => only.includes(f.check)) : found));
     run.checks[namesOf(c).join('+')] = r.run;
     incomplete.push(...(r.incomplete ?? []));
@@ -511,6 +539,10 @@ if (process.argv[1] && invoked()) {
   const liveDb = given.has('--live-db');
   if (liveDb && !process.env[LIVE_DB_VAR]) usage(`--live-db needs ${LIVE_DB_VAR} set to the postgres:// URL of the owner's database on this machine`);
   if (liveDb && parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage) usage(`${LIVE_DB_VAR}: ${parseDatabaseUrl(process.env[LIVE_DB_VAR]).usage}`);
+  const time = given.has('--time') ? given.get('--time') : null;
+  if (time !== null && !(/^\d{2,5}$/.test(time ?? '') && Number(time) >= 10 && Number(time) <= 86400)) usage('--time takes whole seconds, from 10 to 86400');
+  // Since the process started, as whoever waits for it counts.
+  if (time !== null) giveTime(Number(time), 0);
   const outProblem = hasOut && unwritable(out);
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');

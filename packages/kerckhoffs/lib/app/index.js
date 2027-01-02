@@ -224,7 +224,7 @@ export function schemaUse(root, file, line, field) {
   return others() ? null : 'unused';
 }
 
-export const EMPTY = { used: [], projects: new Set(), routes: [], unread: [], errors: [], notes: [], claimed: new Map(), short: () => ({ places: 0, notes: [] }) };
+export const EMPTY = { used: [], projects: new Set(), routes: [], unread: [], errors: [], notes: [], claimed: new Map(), short: () => ({ places: 0, notes: [], inPart: [] }) };
 
 function read(root) {
   const files = mentions(root);
@@ -290,7 +290,7 @@ function read(root) {
     const by = new Map();
     for (const s of new Set([...web.short, ...ev.short])) { const [at, words] = s.split('\0'); by.set(words, [...by.get(words) ?? [], at]); }
     const notes = [...by].map(([words, all]) => `${words}: ${all.slice(0, 5).join(', ')}${all.length > 5 ? `, and ${all.length - 5} more` : ''}`);
-    return { places: [...by.values()].flat().length, notes };
+    return { places: [...by.values()].flat().length, notes, inPart: [...by].map(([why, at]) => ({ why, at: [...at].sort() })) };
   };
   // What guards a route whose guard reads the path as it was sent, for a
   // request that sends it as it is written.

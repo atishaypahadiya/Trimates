@@ -430,8 +430,22 @@ export function told(r, words, exact = false, values = false) {
 class NoAnswer extends Error {
   constructor(kind, why) { super(why); this.kind = kind; }
 }
-const TIMING = { steadyMs: 10, sameMs: 5 };
+const TIMING = { steadyMs: 10, sameMs: 5, rounds: 12 };
 const none = (kind, why) => { throw new NoAnswer(kind, why); };
+
+const middle_ = (list) => [...list].sort((a, b) => a - b)[list.length >> 1];
+const wide = (low, high) => high > 1.5 * low + 20 || high > 3 * low + 5;
+// Whether the first of four took longer, or less long, than the rest: by far more than those differ among themselves, and
+// in most rounds than each of them. times: a list each, one number a round, all four asked in the same round.
+export function standsClear(times) {
+  const [own, ...rest] = times.map(middle_);
+  const [least, most] = [Math.min(...rest), Math.max(...rest)];
+  const longer = own > most;
+  const gap = longer ? own - most : least - own;
+  if (gap <= 3 * (most - least) || !(longer ? wide(most, own) : wide(own, least))) return false;
+  const beyond = times[0].filter((ms, i) => times.slice(1).every((t) => (longer ? ms > t[i] : ms < t[i]))).length;
+  return beyond >= 0.75 * times[0].length;
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const listens = (url) => new Promise((done) => {
@@ -600,7 +614,7 @@ async function runPart(part, copy, restart) {
     return got;
   };
   try {
-    const got = await JUDGE[part.kind]({ part, ask: asks, step, by, go, has, need, prepare, went, third, onward, words, sockets, copy, people: p, nobody, restart, none, listens, ok, json, at, newMark, turnedAway, renewals, fresh, longer, patient });
+    const got = await JUDGE[part.kind]({ part, ask: asks, step, by, go, has, need, prepare, went, third, onward, more: (requests, ms) => { left += requests; until += ms; }, words, sockets, copy, people: p, nobody, restart, none, listens, ok, json, at, newMark, turnedAway, renewals, fresh, longer, patient });
     const still = unrest();
     if (got.state === 'refuted') need(still < STILL_MS, `the machine stood still for ${Math.round(still / 100) / 10} seconds meanwhile, which can hide what the claim says`);
     if (got.state === 'refuted' || part.kind === 'keeps') need(!unsure(), 'whether the app took what its form was sent was not read back');
@@ -907,7 +921,7 @@ const JUDGE = {
     return { state: 'refuted', facts };
   },
 
-  async tells({ part, step, go: send_, need, prepare, words, copy, people: p, nobody, onward }) {
+  async tells({ part, step, go: send_, need, prepare, words, copy, people: p, nobody, onward, more }) {
     await prepare();
     const go = async (s, as, from) => onward(await send_(s, as, from), s, from);
     // A header may be there for one of them alone, as the tries that are left.
@@ -936,9 +950,10 @@ const JUDGE = {
       const joined = await p.join?.(nobody);
       const other = { ...isOf(person('n')), phone: phoneOf(2) };
       const as = async (who, s) => { for (const f of ['email', 'user', 'phone']) words.set(`none.${f}`, who[f]); words.set('none.digits', who.phone.slice(2)); return go(s); };
-      const times = [[], []];
       let apart = 0;
+      let last;
       // A busy machine only ever adds to an answer's time, so the quicker half of the answers shows what the app itself takes.
+      let times = [[], []];
       const quicker = () => times.map((t) => [...t].sort((a, b) => a - b).slice(0, t.length >> 1));
       const steady = () => quicker().every((t) => t.at(-1) - t[0] <= TIMING.steadyMs);
       for (let n = 1; n <= 12 || (n <= 24 && !steady()); n++) {
@@ -947,12 +962,28 @@ const JUDGE = {
         const says = [];
         // Turn about, so that a limit for the address meets each of them first in its turn.
         for (const k of n % 2 ? [0, 1] : [1, 0]) { r[k] = await both[k](); times[k].push(r[k].ms); says[k] = told_(r[k]); }
+        last = says[0];
         apart = says[0] === says[1] ? 0 : apart + 1;
         if (apart === 2) return { state: 'seen', facts: { ...facts, after: n + 1 } };
       }
-      const [x, y] = times.map((t) => t.sort((a, b) => a - b)[t.length >> 1]);
-      const [low, high] = x < y ? times : [times[1], times[0]];
-      if (Math.max(x, y) > 1.5 * Math.min(x, y) + 20 || (Math.max(x, y) > 3 * Math.min(x, y) + 5 && low.at(-2) < high[1])) return { state: 'seen', facts: { ...facts, time: true } };
+      const [x, y] = times.map(middle_);
+      const sorted = (x < y ? times : [times[1], times[0]]).map((t) => [...t].sort((a, b) => a - b));
+      if (Math.max(x, y) > 1.5 * Math.min(x, y) + 20 || (Math.max(x, y) > 3 * Math.min(x, y) + 5 && sorted[0].at(-2) < sorted[1][1])) {
+        // What looks like the app's own time may be the machine's, busy on the turns of one of them. So it counts only
+        // against two more addresses nobody has, all asked in the same round and in an order nobody can be in step with.
+        const strangers = [other, ...[0, 1].map(() => ({ ...isOf(person('n')), phone: phoneOf(2) }))];
+        const four = [[], [], [], []];
+        more(8 * TIMING.rounds, 60_000);
+        for (let n = 0; n < TIMING.rounds; n++) {
+          const r = [];
+          for (const k of [0, 1, 2, 3].map((k) => [randomBytes(4).readUInt32BE(), k]).sort((a, b) => a[0] - b[0]).map(([, k]) => k)) r[k] = await (k ? as(strangers[k - 1], unknown) : joined ? as(nobody, unknown) : go(known));
+          if (r.every((one) => told_(one) === last)) r.forEach((one, k) => four[k].push(one.ms));
+        }
+        need(four[0].length >= 0.75 * TIMING.rounds, 'one of two addresses took longer, and the app answered otherwise before it could be told whether that was the app or this machine');
+        if (standsClear(four)) return { state: 'seen', facts: { ...facts, time: true } };
+        times = four;
+        need(steady(), 'one of two addresses took longer, but this machine was too busy to tell whether that was the app');
+      }
       need(!k1.unread && !u1.unread, 'the answer leads to another page, and what that page says was not read');
       // The same time is said only where a quick hash, made for one of them alone, would have shown.
       need(steady(), 'the answers said the same, but their times jumped about too much to tell whether one of them takes longer');

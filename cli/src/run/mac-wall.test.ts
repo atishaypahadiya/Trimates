@@ -22,6 +22,16 @@ async function serve(on: { port?: number; host?: string; path?: string }, says =
   return s;
 }
 const portOf = (s: Server) => (s.address() as AddressInfo).port;
+// A port found free can be another program's a moment later. Then another number is tried, and any other error stands.
+async function untaken<T>(take: () => Promise<T>): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      return await take();
+    } catch (e) {
+      if (n === 5 || (e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
+    }
+  }
+}
 // The functions as launch.sh has them, with what they use of it. Not spawnSync: this process answers for the other side.
 async function wall(script: string, at = folder()): Promise<{ code: number | null; out: string; said: string }> {
   const child = spawn('/bin/bash', ['-c', `set -euo pipefail; out=${at}; say() { echo "$*" >&2; }; . ${HOST}/mac-wall.sh; ${script}`], { env: { PATH, HOME: root }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -34,11 +44,15 @@ async function wall(script: string, at = folder()): Promise<{ code: number | nul
 
 describe.skipIf(process.platform !== 'darwin')("the fence round Lima's own process", () => {
   it('opens no address of this Mac and no socket by path, and leaves the ssh port', async () => {
-    const [mac, ssh] = [portOf(await serve({ port: 0, host: '::' })), portOf(await serve({ port: 0, host: '::' }))];
-    const udp = createSocket('udp4').on('message', (_, r) => void udp.send('y', r.port, r.address));
-    udp.bind(ssh);
-    open.push(udp);
-    await once(udp, 'listening');
+    const mac = portOf(await serve({ port: 0, host: '::' }));
+    const ssh = await untaken(async () => {
+      const port = portOf(await serve({ port: 0, host: '::' }));
+      const udp = createSocket('udp4').on('message', (_, r) => void udp.send('y', r.port, r.address));
+      udp.bind(port);
+      await once(udp, 'listening');
+      open.push(udp);
+      return port;
+    });
     const at = folder();
     mkdirSync(join(at, 'lima'));
     await serve({ path: join(at, 'a.sock') });
@@ -89,8 +103,7 @@ describe.skipIf(process.platform !== 'darwin')("the fence round Lima's own proce
     const at = folder();
     const shut: number[] = [];
     for (let n = 0; n < 24; n++) {
-      const ssh = Number((await wall('mac_free_port')).out);
-      await serve({ port: ssh, host: '127.0.0.1' });
+      const ssh = await untaken(async () => portOf(await serve({ port: Number((await wall('mac_free_port')).out), host: '127.0.0.1' })));
       writeFileSync(join(at, 'f.sb'), (await wall(`mac_fence ${ssh} ${at}`)).out);
       const c = spawn('/usr/bin/sandbox-exec', ['-f', join(at, 'f.sb'), '/usr/bin/nc', '-z', '-w', '2', '127.0.0.1', `${ssh}`], { stdio: 'ignore' });
       if ((await once(c, 'close'))[0] !== 0) shut.push(ssh);

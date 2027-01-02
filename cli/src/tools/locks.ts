@@ -12,6 +12,7 @@ import { isCheck, isFile, isLockPath, keepsAll, type Lock, LOCK_FILE, lockedPlan
 import { type Plan, type PlanResult, readPlans } from '../run/plan.js';
 import type { RecordChange } from '../run/record.js';
 import type { RunWorktree } from '../run/types.js';
+import { unreadBars, type Unreads, unreadWords } from '../run/unread.js';
 import { changedSince, rebuildRunWorktree, sealRunWorktree } from '../run/worktree.js';
 import { appFolderOf, appFoldersOf, heldOf, names, type Proving, startedApp, tryCopy } from './on-copy.js';
 import { asData, foldName } from './paths.js';
@@ -36,7 +37,7 @@ type Asked = {
   changes: RecordChange[];
   // What the tools that read code said of the commit before any fix, and what they say of the checkout as it stands.
   first: Reading;
-  readAgain: (by: Reader[]) => Promise<{ found: ReadFinding[]; partial?: string; reports: Map<string, Judge> } | { error: string }>;
+  readAgain: (by: Reader[]) => Promise<{ found: ReadFinding[]; partial?: string; unread?: Unreads; reports: Map<string, Judge> } | { error: string }>;
   provings: Proving[];
   handed: HandedFinding[];
   routes: string[];
@@ -169,7 +170,8 @@ async function readLocks(open: RecordChange[], o: Asked): Promise<Map<RecordChan
     const why = cannot(m);
     if (why) return why;
     if (!again || 'error' in again) return `the code could not be read again: ${again?.error ?? 'nothing read it'}`;
-    if (again.partial !== undefined) return `only part of the code was read again: ${again.partial}`;
+    const bars = again.partial === undefined ? undefined : unreadBars(again.unread, m.inspector, SECRET_CHECKS.has(m.rule));
+    if (bars !== undefined) return `only part of the code was read again: ${again.partial}; ${bars}`;
     const held = again.reports.get(m.inspector)?.({ check: m.rule, file: m.file });
     if (held?.state === 'broken') return 'Trimates still reports this check in that file after the fix';
     // A check that did not run finds nothing, which is no sign of a fix.
@@ -179,7 +181,11 @@ async function readLocks(open: RecordChange[], o: Asked): Promise<Map<RecordChan
   return new Map(
     open.map((c) => {
       const each = c.mends.map((m) => ({ m, why: judge(m) }));
-      const locks = each.flatMap(({ m, why }) => (why ? [] : [{ by: m.inspector as Reader, check: m.rule, file: m.file }]));
+      const locks = each.flatMap(({ m, why }) => {
+        if (why) return [];
+        const unread = unreadWords(again && 'found' in again ? again.unread : undefined, m.inspector);
+        return [{ by: m.inspector as Reader, check: m.rule, file: m.file, ...(unread.length ? { unread } : {}) }];
+      });
       const why = each.find((e) => e.why)?.why;
       return [c, { locks, said: !why ? true : locks.length ? `${locks.length} of ${each.length} were locked: ${why}` : why }];
     }),

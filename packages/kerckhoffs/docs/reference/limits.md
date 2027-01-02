@@ -9,6 +9,7 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | Constant | Value | Comment in the source |
 |---|---|---|
 | `ROUTES_LISTED` | `500` | The most routes kerckhoffs.routes lists, in the route table's order, so a report stays small on an app with thousands of generated routes; the rest are not listed. A caller asks far fewer of them (Trimates asks at most 60). |
+| `LEFT_LISTED` | `5000` | The most routes kerckhoffs.routes lists, in the route table's order, so a report stays small on an app with thousands of generated routes; the rest are not listed. A caller asks far fewer of them (Trimates asks at most 60). |
 
 ## lib/alike.js
 
@@ -180,6 +181,12 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 |---|---|---|
 | `DEEP` | `40` |  |
 | `STEPS` | `20000` (`20_000`) | The expressions one answer may be followed through before it is given up. |
+
+## lib/stands-there.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `SHOWN` | `160` |  |
 
 ## lib/stranger.js
 

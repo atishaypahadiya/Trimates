@@ -45,6 +45,30 @@ describe('trimates check', () => {
     expect(await run()).toEqual({ exit: 1, lines: ['Security (Kerckhoffs): 1 lock holds.', ITTEN, 'Load (Erlang): 1 lock is broken.', '  no-timeout is back in api/pay.js, line 4'] });
   });
 
+  describe('on a clone without its old commits', () => {
+    const SHALLOW = 'the commits before the oldest in this shallow clone were never fetched, so a key committed in them was not looked for';
+    const short = (...list: string[]) => {
+      const r = structuredClone(report1([])) as unknown as { kerckhoffs: Record<string, unknown> };
+      return { report: { ...r, kerckhoffs: { ...r.kerckhoffs, scope: { partly: list.length, short: list } } }, exit: 3 };
+    };
+    const lock = (unread?: string[]) => lockText(undefined, { read: [{ ...CSP, ...(unread ? { unread } : {}) }], tries: [] });
+    const TOLD = ["the old commits weren't there"];
+    it('holds a lock that says so itself, and says it again', async () => {
+      const { run } = setup({ lock: lock(TOLD), kerckhoffs: short(SHALLOW) });
+      expect(await run()).toEqual({ exit: 0, lines: ['Security (Kerckhoffs): 1 lock holds.', "  not read, as when the lock was written: the old commits weren't there", ITTEN, 'Load (Erlang): no locks.'] });
+    });
+    it.each([
+      ['a lock that says nothing of it', undefined, [SHALLOW]],
+      ['a lock where more was left out than it says', TOLD, [SHALLOW, 'this loop was followed for one round only: api/pay.js:3']],
+      ['a lock where the reading ran out of time', ['its time was over'], ['its time was over: api/pay.js:3']],
+    ])('cannot tell of %s', async (_, told, left) => {
+      const { run } = setup({ lock: lock(told), kerckhoffs: short(...left) });
+      const r = await run();
+      expect(r.exit).toBe(2);
+      expect(r.lines[1]).toContain('Trimates read only part of the code');
+    });
+  });
+
   it('starts no tool that has no lock, and names the locks only a run can try', async () => {
     const { run, k, e } = setup({ lock: lockText(undefined, { read: [], tries: [TRY] }) });
     expect(await run()).toEqual({ exit: 0, lines: ['Security (Kerckhoffs): no locks.', ITTEN, 'Load (Erlang): no locks.', 'Not tried, since that takes a running copy of the app: object-ownership-1.'] });

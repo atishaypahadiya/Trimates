@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { createBrotliDecompress, createGunzip } from 'node:zlib';
 
 export const FEW = 1000;
 export const MANY = 3000;
@@ -15,6 +16,11 @@ const MAX_TABLES = 40;
 const MAX_FILLED = 300_000;
 const REQUEST_MS = 60_000;
 const BUDGET_MS = 6 * 60_000;
+// On the few rows the copy starts with, an answer is quick or does not come.
+const FIRST_MS = 15_000;
+// So many requests in a row with no answer, and the app is taken to be gone.
+const SILENT = 3;
+const NO_TIME = 'the time for it ran out';
 const HELD_MS = 60_000;
 const MAX_BODY = 256 * 1024 * 1024;
 const LOCAL = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
@@ -30,7 +36,9 @@ const parsed = (v) => {
 };
 
 const ours = new WeakSet();
-const run = (psql, url, sql, ms) => spawnSync(psql, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', url], { input: sql, encoding: 'utf8', timeout: ms, maxBuffer: 1 << 27 });
+// The app may give its database another encoding, in which a letter of ours swallows the quote after it.
+const ENV = { ...process.env, PGCLIENTENCODING: 'UTF8' };
+const run = (psql, url, sql, ms) => spawnSync(psql, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', url], { input: sql, encoding: 'utf8', env: ENV, timeout: ms, maxBuffer: 1 << 27 });
 
 // The one way to a database that rows may be written to. It must be the one Trimates made in this copy: on this
 // machine, at the address it was made at, the address every setting of the app names, and holding the mark Trimates
@@ -61,10 +69,12 @@ function sql(db, text, { ms = 60_000, on = db.url } = {}) {
   if (r.status !== 0) throw new Error(/ERROR:\s*(.*)/.exec(r.stderr ?? '')?.[1]?.slice(0, 200) ?? 'the database gave no answer');
   return r.stdout;
 }
-const rowsOf = (db, query, o) => JSON.parse(sql(db, `select coalesce(json_agg(t), '[]') from (${query}) t`, o).trim() || '[]');
+export const rowsOf = (db, query, o) => JSON.parse(sql(db, `select coalesce(json_agg(t), '[]') from (${query}) t`, o).trim() || '[]');
 
 const name = (s) => `"${String(s).replace(/"/g, '""')}"`;
-const text = (s) => `'${String(s).replace(/'/g, "''")}'`;
+// The app may turn standard_conforming_strings off in its own database, and a backslash in one of its rows would then
+// end a plain quote early. This form reads the same either way.
+export const text = (s) => `E'${String(s).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
 const full = (t) => `${name(t.schema)}.${name(t.table)}`;
 
 export function tableOf(db, schema, table) {
@@ -140,41 +150,113 @@ ${[...changed.keys()].map((c) => [c, t.columns.find((x) => x.name === c).seq]).f
 
 const seenBy = (db) => new Map(rowsOf(db, `select s.queryid::text as id, s.query, s.calls, s.rows from pg_stat_statements s join pg_database d on d.oid = s.dbid join pg_roles r on r.oid = s.userid where d.datname = ${text(new URL(db.url).pathname.slice(1))} and r.rolname = current_user`, { on: db.stats }).map((s) => [s.id, s]));
 
-function get(base, path, headers = {}) {
+// What every browser offers. It is kept beside each size, so that a reader can tell an app that was not asked for a
+// compressed answer from one that was and sent it as it is.
+export const ASKED = 'gzip, br';
+const isText = (type) => /^(?:text\/|application\/(?:json|javascript|xml)\b|[\w.-]+\/[\w.-]+\+(?:json|xml)\b)/i.test(type);
+const sentOf = (a) => ({ bytes: a.bytes, text: isText(a.type), packed: a.encoded, asked: ASKED });
+const MAX_PAGE = 2 * 1024 * 1024;
+const MAX_FILES = 30;
+const A_PATH = /^\/[\w./@~+%-]{1,200}$/;
+
+// The scripts and styles that the app's own start page loads, from the app itself: what a phone waits for first.
+// whole: every one the page names came, to its end.
+export async function pageFiles(base, headers = {}, until = Infinity, most = MAX_FILES) {
+  let at = '/';
+  let page;
+  for (let hops = 0; hops < 3; hops++) {
+    page = await get(base, at, headers, FIRST_MS, true);
+    if (!(page.status >= 300 && page.status < 400 && page.to)) break;
+    const to = new URL(page.to, new URL(at, base));
+    if (to.origin !== new URL(base).origin) break;
+    at = to.pathname + to.search;
+  }
+  if (page.status !== 200 || !/^text\/html\b/i.test(page.type)) return { files: [], whole: false };
+  const paths = new Set();
+  // What stands past the part that was kept, or past where the answer broke off, may name more files.
+  let whole = page.whole === true && page.bytes <= MAX_PAGE;
+  for (const [tag, name] of (page.body ?? '').replace(/<!--[^]*?-->/g, '').matchAll(/<(script|link)\b[^>]*>/gi)) {
+    const attr = (key) => new RegExp(`\\s${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag)?.slice(1).find((v) => v !== undefined);
+    if (name.toLowerCase() === 'link' && !/\b(?:stylesheet|modulepreload)\b/i.test(attr('rel') ?? '')) continue;
+    const from = attr(name.toLowerCase() === 'link' ? 'href' : 'src');
+    let url;
+    try { url = from && new URL(from, new URL(at, base)); } catch {}
+    if (url?.origin !== new URL(base).origin) continue;
+    if (A_PATH.test(url.pathname)) paths.add(url.pathname + url.search);
+    else whole = false;
+  }
+  const files = [];
+  for (const path of [...paths].slice(0, most)) {
+    if (Date.now() > until) break;
+    const a = await get(base, path, { ...headers, 'accept-encoding': ASKED }, FIRST_MS);
+    // An app that answers every path with its page has no such file.
+    if (a.status === 200 && !/^text\/html\b/i.test(a.type)) files.push({ path: path.split('?')[0], ...sentOf(a) });
+    whole &&= a.whole === true;
+  }
+  return { files, whole: whole && files.length === paths.size };
+}
+
+// Whether something of a live stream can be read while it is still open, by a caller that offers to take it compressed:
+// one that is packed and never flushed has sent its first bytes, and says nothing.
+export function flows(base, path, headers = {}, ms = 4000) {
   return new Promise((done) => {
-    const url = new URL(path, base);
-    const req = request(url, { method: 'GET', agent: false, timeout: REQUEST_MS, headers: { 'user-agent': 'trimates', accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers } }, (res) => {
-      let bytes = 0;
-      const answer = () => done({ status: res.statusCode ?? 0, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? '') });
-      res.on('data', (d) => { bytes += d.length; if (bytes > MAX_BODY) res.destroy(); });
-      res.on('end', answer);
-      res.on('error', answer);
-      res.on('close', answer);
+    let req;
+    const end = (said) => { clearTimeout(late); done(said); req.destroy(); };
+    const late = setTimeout(() => end(false), ms);
+    req = request(new URL(path, base), { method: 'GET', agent: false, headers: { 'user-agent': 'trimates', accept: 'text/event-stream', ...headers, 'accept-encoding': ASKED } }, (res) => {
+      const how = res.headers['content-encoding'];
+      const read = how === 'gzip' ? res.pipe(createGunzip()) : how === 'br' ? res.pipe(createBrotliDecompress()) : res;
+      for (const s of new Set([res, read])) s.on('error', () => end(false));
+      read.on('data', (d) => d.length && end(true));
+      read.on('end', () => end(false));
     });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => done({ status: 0, bytes: 0, type: '', encoded: false, to: '' }));
+    req.on('error', () => end(false));
     req.end();
   });
 }
 
-// signIn: an answer that says to sign in first, which no request here can.
-export function refusal({ status, to }) {
+export function get(base, path, headers = {}, ms = REQUEST_MS, keep = false) {
+  return new Promise((done) => {
+    const url = new URL(path, base);
+    // A stream of events starts its answer and never ends it, and may send something often enough to look alive.
+    const late = setTimeout(() => { done({ status: 0, bytes: 0, type: '', encoded: false, to: '', open: begun }); req.destroy(); }, ms);
+    let begun = false;
+    const req = request(url, { method: 'GET', agent: false, headers: { 'user-agent': 'trimates', accept: 'text/html,application/json;q=0.9,*/*;q=0.8', ...headers } }, (res) => {
+      let bytes = 0;
+      const kept = [];
+      begun = true;
+      const answer = () => { clearTimeout(late); done({ status: res.statusCode ?? 0, whole: res.complete, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? ''), ...(keep ? { body: Buffer.concat(kept).toString('utf8') } : {}) }); };
+      res.on('data', (d) => { bytes += d.length; if (keep && bytes <= MAX_PAGE) kept.push(d); if (bytes > MAX_BODY) res.destroy(); });
+      res.on('end', answer);
+      res.on('error', answer);
+      res.on('close', answer);
+    });
+    req.on('error', () => { clearTimeout(late); done({ status: 0, bytes: 0, type: '', encoded: false, to: '' }); });
+    req.end();
+  });
+}
+
+// signIn: an answer that says to sign in first, which no request here can. To somebody signed in, a 403 says something
+// else: most often that it is for people with more rights.
+export function refusal({ status, to, open }, signedIn = false) {
+  if (open) return { endless: true, why: 'it began an answer and did not end it' };
   if (status >= 200 && status < 300) return undefined;
+  if (status === 403 && signedIn) return { rights: true, why: 'it turned away the person made here, who was signed in (403)' };
   if (status === 401 || status === 403 || (status >= 300 && status < 400 && /(?:log|sign)[-_]?in|auth/i.test(to))) return { signIn: true, why: `it asks for a sign-in (${status})` };
-  return { why: status ? `it answered ${status}` : 'it did not answer' };
+  return status ? { why: `it answered ${status}` } : { silent: true, why: 'it did not answer' };
 }
 
 const READS = /^\s*(?:select|with|\()/i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Asked twice, and of each statement the smaller count is taken: a job of the app's that runs beside one of them is not
 // the request's.
-async function cost(db, base, path, headers) {
+async function cost(db, base, path, headers, ms) {
   const took = [];
   let answer;
   for (let i = 0; i < 2; i++) {
     const before = seenBy(db);
-    answer = await get(base, path, headers);
-    const no = refusal(answer);
+    answer = await get(base, path, headers, ms);
+    const no = refusal(answer, Boolean(headers.cookie || headers.authorization));
     if (no) return no;
     await sleep(100);
     took.push(new Map([...seenBy(db)].map(([id, s]) => [id, { query: s.query, calls: s.calls - (before.get(id)?.calls ?? 0), rows: s.rows - (before.get(id)?.rows ?? 0) }]).filter(([, s]) => s.calls > 0)));
@@ -209,13 +291,30 @@ export const askedBy = (read, columns) => columns.filter((c) => {
   return wordIn(read.own, c) || new RegExp(`(?<![\\w"])${word}`).test(`${read.own} ${read.joins}`);
 });
 
-function planOf(db, query, gave) {
+function rawPlan(db, query) {
   if (!READS.test(query) || /;\s*\S/.test(query)) return undefined;
   try {
-    return readsIn(JSON.parse(sql(db, `explain (generic_plan, verbose, format json) ${query}`))[0].Plan, gave);
+    return JSON.parse(sql(db, `explain (generic_plan, verbose, format json) ${query}`))[0].Plan;
   } catch {
     return undefined;
   }
+}
+const planOf = (db, query, gave) => ((plan) => plan && readsIn(plan, gave))(rawPlan(db, query));
+
+// Whether a limit cuts rows sorted by nothing that is different in each: which of two equal ones is left out is then
+// chance. Only where the plan shows the sort: an index that gives the order says nothing here.
+const PASSES = new Set(['Result', 'Gather Merge', 'Subquery Scan', 'LockRows', 'ProjectSet']);
+export function endsLoose(plan, tables) {
+  let node = plan;
+  while (node && node['Node Type'] !== 'Limit') node = node.Plans?.length === 1 ? node.Plans[0] : undefined;
+  node = node?.Plans?.[0];
+  while (node && PASSES.has(node['Node Type'])) node = node.Plans?.[0];
+  if (!node || !/Sort$/.test(node['Node Type'])) return false;
+  const keys = node['Sort Key'].map((k) => k.replace(/ (?:ASC|DESC|NULLS FIRST|NULLS LAST|USING \S+)/g, '').replace(/[()"]/g, '').split('.').slice(-2).join('.').toLowerCase());
+  return !readsIn(node).some((r) => tables.find((t) => t.schema === r.schema && t.table === r.table)?.unique.some((u) => u.cols.every((c) => {
+    const column = tables.find((t) => t.schema === r.schema && t.table === r.table).columns.find((x) => x.n === c)?.name.toLowerCase();
+    return column && (keys.includes(`${r.alias.toLowerCase()}.${column}`) || keys.includes(column));
+  })));
 }
 
 // The rows a :name in a path can stand for, the oldest and the newest, which are those given to a person made here: of the table the part before it names, its key, or the column so named.
@@ -249,7 +348,7 @@ export async function hold(db, tables, base, path, { headers, ms = HELD_MS } = {
   const waiting = `select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and application_name <> ${text(HOLDER)}`;
   const ask = (q) => rowsOf(db, q, { ms: 10_000 })[0].n;
   ask(held);
-  const holder = spawn(db.psql, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', db.url], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, PGAPPNAME: HOLDER } });
+  const holder = spawn(db.psql, ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', db.url], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...ENV, PGAPPNAME: HOLDER } });
   holder.on('error', () => {});
   holder.stdin.on('error', () => {});
   holder.stdin.end(`set lock_timeout = '10s'; begin; lock table ${tables.map(full).join(', ')} in access exclusive mode; select pg_sleep(${Math.ceil(ms / 1000) + 60});`);
@@ -279,24 +378,44 @@ export async function hold(db, tables, base, path, { headers, ms = HELD_MS } = {
   }
 }
 
-export async function count({ url: base, routes, env = {}, mark, database, psql, session, slow = false }) {
-  const headers = { ...(session?.cookie ? { cookie: session.cookie } : {}), ...(session?.bearer ? { authorization: `Bearer ${session.bearer}` } : {}) };
-  const until = Date.now() + BUDGET_MS;
+export async function count({ url: base, routes, env = {}, mark, database, psql, session, chief, slow = false, budget = BUDGET_MS, patience = FIRST_MS, keep = () => {} }) {
+  const headersOf = (s) => ({ ...(s?.cookie ? { cookie: s.cookie } : {}), ...(s?.bearer ? { authorization: `Bearer ${s.bearer}` } : {}) });
+  const own = headersOf(session);
+  // What turned an ordinary person away is asked as somebody with admin rights, and told as that.
+  const headersFor = (one) => (one.admin ? headersOf(chief) : own);
+  const until = Date.now() + budget;
   const db = claim({ url: database, env, mark, psql });
   const all = allTables(db);
   const out = [];
   const open = [];
   const reads = new Map();
+  const tables = {};
+  // What is known so far, for when this is stopped from outside before its end.
+  const save = () => keep({ format: 'trimates-count/1', tables, routes: out.map((o) => (o.why || o.many ? o : { ...o, why: NO_TIME })) });
+  // Half of the time is for the same routes with more rows.
+  const firstUntil = Date.now() + budget / 2;
+  let silent = 0;
+  let streams = 0;
   for (const route of routes) {
     const [method, path] = [route.slice(0, route.indexOf(' ')), route.slice(route.indexOf(' ') + 1)];
     const one = { route };
     out.push(one);
     if (method !== 'GET' || /[*[\](){}?]/.test(path)) { one.why = 'only plain reading routes are asked'; continue; }
+    if (silent >= SILENT || Date.now() > firstUntil) { one.why = silent >= SILENT ? 'the app had stopped answering' : NO_TIME; continue; }
     const tries = path.includes('/:') ? idsFor(db, path, all) : [path];
     if (!tries.length) { one.why = 'no row in the copy says what its id could be'; continue; }
     let best;
     for (const at of tries) {
-      const c = await cost(db, base, at, headers);
+      let c = await cost(db, base, at, headersFor(one), patience);
+      if (c.rights && chief && !best) {
+        one.admin = true;
+        c = await cost(db, base, at, headersFor(one), patience);
+        if (!c.asked) delete one.admin;
+      }
+      delete c.rights;
+      silent = c.silent ? silent + 1 : 0;
+      if (c.endless && streams++ < 3) one.flows = await flows(base, at, headersFor(one));
+      if (c.silent || c.endless) { delete c.silent; delete c.endless; if (!best) Object.assign(one, c); break; }
       if (!c.asked) { if (!best) Object.assign(one, c); if (c.signIn && !session) break; continue; }
       const total = c.asked.reduce((n, s) => n + s.rows, 0);
       if (!best || total > best.total) best = { at, c, total };
@@ -314,8 +433,9 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
     }
     one.unread = best.c.asked.some((s) => READS.test(s.query) && !planOf(db, s.query)) || undefined;
     open.push({ one, at: best.at, asked: best.c.asked });
+    save();
   }
-  const tables = {};
+  save();
   const gave = new Map();
   const grow = (upTo, o) => {
     // A parent first, so there are rows to share the copies out over.
@@ -331,21 +451,25 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
   for (const [size, upTo] of [['few', FEW], ['many', MANY]]) {
     grow(upTo);
     for (const { one, at } of open) {
-      if (one.why || Date.now() > until) { one.why ??= 'the time for it ran out'; continue; }
-      const c = await cost(db, base, at, headers);
+      if (one.why || Date.now() > until) { one.why ??= NO_TIME; continue; }
+      const c = await cost(db, base, at, headersFor(one));
       if (!c.asked) { one.why = `with ${upTo.toLocaleString('en-US')} rows ${c.why}`; continue; }
       one[size] = numbers(c);
       gave.set(one, new Map(c.asked.map((s) => [s.id, Math.round(s.rows / s.calls)])));
+      save();
     }
   }
   for (const { one, at } of open) {
     if (Date.now() > until) break;
-    const a = await get(base, at, { ...headers, 'accept-encoding': 'gzip, br' });
-    if (!refusal(a)) one.sent = { bytes: a.bytes, text: /^(?:text\/|application\/(?:json|javascript|xml))/.test(a.type), packed: a.encoded };
+    const a = await get(base, at, { ...headersFor(one), 'accept-encoding': ASKED });
+    if (!refusal(a)) one.sent = sentOf(a);
   }
+  const page = Date.now() < until ? await pageFiles(base, own, until) : { files: [] };
   if (Date.now() < until) {
     grow(PLENTY, { spread: true });
     for (const { one, asked } of open) {
+      const loose = asked.filter((s) => gave.get(one)?.get(s.id) > 1 && endsLoose(rawPlan(db, s.query), all)).map((s) => s.id);
+      if (loose.length) one.loose = loose;
       one.reads = asked.flatMap((s) => planOf(db, s.query, gave.get(one)?.get(s.id)) ?? []).slice(0, 60).map((r) => {
         const t = reads.get(`${r.schema}.${r.table}`);
         return { table: `${r.schema}.${r.table}`, by: askedBy(r, t?.columns.map((c) => c.name) ?? []), found: askedBy({ ...r, own: r.cond, joins: '' }, t?.columns.map((c) => c.name) ?? []), whole: r.whole, keeps: r.keeps, rows: tables[`${r.schema}.${r.table}`]?.rows ?? 0 };
@@ -357,23 +481,25 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
   const first = open.find(({ one }) => one.tables.length && one.tables.every((t) => reads.get(t)));
   if (slow && first) {
     try {
-      held = { route: first.one.route, seconds: HELD_MS / 1000, ...(await hold(db, first.one.tables.map((t) => reads.get(t)), base, first.at, { headers })) };
+      held = { route: first.one.route, seconds: HELD_MS / 1000, ...(await hold(db, first.one.tables.map((t) => reads.get(t)), base, first.at, { headers: headersFor(first.one) })) };
     } catch {}
   }
-  return { format: 'trimates-count/1', tables, routes: out, ...(held ? { held } : {}) };
+  return { format: 'trimates-count/1', tables, routes: out, ...(page.files.length ? { page: { files: page.files } } : {}), ...(held ? { held } : {}) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [, , live, out, signedIn] = process.argv;
+  const [, , live, out, signedIn, asAdmin] = process.argv;
   const { PG_URL } = await import('./start.mjs');
   const r = JSON.parse(readFileSync(live, 'utf8'));
   let result;
-  let session;
+  const held = (f) => {
+    try {
+      return JSON.parse(readFileSync(f, 'utf8'));
+    } catch {}
+  };
+  const [session, chief] = [held(signedIn), held(asAdmin)];
   try {
-    session = JSON.parse(readFileSync(signedIn, 'utf8'));
-  } catch {}
-  try {
-    result = await count({ url: r.url, routes: r.count.routes, env: r.env, mark: r.mark, database: PG_URL, session, slow: r.count.slow === true });
+    result = await count({ keep: (so) => writeFileSync(out, JSON.stringify(so)), url: r.url, routes: r.count.routes, env: r.env, mark: r.mark, database: PG_URL, session, chief, slow: r.count.slow === true });
   } catch (error) {
     result = { format: 'trimates-count/1', why: error instanceof NotOurs ? `nothing was filled: ${error.message}` : 'the counting stopped', tables: {}, routes: [] };
     process.stderr.write(`count: ${error.message}\n`);

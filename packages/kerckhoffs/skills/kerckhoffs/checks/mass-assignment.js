@@ -345,7 +345,7 @@ export function run(root) {
       cwe: ['CWE-915'],
       asvs: ['v5.0.0-15.3.3'],
       top10: ['A08:2025'],
-      fix: { kind: 'guided', locations, note: 'Name the fields this action may set, read only those from the request (const { items } = req.body, or a schema that lists them and drops the rest), and set everything else on the server: the owner from the session, the status and totals from server logic.' },
+      fix: { kind: 'guided', locations, note: 'Name the fields this action may set, read only those from the request (a schema that lists them and drops the rest does it), and set everything else on the server: the owner from the session, the status and totals from server logic.' },
     }, file),
   }), PLAIN[CHECK]), PLAIN[CHECK])) - 1];
 

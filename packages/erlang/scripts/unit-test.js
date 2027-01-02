@@ -1095,6 +1095,33 @@ console.log('\nunbounded-query: sinks, caps and statements');
   expectFindings('Next.js route returning Response.json(rows) of a findMany with no take: error', { 'db.js': PRISMA, 'app/events/route.ts': next }, [['error', 'app/events/route.ts', 3, 'guided']], UQ);
   const http = "import http from 'node:http';\nimport pg from 'pg';\nconst pool = new pg.Pool();\nhttp.createServer(async (req, res) => {\n  const { rows } = await pool.query('select * from events');\n  res.end(JSON.stringify(rows));\n}).listen(3000);\n";
   expectFindings('node:http: rows written with res.end(JSON.stringify(rows)): error', { 'server.js': http }, [['error', 'server.js', 5, 'guided']], UQ);
+  {
+    const DZ = "import Fastify from 'fastify';\nimport { drizzle } from 'drizzle-orm/node-postgres';\nimport { desc, eq } from 'drizzle-orm';\nimport { pgTable, serial, integer, text } from 'drizzle-orm/pg-core';\nconst notes = pgTable('notes', { id: serial('id').primaryKey(), kind: integer('kind'), text: text('text') });\nconst db = drizzle(process.env.DATABASE_URL);\nconst app = Fastify();\napp.post('/notes', async (q) => db.insert(notes).values(q.body));\n";
+    const PR = `import Fastify from 'fastify';\n${PRISMA.replace('export ', '')}const app = Fastify();\n`;
+    const offered = (name, head, body, want, route = '/notes') => {
+      const files = { 'app.js': `${head}app.get('${route}', async (request, reply) => {\n${body}\n});\n` };
+      const r = scanOf(subject(files), UQ);
+      const f = r.findings[0];
+      const o = f?.erlang.offer;
+      if (!want) return ok(`no offer: ${name}`, r.status === 'complete' && f?.erlang.fix.kind === 'guided' && !o, `${summary(r)} ${JSON.stringify(o)}`);
+      if (!o) return ok(`an offer: ${name}`, false, `${r.status} ${summary(r)}`);
+      const dir = subject(files);
+      apply(dir, [{ kind: 'auto', edits: o.edits }]);
+      const text = readFileSync(join(dir, 'app.js'), 'utf8');
+      const after = scanOf(dir, UQ);
+      ok(`an offer that ends the list: ${name}`, f.erlang.fix.kind === 'guided' && text.includes(want) && !syntaxErrors('app.js', text).length && after.status === 'complete' && !after.findings.length && /^GET \/notes ends at the first 200 rows/.test(o.note), `${o.note}; after: ${summary(after)}`);
+    };
+    const ordered = 'await db.select().from(notes).orderBy(desc(notes.id))';
+    offered('drizzle, on a page', DZ, `  const rows = ${ordered};\n  return reply.view('notes', { notes: rows });`, 'orderBy(desc(notes.id)).limit(200)');
+    offered('drizzle, one step a line', DZ, `  const rows = await db\n    .select()\n    .from(notes)\n    .orderBy(desc(notes.id));\n  return rows;`, '    .orderBy(desc(notes.id))\n    .limit(200);');
+    offered('prisma', PR, "  return prisma.note.findMany({ orderBy: { id: 'desc' } });", "{ take: 200, orderBy: { id: 'desc' } }");
+    offered('a page of something else, to choose from', DZ, `  const rows = ${ordered};\n  return reply.view('invite', { token: request.params.token, notes: rows });`, null, '/invites/:token');
+    offered('a form that is filled in with one', DZ, `  const rows = ${ordered};\n  return reply.view('new', { notes: rows });`, null, '/letters/new');
+    offered('no order', DZ, '  return await db.select().from(notes);', null);
+    offered('the rows are counted too', DZ, `  const rows = ${ordered};\n  return reply.view('notes', { notes: rows, total: rows.length });`, null);
+    offered('the rows are added up', DZ, `  const rows = ${ordered};\n  return { rows, sum: total(rows) };`, null);
+    offered('the rows are looked through', DZ, `  const rows = ${ordered};\n  const mine = rows.filter((r) => r.kind === 1);\n  return { rows, mine };`, null);
+  }
   const fastify = (body) => `import Fastify from 'fastify';\nimport pg from 'pg';\nconst pool = new pg.Pool();\nconst app = Fastify();\n${body}`;
   expectFindings('A LIMIT interpolated from the query string with no cap: error, auto', { 'app.js': fastify("app.get('/e', async function e(request) {\n  return (await pool.query(`select * from events limit ${request.query.n}`)).rows;\n});\n") }, [['error', 'app.js', 6, 'auto']], UQ);
   expectAutoFixHolds('  the cap applied to the interpolated value holds', { 'app.js': fastify("app.get('/e', async function e(request) {\n  return (await pool.query(`select * from events limit ${request.query.n}`)).rows;\n});\n") }, UQ);
@@ -1732,7 +1759,7 @@ console.log('\nblocking-work: synchronous calls on the request thread');
 console.log('\noversized-payload: SELECT *, compression and calls per item');
 {
   const OP = ['oversized-payload'];
-  const fastify = (q, extra = '') => `import Fastify from 'fastify';\nimport compress from '@fastify/compress';\nimport pg from 'pg';\nconst pool = new pg.Pool();\nexport const app = Fastify();\napp.register(compress);\napp.get('/x', async function x(request) {\n  return (await pool.query(${q})).rows;\n});\n${extra}`;
+  const fastify = (q, extra = '') => `import Fastify from 'fastify';\nimport compress from '@fastify/compress';\nimport pg from 'pg';\nconst pool = new pg.Pool();\nexport const app = Fastify();\nawait app.register(compress);\napp.get('/x', async function x(request) {\n  return (await pool.query(${q})).rows;\n});\n${extra}`;
   expectFindings('SELECT * of a list: a warning, guided', { 'app.js': fastify("'select * from events order by id limit 50'") }, [['warning', 'app.js', 8, 'guided']], OP);
   expectFindings('SELECT e.* with a join: a warning', { 'app.js': fastify("'select e.*, u.name from events e join users u on u.id = e.user_id'") }, [['warning', 'app.js', 8, 'guided']], OP);
   expectFindings('SELECT * by primary key, LIMIT 1 and count(*): nothing', { 'app.js': fastify("'select * from events where id = $1', [1]") + "app.get('/y', async () => (await pool.query('select * from events order by id desc limit 1')).rows);\napp.get('/z', async () => (await pool.query('select count(*) from events')).rows);\n" }, [], OP);
@@ -1747,6 +1774,79 @@ console.log('\noversized-payload: SELECT *, compression and calls per item');
   expectFindings('No compression in the app, but nginx compresses (gzip on): nothing', { 'app.js': express(''), 'deploy/nginx.conf': 'server {\n  gzip on;\n  location / { proxy_pass http://127.0.0.1:3000; }\n}\n' }, [], OP);
   expectFindings('A Caddyfile with encode: nothing', { 'app.js': express(''), 'Caddyfile': 'example.com {\n  encode gzip zstd\n  reverse_proxy 127.0.0.1:3000\n}\n' }, [], OP);
   expectFindings('nginx with gzip commented out still counts as uncompressed', { 'app.js': express(''), 'nginx.conf': 'server {\n  # gzip on;\n}\n' }, [['warning', 'app.js', 3, 'guided']], OP);
+  {
+    const of = (lines, more = {}) => ({ 'app.js': ["import Fastify from 'fastify';", "import compress from '@fastify/compress';", "import pages from '@fastify/static';", "import routes from './routes.js';", 'const app = Fastify();', ...lines, 'app.listen({ port: 3000 });', ''].join('\n'), 'routes.js': "export default async function routes(app) {\n  app.get('/r', async (q, r) => r.sendFile('/srv/index.html'));\n}\n", ...more });
+    const big = "app.get('/x', async (q, r) => r.sendFile('/srv/index.html'));";
+    const said = (files) => scanOf(subject(files), OP, true).findings.filter((f) => f.erlang.payload?.endsWith('compressed')).map((f) => `${f.severity} ${f.erlang.payload} ${f.message}`).join('\n') || 'silent';
+    const at = (name, lines, want, more) => { const s = said(of(lines, more)); ok(name, want instanceof RegExp ? want.test(s) : s === want, s); };
+    // Each was tried with the package itself: what it compressed there is silent here.
+    at('Fastify, compress not waited for, a route right after it: said', ['app.register(compress);', big], /^warning part-compressed @fastify\/compress is not waited for, .*the route or plugin at app\.js:7 is added/);
+    at('Fastify, compress waited for: nothing', ['await app.register(compress);', big], 'silent');
+    at('Fastify, a route before compress: said', [big, 'await app.register(compress);'], /^warning part-compressed @fastify\/compress is registered after the route or plugin at app\.js:6/);
+    at('Fastify, compress not waited for, the routes in a plugin that comes later: nothing', ['app.register(compress);', 'app.register(routes);'], 'silent');
+    at('Fastify, the plugin with the routes before compress: said', ['app.register(routes);', 'app.register(compress);'], /^warning part-compressed .* registered after the route or plugin at app\.js:6/);
+    at('Fastify, @fastify/static before compress: said', ["app.register(pages, { root: '/srv' });", 'app.register(compress);'], /^warning part-compressed .* registered after/);
+    at('Fastify, @fastify/static after it: nothing', ['app.register(compress);', "app.register(pages, { root: '/srv' });"], 'silent');
+    at('Fastify, something else waited for in between: nothing', ['app.register(compress);', 'await app.register(async () => {});', big], 'silent');
+    at('Fastify, the route within after(): nothing', ['app.register(compress);', `app.after(() => { ${big} });`], 'silent');
+    at('Fastify, a function that is given the app adds the route: said', ['app.register(compress);', 'routes(app);'], /^warning part-compressed .*app\.js:7/);
+    at('Fastify, only a short answer missed: by hand', ['app.register(compress);', "app.get('/ok', async () => ({ ok: true }));"], /^info part-compressed .*a short answer gains little/);
+    at('Fastify, global: false: by hand', ['await app.register(compress, { global: false });', big], /^info part-compressed .*only the answers that ask for it/);
+    at('Fastify, missed, and nginx compresses: nothing', ['app.register(compress);', big], 'silent', { 'nginx.conf': 'gzip on;\n' });
+  }
+  {
+    const hono = (version, { top = '', make = 'const app = new Hono();', body = "app.use('/*', serveStatic({ root: './dist' }));", serving = 'serve({ fetch: app.fetch, port: 3000 });' } = {}) => ({ 'package.json': JSON.stringify({ name: 'a', type: 'module', dependencies: { hono: version } }), 'app.js': `import { Hono } from 'hono';\nimport { serve } from '@hono/node-server';\nimport { serveStatic } from '@hono/node-server/serve-static';\n${top}\n${make}\napp.get('/ok', (c) => c.json({ ok: true }));\n${body}\n${serving}\n` });
+    const kinds = (files) => summary(scanOf(subject(files), OP));
+    const one = (files) => scanOf(subject(files), OP, true).findings[0];
+    ok('Hono on Node, 4.13 or later: a warning with edits', ((f) => f?.severity === 'warning' && f.erlang.fix.kind === 'auto')(one(hono('^4.13.0'))), kinds(hono('^4.13.0')));
+    ok('  put in front of the files alone', ((f) => JSON.stringify(f.erlang.fix.edits.map((e) => e.replace)) === JSON.stringify(["\nimport { compress } from 'hono/compress';", 'compress(), ']) && f.erlang.covers.join() === '/*')(one(hono('^4.13.0'))));
+    expectAutoFixHolds('  the edits hold', hono('^4.13.0'), OP);
+    expectAutoFixHolds('  and under another name where compress is taken', hono('5.0.8', { top: 'const compress = 1;' }), OP);
+    for (const v of ['^4.6.0', '^4.12.9', '>=4.13.0', 'catalog:', 'latest']) ok(`Hono ${v}: the steps, no edits`, one(hono(v))?.erlang.fix.kind === 'guided', kinds(hono(v)));
+    ok('Hono with its compress: nothing', !one(hono('^4.13.0', { top: "import { compress } from 'hono/compress';", make: 'const app = new Hono();\napp.use(compress());' })));
+    ok('Hono that no Node server serves: nothing', !one(hono('^4.13.0', { serving: 'export default app;' })));
+    {
+      const files = { ...hono('^4.13.0'), 'make.js': "import { Hono } from 'hono';\nimport { serveStatic } from '@hono/node-server/serve-static';\nexport function createApp() {\n  const app = new Hono();\n  app.get('/ok', (c) => c.json({ ok: true }));\n  app.use('/*', serveStatic({ root: './dist' }));\n  return app;\n}\n", 'app.js': "import { serve } from '@hono/node-server';\nimport { createApp } from './make.js';\nconst app = createApp();\nserve({ fetch: app.fetch, port: 3000 });\n" };
+      ok('Hono made in a function of another file: the edits go there', ((f) => f?.erlang.fix.kind === 'auto' && f.erlang.fix.edits.every((e) => e.file === 'make.js') && f.erlang.fix.edits[1].replace === 'compress(), ')(one(files)), JSON.stringify(one(files)?.erlang.fix));
+    }
+    const STAT = "app.use('/*', serveStatic({ root: './dist' }));";
+    const offered = (body, top = '') => one(hono('^4.13.0', { body, top }))?.erlang.fix.kind === 'auto';
+    const secret = "app.get('/assets/me', (c) => c.html(`${c.req.query('q')} ${session.csrfToken}`));";
+    const live = "app.get('/live', (c) => streamSSE(c, async (s) => { await s.writeSSE({ data: 'x' }); }));";
+    for (const [name, body, want, top] of [
+      ['a page of its own after the files, the same for everybody', `${STAT}\napp.get('/*', (c) => { if (page) return c.html(page); return c.notFound(); });`, true, "import { readFileSync } from 'node:fs';\nconst page = readFileSync('./dist/index.html', 'utf8');"],
+      ['the index file after the files', `${STAT}\napp.get('*', serveStatic({ path: './dist/index.html' }));`, true],
+      ['a page read anew for each who asks, the same for everybody', `${STAT}\napp.get('*', async (c) => c.html(await readFile('./dist/index.html', 'utf8')));`, true, "import { readFile } from 'node:fs/promises';"],
+      ['an index page filled in for each person', `${STAT}\napp.get('*', async (c) => c.html(page.replace('NAME', await nameOf(c))));`, false, "const page = 'NAME';"],
+      ['a page that is filled in later for everybody', `${STAT}\napp.get('*', (c) => c.html(page));`, false, "let page = '';"],
+      ['something after the files that answers by itself', `${STAT}\napp.use('*', async (c, next) => { if (c.req.query('q')) return c.text(c.req.query('q')); await next(); });`, false],
+      ['an answer with a secret after the files, under their path', `${STAT}\n${secret}`, false],
+      ['the same before the files, which never reaches them', `${secret}\n${STAT}`, true],
+      ['a live stream after the files, under their path', `${STAT}\n${live}`, false, "import { streamSSE } from 'hono/streaming';"],
+      ['the same under another path', `app.use('/assets/*', serveStatic({ root: './dist' }));\n${live}`, true, "import { streamSSE } from 'hono/streaming';"],
+      ['an answer with a secret under another path', `app.use('/files/*', serveStatic({ root: './dist' }));\n${secret}`, true],
+      ['routes of another app joined after the files', `${STAT}\napp.route('/', more);`, false, 'const more = new Hono();'],
+      ['the same under another path', `app.use('/assets/*', serveStatic({ root: './dist' }));\napp.route('/api', more);`, true, 'const more = new Hono();'],
+      ['a not-found page that names who asks', `${STAT}\napp.notFound((c) => c.html(c.req.path));`, false],
+      ['headers set around the files', `app.use('*', cors());\napp.use('*', async (c, next) => { await next(); c.res.headers.set('x', '1'); });\n${STAT}`, true, "import { cors } from 'hono/cors';"],
+      ['something around the files that reads their text', `app.use('*', async (c, next) => { await next(); c.res = new Response((await c.res.text()).replace('a', 'b')); });\n${STAT}`, false],
+      ['a package around the files that was not read', `app.use('*', wrap());\n${STAT}`, false, "import { wrap } from 'some-package';"],
+      ['the app handed to a function that may add to it', `${STAT}\nmore(app);`, false, 'const more = (a) => a;'],
+      ['a path that is made up as it runs', 'app.use(`${base}/*`, serveStatic({ root: "./dist" }));', false, "const base = '/a';"],
+    ]) ok(`Hono, ${name}: ${want ? 'the edits' : 'the steps, no edits'}`, offered(body, top) === want);
+    const spoken = (line, static_ = `${STAT}\n`) => one(hono('^4.13.0', { body: `${static_}app.get('/s', (c) => { ${line} });` }));
+    const byHand = (f) => f?.severity === 'info' && f.erlang.fix.kind === 'guided' && /BREACH/.test(f.message);
+    for (const [name, line] of [
+      ['a secret beside what the caller sent', "const csrfToken = make(); return c.html(`<p>${c.req.query('q')}</p><input value=\"${csrfToken}\">`);"],
+      ['as a value with a name', "const q = c.req.query('q'); return c.json({ q, csrfToken: make() });"],
+      ['named so, with a value of another name', "const made = make(); const q = c.req.query('q'); return c.json({ q, csrfToken: made });"],
+      ['every query', "return c.json({ q: c.req.queries('q'), apiKey: key() });"],
+      ['the address', 'return c.html(`${c.req.url} ${session.accessToken}`);'],
+      ['a Response of its own', "return new Response(`${c.req.query('q')} ${session.accessToken}`);"],
+      ['newResponse', 'return c.newResponse(`${c.req.path} ${session.accessToken}`);'],
+    ]) ok(`Hono, ${name}: by hand, no edits`, byHand(spoken(line)), spoken(line)?.message);
+    for (const [name, line] of [['a secret alone', 'const apiKey = make(); return c.json({ apiKey });'], ["the caller's own key given back", "return c.json({ q: c.req.query('q'), apiKey: c.req.query('apiKey') });"]]) ok(`Hono, ${name}: the steps, and a problem`, ((f) => f?.severity === 'warning' && f.erlang.fix.kind === 'guided')(spoken(line)));
+  }
   const page = (body) => ({ 'web/page.js': `export async function list(api) {\n  const items = await api.get('/items');\n${body}\n}\n` });
   expectFindings('Promise.all over items.map with the item in the URL: a warning', page('  return Promise.all(items.map((i) => api.get(`/items/${i.id}/stock`)));'), [['warning', 'web/page.js', 3, 'guided']], OP);
   expectFindings('fetch in a for-of over a list: a warning', page('  for (const i of items) await fetch(`/items/${i.id}`);'), [['warning', 'web/page.js', 3, 'guided']], OP);
@@ -2017,6 +2117,14 @@ ok('describe() gives a Plain error\'s own words, and only the kind and position 
   is('no-timeout: a package of pages that serves too is not', said({ 'package.json': '{"dependencies":{"react-dom":"19.0.0","express":"5.0.0"}}', 'load.js': ask('base + id'), 'a.js': servesA }, 'no-timeout'), 'error');
   is('no-timeout: a pool of the server is a problem', said({ 'db.js': "import pg from 'pg';\nexport const pool = new pg.Pool();\n", 'a.js': servesB }, 'no-timeout'), 'error');
   is('oversized-payload: a host that compresses', said({ 'vercel.json': '{}', 'a.js': `${APP}app.get('/a', (q, r) => r.json({}));\n` }, 'oversized-payload'), 'silent');
+  const PAGES = `${APP}app.use(express.static('dist'));\napp.get('/ok', (q, r) => r.json({}));\n`;
+  for (const [file, text, want] of [
+    ['render.yaml', 'services:\n  - type: web\n', /^by hand: render\.yaml says that it runs on Render, whose own edge compresses/],
+    ['railway.toml', '[deploy]\n', /^by hand: railway\.toml says that it runs on Railway/],
+    ['fly.toml', '[http_service]\n  internal_port = 3000\n', /^by hand: fly\.toml says that it runs on Fly\.io/],
+    ['fly.toml', '[[services]]\n  protocol = "tcp"\n  [[services.ports]]\n    port = 5000\n', 'warning'],
+    ['Procfile', 'web: node a.js\n', 'warning'],
+  ]) is(`oversized-payload: what ${file} says of the host (${want instanceof RegExp ? 'its edge compresses' : 'nothing that compresses'})`, said({ [file]: text, 'a.js': PAGES }, 'oversized-payload'), want);
   const plain = (body, top = '') => said({ 'a.js': `${top}${APP}${body}\n` }, 'oversized-payload');
   is('oversized-payload: an app of short answers is by hand', plain("app.get('/a', (q, r) => r.json({ ok: true }));"), /^by hand: it was not seen to serve/);
   is('oversized-payload: one that serves the built pages is a problem', plain("app.use(express.static('dist'));\napp.get('/a', (q, r) => r.json({ ok: true }));"), 'warning');

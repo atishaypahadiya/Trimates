@@ -16,6 +16,10 @@ export const byDefault = (app) => `the Fastify app at ${app.file}:${app.line} ha
 function causeOf(why) {
   const of = why.match(/^what \S+\(\) of (\S+) does with what it is sent/)?.[1];
   if (of) return ['what a package does with what it is sent is not known here', of];
+  const hands = why.match(/: (\S+) hands out the object it is called on$|\((\S+) hands out the object it is called on\)/);
+  if (hands) return ['what an object that a container hands out does was not followed', hands[1] ?? hands[2]];
+  const gave = why.match(/^what \S+\(\) of (\S+) gives back was not followed/)?.[1];
+  if (gave) return ['what a package gives back was not followed', gave];
   return [why.replace(/^the Fastify app at \S+ has/, 'the app has').replace(/ \([^()\s]+:\d+\)/g, '').replace(/,? (?:at|from) [^\s,]+:\d+(?=[\s,)]|$)/g, '').replace(/ from line \d+/g, '')
     .replace(/^\S+\(\) adds it to an app it is given, and nothing in the project was found to call \S+\(\)$/, 'a function adds it to an app it is given, and nothing was found to call that function')
     .replace(/with what \S+:\d+ sends it/, 'with what it is sent')

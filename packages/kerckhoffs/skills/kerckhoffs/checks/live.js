@@ -33,6 +33,7 @@ import { meetAll } from '../lib/app/values.js';
 import { client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
 import { perFile } from '../lib/isolate.js';
+import { noTime, PROBING } from '../lib/room.js';
 import { isAside } from '../lib/aside.js';
 import { finding } from '../core/finding.js';
 import { checked } from '../lib/extension.js';
@@ -335,7 +336,10 @@ export async function probe(root, { target, live = null, env = process.env, only
   // One route's or path's requests: an answer that cannot be read (headers
   // over 16 KB, no complete answer in 10 s, a reset connection) stops that
   // one only, says so, and leaves every other verdict as it was.
-  const each = async (label, fn) => { try { await fn(); } catch (e) { gaps.push(`live ${label}: no usable answer (${why(e)}), so it is not judged`); } };
+  // Once the time for requests is over nothing more is asked, and how much was left is said once.
+  const late = [];
+  let left = null;
+  const each = async (label, fn) => { if (noTime(PROBING)) { late.push(label); return; } try { await fn(); } catch (e) { gaps.push(`live ${label}: no usable answer (${why(e)}), so it is not judged`); } };
 
   // Sessions for the two test accounts, when the brief names them.
   const sessions = {};
@@ -429,7 +433,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (credential && target.protocol === 'https:' && !c.attrs.secure) missing.push('Secure');
       const ss = String(c.attrs.samesite ?? '').toLowerCase();
       if (!ss) missing.push('SameSite');
-      else if (ss === 'none' && !c.attrs.secure) missing.push('Secure with SameSite=None');
+      else if (ss === 'none' && !c.attrs.secure) missing.push('Secure with SameSite None');
       if (!missing.length) continue;
       const error = missing.some((m) => m === 'HttpOnly' || m === 'Secure');
       add('cookie-flags', { key: name, severity: error ? 'error' : 'warning', endpoints: [{ method: r.method, route: r.path }], requests: [r],
@@ -526,7 +530,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (res.status === 200 && res.text.includes(String(id))) {
         add('object-ownership', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [ofB, res],
           message: `GET ${r.path}: test account a, asking for a record account b owns (one GET ${list} lists for b), gets it with 200. The route loads by the id in the path without checking the record belongs to the caller.`,
-          note: 'Load the record with the caller in the query (where id = $1 and user_id = $2), or compare its owner with the caller and answer 404.' });
+          note: 'Load the record with the caller in the query (where id is $1 and user_id is $2), or compare its owner with the caller and answer 404.' });
       }
     });
     if (routes.some((x) => x.signedIn && x.method !== 'GET' && x.path.includes(':'))) notes.push('live object-ownership: write routes are not replayed across accounts (they would change account b\'s records); the static half judges them');
@@ -594,7 +598,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const followed = c.hit(`/t/${id}`);
         add('ssrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [res],
           message: `${r.method} ${r.path}, given a URL on a listener Kerckhoffs ran on 127.0.0.1, fetched it from the server${followed ? ', and followed its redirect' : ''}: a caller chooses where the server sends requests, internal addresses and cloud metadata included.`,
-          note: 'Allow only fixed hosts (compare the parsed URL\'s host with an allow-list), resolve and refuse private, loopback and link-local addresses, and do not follow redirects.' });
+          note: 'Allow only fixed hosts (compare the parsed URL\'s host with an allow-list), resolve and refuse private, loopback and link-local addresses, and do not follow redirects. Where the app has to reach a server of its own there, take that one address from a setting and never from the request.' });
       });
     } finally { await c.close(); }
   });
@@ -625,7 +629,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       if (short) { notes.push(`live csrf: ${r.method} ${r.path}: ${short}`); return; }
       add('csrf', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [{ ...res, header: `Origin: ${PROBE_ORIGIN}` }],
         message: `${res.method} ${res.path}, sent with test account a's session cookie from the origin ${PROBE_ORIGIN}, reached the handler (${res.status}) instead of being refused (403): another site can make a signed-in visitor's browser send it.`,
-        note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite=Lax.' });
+        note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite Lax.' });
     });
   });
 
@@ -750,7 +754,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const s2 = limitHeaders(again.headers).counters[fell.policy]?.remaining ?? null;
         if (was != null && s1 !== null && s2 !== null && s1 > was && s2 < was) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [fell.res, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
           message: `POST ${r.path} counts attempts (${said}), but the next attempt with X-Forwarded-For set to another address gets a fresh count (${s1} remaining), and one without it goes on falling (${s2}): the limiter keys on a header any caller writes.`,
-          note: 'Key the limiter on the socket address (or the address your own proxy sets, with trust proxy configured to it) and on the account, never on a header the client sends.' });
+          note: 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.' });
         return;
       }
       if (limited) {
@@ -760,7 +764,7 @@ export async function probe(root, { target, live = null, env = process.env, only
         const again = await send({ method: 'POST', path: r.path, body });
         if (spoofed.status !== 429 && again.status === 429) add('limiter-spoofable-key', { key: `${r.method} ${r.path}`, endpoints: ep(r), locations: at(r), requests: [limited, { ...spoofed, header: 'X-Forwarded-For: 203.0.113.77' }, again],
           message: `POST ${r.path} limits after repeated attempts (${limited.status}), but the next attempt with X-Forwarded-For set to another address answers ${spoofed.status}, and one without it is limited again: the limiter keys on a header any caller writes.`,
-          note: 'Key the limiter on the socket address (or the address your own proxy sets, with trust proxy configured to it) and on the account, never on a header the client sends.' });
+          note: 'Key the limiter on the socket address (or the address your own proxy sets, once the server is told which proxy that is) and on the account, never on a header the client sends.' });
         return;
       }
       if (!wants('auth-rate-limit')) return;
@@ -801,11 +805,18 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   if (answered.no > 0 && answered.yes === 0) gaps.push(`live: ${target.href} answered none of the ${answered.no} requests to ${[...new Set(routes.filter((r) => r.app).map((r) => r.app))].join(' and ') || 'the project\'s'} routes differently from a path the app does not have: it may be another app, or this one behind another path`);
+  if (late.length) {
+    const many = new Set(late.map((l) => l.replace(/^(?:[a-z -]+ )?(?=[A-Z]+ \/|\/)/, ''))).size;
+    const said = `live: no time was left to ask ${many} ${many === 1 ? 'route' : 'routes'}, so what the app answers there is not known: ${late.slice(0, 3).join(', ')}${late.length > 3 ? ', ...' : ''}`;
+    gaps.push(said);
+    // A label without a method is of a path asked in more than one way.
+    left = { said, routes: late.map((l) => / (?:([A-Z]+) )?(\/\S*)$/.exec(` ${l}`)).map((m) => (m ? { method: m[1] ?? 'ALL', path: m[2] } : null)) };
+  }
   for (const p of probed) {
     if (p.outcome) continue;
     p.outcome = out.some((f) => f.check === p.check && f.where.endpoints?.some((e) => e.method === p.method && e.route === p.route)) ? 'seen' : 'not-seen';
   }
-  return { findings: out, notes, gaps, requests: http.log.length, probed, answersAt: new Map(routes.filter((r) => r.app).map((r) => [`${r.method} ${r.path}`, r.answersAt])) };
+  return { findings: out, notes, gaps, left, requests: http.log.length, probed, answersAt: new Map(routes.filter((r) => r.app).map((r) => [`${r.method} ${r.path}`, r.answersAt])) };
 }
 
 // A limiter's refusal: a 429, or Retry-After on another 4xx. A 5xx is an

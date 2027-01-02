@@ -46,7 +46,9 @@ import { apps, otherRouter } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { checked } from '../lib/extension.js';
 import { frameworkAt, weigh } from '../lib/app/weigh.js';
+import { limiterFor, servedBy } from '../lib/served.js';
 import { isAside } from '../lib/aside.js';
+import { HANDS_OUT } from '../lib/app/left.js';
 import { kept, quiet, restsOn } from '../lib/app/quiet.js';
 import { bodyIn } from '../lib/body.js';
 import { byHand } from '../lib/by-hand.js';
@@ -796,7 +798,7 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
       if (c.own && who.ok) { on.unsure(`whether the model ${c.name} asks at ${e.file}:${e.line} is the project's own or one that is paid for could not be told`); continue; }
       if (c.either) { on.unsure(`the address called at ${e.file}:${e.line} is kept beside that of a paid API, and which of them it calls could not be told`); continue; }
       if (c.host) { on.unsure(`what ${c.host} does with what ${e.file}:${e.line} sends it, and whether each request is paid for, is not known`); continue; }
-      push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c, `${e.file}:${e.line}`) : alsoTurned((/^calls a paid/.test(c.what) && !c.mail ? paidMessage : costlyMessage)(r, c.what, c.name, `${e.file}:${e.line}`), refusedBefore(r.trace, i, [429, 403, 401])), c.own ? OWN_FIX : COSTLY_FIX, [endpointOf(r)], [], r.framework, openCost(r, e, c, who));
+      push('costly-unlimited', [r.file, `${r.method} ${r.path}`], projectAt(r.file), e, c.own ? ownMessage(r, c, `${e.file}:${e.line}`) : alsoTurned((/^calls a paid/.test(c.what) && !c.mail ? paidMessage : costlyMessage)(r, c.what, c.name, `${e.file}:${e.line}`), refusedBefore(r.trace, i, [429, 403, 401])), c.own ? OWN_FIX : costlyFix(r.framework), [endpointOf(r)], [], r.framework, openCost(r, e, c, who));
       return on.hit(true);
     }
     const why = r.trace.opaque ?? handsOver(r.trace) ?? unheard(r.trace) ?? queued(r.trace);
@@ -806,8 +808,15 @@ function judgeRoutes(root, push, notes, openAuth, unused, loose, signIns) {
   });
   const told = new Map();
   const desk = [];
+  // A followed value no longer knows its line, so the header is looked for by its name.
+  const readAt = (at, h) => {
+    if (h.field) return '';
+    const all = [...new Set(jsFiles(root).filter((f) => projectAt(f) === projectAt(at.file) && !TESTS.test(f)).flatMap((f) => (readJs(root, f, [])?.tokens ?? []).filter((t) => t.type === 'str' && t.value.toLowerCase() === String(h.name).toLowerCase()).map((t) => `${f}:${t.line}`)))];
+    if (!all.length || all.includes(`${at.file}:${at.line}`)) return '';
+    return all.length === 1 ? `; that header is named at ${all[0]}` : `; that header is named at ${all.slice(0, 3).join(', ')}${all.length > 3 ? ` and ${all.length - 3} more places` : ''}, and which of them it goes by was not told`;
+  };
   const tell = ({ r, k, h, at, once, turned = k.at ? refusedBefore(r.trace, k.at.index ?? -1, [400, 403, 401]) : null }, doubt = null) => told.set(once, push('limiter-spoofable-key', [r.file, `${r.method} ${r.path}`, k.name], projectAt(r.file), place(at),
-    byChosen(r, `${h.field ? '' : 'the header '}${h.name}`, `${k.name}, ${at.file}:${at.line}`, h.field, [h.trusted ? `It counts by request.ip, which is the first entry of that header because trustProxy is on${trustAt(r)}.` : '', h.gate ? `It reads the header only where ${h.gate} is set.` : '', turned ? `${turned.says.replace(/ before that$/, ' before it')}, and whether that is for a made-up value was not judged.` : ''].filter(Boolean).join(' ')),
+    byChosen(r, `${h.field ? '' : 'the header '}${h.name}`, `${k.name}, ${k.name === 'its own count' ? 'which turns away at ' : ''}${at.file}:${at.line}${readAt(at, h)}`, h.field, [h.trusted ? `It counts by request.ip, which is the first entry of that header because trustProxy is on${trustAt(r)}.` : '', h.gate ? `It reads the header only where ${h.gate} is set.` : '', turned ? `${turned.says.replace(/ before that$/, ' before it')}, and whether that is for a made-up value was not judged.` : ''].filter(Boolean).join(' ')),
     h.field ? FIELD_FIX : addressFix(r, onCloudflare(root, r.file)), [endpointOf(r)], [], r.framework, doubt ?? (h.gate ? `whether ${h.gate} is set where this runs, and whether a proxy there writes the header anew or only adds to it, is not in the code` : PLAIN[h.field ? 'limiter-spoofable-key/field' : 'limiter-spoofable-key'])));
   // trustProxy, where the project sets it in one place.
   const trustAt = (r) => {
@@ -912,7 +921,7 @@ function unheard(trace) {
     if (e.type !== 'call') continue;
     const spec = specOf(e.v) ?? '';
     if (/^(?:mitt|eventemitter3|emittery|eventemitter2|tiny-emitter|nanoevents)$/.test(spec) && /^emit\w*$/.test(e.v.name ?? '')) return `what listens for ${isStr(e.v.args?.[0]) ? `'${e.v.args[0].v}'` : 'the event'} emitted at ${e.file}:${e.line} is not followed`;
-    if (/^(?:awilix|inversify|typedi|tsyringe|brandi|injection-js)$/.test(spec) && chain(e.v).length > 2) return `what ${e.v.name}() at ${e.file}:${e.line} does is not followed: a container makes the object it is called on`;
+    if (HANDS_OUT.test(spec) && chain(e.v).length > 2) return `what ${e.v.name}() at ${e.file}:${e.line} does is not followed: a container makes the object it is called on`;
   }
   return null;
 }
@@ -1222,10 +1231,10 @@ function authMessage(r, sent, tries = false, by = null) {
   const nothing = !tries && sent === 'none' && risk === 'call it' ? ' No password, code or token was seen in what it reads of the request: where it signs a caller in, see what proves who that is.' : '';
   return `${r.method} ${r.path} ${what} no rate limit was found in front of it or in what it runs.${nothing} With none, a script can ${risk} as fast as the server answers. ${tries ? LIMIT_SO.replace('(or email)', '(or whatever the password opens)') : LIMIT_SO}`;
 }
-const LIMIT_FIX = "Add a limiter before the handler, keyed on the client address (express-rate-limit's default, req.ip with trust proxy set right) and a second keyed on the normalized email or account, such as 5 attempts per 15 minutes.";
+const limitFix = (by) => `Add a limiter before the handler, keyed on the client address, and a second keyed on the normalized email or account, such as 5 attempts per 15 minutes.${limiterFor(by)}`;
 const HELD_FIX = (by) => `Read what ${by.name} counts by and how many it lets by. For a sign-in about 5 tries in 15 minutes is enough, counted once by the client address and once by the account or the normalized email.`;
 const OWN_FIX = 'Add a limiter to the route keyed on the client address, and hold how many requests reach the model server at one time to what the machine can do; or ask for a sign-in first and count per account.';
-const COSTLY_FIX = 'Add a limiter to the route keyed on the signed-in account (and one on the client address), such as express-rate-limit with keyGenerator: (req) => req.user.id, and a daily cap per account.';
+const costlyFix = (by) => `Add a limiter to the route keyed on the signed-in account (and one on the client address), and a daily cap per account.${limiterFor(by)}`;
 
 export function run(root, { only = null } = {}) {
   const findings = [];
@@ -1318,7 +1327,7 @@ export function run(root, { only = null } = {}) {
       const why = notBuilt(follow, ctx, r) ? NOT_BUILT : counted && !first ? COUNTED_LATE : who ? 'it asks for a permission first, and who is given that is not in the code' : unlikely(ctx, from, c.at);
       const said = push('costly-unlimited', [file, `${r.method} ${r.path}`], project, { file: at, line: tokens[c.at].line, column: tokens[c.at].column },
         alsoTurned(halfSeen((/AI/.test(c.what) ? paidMessage : costlyMessage)(r, c.what, c.name, `${at}:${tokens[c.at].line}`), why ?? quiet.seen), refusedIn(follow, ctx, [from, c.at], [429, 403, 401], stage ? [] : layersOn(follow, ctx, r))),
-        COSTLY_FIX, endpoints);
+        costlyFix(servedBy(root, file)), endpoints);
       if (why) byHand(said, why);
       quiet.tell(said);
     }
@@ -1370,13 +1379,13 @@ export function run(root, { only = null } = {}) {
     const listed = open.map(({ r }) => `${r.method} ${r.path}`).join(', ');
     push('limiter-unmounted', [d.file, d.name], d.project, { file: d.file, line: d.line, column: d.column },
       `${d.file}:${d.line} defines the limiter ${d.name}, and no code that was read uses it.${open.length ? ` ${open.length === 1 ? 'This authentication route runs' : 'These authentication routes run'} no limiter: ${listed}.` : ''} Apply it to the routes it was written for${open.length ? ' (as middleware, before the handler)' : ''}, or delete it.`,
-      `Pass ${d.name} to each route it protects, before the handler (app.post('/api/login', ${d.name}, handler)), or app.use it on their path; check the same for any WebSocket upgrade that reaches the same handlers.`,
+      `Pass ${d.name} to each route it protects, before the handler${framework === 'Fastify' ? ' (as its preHandler)' : servedBy(root, d.file) === 'NestJS' ? ' (as a guard)' : ` (app.post('/api/login', ${d.name}, handler)), or app.use it on their path`}; check the same for any WebSocket upgrade that reaches the same handlers.`,
       open.length ? open.map(({ r }) => ({ method: 'POST', route: r.path })) : null, open.map(({ r, file }) => ({ file, line: r.line })), framework);
   }
   for (const [project, open] of openAuth) for (const { r, file, why, by = null, sent, tries, doubt, on = null } of open) {
     const held = by ?? limiterBy(root, r);
     const said = push('auth-rate-limit', [file, `${r.method} ${r.path}`], project, { file, line: r.line },
-      on ? passedOnMessage(r, on) : halfSeen(authMessage(r, sent, tries, held), why), on ? PASSED_ON_FIX : held ? HELD_FIX(held) : LIMIT_FIX, [{ method: 'POST', route: r.path }], [], r.framework, doubt ?? (held ? HELD(held) : null));
+      on ? passedOnMessage(r, on) : halfSeen(authMessage(r, sent, tries, held), why), on ? PASSED_ON_FIX : held ? HELD_FIX(held) : limitFix(servedBy(root, file)), [{ method: 'POST', route: r.path }], [], r.framework, doubt ?? (held ? HELD(held) : null));
     // Many accounts are a nuisance; a password that is guessed is somebody's account.
     if (said.severity === 'error' && (on || !tries && SIGNS_UP.test(saysName(r)))) said.severity = 'warning';
     if (why) byHand(said, why);

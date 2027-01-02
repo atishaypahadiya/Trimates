@@ -4,12 +4,12 @@ import { createServer, type Server } from 'node:http';
 import { createServer as plain } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { createGzip, gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { give } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { askedBy, claim, count, fill, readsIn, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
+import { rowsOf, text, askedBy, claim, count, endsLoose, fill, flows, get, pageFiles, readsIn, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
 const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
@@ -43,10 +43,108 @@ describe('the claim on a database', () => {
 });
 
 describe('what an answer and a plan say', () => {
+  it('quotes a value so that no backslash in it can end the quote, whatever the database is set to', () => {
+    expect(text("o'hara")).toBe("E'o''hara'");
+    expect(text("\\' ; \\! id")).toBe("E'\\\\'' ; \\\\! id'");
+  });
+
+  it('measures the scripts and styles of the app’s own start page, asked for compressed, and says what it asked for', async () => {
+    const big = 'let a = 1;\n'.repeat(3000);
+    const html = '<!doctype html><head><!-- <script src="/old.js"></script> --><link rel=stylesheet href="/app.css"><link rel="icon" href="/icon.svg"><script type="module" src="assets/app.js?v=2"></script><script src="https://cdn.example.com/x.js"></script><script src="/gone.js"></script></head>';
+    const seen: string[] = [];
+    const site = createServer((q, s) => {
+      seen.push(`${q.url} ${q.headers['accept-encoding'] ?? '-'}`);
+      const say = (type: string, body: string | Buffer, more = {}) => void s.writeHead(200, { 'content-type': type, ...more }).end(body);
+      if (q.url === '/') return void s.writeHead(302, { location: '/app/' }).end();
+      if (q.url === '/app/assets/app.js?v=2') return say('text/javascript', big);
+      if (q.url === '/app.css') return say('text/css', gzipSync(big), { 'content-encoding': 'gzip' });
+      return say('text/html; charset=utf-8', html);
+    });
+    await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+    try {
+      const { files } = await pageFiles(`http://127.0.0.1:${(site.address() as { port: number }).port}`);
+      expect(files).toEqual([
+        { path: '/app.css', bytes: gzipSync(big).length, text: true, packed: true, asked: 'gzip, br' },
+        { path: '/app/assets/app.js', bytes: big.length, text: true, packed: false, asked: 'gzip, br' },
+      ]);
+      expect(seen).toContain('/app.css gzip, br');
+      expect(seen.join()).not.toMatch(/old\.js|icon\.svg/);
+    } finally { site.close(); }
+  });
+
+  it('does not take the files of a page for all of them where the page itself was not read to its end', async () => {
+    const script = '<script src="/a.js"></script>';
+    const pages = { whole: script, long: `${script}${' '.repeat(2 * 1024 * 1024)}<script src="/b.js"></script>`, cut: script };
+    for (const [name, want] of [['whole', true], ['long', false], ['cut', false]] as const) {
+      const site = createServer((q, s) => {
+        if (q.url !== '/') return void s.writeHead(200, { 'content-type': 'text/javascript' }).end('a();');
+        s.writeHead(200, { 'content-type': 'text/html', ...(name === 'cut' ? { 'content-length': '9000' } : {}) });
+        if (name === 'cut') return void s.write(pages.cut, () => s.destroy());
+        s.end(pages[name]);
+      });
+      await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+      try {
+        const got = await pageFiles(`http://127.0.0.1:${(site.address() as { port: number }).port}`);
+        expect([name, got.files.length, got.whole]).toEqual([name, 1, want]);
+      } finally { site.close(); }
+    }
+  });
+
+  it('tells a live stream that arrives from one that is packed and stands still', async () => {
+    const live = createServer((q, s) => {
+      const beat = ': here\n\n';
+      if (q.url === '/silent') return void s.writeHead(200, { 'content-type': 'text/event-stream' }).flushHeaders();
+      if (q.url === '/plain') return void s.writeHead(200, { 'content-type': 'text/event-stream' }).write(beat);
+      s.writeHead(200, { 'content-type': 'text/event-stream', 'content-encoding': 'gzip' });
+      const pack = createGzip();
+      pack.pipe(s);
+      pack.write(beat);
+      if (q.url === '/flushed') pack.flush();
+    });
+    await new Promise<void>((ok) => live.listen(0, '127.0.0.1', ok));
+    const at = `http://127.0.0.1:${(live.address() as { port: number }).port}`;
+    try {
+      expect(await Promise.all(['/plain', '/flushed', '/held', '/silent'].map((p) => flows(at, p, {}, 700)))).toEqual([true, true, false, false]);
+    } finally { live.closeAllConnections(); live.close(); }
+  });
+
+  it('ends a request at its time, also where the answer keeps sending and never ends', async () => {
+    const app = createServer((q, s) => {
+      if (q.url === '/quick') return void s.end('ok');
+      if (q.url === '/hangs') return;
+      s.writeHead(200, { 'content-type': 'text/event-stream' }).write(': here\n\n');
+      const beat = setInterval(() => s.write(': here\n\n'), 50);
+      s.on('close', () => clearInterval(beat));
+    });
+    await new Promise<void>((up) => app.listen(0, '127.0.0.1', up));
+    const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    try {
+      const [quick, hangs, stream] = await Promise.all(['/quick', '/hangs', '/stream'].map((path) => get(at, path, {}, 400)));
+      expect(refusal(quick)).toBeUndefined();
+      expect(refusal(hangs)).toEqual({ silent: true, why: 'it did not answer' });
+      expect(refusal(stream)).toEqual({ endless: true, why: 'it began an answer and did not end it' });
+    } finally {
+      app.closeAllConnections();
+      await new Promise((down) => app.close(down));
+    }
+  });
+
   it('tells a sign-in from any other refusal', () => {
     expect(refusal({ status: 200, to: '' })).toBeUndefined();
     for (const r of [{ status: 401, to: '' }, { status: 403, to: '' }, { status: 302, to: '/login?next=/x' }, { status: 307, to: 'https://x/sign-in' }]) expect(refusal(r)).toMatchObject({ signIn: true });
     for (const r of [{ status: 302, to: '/home' }, { status: 404, to: '' }, { status: 500, to: '' }, { status: 0, to: '' }]) expect(refusal(r)).not.toHaveProperty('signIn');
+  });
+  it('does not ask for a sign-in of somebody who is signed in', () => {
+    expect(refusal({ status: 403, to: '' }, true)).toEqual({ rights: true, why: 'it turned away the person made here, who was signed in (403)' });
+    expect(refusal({ status: 401, to: '' }, true)).toMatchObject({ signIn: true });
+  });
+  it('knows when a limit cuts where two rows can be equal in the order', () => {
+    const lists = { schema: 'public', table: 'lists', columns: [{ name: 'id', n: 1 }, { name: 'made_at', n: 2 }], unique: [{ cols: [1], key: true }] };
+    const scan = { 'Node Type': 'Seq Scan', 'Relation Name': 'lists', Schema: 'public', Alias: 'l', 'Plan Rows': 9 };
+    const ends = (...keys: string[]) => ({ 'Node Type': 'Limit', Plans: [{ 'Node Type': 'Sort', 'Sort Key': keys, Plans: [{ 'Node Type': 'Aggregate', Plans: [scan] }] }] });
+    expect(endsLoose(ends('l.made_at DESC'), [lists])).toBe(true);
+    expect(endsLoose(ends('l.made_at DESC NULLS LAST', 'l.id'), [lists])).toBe(false);
+    for (const plan of [undefined, scan, ends('l.made_at').Plans[0], { 'Node Type': 'Limit', Plans: [scan] }]) expect(endsLoose(plan, [lists])).toBe(false);
   });
   it('does not take a walk along another index for finding by one, and knows when a limit ends it early', () => {
     const scan = { 'Relation Name': 'goods', Schema: 'public', Alias: 'goods', 'Plan Rows': 20 };
@@ -73,8 +171,8 @@ describe.skipIf(!BINS.length || !PSQL)('counting on a real Postgres', { timeout:
   let url: string;
   let base: string;
   const psql = (on: string, sql: string) => {
-    const r = spawnSync(PSQL!, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', on], { input: sql, encoding: 'utf8' });
-    if (r.status !== 0) throw new Error(r.stderr);
+    const r = spawnSync(PSQL!, ['-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-d', on], { input: sql, encoding: 'utf8', maxBuffer: 1 << 27 });
+    if (r.status !== 0) throw new Error(r.stderr || String(r.error ?? r.signal));
     return r.stdout.trim();
   };
 
@@ -136,6 +234,13 @@ insert into halls select id, 'x' from owners;`);
     app = createServer((q, s) => {
       const parts = q.url!.slice(1).split('/');
       if (parts[0] === 'private') return void s.writeHead(401).end();
+      if (parts[0] === 'hangs') return;
+      if (parts[0] === 'whole' && parts[1] === 'office' && q.headers.cookie !== 'sid=admin') return void s.writeHead(q.headers.cookie ? 403 : 401).end();
+      if (parts[0] === 'stream') {
+        s.writeHead(200, { 'content-type': 'text/event-stream' }).write(': here\n\n');
+        const beat = setInterval(() => s.write(': here\n\n'), 100);
+        return void s.on('close', () => clearInterval(beat));
+      }
       const one = answers[parts[0] === 'owners' ? 'mine' : parts[0]!];
       if (!one) return void s.writeHead(404).end();
       const text = one(parts[1] ?? '');
@@ -242,5 +347,43 @@ insert into halls select id, 'x' from owners;`);
     const halls = Number(psql(url, 'select count(*) from halls'));
     expect(fill(db, tableOf(db, 'public', 'halls'), 100)).toMatchObject({ rows: halls, why: 'one of its rules lets no copy of a row in' });
     expect(psql(url, 'select count(*) from halls')).toBe(String(halls));
+  });
+
+  it('reads and writes as UTF-8, whatever encoding the app gave its database', () => {
+    const own = claim({ url, mark: MARK, psql: PSQL });
+    psql(url, "alter database app set client_encoding = 'GBK'");
+    try {
+      // In GBK the letter would take the first of the two quotes with it.
+      expect(rowsOf(own, `select ${text("\u00ff' as x, 1 as y --")} as v`)).toEqual([{ v: "\u00ff' as x, 1 as y --" }]);
+    } finally {
+      psql(url, 'alter database app reset client_encoding');
+    }
+  });
+
+  it('gives up on an app that no longer answers, and has written down what it knew by then', async () => {
+    const kept: { routes: { route: string; why?: string }[] }[] = [];
+    const ask = { url: base, env: { DATABASE_URL: url }, mark: MARK, database: url, psql: PSQL, patience: 1_500, keep: (so: (typeof kept)[0]) => kept.push(JSON.parse(JSON.stringify(so))) };
+    const r = await count({ ...ask, routes: ['GET /capped', 'GET /hangs/1', 'GET /hangs/2', 'GET /hangs/3', 'GET /summed'] });
+    expect(r.routes.map((x: { why?: string }) => x.why)).toEqual([undefined, 'it did not answer', 'it did not answer', 'it did not answer', 'the app had stopped answering']);
+    expect(r.routes[0].many).toBeDefined();
+    expect(kept[0]!.routes).toMatchObject([{ route: 'GET /capped', why: 'the time for it ran out' }]);
+    const streams = await count({ ...ask, routes: ['GET /stream/1', 'GET /stream/2', 'GET /stream/3', 'GET /capped'] });
+    expect(streams.routes.map((x: { why?: string }) => x.why)).toEqual([...Array(3).fill('it began an answer and did not end it'), undefined]);
+    // One that hangs says nothing of the next.
+    expect((await count({ ...ask, routes: ['GET /hangs/1', 'GET /summed'] })).routes[1].why).toBeUndefined();
+    expect((await count({ ...ask, budget: -1, routes: ['GET /capped'] })).routes[0].why).toBe('the time for it ran out');
+  });
+
+  it('asks as an administrator only what turned an ordinary person away, and says so', async () => {
+    const ask = async (more: object) => (await count({ url: base, routes: ['GET /whole/office', 'GET /capped'], env: { DATABASE_URL: url }, mark: MARK, database: url, psql: PSQL, ...more })).routes as { why?: string; admin?: true; first?: object }[];
+    const session = { cookie: 'sid=ann' };
+    const [office, capped] = await ask({ session, chief: { cookie: 'sid=admin' } });
+    expect(office).toMatchObject({ admin: true, first: {} });
+    expect(capped).not.toHaveProperty('admin');
+    for (const chief of [undefined, { cookie: 'sid=nobody' }]) {
+      const [no] = await ask({ session, chief });
+      expect(no!.why).toBe('it turned away the person made here, who was signed in (403)');
+      expect(no).not.toHaveProperty('admin');
+    }
   });
 });

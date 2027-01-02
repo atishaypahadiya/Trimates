@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Finding, type PlacesSaid, placesOf, type RoutesFollowed, type ToldEdit } from '../inspectors/types.js';
 import { type Inspector } from '../ui/theme.js';
+import { againSaid, type CountedAgain } from './count-again.js';
+import { type Sizes, sizesSaid } from './sizes.js';
 import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
 // The positive control (vmrun/guest/control.mjs): a fix holds only when the probe ran its check where the
@@ -17,7 +19,7 @@ export type ControlRequest = { method: string; path: string; body?: Record<strin
 // the VM never sends back the address or the file.
 type VmLoad = { kind: Load['kind']; url?: string; path?: string[]; tag?: true };
 // uses: what the code does that a policy forbids with no address, by position too.
-export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[] };
+export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[]; sizes?: true } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[]; sizes?: true };
 
 // values: a digest of all the answer says, kept when it was the same twice; rows: the most items in one list of a JSON answer.
 type Shape = { status: number; whole?: string; values?: string; rows?: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; loose?: Loose[]; policy?: boolean; failing?: string[]; unchecked?: string[] };
@@ -571,11 +573,17 @@ export type PolicyCheck = { hosts: string[]; unread: string[]; text?: string[]; 
 // own: the project's own checks after the fix, those that passed and those that told nothing, with why; none
 // when Trimates found no test script or CI step of the project's own to run.
 export type OwnChecks = { passed: number; unchecked: string[]; none?: true };
+// How a fix stands that no security check on the copy tells of. read-in-part: this Mac did not read all of the changed code either.
+export type Unprobed = true | 'read-in-part';
+// One that does not read back is taken for the one that leaves more unchecked.
+export const unprobedOf = (v: unknown): Unprobed | undefined => (v === undefined ? undefined : v === true || 'read-in-part');
 // read: the finding was made by reading and never proved; the inspector named no longer reports it, and no more is known.
 // measured: a design edit's, the pages and widths it was measured on and what changed there beside it.
+// counted: the same requests counted again with the fix in, beside what they came to before it.
+// unprobed: the security check gave nothing on the copy before any fix, so no later one tells whether the fix opened something.
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
 // notRead: what no inspector read, before the fix or after it, of a fix that only reading judged.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; measured?: MeasuredOn; notRead?: string[] };
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; measured?: MeasuredOn; counted?: CountedAgain; unprobed?: Unprobed; notRead?: string[]; sizes?: Sizes };
 // by: whose model wrote the edit, when Trimates did not.
 // did: what that edit changed, where it is short enough to say; the code's words, so only the person is told.
 // part: the edit is for some of its point only. It is kept here so that no text made from it can leave that out.
@@ -631,7 +639,7 @@ export const measuredAt = (m: MeasuredOn) => `${inWords(m.pages)} at ${inWords(m
 // part-read: a VM did and nothing is left, but it holds changes for findings nobody proved.
 export type BranchProof = 'proved' | 'part-read' | 'to-check' | 'not-reproved';
 export const BRANCH_PROOFS: readonly BranchProof[] = ['proved', 'part-read', 'to-check', 'not-reproved'];
-export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.check || !!c.own?.unchecked.length || refusals(c).length > 0 || !!c.besides?.length;
+export const leftToCheck = (c: Checked | undefined): boolean => !c || !!c.unprobed || !!c.check || !!c.own?.unchecked.length || refusals(c).length > 0 || !!c.besides?.length;
 // Routes of the finding that refused the only request Trimates had for them, before the fix and after it: that they
 // still refuse it says nothing of a request they accept. A sign-in is meant to refuse its wrong password.
 const isRefusal = (status: number) => status >= 400 && status < 500;
@@ -650,10 +658,12 @@ export const besideSaid = (c: Checked | undefined): string => (c?.besides?.lengt
 // Only what is written while the old code is asked ends the comparison: what it writes before it listens looks like a seed.
 export const ON_ONE = 'its answers were compared on one database, where one the app works out while it starts, and stores, could hide a difference';
 export const onOneSaid = (c: Checked | undefined): string => (c?.onOne ? ` I${ON_ONE.slice(1)}.` : '');
+export const countedAgainSaid = (c: Checked | undefined): string => (c?.counted ? ` ${againSaid(c.counted)}.` : '');
+export const unprobedSaid = (c: Checked | undefined): string => (c?.unprobed ? ` Not checked on the copy: security${c.unprobed === 'read-in-part' ? ', and only part of the code was read again' : ''}.` : '');
 // A list that does not read back still says that something was left out.
 export const notReadOf = (lines: string[]): string[] => (lines.length ? lines : ['what was left out could not be read back']);
 export const notReadSaid = (c: Checked | undefined): string => (c?.notRead ? ` It was checked by reading the code only, and these parts were not read, before the fix or after it: ${c.notRead.join('; ')}.` : '');
-export const stillToCheck = (c: Checked | undefined): string => `${notReadSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
+export const stillToCheck = (c: Checked | undefined): string => `${notReadSaid(c)}${countedAgainSaid(c)}${sizesSaid(c?.sizes)}${unprobedSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
 export const besidesOf = (plan: Pick<Plan, 'may'>, changes: Changes | undefined): Beside[] =>
   (plan.may ?? []).filter((b) => {
     const c = changes?.[b.route];

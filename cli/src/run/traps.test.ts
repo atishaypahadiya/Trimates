@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { type Plan, type PlanPart, checkedPlans, readPlans } from './plan.js';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { copyOf, peopleOf, runPlans } from '../../vmrun/guest/plan.mjs';
+import { copyOf, peopleOf, runPlans, standsClear } from '../../vmrun/guest/plan.mjs';
 
 // Small apps that once got a wrong answer out of a plan, and true holes beside the same app with the hole closed.
 // safe: the claim is false of it, so it is never held. hole: the claim is true of it, so it is never refuted. Where the
@@ -149,5 +149,50 @@ describe.concurrent('a hash made only for an account that exists, on a slow mach
     const got = await said(file, key, traps[key]!, false, { STEADY: String(steady), SLOW: String(late) });
     if ('refused' in got) throw new Error(got.refused);
     expect(['seen', 'none'], got.parts.map((p) => p.said).join()).toContain(got.state);
+  });
+});
+
+// GitHub's busy machine once had an app say who has an account, by time alone, when it says nothing of the kind.
+describe.concurrent('a time that is the machine’s own', () => {
+  const file = fileURLToPath(new URL('./traps/signin.mjs', import.meta.url));
+  const salt = 'the salt of an account stays, and one is made up anew for an address nobody has';
+  const on = async (key: string, closed: boolean, env: Record<string, string>) => {
+    const { traps } = (await import(file)) as { traps: Record<string, Trap> };
+    const got = await said(file, key, traps[key]!, closed, env);
+    if ('refused' in got) throw new Error(got.refused);
+    return { state: got.state, why: got.parts.map((p) => p.said).join() };
+  };
+  // Four requests first, then two a round, and the one with an account is asked first and last by turns.
+  const busy = (ms: number) => [0, 0, 0, 0, ...Array.from({ length: 12 }, (_, i) => (i % 2 ? [0, ms] : [ms, 0])).flat()].join();
+  it.each([30, 60, 200])('is not laid at the app’s door when it came on the turns of one address, by %i ms', async (ms) => {
+    const { state, why } = await on(salt, true, { TURNS: `/prelogin ${busy(ms)}` });
+    expect(['refuted', 'none'], why).toContain(state);
+  });
+  const load = [0, 20, 80].flatMap((steady) => [40, 120, 250].flatMap((late) => [1, 2, 3].map(() => [steady, late] as const)));
+  it.each(load)('is not laid at the app’s door when an answer takes %i ms and up to %i more', async (steady, late) => {
+    const { state, why } = await on(salt, true, { STEADY: String(steady), SLOW: String(late) });
+    expect(['refuted', 'none'], why).toContain(state);
+  });
+});
+
+describe('whether one of four took longer', () => {
+  // Numbers by chance, the same ones in each run of the test.
+  const chance = (seed: number) => () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const rounds = (next: () => number, own: number, late: (r: number) => number) => [own, 0, 0, 0].map((more) => Array.from({ length: 12 }, () => 4 + more + late(next())));
+  const busy = (r: number) => (r < 0.5 ? r * 10 : r * 200);
+  it('is said where the one stands clear of the three, either way', () => {
+    const next = chance(7);
+    expect(standsClear(rounds(next, 30, (r) => r * 6))).toBe(true);
+    expect(standsClear([[2, 2, 2, 2], [80, 82, 81, 80], [81, 80, 83, 82], [82, 81, 80, 80]])).toBe(true);
+    expect(standsClear(rounds(next, 0, (r) => r * 6))).toBe(false);
+  });
+  it('is not said of a busy machine, over two thousand tries', () => {
+    const next = chance(11);
+    expect(Array.from({ length: 2000 }, () => standsClear(rounds(next, 0, busy))).filter(Boolean)).toHaveLength(0);
+  });
+  it('is not said where the three are as far apart themselves', () => {
+    const at = (ms: number) => Array.from({ length: 12 }, () => ms);
+    expect(standsClear([at(90), at(4), at(8), at(45)])).toBe(false);
+    expect(standsClear([at(90), at(4), at(8), at(12)])).toBe(true);
   });
 });
