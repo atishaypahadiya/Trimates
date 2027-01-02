@@ -223,14 +223,17 @@ export function openSource(root, { only = null } = {}) {
     },
     // The text in the code that holds a class of an element and nothing the element does not have. places: how many
     // hold as much of it, so more than one means the class list is written out again and again. Of those, the ones in
-    // the files the page was made from; else in the files of any page read; else all.
+    // the files the page was made from; else in the files of any page read; else all. A page that is written once for each
+    // language is in no one file, so there a list that is the element's own goes before a shorter one of another page.
     classes(list, token = null, page = undefined) {
       const has = new Set(list.split(' ').filter(Boolean));
       const near = token ? holding.get(token) ?? [] : [...new Set([...has].flatMap((t) => holding.get(t) ?? []))];
       const fit = near.filter((l) => l.tokens.every((t) => has.has(t)) && (l.tokens.length > 1 || has.size === 1 || token));
       if (!fit.length) return null;
       const longest = (ls) => { const most = Math.max(...ls.map((l) => l.tokens.length)); return ls.filter((l) => l.tokens.length === most); };
-      const shown = [made(page), made()].map((of) => longest(fit.filter((l) => of(l.file) && l.tokens.length > 1)).sort((a, b) => of(b.file) - of(a.file))).find((ls) => ls.length) ?? longest(fit);
+      const [here, read] = [made(page), made()].map((of) => longest(fit.filter((l) => of(l.file) && l.tokens.length > 1)).sort((a, b) => of(b.file) - of(a.file)));
+      const own = fit.filter((l) => l.tokens.length === has.size);
+      const shown = here.length ? here : own.length && read[0]?.tokens.length !== has.size ? own : read.length ? read : longest(fit);
       const sites = shown.map((l) => { const { file, line } = placed(l); return { file, line }; });
       // sure: no other text in the whole project holds as much of it, so this is the place, whatever page it is on.
       return { ...placed(shown[0]), places: sites.length, sites, spot: shown[0], sure: longest(fit).length === 1 };

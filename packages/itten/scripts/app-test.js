@@ -115,6 +115,12 @@ function sourceTest() {
     two.see('/z', ['only here'], []);
     is('the place on a page that was read', at(two.classes('h-7 border', 'h-7', '/z')), ['src/z.html', 1, 1]);
     is('a shorter list on a page that was read, before a longer one elsewhere', at(two.classes('only here h-9', 'only', '/z')), ['src/z.html', 1, 1]);
+    // One page in two languages: no list is in one file only, so nothing says which file the page was made from.
+    put('src/home.html', '<i class="only home">a</i><p class="small gray">Note</p>');
+    for (const l of ['de', 'en']) { mkdirSync(join(dir, 'src', l)); put(`src/${l}/help.html`, '<p class="small gray mt-3">No phone</p>'); }
+    const twins = openSource(dir);
+    twins.see('/', ['only home'], []);
+    is('the same list in two languages, and not a shorter one of another page', at(twins.classes('small gray mt-3', 'gray', '/help')), ['src/de/help.html', 1, 2]);
     put('src/sizes.tsx', "const S = { sm: 'h-6 px-2', md: 'h-7 px-3' }\nconst parts = { save: 'h-10 px-1', cancel: 'h-11 px-1' }\nconst b = <i><a className=\"h-14 px-1\"/><a className=\"h-16 px-1\"/></i>\nconst c = cx(a && 'h-1 px-1', !a && 'h-2 px-1')\n");
     const three = openSource(dir), alike = (...xs) => three.option(...xs.map((x) => ({ classes: x, token: x.split(' ')[0] })));
     is('two sizes of one component, by a question', alike('h-9 px-4 text-sm', 'h-12 px-6'), true);
