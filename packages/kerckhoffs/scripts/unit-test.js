@@ -985,6 +985,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const rows = plainly.k.live?.probed ?? [];
     ok('live: what was not sent there is skipped, and says why', plainly.all > 0 && ['auth-rate-limit', 'limiter-spoofable-key', 'unauthenticated-write'].every((c) => rows.some((p) => p.check === c && p.outcome === 'skipped' && /only to a throwaway copy/.test(p.reason))) && !rows.some((p) => p.method !== 'GET' && ['seen', 'not-seen'].includes(p.outcome) && p.check !== 'cors-origin'), JSON.stringify(rows.filter((p) => p.method !== 'GET')).slice(0, 700));
     const word = 'a'.repeat(32);
+    const told = (plainly.k.live?.notes ?? []).filter((n) => /throwaway copy/.test(n));
+    ok('live: one sentence says what was not tried there, and that Trimates tries it in a copy', told.length === 1 && /sign in/.test(told[0]) && /wrong passwords/.test(told[0]) && /Trimates tries (?:these|them) in a throwaway copy/.test(told[0]), told.join(' | '));
     const inCopy = await asks({ copy: word, copyAt: { at: '/copy/word', uid: 1000, read: () => word, stat: (f) => ({ uid: 0, mode: 0o440, isFile: () => f === '/copy/word', isDirectory: () => f === '/copy' }) } });
     ok('live: and in a copy they are sent', inCopy.changing.length > 20, String(inCopy.changing.length));
     // What a missing or used token turned away is no attempt: it tells neither of a limit nor of none.

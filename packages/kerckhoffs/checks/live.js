@@ -425,7 +425,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   // Sessions for the two test accounts, when the brief names them.
   const sessions = {};
   let entered = null;
-  if (!copy) notes.push(`live: ${COPY_ONLY}. So nobody is signed in, no sign-in is tried, and no POST, PUT, PATCH or DELETE is sent`);
+  if (!copy) notes.push('live: Kerckhoffs only looked at this address. It did not sign in, try wrong passwords, or send a request that can add or change data; Trimates tries these in a throwaway copy of the app');
   else if (live?.accounts && live?.signIn) {
     for (const name of ['a', 'b']) {
       const s = await http.signIn(name, live, env).catch((e) => ({ ok: false, why: why(e) }));
