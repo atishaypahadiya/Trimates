@@ -96,13 +96,18 @@ export function parseSetCookie(lines) {
 // (method, path, as, status), never bodies, cookies or tokens. elsewhere: as a
 // page on another site sends it, with the cookies a browser adds to that.
 // beside: from this machine's own address that is not loopback, and only
-// where interfaces is given.
-export function client(target, { resolver = lookup, timeoutMs = TIMEOUT, interfaces = null } = {}) {
+// where interfaces is given. changes: the app is a copy that is thrown away
+// after. Without it nothing leaves here but a request that only looks, so no
+// check, flag or brief can change what somebody uses.
+export const LOOKS = new Set(['GET', 'HEAD', 'OPTIONS']);
+export const COPY_ONLY = 'a request that can add or change data is sent only to a throwaway copy of the app, and this address is not known to be one';
+export function client(target, { resolver = lookup, timeoutMs = TIMEOUT, interfaces = null, changes = false } = {}) {
   const sessions = new Map();
   const log = [];
   // Every request sent, answered or not: what a request budget counts.
   let sent = 0;
   async function request({ method = 'GET', path = '/', headers = {}, body, as = null, raw = false, elsewhere = false, beside = false }) {
+    if (!changes && !LOOKS.has(method)) throw Object.assign(new Error(COPY_ONLY), { own: true });
     const address = beside ? interfaces && besideLoopback(interfaces) : await resolveLoopback(target.host, resolver);
     if (!address) throw new Error('there is no address to ask from but loopback');
     const h = { host: target.hostHeader, 'user-agent': 'kerckhoffs-live', accept: 'application/json, text/html;q=0.9, */*;q=0.1', ...headers };

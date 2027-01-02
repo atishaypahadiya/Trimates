@@ -55,7 +55,7 @@ import { besideLoopback, privateAddress, parseTarget, resolveLoopback, client, l
 import { pace } from '../lib/pace.js';
 import { giveTime } from '../lib/room.js';
 import { formTokenOf, lacksFormToken, withFormToken } from '../lib/form-token.js';
-import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
+import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET, LIVE_CHECKS } from '../checks/live.js';
 import { csp } from '../lib/headers.js';
 import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
 import { wildcardReach } from '../checks/csrf.js';
@@ -448,6 +448,10 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
 
 // The command line's exit codes (research/finding1-requirements.md).
 const UNIT = join(ROOT, 'dist', 'unit');
+// The app of a test is thrown away after, and asked from nowhere but loopback.
+const COPY = { copy: true, interfaces: () => ({}) };
+// One that listens on the other loopback address too, which stands for the address other machines ask from.
+const BESIDE = { copy: true, interfaces: () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) };
 rmSync(UNIT, { recursive: true, force: true });
 mkdirSync(join(UNIT, 'empty'), { recursive: true });
 const cli = (...args) => spawnSync(process.execPath, [join(ROOT, 'bin', 'kerckhoffs.js'), ...args], { cwd: ROOT, encoding: 'utf8' }).status;
@@ -807,7 +811,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   const port = server.address().port;
   let lookups = 0;
   const counting = async () => { lookups++; return [{ address: '127.0.0.1', family: 4 }]; };
-  const c = client(parseTarget(`http://localhost:${port}`).target, { resolver: counting });
+  const c = client(parseTarget(`http://localhost:${port}`).target, { resolver: counting, changes: true });
   const away = await c.request({ path: '/away' });
   await c.request({ path: '/' });
   await c.request({ path: '/' });
@@ -839,7 +843,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     });
     await new Promise((up) => app.listen(0, '127.0.0.1', up));
     const own = `http://127.0.0.1:${app.address().port}`;
-    const ask = async (n, wait, only = null) => { left = n; after = wait; return probe(dir, { target: parseTarget(own).target, only, env: {} }); };
+    const ask = async (n, wait, only = null) => { left = n; after = wait; return probe(dir, { ...COPY, target: parseTarget(own).target, only, env: {} }); };
     const shut = await ask(Infinity, null);
     const judged = shut.probed;
     for (const check of ['served-dotfiles', 'error-detail', 'unauthenticated-write', 'cors-origin', 'cookie-flags', 'stack-headers', 'csp-missing', 'nosniff', 'ssrf', 'auth-rate-limit', 'limiter-spoofable-key']) {
@@ -866,7 +870,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       r.end();
     });
     await new Promise((up) => app.listen(0, '127.0.0.1', up));
-    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['served-dotfiles', 'error-detail', 'unauthenticated-write', 'cors-origin'], env: {} });
+    const p = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['served-dotfiles', 'error-detail', 'unauthenticated-write', 'cors-origin'], env: {} });
     await new Promise((down) => app.close(down));
     ok('live: an app that says how many requests it allows is asked no more than that', came.length > 12 && came.every((c) => c.ok) && p.notes.some((n) => /waited \d+ s before it asked more/.test(n)), `${came.length} ${came.filter((c) => !c.ok).length}`);
     let now = 0;
@@ -933,20 +937,20 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       ok('live: the token is asked for once, and is in no note and no finding', got.came.filter((c) => c.startsWith('PUT /reeds/kerckhoffs-probe')).length === 2 && !JSON.stringify(got.p).includes(TOKEN), got.came.join(' '));
       const again = await ask({ once: true });
       ok('live: a token that serves one request is taken anew', again.of('/gulls/:id').outcome === 'not-seen' && !again.of('/reeds/:id').lacked, JSON.stringify(again.p.probed));
-      for (const [what, o] of [['no page gives one', { page: false }], ['it is no copy', { copy: false }]]) {
-        const none = await ask(o);
-        ok(`live: a refusal for the missing token is said as that, where ${what}`, ['/reeds/:id', '/gulls/:id'].every((x) => none.of(x).outcome === 'unclear' && none.of(x).lacked === 'form-token' && /so the sign-in was not tried/.test(none.of(x).reason)), JSON.stringify(none.p.probed));
-      }
+      const none = await ask({ page: false });
+      ok('live: a refusal for the missing token is said as that, where no page gives one', ['/reeds/:id', '/gulls/:id'].every((x) => none.of(x).outcome === 'unclear' && none.of(x).lacked === 'form-token' && /so the sign-in was not tried/.test(none.of(x).reason)), JSON.stringify(none.p.probed));
+      const shut = await ask({ copy: false });
+      ok('live: where it is no copy the write is not sent, with a token or without', shut.came.every((c) => c.startsWith('GET ')) && ['/reeds/:id', '/gulls/:id'].every((x) => shut.of(x).outcome === 'skipped'), shut.came.join(' '));
     }
     const came = [];
     const app = createServer((q, r) => { came.push(`${q.method} ${q.url}`); q.resume(); r.writeHead(q.method === 'GET' ? 200 : 403, { 'content-type': 'application/json' }); r.end(q.method === 'GET' ? '{}' : '{"error":"csrf_invalid"}'); });
     await new Promise((up) => app.listen(0, '127.0.0.1', up));
-    const none = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['unauthenticated-write'], env: {} });
+    const none = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['unauthenticated-write'], env: {} });
     const row = (route) => none.probed.find((x) => x.route === route) ?? {};
     ok('live: a refusal for the missing token is said as that', ['/reeds/:id', '/gulls/:id'].every((x) => row(x).outcome === 'unclear' && row(x).lacked === 'form-token' && /so the sign-in was not tried/.test(row(x).reason)), JSON.stringify(none.probed));
     ok('live: and no token is taken to ask again', ['PUT /reeds/', 'DELETE /gulls/'].every((x) => came.filter((c) => c.startsWith(x)).length === 1), came.join(' '));
     writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
-    const shut = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], env: {} });
+    const shut = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], env: {} });
     await new Promise((down) => app.close(down));
     ok('live: and one round of them is enough, as each counts against a limit of the whole app', came.filter((c) => c === 'POST /login').length === 21, String(came.filter((c) => c === 'POST /login').length));
     ok('live: attempts refused for the missing token show no sign-in without a limit', !shut.findings.length && shut.probed.length > 0 && shut.probed.every((x) => x.outcome === 'unclear'), JSON.stringify([shut.findings.map((f) => f.message), shut.probed]));
@@ -954,10 +958,35 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       let n = 0;
       const own = createServer((q, r) => { q.resume(); const [status, body] = q.method === 'GET' ? [200, {}] : q.url === '/login' ? answer(n++) : [404, {}]; r.writeHead(status, { 'content-type': 'application/json' }); r.end(JSON.stringify(body)); });
       await new Promise((up) => own.listen(0, '127.0.0.1', up));
-      const got = await probe(dir, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['auth-rate-limit'], env: {} });
+      const got = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['auth-rate-limit'], env: {} });
       await new Promise((down) => own.close(down));
       return got;
     };
+    // An address a person gives, and their running app, are only looked at: whatever the flags, the brief or the accounts say.
+    const looked = join(UNIT, 'live-only-looked-at');
+    mkdirSync(looked, { recursive: true });
+    writeFileSync(join(looked, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(looked, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/', (req, res) => res.send('<p>hi</p>'));\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.post('/orders', (req, res) => res.json({ ok: true }));\napp.post('/fetch-url', (req, res) => res.json({ ok: true }));\n" + ['put', 'patch', 'delete', 'post'].map((m) => `app.${m}('/orders/:id', (req, res) => res.json({ ok: true }));\n`).join('') + 'app.listen(3000);\n');
+    writeFileSync(join(looked, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, live: { signIn: { method: 'POST', path: '/login', body: { u: '{username}', p: '{password}' } }, accounts: { a: { username: 'KERCKHOFFS_LIVE_AU', password: 'KERCKHOFFS_LIVE_AP' }, b: { username: 'KERCKHOFFS_LIVE_BU', password: 'KERCKHOFFS_LIVE_BP' } }, examples: { 'POST /orders': { body: { total: 5, quantity: 1 } }, 'PUT /orders/:id': { body: { total: 5, quantity: 1 } } } } }));
+    const ACCOUNTS = { KERCKHOFFS_LIVE_AU: 'a', KERCKHOFFS_LIVE_AP: 'pa', KERCKHOFFS_LIVE_BU: 'b', KERCKHOFFS_LIVE_BP: 'pb' };
+    const asks = async (opts) => {
+      const got = [];
+      const own = createServer((q, r) => { got.push(`${q.method} ${q.url}`); q.resume(); q.on('end', () => { r.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'sid=1; Path=/' }); r.end('{"ok":true}'); }); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const r = await scanLive(looked, `http://127.0.0.1:${own.address().port}`, { env: ACCOUNTS, measured: false, ...opts });
+      await new Promise((down) => own.close(down));
+      return { changing: got.filter((x) => !/^(?:GET|HEAD|OPTIONS) /.test(x)), all: got.length, k: r.report?.kerckhoffs ?? r.kerckhoffs ?? r };
+    };
+    for (const [what, o] of [['alone', {}], ['alone, with requests only', { requestsOnly: true }], ['with a made-up word for a copy', { copy: 'f'.repeat(32) }], ['with an empty word', { copy: '' }], ...LIVE_CHECKS.map((c) => [`with ${c} alone`, { only: [c] }])]) {
+      const a = await asks(o);
+      ok(`live ${what}: an app that is no copy gets no request that could change something`, !a.changing.length && (a.all > 0 || o.only || o.copy !== undefined && a.k.status === 'refused'), `${a.all}: ${a.changing.slice(0, 5).join(', ')} ${a.k.reason ?? ''}`);
+    }
+    const plainly = await asks({});
+    const rows = plainly.k.live?.probed ?? [];
+    ok('live: what was not sent there is skipped, and says why', plainly.all > 0 && ['auth-rate-limit', 'limiter-spoofable-key', 'unauthenticated-write'].every((c) => rows.some((p) => p.check === c && p.outcome === 'skipped' && /only to a throwaway copy/.test(p.reason))) && !rows.some((p) => p.method !== 'GET' && ['seen', 'not-seen'].includes(p.outcome) && p.check !== 'cors-origin'), JSON.stringify(rows.filter((p) => p.method !== 'GET')).slice(0, 700));
+    const word = 'a'.repeat(32);
+    const inCopy = await asks({ copy: word, copyAt: { at: '/copy/word', uid: 1000, read: () => word, stat: (f) => ({ uid: 0, mode: 0o440, isFile: () => f === '/copy/word', isDirectory: () => f === '/copy' }) } });
+    ok('live: and in a copy they are sent', inCopy.changing.length > 20, String(inCopy.changing.length));
     // What a missing or used token turned away is no attempt: it tells neither of a limit nor of none.
     const doors = join(UNIT, 'live-one-time');
     mkdirSync(doors, { recursive: true });
@@ -1024,13 +1053,13 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       await new Promise((up) => own.listen(0, '127.0.0.1', up));
       const target = parseTarget(`http://127.0.0.1:${own.address().port}`).target;
       const first = (f) => came.findIndex(f);
-      const all = await probe(whole, { target, env: {} });
+      const all = await probe(whole, { ...COPY, target, env: {} });
       const order = [first((c) => c.at === 'GET /.env'), first((c) => c.at.startsWith('PUT /notes/')), first((c) => c.at === 'POST /login'), first((c) => c.at === 'POST /notes'), first((c) => c.origin && c.at.startsWith('OPTIONS')), came.findLastIndex((c) => c.at === 'GET /about')];
       ok('live: files and records first, then the sign-in and its limits, then the rest, and the headers of pages last', order.every((n, i) => n >= 0 && (!i || n > order[i - 1])), JSON.stringify(order));
       ok('live: and every check still has its say', ['served-dotfiles', 'unauthenticated-write', 'auth-rate-limit', 'error-detail', 'cors-origin', 'csp-missing'].every((c) => all.probed.some((x) => x.check === c)), [...new Set(all.probed.map((x) => x.check))].join(' '));
       came.length = 0;
       giveTime(0.4, performance.now(), true);
-      const short = await probe(whole, { target, env: {} });
+      const short = await probe(whole, { ...COPY, target, env: {} });
       giveTime(null);
       await new Promise((down) => own.close(down));
       ok('live: a short time leaves the headers over, and not the writes of a stranger', came.some((c) => c.at.startsWith('PUT /notes/')) && !came.some((c) => c.at === 'GET /about' && !c.origin) && short.left?.routes.some((r) => r.path === '/about') && short.probed.some((x) => x.check === 'unauthenticated-write' && x.route === '/notes/:id') && !short.probed.some((x) => x.check === 'csp-missing'), JSON.stringify([came.length, short.left, short.probed]));
@@ -1065,7 +1094,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       const app = createServer((q, r) => { q.resume(); if (q.url !== '/login') { r.writeHead(404); r.end(); return; } n++; answer(q, r, n); });
       await new Promise((up) => app.listen(0, '127.0.0.1', up));
       if (seconds) giveTime(seconds, performance.now(), true);
-      try { const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], env: {} }); return { p, n }; } finally { giveTime(null); app.closeAllConnections(); await new Promise((down) => app.close(down)); }
+      try { const p = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], env: {} }); return { p, n }; } finally { giveTime(null); app.closeAllConnections(); await new Promise((down) => app.close(down)); }
     };
     const slow = await ask(1, (q, r) => setTimeout(() => { r.writeHead(401); r.end(); }, 100));
     ok('live: a slow sign-in under way when the time is over is left, and named', slow.n < 15 && slow.p.left?.routes.some((x) => x.method === 'POST' && x.path === '/login') && !slow.p.findings.length, `${slow.n} ${JSON.stringify([slow.p.left, slow.p.gaps])}`);
@@ -1089,7 +1118,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       writeFileSync(join(two, dir, 'server.js'), `${route}\n`);
     }
     const before = paths.length;
-    const p = await probe(two, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
+    const p = await probe(two, { ...COPY, target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
     ok('live: with routes in two projects, the route probes are not run and the run says so', p.findings.length === 0 && p.gaps.some((g) => /2 projects \(shop-a, shop-b\)/.test(g)) && !paths.slice(before).some((x) => x.startsWith('/api/')), `${p.gaps.join('; ')}; sent ${paths.slice(before).join(' ')}`);
   }
   {
@@ -1100,7 +1129,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     writeFileSync(join(one, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28"}}\n');
     writeFileSync(join(one, 'server.js'), "import { Hono } from 'hono';\nconst app = new Hono();\napp.put('/notes/:id', async (c) => { const found = notes.get(c.req.param('id')); if (!found) return c.json({ error: 'none' }, 404); found.title = 'x'; return c.json(found); });\nconst notes = new Map();\napp.get(process.env.HEALTH_PATH, (c) => c.text('ok'));\nexport default app;\n");
     const before = paths.length;
-    const p = await probe(one, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
+    const p = await probe(one, { ...COPY, target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
     const at = p.probed.find((q) => q.route === '/notes/:id');
     ok('live: a followed app that answers any path alike leaves the route unclear', p.findings.length === 0 && at?.outcome === 'unclear' && /as the app does for a path it does not have/.test(at.reason ?? '') && paths.slice(before).some((x) => x.includes('kerckhoffs-no-such-path')), JSON.stringify(p.probed));
     ok('live: a route that could not be read is named and sent nothing', p.notes.some((n) => /server\.js:5\) is not sent anything: /.test(n)), p.notes.join('; '));
@@ -1119,7 +1148,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       res.end(own ? '{"error":"no such order"}' : `<pre>Cannot ${req.method} ${req.url}</pre>`);
     });
     await new Promise((done) => express.listen(0, '127.0.0.1', done));
-    const p = await probe(one, { target: parseTarget(`http://127.0.0.1:${express.address().port}`).target, only: ['unauthenticated-write', 'auth-rate-limit'] });
+    const p = await probe(one, { ...COPY, target: parseTarget(`http://127.0.0.1:${express.address().port}`).target, only: ['unauthenticated-write', 'auth-rate-limit'] });
     express.close();
     const on = (check, route) => p.probed.find((q) => q.check === check && q.route === route);
     ok("live: the app's own 404 for a path it does not have proves nothing of an Express route", !p.findings.some((f) => f.where.endpoints.some((e) => e.route === '/host/:host')) && on('unauthenticated-write', '/host/:host')?.outcome === 'unclear' && !p.findings.some((f) => f.check === 'auth-rate-limit') && on('auth-rate-limit', '/login')?.outcome === 'unclear', JSON.stringify([p.probed, p.findings.map((f) => f.message)]));
@@ -1284,7 +1313,10 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
     writeFileSync(join(dir, 'server.js'), [...posts.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`), ...gets.map((x) => `app.get('${x}', async (req, res) => res.json(200, { ok: true }));`)].join('\n') + '\n');
-    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only, rateBudget });
+    const beside = createServer((...both) => server.emit('request', ...both));
+    await new Promise((r, no) => beside.once('error', no).listen(server.address().port, '::1', r));
+    const p = await probe(dir, { ...BESIDE, target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only, rateBudget });
+    await new Promise((done) => beside.close(done));
     await new Promise((done) => server.close(done));
     const on = (path, check = 'auth-rate-limit') => p.findings.filter((f) => f.check === check && f.where.endpoints?.[0]?.route === path);
     const one = (path, severity, re, check) => on(path, check).length === 1 && on(path, check)[0].severity === severity && re.test(on(path, check)[0].message);
@@ -1454,7 +1486,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const none = await ask({ both: true, interfaces: () => ({ lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true }] }) });
     ok('live, in a copy: with no other address nothing is asked from one', none.said.every((x) => x === 'info unknown unclear') && none.from.every((x) => x.at === '127.0.0.1') && !none.notes.length, none.said.join());
     const mine = await ask({ both: true, copy: false });
-    ok('live: outside a copy nothing is asked from another address', mine.from.every((x) => x.at === '127.0.0.1') && mine.said.every((x) => x === 'error seen seen'), mine.said.join());
+    ok('live: outside a copy no sign-in is tried, from this address or another', !mine.from.some((x) => POSTS.includes(x.url)) && mine.said.every((x) => x === 'undefined seen skipped'), mine.said.join());
   }
   {
     // A control that answers 503 with Retry-After is an error, not a refusal: it is still used.
@@ -1487,7 +1519,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
         return json(...(/sid=/.test(req.headers.cookie ?? '') ? [200, { ok: true }] : [401, {}]));
       });
       await new Promise((r) => server.listen(0, '127.0.0.1', r));
-      const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only: ['csrf'], env, live: LIVE });
+      const p = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only: ['csrf'], env, live: LIVE });
       await new Promise((done) => server.close(done));
       return { came, found: p.findings.length, at: p.probed.find((x) => x.check === 'csrf') };
     };
@@ -1561,7 +1593,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const { target } = parseTarget(`http://127.0.0.1:${server.address().port}`);
-    const http = client(target, { timeoutMs: 1000 });
+    const http = client(target, { timeoutMs: 1000, changes: true });
     const p = await http.request({ path: '/proto' });
     ok('live: header names __proto__ and constructor are plain keys on an object with no prototype, and nothing is polluted',
       Object.getPrototypeOf(p.headers) === null && p.headers.constructor === 'y' && ({}).polluted === undefined && Object.getPrototypeOf(p.cookies[0].attrs) === null && p.cookies[0].attrs.httponly === true && typeof p.cookies[0].attrs.constructor !== 'function' && ({}).polluted === undefined,

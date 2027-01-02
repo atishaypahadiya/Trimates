@@ -1799,7 +1799,8 @@ observed by sending requests to the owner's app running on loopback
 (lib/live.js). Every finding carries detection ["live"] and the requests
 that show it (kerckhoffs.live), never bodies, cookies or tokens.
 
-Requests are non-destructive: reads; writes only to ids that do not exist
+Only a throwaway copy gets a request that can change something; any other
+address is only looked at (lib/live.js). There, writes only to ids that do not exist
 (kerckhoffs-probe-0), or creating records as test account a through the
 brief's example requests; nothing is ever sent that would change a record
 the probe did not create. Routes come from the static route table

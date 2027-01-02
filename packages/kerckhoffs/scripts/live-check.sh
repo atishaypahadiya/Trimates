@@ -4,7 +4,7 @@
 # scans it with --live, and stops it. Then both again as the hostile twin
 # (scripts/hostile-target.js), compared with the plain run. live-hono and live-fastify run on
 # fixtures/hono-stand-in.js and fixtures/fastify-stand-in.js, as nothing is installed. The fixture servers bind 127.0.0.1
-# only and are killed on exit, whatever happens. Nothing else is contacted.
+# and ::1 (scripts/second-door.js) only and are killed on exit, whatever happens. Nothing else is contacted.
 # Development and CI (.github/workflows/kerckhoffs-live.yml).
 #
 # Usage: bash scripts/live-check.sh
@@ -35,9 +35,9 @@ echo "live-check: load $(node -e 'const os = require("os"); console.log(os.loada
 start() {
   local twin="$1" preload="${2:-}" log="$WORK/$1${2:+-hostile}.log" pid
   if [ -n "$preload" ]; then
-    (cd "$WORK/$twin" && exec node --import "$preload" server.js) >"$log" 2>&1 &
+    (cd "$WORK/$twin" && exec node --import "$ROOT/scripts/second-door.js" --import "$preload" server.js) >"$log" 2>&1 &
   else
-    (cd "$WORK/$twin" && exec node server.js) >"$log" 2>&1 &
+    (cd "$WORK/$twin" && exec node --import "$ROOT/scripts/second-door.js" server.js) >"$log" 2>&1 &
   fi
   pid="$!"
   PIDS+=("$pid")

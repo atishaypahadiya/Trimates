@@ -4,7 +4,7 @@
 
 - You build a small web app on Supabase or Firebase, in JavaScript or TypeScript, with Express, the Next.js App Router, Hono or Fastify, and you want to know before you ship whether a table, a rule, a route or a key is open to anyone.
 - You want a gate in continuous integration that fails on a security error or warning, exits 3 when it could not read everything, and never sends your code anywhere: a scan without `--live` or `--live-db` opens no sockets.
-- You want to test your own app on your own machine: `--live` sends non-destructive requests to an app on `127.0.0.1`, `::1` or `localhost`, and refuses any other host before a request is sent.
+- You want to test your own app on your own machine: `--live` sends requests that only look to an app on `127.0.0.1`, `::1` or `localhost`, and refuses any other host before a request is sent.
 
 ## Next
 

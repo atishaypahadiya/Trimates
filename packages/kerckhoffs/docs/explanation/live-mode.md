@@ -8,9 +8,13 @@ The target must be `127.0.0.1`, `::1` or `localhost`, and `localhost` must resol
 
 The reason is that a tool that sends attack-shaped requests is only safe when it cannot be pointed at someone else's server, by mistake or by a redirect. Testing an app on loopback still finds what matters, because the code under test is the code that ships. A request is never sent to a deployment, a database or any third party.
 
+## Only looks, unless it is a copy
+
+Kerckhoffs sends the address you give it only requests that look (`GET`, `HEAD`, `OPTIONS`). It doesn't sign in, try a password or send a write there. Those go only to a throwaway copy of the app, such as the one Trimates makes.
+
 ## Test accounts, by name only
 
-Some probes act as a signed-in user, for example to see whether account `a` can read account `b`'s records. The brief's `live` section says how to sign in and names two ordinary test accounts by the environment variables that hold their credentials. The brief never holds a credential, and the variable names must start with `KERCKHOFFS_LIVE_`. A brief comes with the code it describes, so without that prefix a planted brief could choose any variable in your shell, such as a cloud key, and have it sent to the target. A URL with credentials in it is refused for the same reason.
+In such a copy, some probes act as a signed-in user, for example to see whether account `a` can read account `b`'s records. The brief's `live` section says how to sign in and names two ordinary test accounts by the environment variables that hold their credentials. The brief never holds a credential, and the variable names must start with `KERCKHOFFS_LIVE_`. A brief comes with the code it describes, so without that prefix a planted brief could choose any variable in your shell, such as a cloud key, and have it sent to the target. A URL with credentials in it is refused for the same reason.
 
 ## Nothing is changed that the probe did not create
 

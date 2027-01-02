@@ -362,7 +362,7 @@ export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
 // catalogue reads included, and not only the client's own timeout.
 const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
 
-async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, requestsOnly = false, copy = null, copyAt } = {}) {
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, requestsOnly = false, copy = null, copyAt, interfaces } = {}) {
   if (copy !== null) {
     const not = liveUrl === null ? 'it is given without --live' : notACopy(copy, copyAt);
     if (not) return scan(dir, { started, refuse: `--in-copy: ${not}; nothing was sent` });
@@ -398,7 +398,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
   try {
     if (d) fromDb = await readDatabase(root, raw, d.target, { brief, only, resolver });
     if (t && !fromDb?.refuse) {
-      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver, copy: copy !== null });
+      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver, copy: copy !== null, ...(interfaces ? { interfaces } : {}) });
       live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...r.notes] };
     }
   } finally { leave(); }

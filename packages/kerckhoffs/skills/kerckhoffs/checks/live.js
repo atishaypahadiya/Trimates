@@ -4,7 +4,8 @@
 // (lib/live.js). Every finding carries detection ["live"] and the requests
 // that show it (kerckhoffs.live), never bodies, cookies or tokens.
 //
-// Requests are non-destructive: reads; writes only to ids that do not exist
+// Only a throwaway copy gets a request that can change something; any other
+// address is only looked at (lib/live.js). There, writes only to ids that do not exist
 // (kerckhoffs-probe-0), or creating records as test account a through the
 // brief's example requests; nothing is ever sent that would change a record
 // the probe did not create. Routes come from the static route table
@@ -31,7 +32,7 @@ import { MISSING_ID, absent, limitsIn, unsafe } from '../lib/app/send.js';
 import { covers } from '../lib/app/paths.js';
 import { meetAll } from '../lib/app/values.js';
 import { networkInterfaces } from 'node:os';
-import { besideLoopback, privateAddress, client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
+import { COPY_ONLY, LOOKS, besideLoopback, privateAddress, client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
 import { byHand } from '../lib/by-hand.js';
 import { perFile } from '../lib/isolate.js';
@@ -252,7 +253,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   const gaps = [];
   const notes = [];
   const out = [];
-  const http = client(target, { ...(resolver ? { resolver } : {}), ...(copy ? { interfaces } : {}) });
+  const http = client(target, { ...(resolver ? { resolver } : {}), ...(copy ? { interfaces, changes: true } : {}) });
   let routes = routeTable(root, gaps, [], [], [], copy);
   // One target serves one app. With routes in more than one project, which
   // one it serves is not known, and probing another's routes would read
@@ -291,7 +292,6 @@ export async function probe(root, { target, live = null, env = process.env, only
     return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
   };
   // The token of the app's forms, by who asks: null where no page gave one. A token may serve one request alone.
-  const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
   const tokens = new Map();
   let oneTime = false;
   let givenBy;
@@ -322,7 +322,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   // turned: refused for the token alone. Such an answer is no evidence for or against anything that stands behind it.
   const send = async (opts) => {
     const as = opts.as ?? null;
-    if (SAFE.has(opts.method ?? 'GET') || opts.elsewhere) return once(opts);
+    if (LOOKS.has(opts.method ?? 'GET') || opts.elsewhere) return once(opts);
     const had = copy ? tokens.get(as) : null;
     const known = had && oneTime ? await take(as) : had;
     let r = await once(known ? withFormToken(opts, known) : opts);
@@ -338,6 +338,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   };
   // A followed route is asked only what its code shows to be harmless.
   const may = (check, r, what, as = null) => {
+    if (!copy && !LOOKS.has(r.method)) { ran(check, r.method, r.path, 'skipped', COPY_ONLY); return false; }
     const why = !r.app ? null : !r.at.length ? 'its path takes none of the ids Kerckhoffs knows not to exist' : r.may(what, !!as);
     if (why) { ran(check, r.method, r.path, 'skipped', why); notes.push(`live ${check}: ${r.method} ${r.path} is not sent a request: ${why}`); }
     return !why;
@@ -424,7 +425,8 @@ export async function probe(root, { target, live = null, env = process.env, only
   // Sessions for the two test accounts, when the brief names them.
   const sessions = {};
   let entered = null;
-  if (live?.accounts && live?.signIn) {
+  if (!copy) notes.push(`live: ${COPY_ONLY}. So nobody is signed in, no sign-in is tried, and no POST, PUT, PATCH or DELETE is sent`);
+  else if (live?.accounts && live?.signIn) {
     for (const name of ['a', 'b']) {
       const s = await http.signIn(name, live, env).catch((e) => ({ ok: false, why: why(e) }));
       sessions[name] = s.ok;
@@ -546,7 +548,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       });
     }
   });
-  else if (!examples.length && (wants('mass-assignment') || wants('client-derived-value') || wants('input-bounds'))) notes.push('live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed');
+  else if (copy && !examples.length && (wants('mass-assignment') || wants('client-derived-value') || wants('input-bounds'))) notes.push('live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed');
 
   // The probe asks from the app's own machine, and an app may believe X-Forwarded-For from there alone, where its own
   // proxy stands. In a copy the same is asked again from the machine's other address: plainly until the count falls or
@@ -735,6 +737,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     let aside = 0;
     const tested = [];
     for (const r of auth) {
+      if (!copy) { for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) ran(check, r.method, r.path, 'skipped', COPY_ONLY); continue; }
       const left = rateBudget - (asked() - start - aside);
       if (left < ROUTE_MOST) {
         const message = `Not tested: POST ${r.path} was sent no sign-in attempts. The rate-limit probe's budget of ${rateBudget} requests (at most ${ROUTE_MOST} a route) had ${left} left after the ${tested.length} sign-in route${tested.length === 1 ? '' : 's'} before it (${tested.map((x) => `POST ${x}`).join(', ')}), so whether it is limited is not judged.`;
