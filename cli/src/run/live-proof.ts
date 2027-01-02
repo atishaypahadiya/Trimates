@@ -19,8 +19,9 @@ const DEV_SHAPED = new Set([...ROUTE_FREE, 'cors-origin', 'error-detail', 'auth-
 export const LIVE = new Set(['served-dotfiles', 'object-ownership', 'unauthenticated-write', 'mass-assignment', 'client-derived-value', 'input-bounds', 'ssrf', 'csrf', ...ROUTE_FREE, 'cookie-flags', 'auth-rate-limit', 'limiter-spoofable-key', 'cors-origin', 'error-detail']);
 
 // cut: the report names an endpoint that could not be read or kept, so routes is not every one.
+// also: the words for the lines a sighting names after its first.
 // place: rule, file and line as the Mac's run writes them, to find the same finding by; finding is what is shown.
-type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[]; cut?: true; several?: true };
+type Entry = { finding: Finding; place: Pick<Finding, 'rule' | 'file' | 'line'>; detection: string[]; routes: string[]; cut?: true; several?: true; also?: string };
 
 // The report came out of a VM that ran someone else's code: its free text is cut short before any pattern runs on
 // it, and loses what is not printable before it is hidden, so a secret split by an invisible character is whole
@@ -36,6 +37,16 @@ const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'obje
 
 const MORE_PLACES = / The same is so at \d+ more places?: /;
 
+// A sighting of several routes names a line for each, and a finding stands at one: the others are told in its words.
+function linesAfterFirst(at: unknown[], first: Finding, text: (s: string) => string): string {
+  const nameOf = (file: string, line: unknown) => (Number.isInteger(line) ? `${file}:${line}` : file);
+  const named = at.slice(0, MAX_LIST).flatMap((l) => (typeof record(l).file === 'string' ? [nameOf(clean(record(l).file as string, text, 500), record(l).line)] : []));
+  const all = [...new Set(named)].filter((n) => n !== nameOf(first.file, first.line));
+  const more = at.length - MAX_LIST;
+  const last = more > 0 ? `${more} more` : all.pop();
+  return last ? ` It was seen at ${all.length ? `${all.join(', ')} and ` : ''}${last} as well.` : '';
+}
+
 // text: how this Mac's run made each text of its findings fit to show, so one found in both compares equal.
 function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   const read = readFinding(v, shapeSecret);
@@ -44,7 +55,8 @@ function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   if (!finding || !detection?.length) return undefined;
   const { endpoints: eps, locations: at } = record(record(v).where);
   const routes = Array.isArray(eps) ? eps.slice(0, MAX_ENDPOINTS).flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' && (record(e).route as string).length <= MAX_ROUTE ? [`${clean(record(e).method as string, text, 20)} ${clean(record(e).route as string, text)}`] : [])) : [];
-  return { finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}), ...(Array.isArray(at) && at.length > 1 || MORE_PLACES.test(read.message) ? { several: true as const } : {}) };
+  const also = detection.every((d) => d === 'live') && Array.isArray(at) ? linesAfterFirst(at, finding, text) : '';
+  return { finding: also ? { ...finding, message: finding.message + also } : finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}), ...(Array.isArray(at) && at.length > 1 || MORE_PLACES.test(read.message) ? { several: true as const } : {}), ...(also ? { also } : {}) };
 }
 
 const onlyLive = (e: Entry) => e.detection.every((d) => d === 'live');
@@ -278,7 +290,9 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (one) return one;
     const proof = proofOf(h);
     const seen = seenOf.get(h);
-    return { ...(proof.state === 'proved' ? noLongerInDoubt(h, levelOf.get(h)!) : h), inspector: 'kerckhoffs', proof, ...(seen?.length ? { seen } : {}) };
+    const said = proof.state === 'proved' ? noLongerInDoubt(h, levelOf.get(h)!) : h;
+    const also = entries.filter((e) => onlyLive(e) && e.also && h.line !== undefined && samePlace(e.place, h)).map((e) => e.also).join('');
+    return { ...said, ...(also ? { message: said.message + also } : {}), inspector: 'kerckhoffs', proof, ...(seen?.length ? { seen } : {}) };
   });
   // Joined to another app's code, a sighting is still the started app's: its route is known, and that place is not its own.
   const told = (e: Entry): Finding => {
