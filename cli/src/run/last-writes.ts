@@ -47,7 +47,7 @@ export function joinLast(report: string | undefined, last: string | undefined): 
         ...was,
         requests: (Number(was.requests) || 0) + (Number(now.requests) || 0),
         notes: [...new Set([...list(was.notes), ...list(now.notes)])],
-        probed: list(was.probed).map((v) => (isLeft(v) ? (rows.get(rowKey(v)) ?? { ...record(v), reason: LAST_NOT_DONE }) : v)),
+        probed: list(was.probed).flatMap((v) => (!isLeft(v) ? [v] : rows.has(rowKey(v)) ? [rows.get(rowKey(v))] : then.status === 'complete' ? [] : [{ ...record(v), reason: LAST_NOT_DONE }])),
         ...(answersAt.size ? { answersAt: Object.fromEntries(answersAt) } : {}),
       },
     },

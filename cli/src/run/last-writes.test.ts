@@ -25,9 +25,12 @@ describe('the writes that were asked last', () => {
     }
   });
 
-  it('keep a row they did not come to, and say so', () => {
-    const r = JSON.parse(joinLast(FIRST, last([row('unauthenticated-write', '/items/:id', 'unclear', 'answered 429')]))!);
-    expect(r.kerckhoffs.live.probed.slice(1)).toMatchObject([{ outcome: 'unclear', reason: 'answered 429' }, { outcome: 'skipped', reason: LAST_NOT_DONE }]);
+  it('keep a row they did not come to, and say so, and drop one they had nothing to say of', () => {
+    const one = row('unauthenticated-write', '/items/:id', 'unclear', 'answered 429');
+    const cut = JSON.parse(joinLast(FIRST, last([one], { status: 'partial', reason: 'not everything could be read: no time' }))!);
+    expect(cut.kerckhoffs.live.probed.slice(1)).toMatchObject([{ outcome: 'unclear', reason: 'answered 429' }, { outcome: 'skipped', reason: LAST_NOT_DONE }]);
+    // As in a single call: a write that was answered as done shows no error, so there is no row about one.
+    expect(JSON.parse(joinLast(FIRST, last([one]))!).kerckhoffs.live.probed.slice(1)).toMatchObject([{ outcome: 'unclear', reason: 'answered 429' }]);
   });
 
   it('make the whole partial where they were, with a gap both tell of said once', () => {
