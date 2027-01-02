@@ -268,7 +268,7 @@ for (const [name, line] of [
     ['const n = await prisma.note.findFirst({ where: { id } }); if (!n) return c.notFound(); await prisma.note.delete({ where: { id: n.id } })', true],
   ]) { const why = reason(code, 'id'); ok(`probe: ${sent ? 'sent' : 'never sent'}: ${code.slice(0, 90)}`, (why === null) === sent, String(why)); }
   // In a copy that is thrown away: a look at a file, and the app's default settings, whose row is not there yet. No other route that writes, and nowhere else.
-  const first = (code) => { const r = build({ 'src/index.ts': `${H}import { existsSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs'\nimport { eq } from 'drizzle-orm'\nimport { drizzle } from 'drizzle-orm/node-postgres'\nimport { pgTable, integer, text } from 'drizzle-orm/pg-core'\nconst settings = pgTable('settings', { id: integer('id').primaryKey(), name: text('name') })\nconst orders = pgTable('orders', { id: integer('id').primaryKey(), name: text('name') })\nconst orm = drizzle(process.env.DATABASE_URL)\nconst app = new Hono()\napp.get('/hello', async (c) => { ${code}; return c.json({}) })\nexport default app\n` }); return [false, true].map((copy) => unsafe(r.routes[0].trace, 'id', { copy }) === null); };
+  const first = (code) => { const r = build({ 'src/index.ts': `${H}import { existsSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs'\nimport { eq, sql } from 'drizzle-orm'\nimport { drizzle } from 'drizzle-orm/node-postgres'\nimport { pgTable, integer, text } from 'drizzle-orm/pg-core'\nimport { PrismaClient } from '@prisma/client'\nimport { Pool } from 'pg'\nimport { DEFAULTS } from 'acme-defaults'\nconst pool = new Pool()\nconst prisma = new PrismaClient()\nconst settings = pgTable('settings', { id: integer('id').primaryKey(), name: text('name') })\nconst orders = pgTable('orders', { id: integer('id').primaryKey(), name: text('name') })\nconst orm = drizzle(process.env.DATABASE_URL)\nconst app = new Hono()\napp.get('/hello', async (c) => { ${code}; return c.json({}) })\nexport default app\n` }); return [false, true].map((copy) => unsafe(r.routes[0].trace, 'id', { copy }) === null); };
   const LOOKED = 'const [row] = await orm.select().from(settings).where(eq(settings.id, 1)).limit(1); ';
   for (const [code, inCopy] of [
     [`${LOOKED}if (!row) await orm.insert(settings).values({ id: 1, name: process.env.SITE }).onConflictDoNothing()`, true],
@@ -285,7 +285,19 @@ for (const [name, line] of [
     ["existsSync('/srv/logo.png'); await orm.insert(orders).values({ id: 1, name: 'x' })", false],
     ["const [row] = await orm.select().from(settings).where(eq(settings.name, c.req.query('name'))).limit(1); if (!row) await orm.insert(settings).values({ id: 1, name: 'x' })", false],
     ["existsSync('/srv/logo.png')", true], ["unlinkSync('/srv/logo.png')", false], ["writeFileSync('/srv/logo.png', 'x')", false],
-  ]) { const sent = first(code); ok(`probe: in a copy ${inCopy ? 'sent' : 'never sent either'}, elsewhere never: ${code.replace(LOOKED, '').slice(0, 110)}`, !sent[0] && sent[1] === inCopy, String(sent)); }
+    ...[
+      ["insert into settings (id, name) values (1, 'x')", true], ["insert into settings (id) values (1) on conflict (id) do nothing;", true], ["insert into settings (id) values (1); delete from orders", false],
+      ['insert into settings (id) select id from orders', false], ["insert or replace into settings (id, name) values (1, 'x')", false], ['insert into settings (id) values (1) on conflict (id) do update set id = (2)', false],
+      ['with gone as (delete from orders returning id) insert into settings (id) values (1)', false], ['insert into settings (id) values ((select drop_orders()))', false], ['insert into settings (id) values (drop_orders())', false], ['insert into settings (id, at) values (1, now())', true],
+    ].flatMap(([q, yes]) => [[`const r = await pool.query('select * from settings where id = 1'); if (!r.rows[0]) await pool.query("${q}")`, yes], [`const r = await orm.execute(sql\`select * from settings where id = 1\`); if (!r.rows[0]) await orm.execute(sql\`${q}\`)`, yes]]),
+    [`${LOOKED}if (!row) await orm.insert(settings).values({ id: 1, name: sql\`drop_orders()\` })`, false],
+    ...[
+      ['{ id: 1 }', true], ['{ id: 1, name: process.env.SITE }', true], ['{ id: 1, orders: { deleteMany: {} } }', false], ["{ id: 1, owner: { update: { name: 'x' } } }", false], ['{ id: 1, tags: [{ id: 2 }] }', false],
+      ['{ id: 1, ...DEFAULTS }', false], ['DEFAULTS', false], ['{ id: 1, owner: DEFAULTS.owner }', false],
+    ].map(([row, yes]) => [`const row = await prisma.settings.findUnique({ where: { id: 1 } }); if (!row) await prisma.settings.create({ data: ${row} })`, yes]),
+    ...[['options', true], ['site_options', true], ['wp_options', true], ['app_config', true], ['preferences', true], ['poll_options', false], ['order_options', false], ['settings_history', false], ['user_preferences', false], ['account_settings', false]]
+      .map(([t, yes]) => [`const r = await pool.query('select * from ${t} where id = 1'); if (!r.rows[0]) await pool.query('insert into ${t} (id) values (1)')`, yes]),
+  ]) { const sent = first(code); ok(`probe: in a copy ${inCopy ? 'sent' : 'never sent either'}, elsewhere never: ${code.replace(LOOKED, '').slice(-110)}`, !sent[0] && sent[1] === inCopy, String(sent)); }
   const WORD = '0123456789abcdef0123456789abcdef';
   const held = ({ uid = 0, mode = 0o440, dir = 0o750, says = WORD, me = 1001, gone = false, file = true } = {}, word = WORD) => notACopy(word, { at: '/run/trimates/copy', uid: me, read: () => `${says}\n`, stat: (p) => { if (gone) throw new Error('ENOENT'); const isDir = p === '/run/trimates'; return { uid, mode: isDir ? dir : mode, isFile: () => !isDir && file, isDirectory: () => isDir }; } });
   ok('copy: the word of root\'s own file is taken', held() === null, String(held()));

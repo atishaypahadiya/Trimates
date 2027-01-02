@@ -100,9 +100,24 @@ const strictly = (v) => !!find(v, parsed) && !find(v, (w) => w.k === 'any' && w.
 const LOOKS = /^(?:exists|stat|lstat|access|readFile|readdir|realpath)(?:Sync)?$/;
 const onlyLooks = (v) => /^(?:node:)?fs(?:\/promises)?$/.test(specOf(v) ?? '') && LOOKS.test(v.name ?? '');
 // The app's default settings, whose row was just looked for and is not there
-// yet. Nothing in it is the caller's, and any other table's row holds back.
-const SETTINGS = /setting|config|preference|option/i;
-const firstRow = (e, op) => /^(?:insert|create)/i.test(op.verb) && SETTINGS.test(op.table ?? '') && !hasInput(e.v) && !op.links.some((l) => /update|upsert|merge|replace/i.test(l.name ?? '')) && !/\bon\s+(?:conflict\b[^]*\bdo\s+update|duplicate\s+key)\b/i.test(op.sql ?? '')
+// yet. Nothing in it is the caller's, and any other table's row holds back:
+// poll_options are the app's data, and user_preferences somebody's.
+const SETTINGS = /^(?!(?:user|account|member|customer|client|person|people)s?_?[a-z])(?:\w*(?:settings?|config(?:uration)?s?|preferences?)|(?:(?:site|app|system|global|wp)_?)?options)$/i;
+// One plain INSERT of values. Another statement, one inside it, or a function
+// of the database's own may do anything.
+const ONE_ROW = /^\s*insert\s+(?:(?:or\s+)?ignore\s+)?into\s+[\w.$"`[\]]+\s*(?:\([^()]*\)\s*)?values\s*\([^;]*\)\s*(?:on\s+conflict\s*(?:\([^()]*\)\s*)?do\s+nothing\s*)?;?\s*$/i;
+const CALLED = /\b(?!(?:values|now|current_timestamp|gen_random_uuid|uuid|datetime|unixepoch|strftime)\s*\()\w+\s*\(/i;
+const plainSql = (sql) => ONE_ROW.test(sql) && !/\$\{/.test(sql) && !/\b(?:select|with|update|delete|merge|replace|truncate|drop|alter|create|call|exec(?:ute)?)\b/i.test(sql) && !CALLED.test(sql.replace(/^[^(]*(?:\([^()]*\)\s*)?(?=values)/i, '').replace(/on\s+conflict\s*\(/i, ''));
+// Prisma reads an object within a row as writes to other tables, so each
+// field must be known to be none.
+const plainField = (v, known) => alts(settled(v)).every(({ v: w }) => { const q = settled(w); return q.k === 'c' || q.k === 'x' && !/^(?:sql|raw)$/.test(q.name ?? '') && (!known || !q.ext && !q.call); });
+const declared = (v) => v.k === 'x' && !!v.call && /(?:Table|table|collection|model)$/.test(v.name ?? '');
+function plainRows(op) {
+  const rows = op.rows.map(settled).filter((v) => !declared(v));
+  const known = !/^(?:drizzle-orm|knex|kysely)\b/.test(op.spec ?? '');
+  return rows.length > 0 && rows.every((r) => r.k === 'obj' && !r.spread.length && [...r.props.values()].every((v) => plainField(v, known)));
+}
+const firstRow = (e, op) => /^(?:insert|create)/i.test(op.verb) && SETTINGS.test(op.table ?? '') && !hasInput(e.v) && !op.links.some((l) => /update|upsert|merge|replace/i.test(l.name ?? '')) && (op.sql ? plainSql(op.sql) : plainRows(op))
   && [...e.facts].some((f) => {
     const missing = f.eq ? f.t && f.eq.some(isNothing) ? f.eq.find((v) => !isNothing(v)) : null : !f.t ? f.v : null;
     return !!missing && !hasInput(missing) && !!find(missing, (w) => { const looked = !!w.call && dataOp(w); return !!looked && !looked.write && looked.table === op.table; });
