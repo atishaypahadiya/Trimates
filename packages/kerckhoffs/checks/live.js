@@ -249,7 +249,7 @@ export const RATE_BUDGET = 5 * ROUTE_MOST;
 
 class TimeOver extends Error {}
 
-export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false, interfaces = networkInterfaces, isPrivate = privateAddress } = {}) {
+export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false, interfaces = networkInterfaces, isPrivate = privateAddress, unfollowed = 'last' } = {}) {
   const gaps = [];
   const notes = [];
   const out = [];
@@ -269,7 +269,13 @@ export async function probe(root, { target, live = null, env = process.env, only
   // Where the server is made: the place a header, cookie or static-file
   // fix goes when the finding has no route of its own.
   const anchor = serverAnchor(root, gaps);
-  const wants = (check) => !only || only.includes(check);
+  // Nothing shows that a route whose code is not followed holds to a made-up id, and one that does not may delete or change
+  // any record. So such writes are asked after everything else, where they can spoil no other answer. unfollowed: 'leave'
+  // leaves them out, for one who counts in the same copy after this, and 'only' asks them alone.
+  const NAMES_IDS = ['unauthenticated-write', 'csrf', 'error-detail', 'mass-assignment', 'client-derived-value', 'input-bounds'];
+  const loose = (r) => !r.app && !LOOKS.has(r.method) && r.path.includes(':');
+  const [early, last] = [unfollowed === 'only' ? [] : routes.filter((r) => !loose(r)), routes.filter(loose)];
+  const wants = (check) => (!only || only.includes(check)) && (unfollowed !== 'only' || NAMES_IDS.includes(check));
   // Each check and the route it ran on. outcome is set here only when the
   // probe could not judge the route; otherwise it is read from the findings
   // at the end, so seen means a finding on that route, of any severity.
@@ -405,7 +411,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   const TURNED_AWAY = 'it answered 429: a limit of the app turned the request away, so nothing shows what the route does';
   // Which of the requests in the log each part sent, to lay an answer to the check that asked.
   const spans = new Map();
-  const tryRun = async (name, fn) => { const from = http.log.length; try { await fn(); } catch (e) { gaps.push(`live ${name}: stopped by an error (${why(e)}); what it would have found is not reported`); } finally { spans.set(name, [from, http.log.length]); } };
+  const tryRun = async (name, fn) => { const from = http.log.length; try { await fn(); } catch (e) { gaps.push(`live ${name}: stopped by an error (${why(e)}); what it would have found is not reported`); } finally { spans.set(name, [from, http.log.length, ...(spans.get(name) ?? [])]); } };
   // One route's or path's requests: an answer that cannot be read (headers
   // over 16 KB, no complete answer in 10 s, a reset connection) stops that
   // one only, says so, and leaves every other verdict as it was.
@@ -481,6 +487,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   // ---- unauthenticated-write (k07, AUZ-02) ----
+  const strangerWrites = async (routes) => {
   if (wants('unauthenticated-write')) await tryRun('unauthenticated-write', async () => {
     for (const r of routes.filter((x) => ['PUT', 'PATCH', 'DELETE'].includes(x.method) || (x.method === 'POST' && x.path.includes(':')))) await each(`unauthenticated-write ${r.method} ${r.path}`, async () => {
       if (!r.path.includes(':')) { notes.push(`live unauthenticated-write: ${r.method} ${r.path} has no id to point at a record that does not exist, so it is not sent`); ran('unauthenticated-write', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
@@ -505,10 +512,14 @@ export async function probe(root, { target, live = null, env = process.env, only
         message: `${res.method} ${res.path}, sent with no credentials, answers ${res.status} as it does for test account a when signed in: the write runs for anyone.`, note: 'Authenticate the caller before the write (middleware on the route, or a check that returns 401 first), and authorise the record against them.' });
     });
   });
+  };
+  await strangerWrites(early);
 
   // ---- mass-assignment, client-derived-value, input-bounds (k15-k17) ----
-  const examples = Object.entries(live?.examples ?? {});
-  if (examples.length && signed('a')) await tryRun('example requests', async () => {
+  const given = Object.entries(live?.examples ?? {});
+  const unproved = ([key]) => key.includes(':') && !routes.some((r) => r.app && `${r.method} ${r.path}` === key);
+  const tryExamples = async (examples) => {
+    if (examples.length && signed('a')) await tryRun('example requests', async () => {
     for (const [key, ex] of examples) {
       const [method, path] = key.split(' ');
       const r = routes.find((x) => x.method === method && x.path === path) ?? { method, path, file: null, line: null };
@@ -548,7 +559,9 @@ export async function probe(root, { target, live = null, env = process.env, only
       });
     }
   });
-  else if (copy && !examples.length && (wants('mass-assignment') || wants('client-derived-value') || wants('input-bounds'))) notes.push('live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed');
+  };
+  if (unfollowed !== 'only') await tryExamples(given.filter((x) => !unproved(x)));
+  if (copy && !given.length && (wants('mass-assignment') || wants('client-derived-value') || wants('input-bounds'))) notes.push('live: the brief gives no example requests (live.examples), so mass-assignment, client-derived-value and input-bounds are not replayed');
 
   // The probe asks from the app's own machine, and an app may believe X-Forwarded-For from there alone, where its own
   // proxy stands. In a copy the same is asked again from the machine's other address: plainly until the count falls or
@@ -930,9 +943,10 @@ export async function probe(root, { target, live = null, env = process.env, only
 
   // ---- csrf (k19, HDR-13): cookie sessions, ids that do not exist ----
   const kept = signed('a') ? http.heldBack('a') : null;
+  const crossSite = async (routes) => {
   if (wants('csrf') && signed('a') && !live?.signIn?.token && kept) {
     for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) ran('csrf', r.method, r.path, 'skipped', kept);
-    notes.push(`live csrf: no route is sent a request from another site: ${kept}`);
+    if (routes === early) notes.push(`live csrf: no route is sent a request from another site: ${kept}`);
   } else if (wants('csrf') && signed('a') && !live?.signIn?.token) await tryRun('csrf', async () => {
     for (const r of routes.filter((x) => x.signedIn && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(x.method))) await each(`csrf ${r.method} ${r.path}`, async () => {
       if (!r.path.includes(':')) { notes.push(`live csrf: ${r.method} ${r.path} has no id to point at a record that does not exist, so a cross-site request is not sent to it`); ran('csrf', r.method, r.path, 'skipped', 'it has no id to point at a record that does not exist'); return; }
@@ -957,8 +971,11 @@ export async function probe(root, { target, live = null, env = process.env, only
         note: 'Refuse state-changing requests whose Origin (or Sec-Fetch-Site) is not your own, or require a CSRF token; and set the session cookie SameSite Lax.' });
     });
   });
+  };
+  await crossSite(early);
 
   // ---- error-detail (k39, ERR-01) ----
+  const errorsTold = async (routes) => {
   if (wants('error-detail')) await tryRun('error-detail', async () => {
     for (const r of routes) await each(`error-detail ${r.method} ${r.path}`, async () => {
       let res = null;
@@ -974,6 +991,8 @@ export async function probe(root, { target, live = null, env = process.env, only
         note: 'Log the error with a reference id and send the caller a generic message and that id only.' });
     });
   });
+  };
+  await errorsTold(early);
 
   // ---- cors-origin (k38, HDR-08) ----
   if (wants('cors-origin')) await tryRun('cors-origin', async () => {
@@ -998,7 +1017,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   // ---- Headers on pages (k20-k22, k24-k26) ----
-  const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/' && !(r.app && r.may('read', false))).sort((x, y) => shownTo(x) - shownTo(y)).map((r) => r.path)])];
+  const allPages = unfollowed === 'only' ? [] : [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/' && !(r.app && r.may('read', false))).sort((x, y) => shownTo(x) - shownTo(y)).map((r) => r.path)])];
   for (const r of routes) if (r.app && r.method === 'GET' && !r.path.includes(':') && r.may('read', false)) notes.push(`live headers: GET ${r.path} is not read: ${r.may('read', false)}`);
   const pages = allPages.slice(0, 20);
   if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
@@ -1077,6 +1096,17 @@ export async function probe(root, { target, live = null, env = process.env, only
     }
   });
 
+  // ---- Last of all: writes to made-up ids on routes whose code is not followed ----
+  if (copy && unfollowed === 'leave') {
+    const why = 'its code could not be followed, so a write to it is asked last, after everything else';
+    for (const r of last) for (const check of ['unauthenticated-write', ...(r.signedIn ? ['csrf'] : []), 'error-detail']) ran(check, r.method, r.path, 'skipped', why);
+  } else {
+    await strangerWrites(last);
+    await tryExamples(given.filter(unproved));
+    await crossSite(last);
+    await errorsTold(last);
+  }
+
   if (answered.no > 0 && answered.yes === 0) gaps.push(`live: ${target.href} answered none of the ${answered.no} requests to ${[...new Set(routes.filter((r) => r.app).map((r) => r.app))].join(' and ') || 'the project\'s'} routes differently from a path the app does not have: it may be another app, or this one behind another path`);
   if (late.length) {
     const many = new Set(late.map((l) => l.replace(/^(?:[a-z -]+ )?(?=[A-Z]+ \/|\/)/, ''))).size;
@@ -1094,7 +1124,7 @@ export async function probe(root, { target, live = null, env = process.env, only
     // For the two checks about limits a 429 is the answer.
     if (PART[p.check] === 'rate limits') continue;
     const like = new RegExp(`^${p.route.split('/').map((s) => (s.startsWith(':') ? '[^/]+' : s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/')}$`);
-    const asked = [PART[p.check] ?? p.check, ...(PAGE_CHECKS.has(p.check) ? ['pages'] : [])].flatMap((s) => http.log.slice(...(spans.get(s) ?? [0, 0]))).filter((q) => like.test(q.path.split('?')[0]));
+    const asked = [PART[p.check] ?? p.check, ...(PAGE_CHECKS.has(p.check) ? ['pages'] : [])].flatMap((s) => { const all = spans.get(s) ?? []; return all.flatMap((_, i) => (i % 2 ? [] : http.log.slice(all[i], all[i + 1]))); }).filter((q) => like.test(q.path.split('?')[0]));
     const mine = asked.filter((q) => q.method === p.method);
     if (mine.length) p.answered = mine.at(-1).status;
     if (p.check !== 'csrf' && mine.some((q) => q.noToken)) Object.assign(p, { outcome: 'unclear', reason: NO_TOKEN, lacked: 'form-token' });

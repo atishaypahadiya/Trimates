@@ -362,7 +362,7 @@ export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
 // catalogue reads included, and not only the client's own timeout.
 const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
 
-async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, requestsOnly = false, copy = null, copyAt, interfaces } = {}) {
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, requestsOnly = false, copy = null, copyAt, interfaces, unfollowed } = {}) {
   if (copy !== null) {
     const not = liveUrl === null ? 'it is given without --live' : notACopy(copy, copyAt);
     if (not) return scan(dir, { started, refuse: `--in-copy: ${not}; nothing was sent` });
@@ -398,7 +398,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
   try {
     if (d) fromDb = await readDatabase(root, raw, d.target, { brief, only, resolver });
     if (t && !fromDb?.refuse) {
-      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver, copy: copy !== null, ...(interfaces ? { interfaces } : {}) });
+      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver, copy: copy !== null, ...(interfaces ? { interfaces } : {}), ...(unfollowed ? { unfollowed } : {}) });
       live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...r.notes] };
     }
   } finally { leave(); }
@@ -564,6 +564,8 @@ if (process.argv[1] && invoked()) {
   if (!dir || (hasOut && (!out || out.startsWith('--'))) || unknown) usage();
   if (hasLive && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
   const copy = given.has('--in-copy') ? given.get('--in-copy') ?? '' : null;
+  const unfollowed = given.has('--unfollowed-writes') ? given.get('--unfollowed-writes') : undefined;
+  if (given.has('--unfollowed-writes') && (!['leave', 'only'].includes(unfollowed) || copy === null)) usage('--unfollowed-writes takes leave or only, and needs --in-copy');
   const liveDb = given.has('--live-db');
   const requestsOnly = given.has('--requests-only');
   const places = given.has('--places');
@@ -579,7 +581,7 @@ if (process.argv[1] && invoked()) {
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
-  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy, requestsOnly }) : scan(dir, { places }); } catch (e) { internal(e, 'the scan'); }
+  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy, unfollowed }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy, requestsOnly, unfollowed }) : scan(dir, { places }); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   // Piped into head: it closes early, and the report is already on disk.
   process.stdout.on('error', (e) => (e.code === 'EPIPE' ? process.exit(exitCode(r)) : internal(e, 'writing the output')));

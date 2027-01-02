@@ -1056,15 +1056,24 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       const target = parseTarget(`http://127.0.0.1:${own.address().port}`).target;
       const first = (f) => came.findIndex(f);
       const all = await probe(whole, { ...COPY, target, env: {} });
-      const order = [first((c) => c.at === 'GET /.env'), first((c) => c.at.startsWith('PUT /notes/')), first((c) => c.at === 'POST /login'), first((c) => c.at === 'POST /notes'), first((c) => c.origin && c.at.startsWith('OPTIONS')), came.findLastIndex((c) => c.at === 'GET /about')];
-      ok('live: files and records first, then the sign-in and its limits, then the rest, and the headers of pages last', order.every((n, i) => n >= 0 && (!i || n > order[i - 1])), JSON.stringify(order));
+      const order = [first((c) => c.at === 'GET /.env'), first((c) => c.at === 'POST /login'), first((c) => c.at === 'POST /notes'), first((c) => c.origin && c.at.startsWith('OPTIONS')), came.findLastIndex((c) => c.at === 'GET /about'), first((c) => c.at.startsWith('PUT /notes/'))];
+      ok('live: files and records first, then the sign-in and its limits, then the rest, the headers of pages, and last the writes to a route whose code is not followed', order.every((n, i) => n >= 0 && (!i || n > order[i - 1])), JSON.stringify(order));
+      const made = /^(?:PUT|PATCH|DELETE|POST) \/notes\/./;
+      const tail = came.slice(first((c) => made.test(c.at)));
+      ok('live: nothing else is asked after the first of those writes', tail.length > 1 && tail.every((c) => made.test(c.at)), tail.map((c) => c.at).join(' '));
+      came.length = 0;
+      const without = await probe(whole, { ...COPY, target, env: {}, unfollowed: 'leave' });
+      ok('live: they can be left for after the count, and are told as not asked yet', !came.some((c) => made.test(c.at)) && without.probed.some((x) => x.check === 'unauthenticated-write' && x.outcome === 'skipped' && /asked last/.test(x.reason)), JSON.stringify(without.probed.filter((x) => x.route.includes(':'))));
+      came.length = 0;
+      const alone = await probe(whole, { ...COPY, target, env: {}, unfollowed: 'only' });
+      ok('live: and asked alone then', came.some((c) => made.test(c.at)) && came.every((c) => made.test(c.at) || c.at === 'GET /') && alone.probed.every((x) => x.route.includes(':') && x.method !== 'GET'), came.map((c) => c.at).join(' '));
       ok('live: and every check still has its say', ['served-dotfiles', 'unauthenticated-write', 'auth-rate-limit', 'error-detail', 'cors-origin', 'csp-missing'].every((c) => all.probed.some((x) => x.check === c)), [...new Set(all.probed.map((x) => x.check))].join(' '));
       came.length = 0;
       giveTime(0.4, performance.now(), true);
       const short = await probe(whole, { ...COPY, target, env: {} });
       giveTime(null);
       await new Promise((down) => own.close(down));
-      ok('live: a short time leaves the headers over, and not the writes of a stranger', came.some((c) => c.at.startsWith('PUT /notes/')) && !came.some((c) => c.at === 'GET /about' && !c.origin) && short.left?.routes.some((r) => r.path === '/about') && short.probed.some((x) => x.check === 'unauthenticated-write' && x.route === '/notes/:id') && !short.probed.some((x) => x.check === 'csp-missing'), JSON.stringify([came.length, short.left, short.probed]));
+      ok('live: a short time leaves over the headers, and the writes that come last', !came.some((c) => c.at.startsWith('PUT /notes/')) && !came.some((c) => c.at === 'GET /about' && !c.origin) && short.left?.routes.some((r) => r.path === '/about') && !short.probed.some((x) => x.check === 'unauthenticated-write' && x.route === '/notes/:id') && short.left.routes.some((r) => r.path === '/notes/:id') && !short.probed.some((x) => x.check === 'csp-missing'), JSON.stringify([came.length, short.left, short.probed]));
     }
     for (const [what, answer] of [
       ['a refusal that only carries a new form token', () => [401, { error: 'invalid credentials', csrfToken: 'f00d' }]],

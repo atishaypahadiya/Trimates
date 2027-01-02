@@ -264,6 +264,7 @@ live.js	live	!wants(check)
 live.js	live	!COOKIE_NAME.test(name)
 live.js	live	!missing.length
 live.js	gap	left < ROUTE_MOST
+live.js	gap	!copy
 live.js	live	!may('auth-rate-limit', r, 'account')
 mail-relay.js	subject	!/send|mail/i.test(flow.text(file) ?? '')
 mail-relay.js	gap	!read
