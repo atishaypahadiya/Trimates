@@ -110,7 +110,8 @@ function readLive(reportJson: string, probeExit: number | null, text: (s: string
     if (e) entries.push(e);
     else unread++;
   }
-  tellApart(entries.map((e) => e.place)).forEach((place, i) => (entries[i]!.place = place));
+  // What the probe saw by itself is numbered apart: a reading knows nothing of it, so it may not move a number there.
+  for (const some of [entries.filter((e) => !onlyLive(e)), entries.filter(onlyLive)]) tellApart(some.map((e) => e.place)).forEach((place, i) => (some[i]!.place = place));
   const probed = Array.isArray(live.probed)
     ? live.probed.slice(0, 5000).flatMap((v): Probed[] => {
         const p = record(v);

@@ -42,6 +42,10 @@ describe('the proof on the copy', () => {
     const other = proofs([A, B, sighting('GET /c')]);
     expect(other.map((f) => [f.proof.state, f.routes?.[0]])).toEqual([['couldnt-test', 'POST /a'], ['couldnt-test', 'GET /b'], ['proved', 'GET /c']]);
   });
+  it('is not lost where the probe saw one with the same fingerprint by itself and told it first', () => {
+    const alone = { ...raw('GET /c'), fingerprint: A.fingerprint, detection: ['live'] };
+    expect(proofs([alone, seenLiveIn(A), B]).filter((f) => f.routes?.[0] !== 'GET /c').map((f) => [f.routes?.[0], f.proof.state])).toEqual([['POST /a', 'proved'], ['GET /b', 'couldnt-test']]);
+  });
   it('is left open where nothing tells the two apart', () => {
     const none = { fingerprint: undefined };
     const host = asRead(raw('POST /a', 5, none), raw('GET /b', 5, none));
@@ -167,16 +171,18 @@ describe('what a check handed over', () => {
   it('goes to the report it is about: its edits, its offer and its plan', () => {
     const handed = [{ ...a, cause: { file: 'a.js', line: 1 } }, { ...b, cause: { file: 'b.js', line: 2 }, ...(plan ? { plan } : {}) }];
     expect(oneOf(handed, b, [a, b])?.cause).toEqual({ file: 'b.js', line: 2 });
-    expect(planOf(a, handed)).toBeUndefined();
-    expect(planOf(b, handed)).toBe(plan);
-    expect(planOf(a, handed.slice(1))).toBeUndefined();
+    expect(planOf(a, handed, [a, b])).toBeUndefined();
+    expect(planOf(b, handed, [a, b])).toBe(plan);
+    expect(planOf(a, handed.slice(1), [a, b])).toBeUndefined();
   });
   it('goes to none of two where an older file does not say which', () => {
     const old = [a, b].map(({ print: _, ...f }) => ({ ...f, plan: plan! }));
     expect(oneOf(old, b, [a, b])).toBeUndefined();
     expect(oneOf(old.slice(1), b, [a, b])).toBeUndefined();
-    expect(planOf(b, old)).toBeUndefined();
+    expect(planOf(b, old, [a, b])).toBeUndefined();
+    expect(planOf(a, old.slice(1), [a, b])).toBeUndefined();
     expect(oneOf(old.slice(1), b, [b])).toBe(old[1]);
+    expect(planOf(b, old.slice(1), [b])).toBe(plan);
   });
   it('keeps what tells them apart on the way through its file', async () => {
     const repo = temp();
