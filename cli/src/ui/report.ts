@@ -267,6 +267,7 @@ function folded(rows: Row[], expanded: boolean): Row[] {
 // The one thing a person can do about why the app did not start, where Trimates knows it; otherwise nothing is said.
 export function whatYouCanDo(why: string): string | undefined {
   if (/could not tell how to start the app/.test(why)) return 'Add the command that starts it to TRIMATES.md, under ## Start command';
+  if (/^Trimates found no command that starts an app here/.test(why)) return 'If there is an app, add its start command to TRIMATES.md under ## Start command, then type /run again';
   // Before all else: what fails later is often for want of what the submodule holds.
   if (/\bgit submodules? .{1,400} empty in the copy/.test(why)) return 'Commit the files of the submodule in its place, since a copy of a commit never holds them';
   const service = /it needs (Postgres|Redis|MySQL|MongoDB), and nothing in the repository said so/.exec(why)?.[1];
@@ -497,7 +498,7 @@ function partLines(part: PartResult, report: RunReport, width: number, expanded:
 // the findings are what a person came for.
 function whyLines(unproved: string, width: number): Line[] {
   const why = printable(unproved);
-  const pairs: [string, string][] = [[DID_NOT_START.test(why) ? 'Why it didn’t start' : /so there is nothing to start$|^there is no package\.json here/.test(why) ? 'Not started' : 'Why none was tried', why]];
+  const pairs: [string, string][] = [[DID_NOT_START.test(why) ? 'Why it didn’t start' : /^Trimates found no command that starts an app here|^there is no package\.json here/.test(why) ? 'Not started' : 'Why none was tried', why]];
   const can = whatYouCanDo(why);
   if (can) pairs.push(['What you can do', can]);
   const at = 2 + Math.max(...pairs.map(([label]) => stringWidth(label))) + GAP;

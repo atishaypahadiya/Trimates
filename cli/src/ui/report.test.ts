@@ -557,9 +557,10 @@ describe("a run's report", () => {
     expect(bun).toContain('Why it didn’t start   Trimates started none of the 6 apps it found');
     expect(bun).not.toMatch(/What you can do|nothing (?:today|yet)/);
     // Nothing went wrong here, so it reads as no failure.
-    const library = text(reportLines({ parts: [{ ...LURKER, unproved: 'this is a library, so there is nothing to start' }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
-    expect(library).toContain('Not started   this is a library, so there is nothing to start');
-    expect(library).not.toMatch(/didn’t start|What you can do/);
+    const library = text(reportLines({ parts: [{ ...LURKER, unproved: 'Trimates found no command that starts an app here, and the code looks like a library' }], plan: { ...PLAN, fix: false } }, 140)).join('\n');
+    expect(library.replace(/\s+/g, ' ')).toContain('Not started Trimates found no command that starts an app here, and the code looks like a library');
+    expect(library.replace(/\s+/g, ' ')).toContain('What you can do If there is an app, add its start command to TRIMATES.md under ## Start command, then type /run again');
+    expect(library).not.toMatch(/didn’t start/);
     for (const width of [40, 60]) for (const l of reportLines({ parts: [LURKER], plan: { ...PLAN, fix: false } }, width)) expect([...lineText(l)].length).toBeLessThanOrEqual(width);
   });
 

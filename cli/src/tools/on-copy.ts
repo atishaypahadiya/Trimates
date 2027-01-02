@@ -673,7 +673,7 @@ export function findStarts(o: StartsAsked, ctx: ToolContext): Starts | { error: 
     if (start) {
       const read = guessRecipe(target, start, committed);
       provings = [{ prover: prover!, start, save: start !== saved, tool: tool as { dir: string; script: string }, avoid, hosts: read.egress.filter((h) => !REGISTRIES.includes(h)), ...(read.github ? { github: read.github } : {}) }];
-    } else if (found.none) noProof = `this is ${found.none}, so there is nothing to start`;
+    } else if (found.none) noProof = `Trimates found no command that starts an app here, and the code looks like ${found.none}`;
     else if (nodeless) noProof = 'there is no package.json here, and Trimates starts only apps that run on Node or Bun';
     else if (!found.question && blockers(found.skipped).length) noProof = noneStarted(blockers(found.skipped));
     else noProof = found.question ? `Trimates could not tell how to start the app: ${found.question}` : "Trimates could not tell how to start the app: package.json has no start or dev script, and TRIMATES.md names no start command";

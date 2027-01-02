@@ -778,7 +778,7 @@ export const startRun: Tool = {
     if (fix) {
       if (!kerckhoffs || !repo) return fail(`Trimates fixes only what it proves in the security check (Kerckhoffs), and ${kerckhoffs ? 'there is no commit to check out' : `that check cannot run: ${parts.find((p) => p.inspector === 'kerckhoffs')?.cannot ?? 'it is not installed'}`}.`);
       if (!proving) {
-        const startAsk = noProof?.startsWith('Trimates could not tell how to start the app') ? ' Ask the user for the command that starts the app, then start the run again with it as start.' : noProof?.endsWith('so there is nothing to start') ? ' If it does serve something, the user can give the command that starts it; without one, a run that only reads works.' : '';
+        const startAsk = noProof?.startsWith('Trimates could not tell how to start the app') ? ' Ask the user for the command that starts the app, then start the run again with it as start.' : noProof?.startsWith('Trimates found no command that starts an app here') ? ' If it does serve something, the user can give the command that starts it; without one, a run that only reads works.' : '';
         return fail(`Fixes are made only for findings proved in a fresh VM, and that cannot happen here: ${noProof}.${startAsk}`);
       }
       const fixer = await fixerFor(input, repo.root, id, ctx);
