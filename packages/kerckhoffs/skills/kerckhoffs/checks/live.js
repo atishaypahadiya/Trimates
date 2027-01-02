@@ -946,7 +946,8 @@ export async function probe(root, { target, live = null, env = process.env, only
       // Asked last: an attempt more would count against a limiter that is there.
       if (!r.app && !limited && !fell && await missed(() => answer, { body })) return;
       const last = { method: 'POST', path: r.path, as: 'anonymous', status: http.log.filter((x) => x.path === r.path).at(-1)?.status ?? 0 };
-      ran('auth-rate-limit', r.method, r.path);
+      // A limit that was met is known, whatever becomes of the questions after it.
+      ran('auth-rate-limit', r.method, r.path, limited || fell ? 'not-seen' : null);
       if (!limited && !fell) ran('limiter-spoofable-key', r.method, r.path, 'skipped', 'nothing limits it, so there is no limiter key to spoof');
       if (fell) {
         ran('limiter-spoofable-key', r.method, r.path);

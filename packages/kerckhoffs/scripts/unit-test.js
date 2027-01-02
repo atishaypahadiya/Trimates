@@ -948,6 +948,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       const half = await ask(seconds, counted(then));
       const row = half.p.probed.find((x) => x.check === 'limiter-spoofable-key');
       ok(`live: a limiter asked only halfway since ${what} is not said to be fine`, row?.outcome === 'unclear' && !!row.reason, JSON.stringify(half.p.probed));
+      ok(`live: and the limit it met before ${what} stays met`, half.p.probed.find((x) => x.check === 'auth-rate-limit')?.outcome === 'not-seen', JSON.stringify(half.p.probed));
     }
   }
   {
