@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { joinLast, LAST_NOT_DONE, leftForLast } from './last-writes.js';
+import { joinLast, leftForLast } from './last-writes.js';
 
 const LATE = 'its code could not be followed, so a write to it is asked last, after everything else';
+const LAST_NOT_DONE = 'its code could not be followed, and the requests kept for last were not finished in the VM';
 const row = (check: string, route: string, outcome: string, reason?: string) => ({ check, method: 'DELETE', route, outcome, ...(reason ? { reason } : {}) });
 const finding = (check: string) => ({ check, severity: 'high', message: check });
 const report = (probed: object[], over: object = {}, live: object = {}) => JSON.stringify({ schema: 'report/1', status: 'complete', findings: [finding('first')], kerckhoffs: { left: { only: true, routes: [] }, live: { target: 'http://127.0.0.1:1/', requests: 5, notes: ['live: a'], probed, answersAt: { 'GET /a': ['a.js:1'] }, ...live } }, ...over });
@@ -31,6 +32,14 @@ describe('the writes that were asked last', () => {
     expect(cut.kerckhoffs.live.probed.slice(1)).toMatchObject([{ outcome: 'unclear', reason: 'answered 429' }, { outcome: 'skipped', reason: LAST_NOT_DONE }]);
     // As in a single call: a write that was answered as done shows no error, so there is no row about one.
     expect(JSON.parse(joinLast(FIRST, last([one]))!).kerckhoffs.live.probed.slice(1)).toMatchObject([{ outcome: 'unclear', reason: 'answered 429' }]);
+  });
+
+  it('take a change to another person’s record the same way, and where it was not finished keep why it came last', () => {
+    const why = 'it changes a record on purpose';
+    const first = report([row('object-ownership', '/items/:id', 'skipped', `${why}, so a write to it is asked last, after everything else`)]);
+    const rows = (last: string | undefined) => JSON.parse(joinLast(first, last)!).kerckhoffs.live.probed;
+    expect(rows(last([row('object-ownership', '/items/:id', 'seen')]))).toMatchObject([{ check: 'object-ownership', outcome: 'seen' }]);
+    expect(rows(undefined)).toMatchObject([{ outcome: 'skipped', reason: `${why}, and the requests kept for last were not finished in the VM` }]);
   });
 
   it('make the whole partial where they were, with a gap both tell of said once', () => {

@@ -1,6 +1,6 @@
 // The reason Kerckhoffs gives a row it leaves for its second call (checks/live.js); guest.sh looks for it too.
 const LAST = 'so a write to it is asked last, after everything else';
-export const LAST_NOT_DONE = 'its code could not be followed, and the requests kept for last were not finished in the VM';
+const NOT_DONE = 'and the requests kept for last were not finished in the VM';
 
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -47,7 +47,7 @@ export function joinLast(report: string | undefined, last: string | undefined): 
         ...was,
         requests: (Number(was.requests) || 0) + (Number(now.requests) || 0),
         notes: [...new Set([...list(was.notes), ...list(now.notes)])],
-        probed: list(was.probed).flatMap((v) => (!isLeft(v) ? [v] : rows.has(rowKey(v)) ? [rows.get(rowKey(v))] : then.status === 'complete' ? [] : [{ ...record(v), reason: LAST_NOT_DONE }])),
+        probed: list(was.probed).flatMap((v) => (!isLeft(v) ? [v] : rows.has(rowKey(v)) ? [rows.get(rowKey(v))] : then.status === 'complete' ? [] : [{ ...record(v), reason: String(record(v).reason).replace(LAST, NOT_DONE) }])),
         ...(answersAt.size ? { answersAt: Object.fromEntries(answersAt) } : {}),
       },
     },
