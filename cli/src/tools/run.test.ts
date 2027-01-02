@@ -2913,6 +2913,83 @@ describe('start_run fixing what it proves', () => {
       expect(git(made.project, 'log', '--format=%s', `${made.head}..${made.branch()}`)).toBe('Fix field-text-phone in site.css:1');
     });
 
+    describe('when the security check does not finish in the VM', () => {
+      type Vm = Exclude<Awaited<ReturnType<Prover['run']>>, { error: string }>;
+      const LATE = { report: undefined, probeExit: 124, probeMs: 600_100 };
+      // ends: what each VM says in place of what the stand-in would, by whether it is one before the edit.
+      const late = (ends: (before: boolean, out: Vm, n: number) => object, made = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } })) => {
+        const { run } = made.ctx.inspectors!.prover!;
+        let n = 0;
+        made.ctx.inspectors!.prover!.run = async (r) => {
+          const out = await run(r);
+          return 'error' in out ? out : ({ ...out, ...ends(r.control?.mode !== 'compare', out, ++n) } as Vm);
+        };
+        return made;
+      };
+      const answers = (out: Vm, over: object) => ({ control: JSON.stringify({ ...JSON.parse(out.control!), answers: { 'GET /': over } }) });
+
+      it('still tries a design edit, keeps it by what its pages and the answers show, and says security was not checked', async () => {
+        const made = late(() => LATE);
+        const { outcome, forModel } = await go(made.ctx);
+        expect(outcome.run!.parts[1]!.findings[0]!.fix).toMatchObject({ state: 'fixed', checked: { unprobed: true, measured: { pages: ['/', '/orders'], widths: [390, 1280] } } });
+        expect(git(made.project, 'show', `${made.branch()}:site.css`)).toBe(SITE.replace('14px', '16px').trimEnd());
+        // The pages before the edit are those of the VM whose check did not finish.
+        expect([made.vms.length, made.looked.length]).toEqual([2, 2]);
+        const [k] = outcome.run!.parts;
+        expect(k!.findings.map((f) => [f.proof.state, f.fix])).toEqual(k!.findings.map(() => ['couldnt-test', undefined]));
+        expect(k!.unfinished).toMatch(/did not finish in the VM within its 10 minutes/);
+        expect(made.fakes.calls()).toEqual([]);
+        expect(git(made.project, 'show', `${made.branch()}:server.js`)).not.toContain('Content-Security-Policy');
+        expect(forModel).toContain('Not checked on the copy: security.');
+        expect(reportLines(outcome.run!, 110, false).map((l) => l.map((x) => x.text).join('')).join('\n').replace(/\s+/g, ' ')).toMatch(/Measured in a VM with the design fixes that stayed: [^.]*\. Not checked on the copy: security\./);
+        expect(JSON.parse(readFileSync(join(made.home, '.trimates', 'runs', outcome.run!.plan.id, 'branch.json'), 'utf8'))).toMatchObject({ proof: 'to-check', fixes: [{ rule: 'field-text-phone', checked: { unprobed: true } }] });
+      });
+
+      it('puts it back where the app no longer answers as before, or nothing can say that it does', async () => {
+        const cases: [string, (before: boolean, out: Vm, n: number) => object, RegExp][] = [
+          // The third is a VM like the second, without the edit.
+          ['another answer', (_, out, n) => (n === 2 ? answers(out, { status: [200, 500], changed: ['status'] }) : {}), /^its edit was put back: .*GET \/ /],
+          ['no answers with it', (before) => (before ? {} : { control: undefined }), /nothing in the VM said that the app still answers as it did/],
+          ['no answers before it', (before) => (before ? { control: undefined } : {}), /no ordinary answer of the app/],
+        ];
+        for (const [name, ends, why] of cases) {
+          const made = late((...vm) => ({ ...LATE, ...ends(...vm) }));
+          const { outcome } = await go(made.ctx);
+          expect([name, ...designOf(outcome)[0]!]).toEqual([name, 'field-text-phone', 'open', expect.stringMatching(why)]);
+          expect(made.branch()).toBe('');
+        }
+      });
+
+      it('keeps it too, marked the same, where only the VM with the edit did not finish the check', async () => {
+        const quiet = designSetup([FIELD], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET } });
+        const { outcome } = await go(late((before) => (before ? {} : LATE), quiet).ctx);
+        expect(outcome.run!.parts[1]!.findings[0]!.fix).toMatchObject({ state: 'fixed', checked: { unprobed: true } });
+      });
+
+      it('blames no edit for what the security check sees where it did not finish without it', async () => {
+        const { outcome } = await go(late((before) => (before ? LATE : {})).ctx);
+        expect(outcome.run!.parts[1]!.findings[0]!.fix).toMatchObject({ state: 'fixed', checked: { unprobed: true } });
+      });
+
+      it('says it at an offer before it is taken, and keeps a taken one the same way', async () => {
+        const EDGE = finding('field-outline', 1, { offer: { edits: [edit(1, 21, 4, '18px')], note: 'it takes your --s-500, in 1 place' } });
+        const made = late(() => LATE, designSetup([EDGE], { report: looksAt(['field-outline']), then: { file: 'site.css', has: '18px', report: looksAt([]) } }));
+        const offered = answering(made.ctx, ['take']);
+        const { outcome } = await go(made.ctx);
+        expect(offered[0]!.facts).toContainEqual(['Not checked', expect.stringMatching(/^security: .*did not finish in the VM within its 10 minutes.* A fix you take stays marked as not checked for security$/)]);
+        expect(outcome.run!.parts[1]!.findings[0]!.fix).toMatchObject({ state: 'fixed', checked: { unprobed: true } });
+      });
+
+      it('has no model write an edit, and says why', async () => {
+        const OPEN = finding('row-height', 2, { unready: 'the same line sets a size that is fine', open: 'work', spots: [{ words: 'Save', kind: 'button', page: '/orders', h: 42, file: 'site.css', line: 2, beside: { words: 'Name', kind: 'field', h: 40 } }] });
+        const made = late(() => LATE, designSetup([FIELD, OPEN], { report: looksAt(['field-text-phone']), then: { file: 'site.css', has: '16px', report: looksAt([]) } }));
+        const { outcome } = await go(made.ctx);
+        expect(designOf(outcome).map((f) => f[1])).toEqual(['fixed', 'open']);
+        expect(designOf(outcome)[1]![2]).toMatch(/^not tried: .*did not finish in the VM within its 10 minutes/);
+        expect(made.fakes.calls()).toEqual([]);
+      });
+    });
+
     it('makes no branch when none holds, and says why when its pages could not be measured', async () => {
       const made = designSetup([FIELD], { rawReport: 'no', exit: 70 }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET } });
       const { outcome } = await go(made.ctx);
@@ -3410,16 +3487,14 @@ describe('start_run fixing what it proves', () => {
     });
 
     describe('when the security check wrote no report in the VM', () => {
-      it('keeps the counted fix as one to check, and tries no design edit, with the reason', async () => {
+      it('keeps the counted fix and the design edit beside it, each as one to check', async () => {
         const m = unread(NONE, NONE, withDesign());
         const { outcome } = await start(m.ctx, ALL);
         expect(load(outcome).fix).toMatchObject({ state: 'fixed', checked: { unprobed: true, counted: { after: { few: 200 } } } });
-        expect(designOf(outcome).fix).toEqual({ state: 'open', attempts: 0, reason: expect.stringMatching(/^not tried: .*ran out of memory reading the project in the VM/) });
-        // Its pages are read before the security check starts, and nothing after it.
-        expect((m as ReturnType<typeof withDesign>).looked).toHaveLength(1);
+        expect(designOf(outcome).fix).toMatchObject({ state: 'fixed', checked: { unprobed: true, measured: { widths: [390, 1280] } } });
         const made = proofOf(m, outcome);
-        expect([made.proof, made.fixes.map((f) => f.rule)]).toEqual(['to-check', ['unbounded-query']]);
-        expect(git(m.project, 'show', `${branchOf(outcome)!}:site.css`)).toContain('14px');
+        expect([made.proof, made.fixes.map((f) => f.rule)]).toEqual(['not-reproved', ['unbounded-query', 'field-text-phone']]);
+        expect(git(m.project, 'show', `${branchOf(outcome)!}:site.css`)).toContain('16px');
       });
 
       type Vm = Awaited<ReturnType<Prover['run']>>;

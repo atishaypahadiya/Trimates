@@ -600,10 +600,11 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   const accounts = copy.accounts ? readAccounts(copy.accounts, text) : undefined;
   const lacks = copy.lacking && `the app answered in the VM, but ${copy.lacking}`;
   const gave = { ...(copy.lacking ? { lacking: copy.lacking } : copy.control ? { control: copy.control } : {}), ...(copy.addresses ? { addresses: copy.addresses } : {}), ...(counted ? { counted } : {}), ...(accounts ? { accounts } : {}) };
+  const ran = { tree: copy.tree, exit: copy.exit, ...(copy.checks ? { checks: copy.checks } : {}), ...(copy.looked ? { looked: copy.looked } : {}) };
   const proved = 'error' in tried ? { error: tried.error } : proveLive(copy.report, copy.exit, own, text, scope, productionOf(app.dir, app.shown, startOf(proving)));
   if ('error' in proved) {
     const partial = [part.partial, lacks].filter(Boolean).join('; ');
-    return { part: { ...all(proved.error), unfinished: proved.error, ...(partial ? { partial } : {}) }, unprobed: proved.error, ...gave };
+    return { part: { ...all(proved.error), unfinished: proved.error, ...(partial ? { partial } : {}) }, unprobed: proved.error, ran, ...gave };
   }
   // An app that answered without what it needs, a database say, fails its routes for that reason alone: what
   // the probe did not see there is not ruled out.
@@ -612,7 +613,7 @@ export async function proveOnCopy(part: PartResult, located: Located[], proving:
   const full = copy.lacking ? first : await againOn(first, proved.findings, copy, held, { proving, wt, folder, rel, ctx, located, text });
   const findings = copy.lacking ? full.map((f) => (f.proof.state === 'not-reproducible' ? { ...f, proof: { state: 'couldnt-test' as const, reason: `the app answered in the VM, but ${copy.lacking}, so not seeing it there proves nothing` } } : f)) : full;
   const partial = [part.partial, proved.partial, lacks].filter(Boolean).join('; ');
-  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ran: { tree: copy.tree, exit: copy.exit, ...(copy.checks ? { checks: copy.checks } : {}), ...(copy.looked ? { looked: copy.looked } : {}) }, ...gave };
+  return { part: { ...part, findings, ...(partial ? { partial } : {}) }, report: copy.report, ran, ...gave };
 }
 
 // Where to look for how the apps start: the commit head of the repository at root, the folder

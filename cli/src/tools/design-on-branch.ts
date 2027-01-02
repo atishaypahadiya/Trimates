@@ -55,7 +55,8 @@ export type DesignToPut = {
   control?: { baselines: Baselines; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>> };
   hide: (s: string) => string;
   // The pages as the VM that proved the app showed them, which holds while the branch has nothing on top of what it ran.
-  proof?: { seen: PagesSeen; report: string } & NonNullable<Proof['ran']>;
+  // report: none where the security check did not finish in it.
+  proof?: { seen: PagesSeen; report?: string } & NonNullable<Proof['ran']>;
 };
 export type DesignPutIn = { fixes: Map<ProvedFinding, FixState>; head?: string; proof?: BranchProof; compared?: ComparedSummary; rounds: number; apart?: string; recheck?: string; by: { model: boolean; edits: boolean } };
 
@@ -99,13 +100,22 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   });
   const compared = o.control && comparedSet(o.control.baselines, o.control.left, o.control.examples, new Set());
   const control = compared?.targets.length ? compareControl(compared, o.control!.baselines, o.control!.salt) : undefined;
-  type Ran = { broken: Set<string>; unsure: boolean; seen: Set<string>; checks?: Parameters<typeof judgeChecks>[1]; own?: Checked['own'] };
+  type Ran = { broken: Set<string>; unsure: boolean; unprobed: boolean; seen: Set<string>; checks?: Parameters<typeof judgeChecks>[1]; own?: Checked['own'] };
   const ran = new Map<string, Ran>();
   const reasons = new Map<string, string>();
   let copies = 0;
+  // Whether an edit a model wrote is in what is measured.
+  let written = false;
   let without: Ran | undefined;
   let fromProof = false;
   let recheck: string | undefined;
+
+  const probedIn = (report: string | undefined, exit: number | null): Pick<Ran, 'unsure' | 'unprobed' | 'seen'> => {
+    if (!report) return { unsure: false, unprobed: true, seen: new Set() };
+    const text = shownAsOnMac(folder, o.located, report, ctx.env);
+    const probed = probeRows(report, (s) => text(o.hide(s)), exit);
+    return { unsure: Boolean(probed.gap), unprobed: false, seen: seenIn(probed.rows) };
+  };
 
   const measure = async (before?: Measured, own = false): Promise<Measured | { error: string }> => {
     if (!before && !own && o.proof) {
@@ -113,14 +123,15 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
       if (!('error' in at) && at.tree === o.proof.tree) {
         if (!o.proof.seen.looks?.[0].seen.length) return { error: o.proof.seen.error ?? o.proof.looked?.error ?? 'no page of it could be read' };
         fromProof = true;
-        const text = shownAsOnMac(folder, o.located, o.proof.report, ctx.env);
-        const probed = probeRows(o.proof.report, (s) => text(o.hide(s)), o.proof.exit);
-        without = { broken: new Set(), unsure: Boolean(probed.gap), seen: seenIn(probed.rows), ...(o.proof.checks ? { checks: o.proof.checks } : {}) };
+        const probed = probedIn(o.proof.report, o.proof.exit);
+        without = { broken: new Set(), ...probed, ...(o.proof.checks ? { checks: o.proof.checks } : {}) };
         return { looks: o.proof.seen.looks!, tree: o.proof.tree };
       }
     }
     const seen: PagesSeen = {};
-    const copy = await tryCopy(proving, wt, folder, rel, before ? `design-${++copies}` : 'design-before', ctx, o.located, control, o.hide, undefined, undefined, readingPages(o, before ? 'measuring the pages with the design fixes' : WITHOUT, seen, ctx));
+    const made = await tryCopy(proving, wt, folder, rel, before ? `design-${++copies}` : 'design-before', ctx, o.located, control, o.hide, undefined, undefined, readingPages(o, before ? 'measuring the pages with the design fixes' : WITHOUT, seen, ctx));
+    // A security check that did not finish says nothing of an edit that only looks. What a model wrote is not let past it.
+    const copy = 'error' in made && made.rest && !(before && written) ? made.rest : made;
     if ('error' in copy) return copy;
     if (copy.lacking) return { error: `the app answered in the VM, but ${copy.lacking}` };
     const which = startedApp(proving, folder, rel, copy.seen);
@@ -129,29 +140,32 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
     const away = awayIn(...(looks ?? []));
     // With an edit in, the loop says itself that such a page was not measured.
     if (!looks?.[0].seen.length && !(before && away.length)) return { error: seen.error ?? (away.length ? awaySaid(away, 'without it') : undefined) ?? copy.looked?.error ?? 'no page of it could be read' };
-    const text = shownAsOnMac(folder, o.located, copy.report, ctx.env);
-    const probed = probeRows(copy.report, (s) => text(o.hide(s)), copy.exit);
-    const routes = control ? routeChanges(compared!, readChanges(copy.control)) : undefined;
+    const probed = probedIn(copy.report, copy.exit);
+    const changes = readChanges(copy.control);
+    const routes = control ? routeChanges(compared!, changes) : undefined;
+    const heard = compared?.targets.some((t) => changes?.[t]) ?? false;
     for (const b of routes?.broken ?? []) reasons.set(b.route, b.reason);
     const list = proving.checks?.list ?? [];
     const judge = () => (before && list.length ? judgeChecks(list, without!.checks, copy.checks) : undefined);
     const ownOf = (judged = judge()): Pick<Ran, 'own'> => (before && proving.checks ? { own: list.length ? { passed: judged!.passed, unchecked: [...judged!.unchecked, ...proving.checks.left.map((l) => `${l}, not run`)] } : proving.checks.left.length ? { passed: 0, unchecked: proving.checks.left.map((l) => `${l}, not run`) } : { passed: 0, unchecked: [], none: true as const } } : {});
     const now: Ran = {
       broken: new Set(routes?.broken.map((b) => b.route)),
-      unsure: !routes || routes.unsure.length > 0 || Boolean(probed.gap),
-      seen: seenIn(probed.rows),
+      ...probed,
+      unsure: !routes || routes.unsure.length > 0 || probed.unsure,
       ...(copy.checks ? { checks: copy.checks } : {}),
     };
     if (!before) without = now;
     const wentWrong = (): string | undefined => {
       if (!before) return undefined;
       const route = [...now.broken].find((r) => !without!.broken.has(r));
-      const found = [...now.seen].find((s) => !without!.seen.has(s));
+      const found = now.unprobed || without!.unprobed ? undefined : [...now.seen].find((s) => !without!.seen.has(s));
       return judge()?.broken ?? (route ? reasons.get(route) : undefined) ?? (found ? `the security check saw ${found}, and did not without it` : undefined);
     };
-    let broke = wentWrong();
+    // With no security check, the answers are all that says the app still works.
+    const silent = before && (now.unprobed || without!.unprobed) && !heard ? 'nothing in the VM said that the app still answers as it did' : undefined;
+    let broke = silent ?? wentWrong();
     // The VM that proved answered other requests first than one that only measures, so an edit is blamed only beside a VM like its own.
-    if (broke && fromProof) {
+    if (broke && !silent && fromProof) {
       fromProof = false;
       recheck = broke;
       const back = await rebuildRunWorktree(wt, wt.head, [], opts);
@@ -238,6 +252,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   // Read before the first edit is in, since an edit may change what the project's checks are.
   if (control) proving.checks ??= checksOf(proving, wt, rel);
   const put = async (list: DesignChange[]) => {
+    written = list.some((c) => commits.has(c));
     const made = await rebuildRunWorktree(wt, wt.head, [], opts);
     if ('error' in made) return made;
     const refused = new Map<DesignChange, string>();
@@ -277,7 +292,7 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   const fixes = new Map<ProvedFinding, FixState>();
   const last = r.head ? await headOfRunWorktree(wt, { home: ctx.home }) : undefined;
   const held = last && !('error' in last) ? ran.get(last.tree) : undefined;
-  const checked: Checked = { routes: [], answers: [], ...(held?.own ? { own: held.own } : {}), measured: { pages: r.pages, widths: r.widths, beside: besideKept(r.told) } };
+  const checked: Checked = { routes: [], answers: [], ...(held && (held.unprobed || without?.unprobed) ? { unprobed: true as const } : {}), ...(held?.own ? { own: held.own } : {}), measured: { pages: r.pages, widths: r.widths, beside: besideKept(r.told) } };
   for (const c of changes) {
     const out = r.outcomes.get(c)!;
     for (const f of c.findings) {

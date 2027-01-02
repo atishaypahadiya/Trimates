@@ -19,7 +19,7 @@ import { countable, judgeCount, readCount, routesToAsk, waitsForQueries } from '
 import { countAgain, countedSaid, type CountProof, countProof, whoIn } from '../run/count-again.js';
 import { sizesBetween, sizesSaid, uncompressed, weighedIn } from '../run/sizes.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
-import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, type ControlInput, comparedSet, type ComparedSummary, type Left, notReadSaid, onOneSaid, measuredSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, stillToCheck, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
+import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, type ControlInput, comparedSet, type ComparedSummary, type Left, notReadSaid, onOneSaid, measuredSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, stillToCheck, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf, unprobedSaid } from '../run/control.js';
 import { DESIGN_VMS, MODEL_TRIES } from '../run/design-fix.js';
 import { notPutIn } from '../run/design.js';
 import { examplesFor } from '../run/examples.js';
@@ -351,6 +351,7 @@ type Besides = { reading: ProvedFinding[]; routes: string[]; read: NonNullable<F
 type Trying = { n: number; offered: Offered; also: Beside[] };
 type Fixed = FixSoFar & { by: { model: boolean; edits: boolean }; result: FixResult; fixes: FixRecord[]; compared?: ComparedSummary; offers: Offered[] };
 const trailKey = (f: ProvedFinding) => (f.inspector === 'kerckhoffs' ? findingKey(f) : `${f.inspector}\u0000${findingKey(f)}`);
+const NOT_HEARD = 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one';
 async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>>; brief?: PolicyBrief; hide?: (s: string) => string; lacking?: string; unprobed?: string }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, besides: Besides, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void, trying?: Trying): Promise<Fixed> {
   const opts = { home: ctx.home, signal: ctx.signal };
   const base = wt.head;
@@ -468,7 +469,7 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
       holdBack(group, 'probe', no);
     }
     for (const f of part.findings) if (f.offer && f.proof.state === 'couldnt-test') holdBack([f], 'probe', untriedSaid(f.rule) ?? f.proof.reason);
-    for (const group of offeredIn(reading)) holdBack(group, 'reading', lackingWhy ?? unprobedWhy(group) ?? (compared.targets.length ? undefined : 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one'));
+    for (const group of offeredIn(reading)) holdBack(group, 'reading', lackingWhy ?? unprobedWhy(group) ?? (compared.targets.length ? undefined : NOT_HEARD));
     testable.splice(0, testable.length, ...testable.filter((x) => !heldBack.has(x.whole)));
   }
   const untried = (f: ProvedFinding) => lackingWhy ?? unprobedWhy([f]) ?? answerUnseen(f, baselines);
@@ -613,7 +614,7 @@ function designFixSaid(f: ProvedFinding): string {
   const checked = f.fix?.state === 'fixed' ? (f.fix.checked ?? { routes: [], answers: [] }) : f.fix?.part;
   if (!checked) return 'not on the branch; the report says why.';
   const { measured, own } = checked;
-  return `put on the branch${measured ? `: ${measuredSaid(measured)}` : '.'}${ownChecksSaid(own)}`;
+  return `put on the branch${measured ? `: ${measuredSaid(measured)}` : '.'}${unprobedSaid(checked)}${ownChecksSaid(own)}`;
 }
 
 // What the model hears of the fixes: where they are, each proved finding's outcome, and what is the user's to do.
@@ -1042,13 +1043,14 @@ export const startRun: Tool = {
 
     // The design edits that are the owner's choice. One taken is measured with the ready edits, so it costs no VM of its own
     // and can be taken back like them.
-    const takeDesign = async (wt: RunWorktree, folder: string, head: string, hide: (s: string) => string) => {
+    const takeDesign = async (wt: RunWorktree, folder: string, head: string, hide: (s: string) => string, unprobed?: string) => {
       const p = results.get('itten');
       const open = designOffers();
       const clean = (s: string) => redact(hide(s), ctx.env);
       const list = open.map((f): Offered => ({
         findings: [f],
         offer: f.offer!,
+        ...(unprobed === undefined ? {} : { unprobed }),
         change: { kind: 'offer', held: false, mends: [{ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}) }], before: { how: 'pages', found: true }, offer: { changes: f.offer!.changes, why: f.offer!.why ?? whyOf(f, clean), answer: 'not-asked' } },
       }));
       if (!list.length) return undefined;
@@ -1348,15 +1350,20 @@ export const startRun: Tool = {
           if (proved.ask) asks.push(proved.ask);
           if (proved.report || proved.unprobed) remember(proving);
           else if (proving.startLog) shown.push(`What the app printed as it failed to start is in ${proving.startLog}.`);
-          if (fixing && !proved.report && !reuse) designFixed(new Map(toDesign().map((f) => [f, { state: 'open' as const, attempts: 0, reason: `not tried: ${proved.part.unproved ?? 'the app was not proved in the VM'}` }])));
           const seen = reuse ? reuse.seen : proved.report ? seenLive(proved.report, proved.part.findings, shownAsOnMac(inCheckout!, located, proved.report, ctx.env)) : [];
           const found = new Set(read.findings.map(findingKey));
           proved.part.findings.forEach((f, i) => trails.set(findingKey(f), { ...(f.proof.state === 'proved' && seen[i] ? { seen: seen[i] } : {}), ...(found.has(findingKey(f)) ? {} : { live: true }) }));
           const baselines = proved.control ? readBaselines(proved.control) : undefined;
           const control = reuse ? reuse.control : baseline && baselines ? { salt, left: baseline.left, baselines, ...(proving.checks?.list.length ? { checks: { key: checksKey(proving.checks.list), before: Array.from(proving.checks.before ?? [], (c) => c ?? null) } } : {}), ...(weighedIn(proved.control) ? { sizes: weighedIn(proved.control)! } : {}) } : undefined;
           save({ proved: !!(reuse || proved.report), findings: recorded(proved.part), ...(proved.part.partial ? { partial: proved.part.partial } : {}), ...(control ? { control } : {}) });
-          // A design edit is measured beside what the security check sees, so with no report it is not tried.
-          const mayDesign = proved.report !== undefined || reuse !== undefined;
+          // A design edit is judged by its pages and by the app answering as before, so a security check that did not finish
+          // keeps none back. What a model writes has no one's reading behind it, and waits for that check.
+          const heard = baselines && baseline ? comparedSet(baselines, baseline.left, examples, new Set()).targets.length > 0 : false;
+          const noDesign = proved.report || reuse ? undefined : proved.unprobed === undefined ? (proved.part.unproved ?? 'the app was not proved in the VM') : heard ? undefined : NOT_HEARD;
+          const mayDesign = noDesign === undefined;
+          const mayWrite = proved.report !== undefined || reuse !== undefined;
+          const untriedDesign = noDesign !== undefined ? toDesign() : mayWrite ? [] : undesigned();
+          if (fixing) designFixed(new Map(untriedDesign.map((f) => [f, { state: 'open' as const, attempts: 0, reason: `not tried: ${noDesign ?? proved.unprobed}` }])));
           if (fixing && (worthFixing(reuse ? { report: 'reused' } : proved, toRead, proved.part) || (mayDesign && toMeasureDesign())) && !ctx.signal.aborted) {
             tell('fix');
             // Read before the fixes a continued run carries go back on the checkout, which can move its secrets.
@@ -1432,9 +1439,9 @@ export const startRun: Tool = {
             // Last, so that what is measured is the branch as it ends.
             const baselinesThen = reuse?.control?.baselines ?? (proved.control ? readBaselines(proved.control) : undefined);
             const measuredFrom = fixHead ?? repo!.head;
-            const chosen = mayDesign && fixed && fixWt && !ctx.signal.aborted ? await takeDesign(wt, inCheckout!, measuredFrom, hide) : undefined;
+            const chosen = mayDesign && fixed && fixWt && !ctx.signal.aborted ? await takeDesign(wt, inCheckout!, measuredFrom, hide, proved.unprobed) : undefined;
             const toMeasure = mayDesign && fixed && fixWt && !ctx.signal.aborted ? designed() : [];
-            const toWrite = mayDesign && fixed && fixWt && !ctx.signal.aborted ? undesigned() : [];
+            const toWrite = mayWrite && fixed && fixWt && !ctx.signal.aborted ? undesigned() : [];
             const design = toMeasure.length || toWrite.length
               ? await putDesignIn({
                   findings: toMeasure,
@@ -1443,7 +1450,7 @@ export const startRun: Tool = {
                   pages: results.get('itten')!.pages?.read ?? [],
                   script: lookScript!,
                   look: lookAt,
-                  ...(proved.ran && proved.report && !proved.lacking ? { proof: { ...proved.ran, report: proved.report, seen: pagesSeen } } : {}),
+                  ...(proved.ran && !proved.lacking ? { proof: { ...proved.ran, ...(proved.report ? { report: proved.report } : {}), seen: pagesSeen } } : {}),
                   proving,
                   wt: { ...wt, head: measuredFrom },
                   folder: inCheckout!,
