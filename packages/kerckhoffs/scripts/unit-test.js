@@ -1187,7 +1187,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
     writeFileSync(join(dir, 'server.js'), `${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
-    const ask = async ({ both, copy = true, first = 0, common = Infinity, isPrivate, cuts = () => false, takes = (list) => list[0], interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
+    const ask = async ({ both, used = 0, more = '', copy = true, first = 0, common = Infinity, isPrivate, cuts = () => false, takes = (list) => list[0], interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
+      writeFileSync(join(dir, 'server.js'), `${more}${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
       const counts = new Map();
       const all = new Map();
       const from = [];
@@ -1196,7 +1197,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
         const said = req.headers['x-forwarded-for'];
         if (cuts(said)) { req.socket.destroy(); return; }
         const who = said && (req.url.includes('far') || at === '127.0.0.1') ? takes(said.split(', ')) : at;
-        const n = (counts.get(`${req.url} ${who}`) ?? (at === '::1' ? first : 0)) + 1;
+        const n = (counts.get(`${req.url} ${who}`) ?? (at === '::1' ? first : said ? 0 : used)) + 1;
         counts.set(`${req.url} ${who}`, n);
         from.push({ at, url: req.url, said });
         all.set(req.url, (all.get(req.url) ?? 0) + 1);
@@ -1229,30 +1230,46 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     // From the own machine: a path the app does not have, the route, five let through, a refusal, and two to see the trick. What is
     // left of a limit for all callers together is then used up from the other address.
     const shared = await ask({ both: true, common: 13 });
-    ok('live, in a copy: a refusal that a limit for all callers gives says nothing of the header', shared.said.slice(2).every((x) => x === 'error unknown unclear') && /something other than the caller's address/.test(shared.f('/api/login/far-refused').message), `${shared.said.join()} ${shared.f('/api/login/far-refused')?.message}`);
+    ok('live, in a copy: a refusal that a limit for all callers gives says nothing of the header', shared.said.slice(2).every((x) => x === 'info unknown unclear') && /something other than the caller's address/.test(shared.f('/api/login/far-refused').message), `${shared.said.join()} ${shared.f('/api/login/far-refused')?.message}`);
     // As an app that trusts so many proxies takes it: counted from the end, and the first where there are fewer.
     for (const hops of [1, 2, 3]) {
       const proxied = await ask({ both: true, takes: (list) => list.at(-hops) ?? list[0] });
-      ok(`live, in a copy: an address counted from the end, past ${hops} of the app's own proxies, is not called open to any caller`, proxied.said.join() === 'info own not-seen,error unknown unclear,info own not-seen,error unknown unclear' && /counted from the end of the list/.test(proxied.f('/api/login/far').message), `${proxied.said.join()} ${proxied.f('/api/login/far').message}`);
+      ok(`live, in a copy: an address counted from the end, past ${hops} of the app's own proxies, is not called open to any caller`, proxied.said.join() === 'info own not-seen,info unknown unclear,info own not-seen,info unknown unclear' && /counted from the end of the list/.test(proxied.f('/api/login/far').message), `${proxied.said.join()} ${proxied.f('/api/login/far').message}`);
     }
     const cut = await ask({ both: true, cuts: (said) => said?.includes(',') });
-    ok('live, in a copy: a connection that breaks while it is asked again loses no finding, and is never a route where nothing was seen', cut.said.join() === 'info own not-seen,error unknown unclear,info own not-seen,error unknown unclear' && /it could not be asked from there/.test(cut.f('/api/login/far')?.message), `${cut.said.join()} ${cut.f('/api/login/far')?.message}`);
+    ok('live, in a copy: a connection that breaks while it is asked again loses no finding, and is never a route where nothing was seen', cut.said.join() === 'info own not-seen,info unknown unclear,info own not-seen,info unknown unclear' && /it could not be asked from there/.test(cut.f('/api/login/far')?.message), `${cut.said.join()} ${cut.f('/api/login/far')?.message}`);
     // Used up by all callers together only while the header with several addresses is asked.
     const late = await ask({ both: true, common: 18 });
-    ok('live, in a copy: a limit for all callers that runs out then is not laid to where the address is counted from', late.said[3] === 'error unknown unclear' && /something other than the caller's address/.test(late.f('/api/login/far-refused').message), `${late.said.join()} ${late.f('/api/login/far-refused')?.message}`);
+    ok('live, in a copy: a limit for all callers that runs out then is not laid to where the address is counted from', late.said[3] === 'info unknown unclear' && /something other than the caller's address/.test(late.f('/api/login/far-refused').message), `${late.said.join()} ${late.f('/api/login/far-refused')?.message}`);
     const whole = await ask({ both: true, takes: (list) => list.join() });
     ok('live, in a copy: a limiter that counts by the whole header is open to any caller, whatever a proxy adds', whole.said.join() === 'info own not-seen,error seen seen,info own not-seen,error seen seen', whole.said.join());
     const inside = await ask({ both: true, isPrivate: () => true });
-    ok('live, in a copy: what works from a private address is not seen, since an app may believe those alone', inside.said.join() === 'info own not-seen,error unknown unclear,info own not-seen,error unknown unclear' && /a private one/.test(inside.f('/api/login/far').message), inside.said.join());
+    ok('live, in a copy: what works from a private address is not seen, since an app may believe those alone', inside.said.join() === 'info own not-seen,info unknown unclear,info own not-seen,info unknown unclear' && /a private one/.test(inside.f('/api/login/far').message), inside.said.join());
     const nets = (...all) => () => ({ x: all.map((address) => ({ address, family: address.includes(':') ? 'IPv6' : 'IPv4', internal: address === '127.0.0.1' })) });
     ok('live: of this machine\'s own addresses one that is not private comes first, and loopback never', besideLoopback(nets('127.0.0.1', '192.168.5.15', '198.51.100.7')) === '198.51.100.7' && besideLoopback(nets('127.0.0.1', 'fe80::1', '192.168.5.15')) === '192.168.5.15' && besideLoopback(nets('127.0.0.1', 'fe80::1')) === null);
     ok('live: private addresses are told from the others', ['10.1.2.3', '172.16.0.1', '172.31.9.9', '192.168.64.5', '169.254.1.1', '100.64.0.1', 'fd00::1', 'fe80::1'].every(privateAddress) && !['172.32.0.1', '100.128.0.1', '11.0.0.1', '198.51.100.7', '2001:db8::1'].some(privateAddress));
+    // An app that listens only on its own machine is asked there again, as a proxy beside it would pass the header on.
     const shut = await ask({ both: false });
-    ok('live, in a copy: an app that listens only on its own machine is not judged, and says why', shut.said.every((x) => x === 'error unknown unclear') && /is not known: the app listens only on its own machine\./.test(shut.f('/api/login/far').message), `${shut.said.join()} ${shut.f('/api/login/far')?.message}`);
+    ok('live, in a copy: an app on its own machine alone that takes the first address is open to any caller, and says how it was asked', shut.said.every((x) => x === 'error seen seen') && /listens only on its own machine, so it was asked again as a proxy there would pass it on/.test(shut.f('/api/login/far').message), `${shut.said.join()} ${shut.f('/api/login/far')?.message}`);
+    ok('live, in a copy: what it is asked as a proxy would pass it on comes from the machine itself, and no more often than the limit took', shut.from.every((x) => x.at === '127.0.0.1') && shut.from.filter((x) => x.url === '/api/login/far' && x.said?.includes(',')).length === 3 && shut.from.filter((x) => x.url === '/api/login/far-refused' && x.said?.includes(',')).length === 6, String(shut.from.filter((x) => x.url === '/api/login/far-refused' && x.said?.includes(',')).length));
+    // Four attempts from this machine were counted before, as when test accounts signed in.
+    const before = await ask({ both: false, used: 4, takes: (list) => list.at(-1) });
+    ok('live, in a copy: attempts that were counted before the first one make no app open that is not', before.said.slice(2).every((x) => x === 'info last not-seen'), before.said.join());
+    const lastOne = await ask({ both: false, takes: (list) => list.at(-1) });
+    ok('live, in a copy: one that takes the last address is right behind a proxy: a note, and not seen', lastOne.said.every((x) => x === 'info last not-seen') && /That is right behind a proxy that adds the address it was asked from\./.test(lastOne.f('/api/login/far').message) && !lastOne.f('/api/login/far').kerckhoffs.byHand, `${lastOne.said.join()} ${lastOne.f('/api/login/far')?.message}`);
+    for (const hops of [2, 3]) {
+      const further = await ask({ both: false, takes: (list) => list.at(-hops) ?? list[0] });
+      ok(`live, in a copy: one that takes address ${hops} from the end is left to a person, since behind one proxy a caller writes that one`, further.said.every((x) => x === 'info unknown unclear') && /^Check by hand: .*and not the last one\. That is right only behind as many proxies/.test(further.f('/api/login/far').message), `${further.said.join()} ${further.f('/api/login/far')?.message}`);
+    }
+    const told = await ask({ both: false, more: "const host = process.env.HOSTNAME;\n" });
+    ok('live, in a copy: an app that may listen there only because the copy tells it to is left to a person, and not asked again', told.said.every((x) => x === 'info unknown unclear') && /may do so only because the copy tells it to/.test(told.f('/api/login/far').message) && !told.from.some((x) => x.said?.includes(',')), `${told.said.join()} ${told.f('/api/login/far')?.message}`);
+    const full = await ask({ both: false, common: 18 });
+    ok('live, in a copy: a limit for all callers that runs out as the app is asked there again is not laid to the header', full.said.slice(2).every((x) => x === 'info unknown unclear') && /something other than the caller's address/.test(full.f('/api/login/far-refused').message), `${full.said.join()} ${full.f('/api/login/far-refused')?.message}`);
+    ok('live, in a copy: what can\'t be told is to be checked by hand, with the reason', /^Check by hand: .*This is not counted as a problem: whether it works for any caller is not known: /.test(told.f('/api/login/far').message) && !!told.f('/api/login/far').kerckhoffs.byHand, told.f('/api/login/far').message);
     const used = await ask({ both: true, first: 5 });
-    ok('live, in a copy: a limit used up before the first attempt from there tells nothing, and is not asked on', used.said.slice(2).every((x) => x === 'error unknown unclear') && used.from.filter((x) => x.at === '::1' && x.url.endsWith('refused')).length === 2, used.said.join());
+    ok('live, in a copy: a limit used up before the first attempt from there tells nothing, and is not asked on', used.said.slice(2).every((x) => x === 'info unknown unclear') && used.from.filter((x) => x.at === '::1' && x.url.endsWith('refused')).length === 2, used.said.join());
     const none = await ask({ both: true, interfaces: () => ({ lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true }] }) });
-    ok('live, in a copy: with no other address nothing is asked from one', none.said.every((x) => x === 'error unknown unclear') && none.from.every((x) => x.at === '127.0.0.1') && !none.notes.length, none.said.join());
+    ok('live, in a copy: with no other address nothing is asked from one', none.said.every((x) => x === 'info unknown unclear') && none.from.every((x) => x.at === '127.0.0.1') && !none.notes.length, none.said.join());
     const mine = await ask({ both: true, copy: false });
     ok('live: outside a copy nothing is asked from another address', mine.from.every((x) => x.at === '127.0.0.1') && mine.said.every((x) => x === 'error seen seen'), mine.said.join());
   }

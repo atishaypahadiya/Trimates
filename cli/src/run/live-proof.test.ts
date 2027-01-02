@@ -147,12 +147,12 @@ describe('proving Kerckhoffs findings from its live report', () => {
     expect(lines([at(4)])).toEqual(['4 couldnt-test', '6 proved']);
   });
   it("tells what worked only from the app's own machine, or perhaps only there, and calls neither seen", () => {
-    const json = JSON.parse(report([['/login', 'info', 'only from its own machine.'], ['/token', 'error', 'from its own machine.'], ['/reset', 'error', 'from anywhere.']].map(([route, severity, message]) => ({ check: 'limiter-spoofable-key', detection: ['live'], severity: severity!, endpoints: [{ method: 'POST', route: route! }], message: message! }))));
-    ['own', 'unknown', undefined].forEach((beside, i) => (json.findings[i].kerckhoffs = { live: { ...(beside ? { beside } : {}), requests: [] } }));
+    const json = JSON.parse(report([['/login', 'info', 'only from its own machine.'], ['/token', 'info', 'from its own machine.'], ['/otp', 'info', 'by the last address.'], ['/reset', 'error', 'from anywhere.']].map(([route, severity, message]) => ({ check: 'limiter-spoofable-key', detection: ['live'], severity: severity!, endpoints: [{ method: 'POST', route: route! }], message: message! }))));
+    ['own', 'unknown', 'last', undefined].forEach((beside, i) => (json.findings[i].kerckhoffs = { live: { ...(beside ? { beside } : {}), requests: [] } }));
     const out = proveLive(JSON.stringify(json), 1, []);
     if ('error' in out) throw new Error(out.error);
-    expect(out.findings.map((f) => [f.message, f.severity, f.proof.state]).sort()).toEqual([['from anywhere.', 'high', 'proved'], ['from its own machine.', 'high', 'couldnt-test'], ['only from its own machine.', 'info', 'couldnt-test']]);
-    expect(out.findings.filter((f) => f.proof.state !== 'proved').map((f) => 'reason' in f.proof && f.proof.reason)).toEqual([expect.stringMatching(/only from the app's own machine/), expect.stringMatching(/can't tell whether it works for any caller/)]);
+    expect(out.findings.map((f) => [f.message, f.severity, f.proof.state]).sort()).toEqual([['by the last address.', 'info', 'couldnt-test'], ['from anywhere.', 'high', 'proved'], ['from its own machine.', 'info', 'couldnt-test'], ['only from its own machine.', 'info', 'couldnt-test']]);
+    expect(out.findings.filter((f) => f.proof.state !== 'proved').map((f) => 'reason' in f.proof && f.proof.reason)).toEqual([expect.stringMatching(/only from the app's own machine/), expect.stringMatching(/can't tell whether it works for any caller/), expect.stringMatching(/takes the last address in the header/)]);
     expect(seenLive(JSON.stringify(json), out.findings, TEXT)[0]!.seen).toEqual(['POST /reset']);
   });
   it('names no place in an app that was not started, and tells what was seen by its route', () => {

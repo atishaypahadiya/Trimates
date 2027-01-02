@@ -30,10 +30,13 @@ import { answers, authAt } from '../lib/app/judge.js';
 import { MISSING_ID, absent, limitsIn, unsafe } from '../lib/app/send.js';
 import { covers } from '../lib/app/paths.js';
 import { meetAll } from '../lib/app/values.js';
+import { readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
 import { besideLoopback, privateAddress, client, canary, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, ROUNDS, BURST, SLOW, ROUTE_MOST } from '../lib/live.js';
 import { alike } from '../lib/alike.js';
-import { perFile } from '../lib/isolate.js';
+import { byHand } from '../lib/by-hand.js';
+import { decode, perFile } from '../lib/isolate.js';
 import { noTime, PROBING, timeFor } from '../lib/room.js';
 import { lacksFormToken } from '../lib/form-token.js';
 import { pace } from '../lib/pace.js';
@@ -662,6 +665,9 @@ export async function probe(root, { target, live = null, env = process.env, only
   const madeUp = () => { const { value } = documents.next(); if (!value) throw new Error('no made-up address is left'); return value; };
   // A proxy adds the address it was asked from at the end of the list, and an app that trusts so many proxies counts from
   // there. What it takes is then the caller's own only where the caller reaches it past them.
+  // The copy starts the app with HOSTNAME set to this machine alone, so one that reads it may listen to others elsewhere.
+  let reads = null;
+  const handedHost = () => (reads ??= [...jsFiles(root), 'package.json'].some((f) => { try { return /\bHOSTNAME\b|["']next["']\s*:/.test(decode(readFileSync(join(root, f)))); } catch { return true; } }));
   const PROXIES = '198.51.100.21, 198.51.100.22, 198.51.100.23';
   const besides = async (r, n, policy, from) => {
     const asked = [];
@@ -691,6 +697,44 @@ export async function probe(root, { target, live = null, env = process.env, only
       }
       return end('seen');
     };
+    // An app that listens on its own machine alone is reached by others through a proxy there, which adds the address it was
+    // asked from behind what the caller wrote. So it is asked from there as such a proxy would pass it on.
+    const passedOn = async () => {
+      if (handedHost()) return end('unknown', 'the app listens only on its own machine, and may do so only because the copy tells it to');
+      const told = policy !== null;
+      const list = (front) => `${front}, ${PROXIES}`;
+      // Whether it is the very last one that counts, by writing others in front of that.
+      const last = async (left) => {
+        const now = await post(`${madeUp()}, ${madeUp()}, ${madeUp()}, ${PROXIES.split(', ').at(-1)}`, false);
+        const is = now.left(policy);
+        if (told ? is !== null && is < left : now.no) return end('last');
+        if (noAnswer(now.status) || now.status >= 500 || told && is === null) return end('unknown', 'its answer did not say which address of the header it takes');
+        return end('unknown', "it takes an address counted from the end of the list, and not the last one. That is right only behind as many proxies of your own as it counts, and with fewer a caller can write it");
+      };
+      // Where no count is told: how many attempts one address has. What the limit took from this machine before tells less,
+      // since the test accounts signed in from here too.
+      let most = 3;
+      if (!told) {
+        const one = madeUp();
+        for (most = 1; ; most++) {
+          const now = await post(one, false);
+          if (now.no) break;
+          if (noAnswer(now.status) || now.status >= 500) return end('unknown', `it answered ${now.status} there`);
+          if (most === ROUNDS * (BURST + 1)) return end('unknown', 'no limit was met there for one made-up address');
+        }
+        if ((await post(madeUp(), false)).no) return end('unknown', ANOTHER);
+      }
+      let least = null;
+      for (let k = 0; k < most; k++) {
+        const now = await post(list(madeUp()), false);
+        const left = told ? now.left(policy) : null;
+        if (now.no) return (await post(madeUp(), false)).no ? end('unknown', ANOTHER) : await last(0);
+        if (noAnswer(now.status) || now.status >= 500 || told && left === null) return end('unknown', 'with more than one address in the header its answer did not say which it takes');
+        if (least !== null && left < least) return await last(left);
+        least = left;
+      }
+      return end('passed');
+    };
     try {
       let had = null;
       for (let k = 0; k < ROUNDS * (BURST + 1); k++) {
@@ -717,7 +761,8 @@ export async function probe(root, { target, live = null, env = process.env, only
       }
       return end('unknown', 'no limit was met from there');
     } catch (e) {
-      return end('unknown', e.code === 'ECONNREFUSED' ? 'the app listens only on its own machine' : `it could not be asked from there (${e.message})`);
+      if (e.code !== 'ECONNREFUSED') return end('unknown', `it could not be asked from there (${e.message})`);
+      try { return await passedOn(); } catch (again) { return end('unknown', `the app listens only on its own machine, and it could not be asked there again (${again.message})`); }
     }
   };
   // what: what the header did, seen from the app's own machine.
@@ -734,15 +779,19 @@ export async function probe(root, { target, live = null, env = process.env, only
     // Without the check's name: a note that names one says that it did not run.
     if (from.beside) notes.push(`live: POST ${r.path} was asked ${from.beside} ${from.beside === 1 ? 'time' : 'times'} from ${besideLoopback(interfaces)}, which is this machine's own address and not loopback`);
     const all = [...requests, ...(b?.asked ?? [])];
-    if (b?.from === 'seen' && row) { delete row.outcome; delete row.reason; }
-    if (!b || b.from === 'seen') add('limiter-spoofable-key', { ...said, requests: all, note, message: `${what}: the limiter keys on a header any caller writes.${b ? ' Asked from another address, it did the same.' : ''}` });
+    if (/^(?:seen|passed)$/.test(b?.from) && row) { delete row.outcome; delete row.reason; }
+    if (!b || b.from === 'seen' || b.from === 'passed') add('limiter-spoofable-key', { ...said, requests: all, note, message: `${what}: the limiter keys on a header any caller writes.${!b ? '' : b.from === 'seen' ? ' Asked from another address, it did the same.' : ' The app listens only on its own machine, so it was asked again as a proxy there would pass it on, with other addresses behind the made-up one, and it did the same.'}` });
     else if (b.from === 'own') {
       if (row) Object.assign(row, { outcome: 'not-seen', reason: 'the app believes X-Forwarded-For only from its own machine' });
       add('limiter-spoofable-key', { ...said, severity: 'info', requests: all, beside: 'own', message: `POST ${r.path} counts attempts by X-Forwarded-For only for a request from the app's own machine. Asked from another address, the header changed nothing. That is as it should be where your own proxy runs on that machine and writes the header itself.`, note: 'Nothing to change where the only way to the app is a proxy on the same machine that writes X-Forwarded-For anew. Look at how yours sets it.' });
+    } else if (b.from === 'last') {
+      if (row) Object.assign(row, { outcome: 'not-seen', reason: 'the app listens only on its own machine, and counts by the last address in X-Forwarded-For, which a proxy there adds' });
+      add('limiter-spoofable-key', { ...said, severity: 'info', requests: all, beside: 'last', message: `POST ${r.path} counts attempts by the last address in X-Forwarded-For, and the app listens only on its own machine. Asked as a proxy there would pass it on, with its own address last, what a caller wrote in front changed nothing. That is right behind a proxy that adds the address it was asked from.`, note: 'Nothing to change where the only way to the app is a proxy on the same machine that adds the address of the caller to X-Forwarded-For, or writes it anew. Look at how yours sets it: one that hands the header on as it came lets a caller choose it.' });
     } else {
       const why = `the trick works from the app's own machine, and whether it works for any caller is not known: ${b.why}`;
       if (row) Object.assign(row, { outcome: 'unclear', reason: why });
-      add('limiter-spoofable-key', { ...said, requests: all, beside: 'unknown', message: `${what}. That was asked from the app's own machine. Whether it works for any caller is not known: ${b.why}.`, note });
+      add('limiter-spoofable-key', { ...said, requests: all, beside: 'unknown', message: `${what}. That was asked from the app's own machine.`, note });
+      byHand(out.at(-1), `whether it works for any caller is not known: ${b.why}`);
     }
     return aside;
   };
