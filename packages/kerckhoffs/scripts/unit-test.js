@@ -35,7 +35,6 @@ import { fixtureJwt } from '../fixtures/make.js';
 import { validate } from '../core/schema.js';
 import { briefFor } from '../lib/brief.js';
 import { CHECKS as EVERY_CHECK, mergeLive, namesOf, scan as scanned } from '../bin/kerckhoffs.js';
-import { LIVE_CHECKS } from '../checks/live.js';
 import { CHECK as WORD_CHECK } from '../lib/word.js';
 import { CHECK as NOTES_CHECK } from '../lib/app/notes.js';
 import { harmOf, KINDS } from '../lib/harm.js';
