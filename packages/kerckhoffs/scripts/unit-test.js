@@ -912,6 +912,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
     const shut = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], env: {} });
     await new Promise((down) => app.close(down));
+    ok('live: and one round of them is enough, as each counts against a limit of the whole app', came.filter((c) => c === 'POST /login').length === 21, String(came.filter((c) => c === 'POST /login').length));
     ok('live: attempts refused for the missing token show no sign-in without a limit', !shut.findings.length && shut.probed.length > 0 && shut.probed.every((x) => x.outcome === 'unclear'), JSON.stringify([shut.findings.map((f) => f.message), shut.probed]));
     const login = async (answer) => {
       let n = 0;
@@ -921,6 +922,21 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       await new Promise((down) => own.close(down));
       return got;
     };
+    const before = await login((n) => (n < 9 ? [403, { error: 'csrf_invalid' }] : [429, {}]));
+    ok('live: a limit that stands before the token is still met', before.probed[0].outcome === 'not-seen', JSON.stringify(before.probed));
+    {
+      const many = join(UNIT, 'live-page-order');
+      mkdirSync(many, { recursive: true });
+      writeFileSync(join(many, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28"}}\n');
+      writeFileSync(join(many, 'index.js'), `import { Hono } from 'hono'\nimport { jwt } from 'hono/jwt'\nconst app = new Hono()\napp.get('/', (c) => c.html('<p>hi</p>'))\n${Array.from({ length: 25 }, (_, i) => `app.get('/api/list${i}', (c) => c.json([]))`).join('\n')}\napp.get('/mine', jwt({ secret: process.env.S, alg: 'HS256' }), (c) => c.html('<p>me</p>'))\napp.get('/plain', (c) => c.text('ok'))\napp.get('/about', (c) => c.html('<p>about</p>'))\nexport default app\n`);
+      const asked = [];
+      const own = createServer((q, r) => { asked.push(q.url); r.writeHead(200, { 'content-type': 'text/html' }); r.end('<p>x</p>'); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      await probe(many, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['csp-missing'], env: {} });
+      await new Promise((down) => own.close(down));
+      const first = asked.slice(0, 20);
+      ok('live: of many pages those open to everybody that answer HTML are read first', first[0] === '/' && first[1] === '/about' && first[2] === '/plain' && first.length === 20 && !asked.includes('/mine'), asked.join(' '));
+    }
     for (const [what, answer] of [
       ['a refusal that only carries a new form token', () => [401, { error: 'invalid credentials', csrfToken: 'f00d' }]],
       ['a token refused at the last attempt alone', (n) => (n < 1 ? [401, { error: 'invalid credentials' }] : [403, { error: 'csrf_invalid' }])],

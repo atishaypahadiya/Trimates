@@ -2794,6 +2794,13 @@ describe('start_run fixing what it proves', () => {
       }
     });
 
+    it('says that the copy turned the requests away, where the count met a limit', async () => {
+      const why = 'with 1,000 rows it answered 429, too many requests';
+      const m = counting(ENDED, ['take'], { before: rowsOf(0, 0, 'x', { why, few: undefined, many: undefined }) });
+      const { outcome } = await start(m.ctx, BOTH);
+      expect(load(outcome)).toMatchObject({ look: 'by-hand', severity: 'info', proof: { state: 'couldnt-test', reason: `a running copy of the app turned the requests away: ${why}` } });
+    });
+
     it('takes the second of two offers back when the first, on another route, no longer holds with it in', async () => {
       const both = (...lines: number[]) => {
         const r = listed(...lines);

@@ -225,7 +225,7 @@ export function get(base, path, headers = {}, ms = REQUEST_MS, keep = false) {
       let bytes = 0;
       const kept = [];
       begun = true;
-      const answer = () => { clearTimeout(late); done({ status: res.statusCode ?? 0, whole: res.complete, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? ''), ...(keep ? { body: Buffer.concat(kept).toString('utf8') } : {}) }); };
+      const answer = () => { clearTimeout(late); done({ status: res.statusCode ?? 0, whole: res.complete, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? ''), ...(res.statusCode === 429 ? { again: againIn(res.headers) } : {}), ...(keep ? { body: Buffer.concat(kept).toString('utf8') } : {}) }); };
       res.on('data', (d) => { bytes += d.length; if (keep && bytes <= MAX_PAGE) kept.push(d); if (bytes > MAX_BODY) res.destroy(); });
       res.on('end', answer);
       res.on('error', answer);
@@ -236,26 +236,59 @@ export function get(base, path, headers = {}, ms = REQUEST_MS, keep = false) {
   });
 }
 
+// An app may allow each address so many requests a minute, and what ran before the counting has used them up.
+const MAX_WAIT_MS = 90_000;
+// All waits of a run together: half of its time, so that what is asked after them still has the other half.
+const MOST_WAITS_MS = BUDGET_MS / 2;
+// So many waits that did not help, and none is tried any more.
+const IN_VAIN = 2;
+// In how many milliseconds the app says to come back, in the forms its limiter may say it; undefined where it does not.
+function againIn(h) {
+  const s = (v) => (/^\s*\d+(?:\.\d+)?\s*$/.test(v ?? '') ? Number(v) : undefined);
+  const at = (v) => { const n = s(v); return n === undefined || n < 1e9 ? n : (n < 1e12 ? n : n / 1000) - Date.now() / 1000; };
+  const date = Date.parse(h['retry-after'] ?? '');
+  const told = s(h['retry-after']) ?? (Number.isNaN(date) ? undefined : (date - Date.now()) / 1000) ?? at(h['ratelimit-reset']) ?? s(/\b(?:reset|t)=(\d+)/.exec(h.ratelimit ?? '')?.[1]) ?? at(h['x-ratelimit-reset']);
+  return told === undefined ? undefined : Math.max(0, told) * 1000 + 250;
+}
+
+// lets: { until, left, vain }: the end of the run, what is left for waits, and how many did not help.
+export const waits = (until, left = MOST_WAITS_MS) => ({ until, left, vain: 0 });
+export async function getWhenLet(base, path, headers, ms, lets) {
+  const first = await get(base, path, headers, ms);
+  if (first.status !== 429 || first.again === undefined) return first;
+  if (lets.vain >= IN_VAIN || first.again > Math.min(MAX_WAIT_MS, lets.left) || Date.now() + first.again > lets.until) return { ...first, spent: true };
+  lets.left -= first.again;
+  await sleep(first.again);
+  const then = await get(base, path, headers, ms);
+  if (then.status === 429) lets.vain++;
+  return { ...then, waited: true };
+}
+
 // signIn: an answer that says to sign in first, which no request here can. To somebody signed in, a 403 says something
 // else: most often that it is for people with more rights.
-export function refusal({ status, to, open }, signedIn = false) {
+export function refusal({ status, to, open, spent }, signedIn = false) {
   if (open) return { endless: true, why: 'it began an answer and did not end it' };
   if (status >= 200 && status < 300) return undefined;
   if (status === 403 && signedIn) return { rights: true, why: 'it turned away the person made here, who was signed in (403)' };
   if (status === 401 || status === 403 || (status >= 300 && status < 400 && /(?:log|sign)[-_]?in|auth/i.test(to))) return { signIn: true, why: `it asks for a sign-in (${status})` };
-  return status ? { why: `it answered ${status}` } : { silent: true, why: 'it did not answer' };
+  return status ? { why: `it answered ${status}${status === 429 ? `, too many requests${spent ? ', and there was no time left to wait for it' : ''}` : ''}` } : { silent: true, why: 'it did not answer' };
 }
 
 const READS = /^\s*(?:select|with|\()/i;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Asked twice, and of each statement the smaller count is taken: a job of the app's that runs beside one of them is not
 // the request's.
-async function cost(db, base, path, headers, ms) {
+async function cost(db, base, path, headers, ms, lets) {
   const took = [];
   let answer;
   for (let i = 0; i < 2; i++) {
-    const before = seenBy(db);
-    answer = await get(base, path, headers, ms);
+    let before = seenBy(db);
+    answer = await getWhenLet(base, path, headers, ms, lets);
+    // What the app did during a wait is not this request's.
+    if (answer.waited && answer.status !== 429) {
+      before = seenBy(db);
+      answer = await get(base, path, headers, ms);
+    }
     const no = refusal(answer, Boolean(headers.cookie || headers.authorization));
     if (no) return no;
     await sleep(100);
@@ -384,6 +417,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
   // What turned an ordinary person away is asked as somebody with admin rights, and told as that.
   const headersFor = (one) => (one.admin ? headersOf(chief) : own);
   const until = Date.now() + budget;
+  const lets = waits(until);
   const db = claim({ url: database, env, mark, psql });
   const all = allTables(db);
   const out = [];
@@ -401,15 +435,15 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
     const one = { route };
     out.push(one);
     if (method !== 'GET' || /[*[\](){}?]/.test(path)) { one.why = 'only plain reading routes are asked'; continue; }
-    if (silent >= SILENT || Date.now() > firstUntil) { one.why = silent >= SILENT ? 'the app had stopped answering' : NO_TIME; continue; }
+    if (silent >= SILENT || Date.now() > firstUntil + MOST_WAITS_MS - lets.left) { one.why = silent >= SILENT ? 'the app had stopped answering' : NO_TIME; continue; }
     const tries = path.includes('/:') ? idsFor(db, path, all) : [path];
     if (!tries.length) { one.why = 'no row in the copy says what its id could be'; continue; }
     let best;
     for (const at of tries) {
-      let c = await cost(db, base, at, headersFor(one), patience);
+      let c = await cost(db, base, at, headersFor(one), patience, lets);
       if (c.rights && chief && !best) {
         one.admin = true;
-        c = await cost(db, base, at, headersFor(one), patience);
+        c = await cost(db, base, at, headersFor(one), patience, lets);
         if (!c.asked) delete one.admin;
       }
       delete c.rights;
@@ -452,7 +486,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
     grow(upTo);
     for (const { one, at } of open) {
       if (one.why || Date.now() > until) { one.why ??= NO_TIME; continue; }
-      const c = await cost(db, base, at, headersFor(one));
+      const c = await cost(db, base, at, headersFor(one), REQUEST_MS, lets);
       if (!c.asked) { one.why = `with ${upTo.toLocaleString('en-US')} rows ${c.why}`; continue; }
       one[size] = numbers(c);
       gave.set(one, new Map(c.asked.map((s) => [s.id, Math.round(s.rows / s.calls)])));
@@ -461,7 +495,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
   }
   for (const { one, at } of open) {
     if (Date.now() > until) break;
-    const a = await get(base, at, { ...headersFor(one), 'accept-encoding': ASKED });
+    const a = await getWhenLet(base, at, { ...headersFor(one), 'accept-encoding': ASKED }, REQUEST_MS, lets);
     if (!refusal(a)) one.sent = sentOf(a);
   }
   const page = Date.now() < until ? await pageFiles(base, own, until) : { files: [] };

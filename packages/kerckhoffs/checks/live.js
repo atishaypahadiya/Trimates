@@ -178,6 +178,9 @@ const caught = (root, method, path, copy) => {
   return r ? `what the app answers for a path it does not have was not asked: ${r.method} ${r.path} takes every such path, and ${unsafe(r.trace, 'id', { copy })}` : null;
 };
 // ALL is asked as GET and as POST.
+// The checks of a page's headers need an answer in HTML that anybody gets. Only so many are read.
+const pageRank = (trace) => { const kinds = trace.events.filter((e) => e.type === 'respond' && !(e.v.status?.k === 'c' && e.v.status.v >= 300)).map((e) => e.v.type); return kinds.includes('html') ? 0 : kinds.length && kinds.every((k) => k === 'json') ? 2 : 1; };
+const shownTo = (r) => (r.signedIn ? 3 : 0) + (r.page ?? 1);
 function followed(root, copy) {
   const out = new Map();
   const { errors } = apps(root);
@@ -185,7 +188,7 @@ function followed(root, copy) {
     const key = `${method} ${r.path}`;
     if (!r.path?.startsWith('/') || r.path.includes('*') || out.has(key)) continue;
     const who = authAt(r.trace, meetAll(answers(r.trace).map((e) => e.facts)));
-    out.set(key, { method, path: r.path, file: r.file, line: r.line, signedIn: who.ok === true && who.kind !== 'secret', own: limitsIn(r.trace), project: projectOf(root, r.file) ?? '.', app: r.framework, at: absent(r.entry.path), answersAt: new Set([r.trace, ...errors.filter((e) => e.core === r.core).map((e) => e.trace)].flatMap((t) => t.events.filter((e) => e.type === 'respond').map((e) => `${e.file}:${e.line}`))), may: (what, signedIn) => unsafe(r.trace, what, { signedIn, copy }) });
+    out.set(key, { method, path: r.path, file: r.file, line: r.line, signedIn: who.ok === true && who.kind !== 'secret', own: limitsIn(r.trace), page: pageRank(r.trace), project: projectOf(root, r.file) ?? '.', app: r.framework, at: absent(r.entry.path), answersAt: new Set([r.trace, ...errors.filter((e) => e.core === r.core).map((e) => e.trace)].flatMap((t) => t.events.filter((e) => e.type === 'respond').map((e) => `${e.file}:${e.line}`))), may: (what, signedIn) => unsafe(r.trace, what, { signedIn, copy }) });
   }
   return [...out.values()];
 }
@@ -396,7 +399,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   });
 
   // ---- Headers on pages (k20-k22, k24-k26) ----
-  const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/' && !(r.app && r.may('read', false))).map((r) => r.path)])];
+  const allPages = [...new Set(['/', ...routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && r.path !== '/' && !(r.app && r.may('read', false))).sort((x, y) => shownTo(x) - shownTo(y)).map((r) => r.path)])];
   for (const r of routes) if (r.app && r.method === 'GET' && !r.path.includes(':') && r.may('read', false)) notes.push(`live headers: GET ${r.path} is not read: ${r.may('read', false)}`);
   const pages = allPages.slice(0, 20);
   if (allPages.length > pages.length) notes.push(`live headers: ${allPages.length} pages, and the first 20 are read; not read: ${allPages.slice(20).map((x) => `GET ${x}`).join(', ')}`);
@@ -895,7 +898,9 @@ export async function probe(root, { target, live = null, env = process.env, only
         const ch = limitHeaders(c.headers);
         if (refusal(c.status, ch)) controlRefused ??= c.status;
       }
-      for (let i = 1; i <= ROUNDS && !limited && !fell && !none; i++) {
+      // One round that is refused for the form token alone is enough: more would say nothing, and use up a limit of the
+      // whole app that is asked for other things after this.
+      for (let i = 1; i <= ROUNDS && !limited && !fell && !none && !(attempts && lacking === attempts); i++) {
         body = { email: `kerckhoffs-probe-${i}@example.invalid`, username: `kerckhoffs-probe-${i}`, password: 'kerckhoffs-probe-wrong-password' };
         const times = [];
         counters = null;

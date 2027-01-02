@@ -17,7 +17,7 @@ import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { accountsFor, accountsIn, readAccounts } from '../run/accounts.js';
-import { countable, judgeCount, readCount, routesToAsk, waitsForQueries } from '../run/count.js';
+import { countable, judgeCount, readCount, routesToAsk, turnedAway, waitsForQueries } from '../run/count.js';
 import { countAgain, countedSaid, type CountProof, countProof, whoIn } from '../run/count-again.js';
 import { sizesBetween, sizesSaid, uncompressed, weighedIn } from '../run/sizes.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
@@ -971,6 +971,9 @@ export const startRun: Tool = {
       const light = new Map(proved.counted ? mine.flatMap((f) => ((said) => (said.state === 'not-tried' && said.small && !f.look ? [[f, said.reason] as const] : []))(judgeCount(f, mine, proved.counted!))) : []);
       const erlang = results.get('erlang');
       if (erlang && light.size) results.set('erlang', { ...erlang, findings: erlang.findings.map((f) => (light.has(f) ? { ...f, severity: 'low' as const, message: `${f.message} On a copy of the app, ${light.get(f)!}.` } : f)) });
+      const away = new Map(proved.counted ? mine.flatMap((f) => ((said) => (turnedAway(said) ? [[f, said.reason] as const] : []))(judgeCount(f, mine, proved.counted!))) : []);
+      const now = results.get('erlang');
+      if (now && away.size) results.set('erlang', { ...now, findings: now.findings.map((f) => (away.has(f) ? { ...f, proof: { state: 'couldnt-test' as const, reason: `a running copy of the app turned the requests away: ${away.get(f)!}` } } : f)) });
       if (proved.counted) countedAs(mine.flatMap((f) => ((c) => (c ? [[f, c] as [ProvedFinding, CountProof]] : []))(countProof(f, mine, proved.counted!, whoIn(proved.accounts)))));
     };
     // With no security report only what rows proved has something to be held against.
