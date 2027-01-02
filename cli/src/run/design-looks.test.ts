@@ -280,6 +280,25 @@ describe('an offer that names the places it mends and those it leaves', () => {
     expect(pointOf(edge, was, twice(edges([[lang, 4.76], [field('email', 'other'), 1.48]], [field('email', 'other')])))).toBe('there');
   });
 
+  it('is told apart from another of its kind set in the same file, by the places it named', () => {
+    const total = { page: '/login', words: 'Total' };
+    const both = (own: Place[], beside: Place[], ratios: [Place, number][]) => {
+      const one = at(own, ratios);
+      return { ...one, found: [...one.found, ...at(beside, [], { cause: 'token|--mist' }).found] };
+    };
+    const rest: [Place, number][] = [[help!, 2.45], [total, 2.2]];
+    const was = twice(both([home!, login!, help!], [total], [[home!, 2.45], [login!, 2.56], ...rest]));
+    expect(pointOf(part, was, twice(both([help!], [total], [[home!, 4.55], [login!, 4.76], ...rest])))).toBe('gone');
+    expect(pointOf(offer([total], []), was, twice(both([home!, login!, help!], [], [[home!, 2.45], [login!, 2.56], [help!, 2.45], [total, 4.6]])))).toBe('gone');
+    expect(pointOf(part, was, twice(both([login!, help!], [total], [[home!, 4.55], [login!, 2.56], ...rest])))).toBe('there');
+    expect(pointOf(part, was, twice(both([help!], [total, { page: '/', words: 'New' }], [[home!, 4.55], [login!, 4.76], ...rest])))).toBe('there');
+    // The other one is on a place with the same words, and is open there still.
+    const same = twice(both([home!, login!, help!], [login!], [[home!, 2.45], [login!, 2.56], ...rest]));
+    expect(pointOf(part, same, twice(both([help!], [login!], [[home!, 4.55], [login!, 4.76], ...rest])))).toBe('there');
+    const twins = twice(both([home!], [home!], [[home!, 2.45]]));
+    expect(pointOf(offer([home!], []), twins, twice(both([], [], [[home!, 4.55]])))).toBe('unseen');
+  });
+
   it('cannot be told where the copy shows other places than it named, or a place has no measure', () => {
     const after = twice(at([help!], [[home!, 4.55], [login!, 4.76], [help!, 2.45]]));
     expect(pointOf(part, twice(at([home!, login!], [[home!, 2.45], [login!, 2.56]])), after)).toBe('unseen');

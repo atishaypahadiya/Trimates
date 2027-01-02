@@ -265,7 +265,9 @@ function standing(rule: string, places: PlaceNamed[], look: Look): { by: Map<str
 // open is what it said it leaves, no place more and none fewer.
 function offerOf(rule: string, { mends, leaves }: { mends: PlaceNamed[]; leaves: PlaceNamed[] }, had: [Look['found'][number], Look['found'][number]][], before: Looks, after: Looks): 'gone' | 'there' | 'unseen' {
   const same = (a: PlaceNamed[], b: PlaceNamed[]) => JSON.stringify(a.map(placeKey).sort()) === JSON.stringify(b.map(placeKey).sort());
-  if (([0, 1] as const).some((i) => !same(had.flatMap((pair) => pair[i].on ?? []), [...mends, ...leaves]))) return 'unseen';
+  // Another of its kind in the same file is told apart by its places; two with the very same places are not.
+  const holds = (pairs: typeof had) => ([0, 1] as const).every((i) => same(pairs.flatMap((pair) => pair[i].on ?? []), [...mends, ...leaves]));
+  if (!holds(had) && had.filter((pair) => holds([pair])).length !== 1) return 'unseen';
   const known = new Set(before.flatMap((l) => l.found.filter((f) => f.check === rule).flatMap((f) => (f.on ?? []).map(placeKey))));
   const own = new Set([...mends, ...leaves].map(placeKey));
   for (const look of after) {
