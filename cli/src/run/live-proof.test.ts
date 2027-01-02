@@ -178,6 +178,29 @@ describe('proving Kerckhoffs findings from its live report', () => {
       expect(routesProved(json, out.findings, TEXT)).toEqual([['GET /orders/:id']]);
     }
   });
+  it('leaves a sighting that names its own place in the code by itself, at that place', () => {
+    const check = 'error-detail';
+    const of = (read: object[], seen: object[]) => {
+      const json = JSON.parse(report([{ check, detection: ['static'], file: 'a.js', message: 'Read.' }, { check, detection: ['live'], endpoints: GET, message: 'Seen.' }]));
+      json.findings[0].where.locations = read;
+      json.findings[1].where.locations = seen;
+      const out = proveLive(JSON.stringify(json), 1);
+      if ('error' in out) throw new Error(out.error);
+      return out.findings.map((f) => [f.file, f.line, f.proof.state, f.message]);
+    };
+    const one = [{ file: 'a.js', line: 2 }];
+    const group = [2, 4, 6].map((line) => ({ file: 'a.js', line }));
+    expect(of(one, [{ file: 'b.js', line: 9 }])).toEqual([['a.js', 2, 'couldnt-test', 'Read.'], ['b.js', 9, 'proved', 'Seen.']]);
+    expect(of(one, [{ file: 'b.js' }])).toEqual([['a.js', 2, 'couldnt-test', 'Read.'], ['b.js', undefined, 'proved', 'Seen.']]);
+    expect(of(group, [{ file: 'a.js', line: 6 }])).toEqual([['a.js', 2, 'couldnt-test', 'Read.'], ['a.js', 6, 'proved', 'Seen.']]);
+  });
+  it('speaks of one of several lines where the report it joins has more than one', () => {
+    const json = JSON.parse(report([{ check: 'error-detail', detection: ['static'], file: 'a.js', message: 'Read.' }, { check: 'error-detail', detection: ['live'], endpoints: GET, message: 'Seen.' }]));
+    json.findings[0].where.locations = [2, 4, 6].map((line) => ({ file: 'a.js', line }));
+    const out = proveLive(JSON.stringify(json), 1);
+    if ('error' in out) throw new Error(out.error);
+    expect(out.findings.map((f) => [f.line, f.proof.state, f.message])).toEqual([[2, 'proved', "Seen on GET /orders/:id: Seen. Trimates read this line and others for it, and can't tell whether the fault on GET /orders/:id comes from one of them: Read."]]);
+  });
   it('proves no report by a sighting that may be of another, and leaves no sighting out', () => {
     const check = 'error-detail';
     const two = proveLive(report([{ check, detection: ['static'], file: 'a.js' }, { check, detection: ['static'], file: 'b.js' }, { check, detection: ['live'], endpoints: GET }]), 1);
