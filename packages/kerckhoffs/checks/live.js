@@ -783,6 +783,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       let ignored = null;
       let counters = null;
       let none = null;
+      let away = null;
       const raw = [];
       const controls = [];
       let controlRefused = null;
@@ -796,7 +797,7 @@ export async function probe(root, { target, live = null, env = process.env, only
       // attempts: those that got past the form token. One turned away for it alone tells of no limit behind it, and a
       // round of them is enough: more would use up a limit of the whole app that is asked for other things after this.
       const turnedAway = () => lacking > BURST;
-      for (let i = 1; i <= ROUNDS && !limited && !fell && !none && !turnedAway(); i++) {
+      for (let i = 1; i <= ROUNDS && !limited && !fell && !none && !away && !turnedAway(); i++) {
         body = { email: `kerckhoffs-probe-${i}@example.invalid`, username: `kerckhoffs-probe-${i}`, password: 'kerckhoffs-probe-wrong-password' };
         const times = [];
         counters = null;
@@ -807,11 +808,17 @@ export async function probe(root, { target, live = null, env = process.env, only
           const h = limitHeaders(res.headers);
           if (refusal(res.status, h)) limited = { ...res, header: h.retryAfter !== null ? `Retry-After: ${shown(h.retryAfter)}` : undefined };
           else if ((fell = fallen(counters, h.counters))) fell.res = res;
-          else if (noAnswer(res.status)) none = res.status;
+          else if (noAnswer(res.status) && !moved(res.status)) none = { status: res.status, at: attempts };
+          // A form's sign-in answers a wrong password with a redirect, so a limit may still be met: one round looks for it.
+          // A redirect that any path gets is not the sign-in's.
+          else if (moved(res.status) && !away) {
+            if (!r.app && await missed(() => res, { body })) return;
+            away = { status: res.status, at: attempts };
+          }
           else if (h.retryAfter !== null) ignored ??= res.status;
           counters = h.counters;
         }
-        if (limited || fell || none || turnedAway()) break;
+        if (limited || fell || none || away || turnedAway()) break;
         raw.push({ first: times[0], burst: times.slice(1) });
         if (control) {
           const c = await send({ path: control.path });
@@ -822,8 +829,9 @@ export async function probe(root, { target, live = null, env = process.env, only
       }
       if (ignored !== null) notes.push(`live auth-rate-limit: POST ${r.path} sent Retry-After on a ${ignored} answer; it is read as a limit only on a 4xx answer, never a 5xx, so it was not`);
       // The route may be switched off, or this may be how it turns away who tried too often: neither tells of a limit.
+      if (!limited && !fell) none ??= away;
       if (none) {
-        const why = `${attempts > 1 ? `after ${attempts - 1} attempt${attempts > 2 ? 's' : ''} ` : ''}it answered ${none}, which is no answer to a sign-in, so whether it is limited is not judged`;
+        const why = `${none.at > 1 ? `after ${none.at - 1} attempt${none.at > 2 ? 's' : ''} ` : ''}it answered ${none.status}, which is no answer to a sign-in, so whether it is limited is not judged`;
         for (const check of ['auth-rate-limit', 'limiter-spoofable-key']) ran(check, r.method, r.path, 'unclear', why);
         notes.push(`live auth-rate-limit: POST ${r.path}: ${why}`);
         return;
