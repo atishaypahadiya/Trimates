@@ -919,6 +919,8 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     for (const [text, want] of [
       ['{"error":"csrf_invalid"}', true], ['{"code":"EBADCSRFTOKEN"}', true], ['{"message":"invalid csrf token"}', true], ['{"errors":[{"message":"CSRF token mismatch."}]}', true],
       ['ForbiddenError: invalid csrf token', true], ['<title>403 Forbidden</title><h1>Forbidden</h1><p>CSRF verification failed. Request aborted.</p>', true], ['Missing authenticity token', true],
+      ['The required antiforgery form field "__RequestVerificationToken" is not present.', true], ['The required antiforgery cookie "__RequestVerificationToken" is not present.', true], ['Invalid request verification token', true], ['{"error":"request_verification_token is missing"}', true],
+      ['Invalid verification token', false], ['Verification token expired', false], ['Invalid or expired verification token', false], ['{"error":"verification_token is required"}', false], ['Verification token not found', false],
       ['{"error":"invalid credentials","csrfToken":"f00d"}', false], ['{"csrf_token":"invalid-f00d","error":"Unauthorized"}', false], ['{"error":"Invalid password","meta":{"xsrf":"f00d"}}', false],
       ['<form><input type="hidden" name="_csrf" value="expired"><p>Invalid password</p></form>', false], ['<meta name="csrf-token" content="missing"><p>Sign in</p>', false],
       ['<script>window.csrf = "x"; var invalid = 1</script><p>Wrong password</p>', false], ['<p>Invalid password.</p><p>This page is protected by CSRF tokens.</p>', false], ['{"error":"Invalid or expired token"}', false],

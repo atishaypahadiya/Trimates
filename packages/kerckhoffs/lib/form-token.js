@@ -2,8 +2,9 @@
 // away before it looks at who asks. Such a refusal says nothing of the route.
 
 const REFUSES = new Set([400, 401, 403, 419, 422]);
-const TOKEN = '(?:csrf|xsrf|(?:request|site)[ _-]?forgery|(?:form|verification|authenticity)[ _-]?token)';
-const WRONG = '(?:invalid|missing|mismatch|bad|expired|fail(?:ed|ure)|incorrect|required|not (?:set|valid|found|provided)|does ?n[o\']t match)';
+// A verification token alone may be the one that confirms an e-mail address.
+const TOKEN = '(?:csrf|xsrf|(?:request|site)[ _-]?forgery|anti-?forgery|(?:form|request[ _-]?verification|authenticity)[ _-]?token)';
+const WRONG = '(?:invalid|missing|mismatch|bad|expired|fail(?:ed|ure)|incorrect|required|not (?:set|valid|found|provided|present)|does ?n[o\']t match)';
 // Within one sentence: what is wrong beside another thing says nothing of the token.
 const SAYS = new RegExp(`${TOKEN}[^.!?;\\n]{0,40}${WRONG}|${WRONG}[^.!?;\\n]{0,20}${TOKEN}|EBADCSRFTOKEN`, 'i');
 
