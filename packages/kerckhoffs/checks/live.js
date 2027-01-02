@@ -879,8 +879,8 @@ export async function probe(root, { target, live = null, env = process.env, only
         if (least !== null && left < least) return await last(left);
         least = left;
       }
-      const { adds, anew } = inFront();
-      if (adds && !anew) return end('passed', saidIn(adds));
+      const { adds, anew, another } = inFront();
+      if (adds && !anew && !another) return end('passed', saidIn(adds));
       return end('unknown', `it takes the first address in the header, which is right only behind a proxy that writes the header anew${anew ? `, as the one at ${saidIn(anew)} does` : ''}. One that adds to what it was sent, as $proxy_add_x_forwarded_for does, lets a caller choose it`);
     };
     try {
