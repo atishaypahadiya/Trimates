@@ -200,7 +200,7 @@ said run
 
 # What comes back is data from a machine that ran someone's code: fixed
 # names, a size cap, and it must parse. Nothing from it is executed.
-for f in run.json probe.json egress.json control.json addresses.json plans.json count.json accounts.json; do
+for f in run.json probe.json egress.json control.json addresses.json plans.json count.json accounts.json last.json; do
   size=$(guest stat -c %s "/out/$f" 2>/dev/null || echo missing)
   [[ $size =~ ^[0-9]+$ ]] || { say "the guest wrote no $f"; exit 5; }
   (( size <= MAX_JSON_BYTES )) || { say "$f is $size bytes, over the cap"; exit 5; }

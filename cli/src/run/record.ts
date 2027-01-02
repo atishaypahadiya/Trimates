@@ -85,6 +85,8 @@ export const MAX_ROUTES = 20;
 const MAX_REASONS = 10;
 export const MAX_MESSAGE = 600;
 const MAX_REASON = 500;
+// It names every setting that may have had a part, and a list cut short would read as the whole of it.
+const MAX_SAW = 4000;
 const MAX_TOLD = 400;
 const MAX_LINES = 2000;
 
@@ -140,7 +142,7 @@ function cappedFinding(f: RecordFinding): RecordFinding {
     ...(f.fix.reason ? { reason: cap(f.fix.reason, MAX_REASON) } : {}),
     ...(f.fix.reasons ? { reasons: f.fix.reasons.slice(-MAX_REASONS).map((r) => cap(r, MAX_REASON)) } : {}),
   };
-  const proof: ProofState = f.proof.state === 'couldnt-test' || (f.proof.state === 'not-reproducible' && f.proof.reason) ? { ...f.proof, reason: cap(f.proof.reason!, MAX_REASON) } : f.proof;
+  const proof: ProofState = f.proof.state === 'couldnt-test' || (f.proof.state === 'not-reproducible' && f.proof.reason) ? { ...f.proof, reason: cap(f.proof.reason!, f.proof.state === 'couldnt-test' && f.proof.saw ? MAX_SAW : MAX_REASON) } : f.proof;
   return { ...f, rule: cap(f.rule, 200), file: cap(f.file, 500), message: cap(f.message, MAX_MESSAGE), proof, ...(f.routes ? { routes: routes(f.routes)! } : {}), ...(seen ? { seen } : {}), ...(fix ? { fix } : {}) };
 }
 
@@ -174,7 +176,7 @@ function proofOf(v: unknown): ProofState | undefined {
     const reason = said(p.reason, MAX_REASON);
     return reason ? { state: 'not-reproducible', reason } : { state: 'not-reproducible' };
   }
-  if (p.state === 'couldnt-test') return { state: 'couldnt-test', reason: said(p.reason, MAX_REASON) ?? 'no reason was recorded' };
+  if (p.state === 'couldnt-test') return { state: 'couldnt-test', reason: said(p.reason, p.saw === true ? MAX_SAW : MAX_REASON) ?? 'no reason was recorded', ...(p.saw === true ? { saw: true as const } : {}) };
   return undefined;
 }
 

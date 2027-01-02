@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, request, type Server } from 'node:http';
 import { createServer as plain } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // @ts-expect-error the VM's own program, plain JavaScript
 import { give } from '../../vmrun/guest/accounts.mjs';
 // @ts-expect-error the VM's own program, plain JavaScript
-import { rowsOf, text, askedBy, claim, count, endsLoose, fill, flows, get, pageFiles, readsIn, refusal, tableOf, hold } from '../../vmrun/guest/count.mjs';
+import { rowsOf, text, askedBy, claim, count, endsLoose, fill, flows, get, getWhenLet, pageFiles, readsIn, refusal, tableOf, hold, waits } from '../../vmrun/guest/count.mjs';
 
 // A real Postgres, 16 or later: the one GitHub's Ubuntu has, or one named here, which has to be there. Without one these are skipped.
 const BINS = process.env.TRIMATES_POSTGRES ? [process.env.TRIMATES_POSTGRES] : ['/usr/lib/postgresql/17/bin', '/usr/lib/postgresql/16/bin'].filter((b): b is string => Boolean(b && existsSync(join(b, 'initdb'))));
@@ -129,6 +129,66 @@ describe('what an answer and a plan say', () => {
     }
   });
 
+  it('waits as long as the app says when it asks too often, and gives up where that does not help', async () => {
+    const plan: Record<string, (n: number) => [number, Record<string, string>?]> = {
+      '/soon': (n) => (n === 1 ? [429, { 'retry-after': '1' }] : [200]),
+      '/reset': (n) => (n === 1 ? [429, { 'ratelimit-reset': '1' }] : [200]),
+      '/both': (n) => (n === 1 ? [429, { ratelimit: 'limit=120, remaining=0, reset=1' }] : [200]),
+      '/at': (n) => (n === 1 ? [429, { 'x-ratelimit-reset': String(Math.ceil(Date.now() / 1000) + 1) }] : [200]),
+      '/late': () => [429, { 'retry-after': '900' }],
+      '/silent': () => [429],
+      '/never': () => [429, { 'retry-after': '1' }],
+      '/after': () => [429, { 'retry-after': '1' }],
+    };
+    const times: Record<string, number> = {};
+    const app = createServer((q, s) => {
+      const n = (times[q.url!] = (times[q.url!] ?? 0) + 1);
+      const [status, headers] = plan[q.url!]!(n);
+      s.writeHead(status, headers).end('{}');
+    });
+    await new Promise<void>((up) => app.listen(0, '127.0.0.1', up));
+    const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    try {
+      const lets = waits(Date.now() + 60_000);
+      for (const p of ['/soon', '/reset', '/both', '/at']) expect([p, await getWhenLet(at, p, {}, 1000, lets)]).toMatchObject([p, { status: 200, waited: true }]);
+      expect(await getWhenLet(at, '/late', {}, 1000, lets)).toMatchObject({ status: 429, spent: true });
+      expect((await getWhenLet(at, '/silent', {}, 1000, lets)).status).toBe(429);
+      expect((await getWhenLet(at, '/soon', {}, 1000, waits(Date.now() + 500))).status).toBe(200);
+      expect((await getWhenLet(at, '/never', {}, 1000, lets)).status).toBe(429);
+      expect((await getWhenLet(at, '/never', {}, 1000, lets)).status).toBe(429);
+      // It did not help twice, so nothing waits again.
+      expect((await getWhenLet(at, '/after', {}, 1000, lets)).status).toBe(429);
+      expect(times).toEqual({ '/soon': 3, '/reset': 2, '/both': 2, '/at': 2, '/late': 1, '/silent': 1, '/never': 4, '/after': 1 });
+      times['/soon'] = 0;
+      expect((await getWhenLet(at, '/soon', {}, 1000, waits(Date.now() + 500))).status).toBe(429);
+    } finally {
+      app.close();
+    }
+  }, 20_000);
+  it('gets every answer of an app that lets few requests in at a time, until the time for waits is used up', async () => {
+    let from = 0;
+    let had = 0;
+    const app = createServer((_, s) => {
+      if (Date.now() - from >= 1000) { from = Date.now(); had = 0; }
+      if (++had > 3) s.writeHead(429, { 'retry-after': '1' }).end();
+      else s.end('{}');
+    });
+    await new Promise<void>((up) => app.listen(0, '127.0.0.1', up));
+    const at = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+    const ask = async (lets: ReturnType<typeof waits>) => {
+      const got: { status: number }[] = [];
+      for (let i = 0; i < 11; i++) got.push(await getWhenLet(at, '/', {}, 1000, lets));
+      return got;
+    };
+    try {
+      expect((await ask(waits(Date.now() + 60_000))).map((a) => a.status)).toEqual(Array(11).fill(200));
+      const short = await ask(waits(Date.now() + 60_000, 2000));
+      expect(short.at(-1)).toMatchObject({ status: 429, spent: true });
+      expect(refusal(short.at(-1)!)).toEqual({ why: 'it answered 429, too many requests, and there was no time left to wait for it' });
+    } finally {
+      app.close();
+    }
+  }, 20_000);
   it('tells a sign-in from any other refusal', () => {
     expect(refusal({ status: 200, to: '' })).toBeUndefined();
     for (const r of [{ status: 401, to: '' }, { status: 403, to: '' }, { status: 302, to: '/login?next=/x' }, { status: 307, to: 'https://x/sign-in' }]) expect(refusal(r)).toMatchObject({ signIn: true });
@@ -298,6 +358,22 @@ insert into halls select id, 'x' from owners;`);
     expect(JSON.stringify(r)).not.toMatch(/person\d|good \d|select/i);
   });
 
+  it('counts an app that lets few requests in at a time as it counts any other', async () => {
+    let from = 0;
+    let had = 0;
+    const gate = createServer((q, s) => {
+      if (Date.now() - from >= 1000) { from = Date.now(); had = 0; }
+      if (++had > 4) { s.writeHead(429, { 'retry-after': '1' }).end(); return; }
+      q.pipe(request(new URL(q.url!, base), { method: q.method, headers: q.headers }, (r) => { s.writeHead(r.statusCode!, r.headers); r.pipe(s); }));
+    });
+    await new Promise<void>((up) => gate.listen(0, '127.0.0.1', up));
+    try {
+      const r = await count({ url: `http://127.0.0.1:${(gate.address() as { port: number }).port}`, routes: ['GET /whole', 'GET /capped', 'GET /each'], env: { DATABASE_URL: url }, mark: MARK, database: url, psql: PSQL });
+      for (const x of r.routes) expect(x).toMatchObject({ first: expect.anything(), few: expect.anything(), many: expect.anything() });
+    } finally {
+      gate.close();
+    }
+  });
   it('holds the tables a route reads, and says whether its request gives up', async () => {
     const db = claim({ url, mark: MARK, psql: PSQL });
     let asked: ChildProcess | undefined;

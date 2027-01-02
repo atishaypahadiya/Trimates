@@ -55,9 +55,12 @@ import { satisfies, osvCovers } from '../lib/semver.js';
 import { quoteIdent, scramFinal, md5Password, frame, framer, parseDatabaseUrl, saslprep } from '../lib/pgwire.js';
 import { lockedPackages } from '../lib/lockfile.js';
 import { covers as advisoryCovers, readTable } from '../checks/dependency-advisory.js';
-import { createServer } from 'node:http';
-import { parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
-import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
+import http, { createServer } from 'node:http';
+import { besideLoopback, privateAddress, parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
+import { pace } from '../lib/pace.js';
+import { giveTime } from '../lib/room.js';
+import { formTokenOf, lacksFormToken, withFormToken } from '../lib/form-token.js';
+import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET, LIVE_CHECKS } from '../checks/live.js';
 import { csp } from '../lib/headers.js';
 import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
 import { wildcardReach } from '../checks/csrf.js';
@@ -450,6 +453,10 @@ for (const [a, b] of Object.entries(U)) ok(`unhashed ${a}`, unhashed(a) === b, u
 
 // The command line's exit codes (research/finding1-requirements.md).
 const UNIT = join(ROOT, 'dist', 'unit');
+// The app of a test is thrown away after, and asked from nowhere but loopback.
+const COPY = { copy: true, interfaces: () => ({}) };
+// One that listens on the other loopback address too, which stands for the address other machines ask from.
+const BESIDE = { copy: true, interfaces: () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) };
 rmSync(UNIT, { recursive: true, force: true });
 mkdirSync(join(UNIT, 'empty'), { recursive: true });
 const cli = (...args) => spawnSync(process.execPath, [join(ROOT, 'bin', 'kerckhoffs.js'), ...args], { cwd: ROOT, encoding: 'utf8' }).status;
@@ -850,15 +857,383 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
   const port = server.address().port;
   let lookups = 0;
   const counting = async () => { lookups++; return [{ address: '127.0.0.1', family: 4 }]; };
-  const c = client(parseTarget(`http://localhost:${port}`).target, { resolver: counting });
+  const c = client(parseTarget(`http://localhost:${port}`).target, { resolver: counting, changes: true });
   const away = await c.request({ path: '/away' });
   await c.request({ path: '/' });
   await c.request({ path: '/' });
   ok('live: the host is resolved again before every request', lookups === 3, `${lookups} lookups for 3 requests`);
   ok('live: a redirect off loopback is never followed: the 302 is the answer', away.status === 302 && hits === 3, `status ${away.status}, ${hits} requests reached the server`);
+  {
+    // The system may pick the very port that is asked as the one to ask from, where nobody listens. By IPv6, since macOS refuses it by IPv4.
+    const empty = await new Promise((r) => { const one = createServer().listen(0, '::1', () => { const at = one.address().port; one.close(() => r(at)); }); });
+    const { request } = http;
+    http.request = (o, then) => request({ ...o, localAddress: '::1', localPort: o.port }, then);
+    const got = await client(parseTarget(`http://[::1]:${empty}`).target).request({ path: '/' }).then(() => 'an answer', (e) => e.code).finally(() => { http.request = request; });
+    ok('live: a connection that meets itself is one that nobody took', got === 'ECONNREFUSED', got);
+  }
   const s = await c.signIn('a', { signIn: { method: 'POST', path: '/login', body: { email: '{username}', password: '{password}' } }, accounts: { a: { username: 'KERCKHOFFS_LIVE_T_USER', password: 'KERCKHOFFS_LIVE_T_PASS' } } }, { KERCKHOFFS_LIVE_T_USER: 'a@example.test', KERCKHOFFS_LIVE_T_PASS: 'fixture{username}' });
   const me = await c.request({ path: '/', as: 'a' });
   ok('live: an account signs in with credentials from the variables the brief names, and its cookie goes back', s.ok && me.json?.cookie === 'session=s1');
+  {
+    // An app whose own limit turns Trimates away: that says nothing of what stands behind it.
+    const dir = join(UNIT, 'live-turned-away');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/', (req, res) => res.send('<p>hi</p>'));\napp.get('/reeds/:id', (req, res) => res.json({ id: req.params.id }));\napp.put('/reeds/:id', (req, res) => res.json({ ok: true }));\napp.get('/fetch-url', async (req, res) => res.json({}));\napp.post('/login', (req, res) => res.json({}));\napp.listen(3000);\n");
+    let left = 0;
+    let after = null;
+    const app = createServer((q, r) => {
+      if (left-- > 0) { r.writeHead(429, after === null ? {} : { 'retry-after': after }); r.end(); return; }
+      r.writeHead(200, {});
+      r.end();
+    });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    const own = `http://127.0.0.1:${app.address().port}`;
+    const ask = async (n, wait, only = null) => { left = n; after = wait; return probe(dir, { ...COPY, target: parseTarget(own).target, only, env: {} }); };
+    const shut = await ask(Infinity, null);
+    const judged = shut.probed;
+    for (const check of ['served-dotfiles', 'error-detail', 'unauthenticated-write', 'cors-origin', 'cookie-flags', 'stack-headers', 'csp-missing', 'nosniff', 'ssrf', 'auth-rate-limit', 'limiter-spoofable-key']) {
+      const rows = judged.filter((p) => p.check === check && p.outcome !== 'skipped');
+      ok(`live: an app that answers 429 to everything rules out nothing (${check})`, rows.length > 0 && rows.every((p) => p.outcome === 'unclear' && /429/.test(p.reason)), JSON.stringify(rows.slice(0, 3)));
+    }
+    ok('live: and in no other check either', !judged.some((p) => ['seen', 'not-seen'].includes(p.outcome)), JSON.stringify(judged.filter((p) => p.outcome === 'not-seen')));
+    const open = await ask(0, null);
+    ok('live: what was judged keeps the status it was judged by', open.probed.filter((p) => p.check === 'error-detail' && p.outcome === 'not-seen').every((p) => p.answered === 200) && open.probed.some((p) => p.check === 'error-detail' && p.outcome === 'not-seen'), JSON.stringify(open.probed.filter((p) => p.check === 'error-detail')));
+    await new Promise((down) => app.close(down));
+  }
+  {
+    // An app that says how many requests it allows: the probe stays under that, and nothing is turned away.
+    const dir = join(UNIT, 'live-turned-away');
+    let left = 12;
+    let ends = Date.now() + 1000;
+    const came = [];
+    const app = createServer((q, r) => {
+      if (Date.now() >= ends) { left = 12; ends = Date.now() + 1000; }
+      const ok = left > 0;
+      left = Math.max(0, left - 1);
+      came.push({ url: q.url, ok });
+      r.writeHead(ok ? 200 : 429, { 'x-ratelimit-limit': 12, 'x-ratelimit-remaining': left, 'x-ratelimit-reset': Math.ceil((ends - Date.now()) / 1000) });
+      r.end();
+    });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    const p = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['served-dotfiles', 'error-detail', 'unauthenticated-write', 'cors-origin'], env: {} });
+    await new Promise((down) => app.close(down));
+    ok('live: an app that says how many requests it allows is asked no more than that', came.length > 12 && came.every((c) => c.ok) && p.notes.some((n) => /waited \d+ s before it asked more/.test(n)), `${came.length} ${came.filter((c) => !c.ok).length}`);
+    let now = 0;
+    const waits = [];
+    const limit = pace({ now: () => now, sleep: async (ms) => { waits.push(ms); now += ms; }, may: () => true });
+    const used = async (reset) => { limit.heard('GET /a', 200, { 'x-ratelimit-limit': '9', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) }); await limit.room('GET /a'); };
+    await used(3600);
+    ok('live: a limit that lasts longer than a minute is not waited for', waits.length === 0, String(waits));
+    for (let n = 0; n < 4; n++) { await used(50); now += 60_000; }
+    ok('live: all waits of a run together are two minutes at most', waits.length === 2, String(waits));
+    const waitsFor = async (next, heard) => {
+      const told = [];
+      const l = pace({ now: () => 1000, sleep: async (ms) => { told.push(ms); } });
+      for (const [at, limit, left, reset] of heard) l.heard(at, left < 0 ? 429 : 200, { 'x-ratelimit-limit': String(limit), 'x-ratelimit-remaining': String(Math.max(0, left)), 'x-ratelimit-reset': String(reset), ...(left < 0 ? { 'retry-after': String(reset) } : {}) });
+      await l.room(next);
+      return told.join();
+    };
+    const wide = [['GET /a', 120, 1, 30], ['GET /b', 120, 0, 30]];
+    for (const [what, next, heard, want] of [
+      ["the app's own limit is waited for on a route not asked before", 'GET /c', wide, '30300'],
+      ["one route's long limit does not switch that off", 'GET /c', [...wide, ['POST /long', 3, 0, 300]], '30300'],
+      ["nor on the route that has it", 'POST /long', [...wide, ['POST /long', 3, 0, 300]], '30300'],
+      ["one route's limit does not hold back another", 'GET /c', [['GET /a', 120, 81, 30], ['POST /own', 10, 1, 50], ['POST /own', 10, 0, 50], ['GET /b', 120, 80, 30]], ''],
+      ['but it does hold back its own', 'POST /own', [['POST /own', 10, 1, 50], ['POST /own', 10, 0, 50]], '50300'],
+      ['two routes with a limit alike are not taken for one', 'GET /c', [['POST /x', 10, 9, 50], ['POST /y', 10, 9, 50], ['POST /y', 10, 0, 50]], ''],
+      ['a 429 on one route is of that route', 'GET /c', [['POST /x', 5, -1, 20]], ''],
+      ['and on two it is of the app', 'GET /c', [['POST /x', 5, -1, 20], ['GET /y', 7, -1, 20]], '20300'],
+    ]) { const got = await waitsFor(next, heard); ok(`live: ${what}`, got === want, `${got} for ${want}`); }
+  }
+  {
+    // A guard of forged requests that stands before the sign-in: its 403 says nothing of who may.
+    const dir = join(UNIT, 'live-form-token');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/', (req, res) => res.send('<p>hi</p>'));\napp.put('/reeds/:id', (req, res) => res.json({ ok: true }));\napp.delete('/gulls/:id', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+    {
+      const TOKEN = 'tok-3f+9/==';
+      const ask = async ({ page = true, copy = true, once = false } = {}) => {
+        const came = [];
+        let fresh = 0;
+        const app = createServer((q, r) => {
+          let text = '';
+          q.on('data', (c) => { text += c; });
+          q.on('end', () => {
+            const say = (status, type, body, more = {}) => { r.writeHead(status, { 'content-type': type, ...more }); r.end(body); };
+            came.push(`${q.method} ${q.url}`);
+            if (q.method === 'GET') fresh = 1;
+            if (q.method === 'GET') return say(200, 'text/html', page ? `<form><input type="hidden" name="_csrf" value="${TOKEN.replace('+', '&#43;')}"></form>` : '<p>hi</p>', { 'set-cookie': 'visit=one; Path=/; SameSite=Lax; HttpOnly' });
+            const given = q.headers['x-csrf-token'] === TOKEN && q.headers.cookie === 'visit=one' && !(once && fresh === 0);
+            fresh = 0;
+            if (!given) return say(403, 'application/json', '{"error":"csrf_invalid"}');
+            if (q.url.startsWith('/gulls')) return say(401, 'application/json', '{"error":"sign in"}');
+            return /^\/reeds\/[^/]+$/.test(q.url) ? say(200, 'application/json', '{"ok":true}') : say(404, 'application/json', '{}');
+          });
+        });
+        await new Promise((up) => app.listen(0, '127.0.0.1', up));
+        const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['unauthenticated-write'], copy, env: {} });
+        await new Promise((down) => app.close(down));
+        return { came, p, of: (route) => p.probed.find((x) => x.route === route) ?? {} };
+      };
+      const got = await ask();
+      ok('live: a form token is taken from a page, and the sign-in behind it is what answers', got.of('/gulls/:id').outcome === 'not-seen', JSON.stringify(got.p.probed));
+      ok('live: and a write that is open behind the token is not taken for refused', got.of('/reeds/:id').outcome === 'unclear' && /answers a stranger 200/.test(got.of('/reeds/:id').reason), JSON.stringify(got.of('/reeds/:id')));
+      ok('live: the token is asked for once, and is in no note and no finding', got.came.filter((c) => c.startsWith('PUT /reeds/kerckhoffs-probe')).length === 2 && !JSON.stringify(got.p).includes(TOKEN), got.came.join(' '));
+      const again = await ask({ once: true });
+      ok('live: a token that serves one request is taken anew', again.of('/gulls/:id').outcome === 'not-seen' && !again.of('/reeds/:id').lacked, JSON.stringify(again.p.probed));
+      const none = await ask({ page: false });
+      ok('live: a refusal for the missing token is said as that, where no page gives one', ['/reeds/:id', '/gulls/:id'].every((x) => none.of(x).outcome === 'unclear' && none.of(x).lacked === 'form-token' && /so the sign-in was not tried/.test(none.of(x).reason)), JSON.stringify(none.p.probed));
+      const shut = await ask({ copy: false });
+      ok('live: where it is no copy the write is not sent, with a token or without', shut.came.every((c) => c.startsWith('GET ')) && ['/reeds/:id', '/gulls/:id'].every((x) => shut.of(x).outcome === 'skipped'), shut.came.join(' '));
+    }
+    const came = [];
+    const app = createServer((q, r) => { came.push(`${q.method} ${q.url}`); q.resume(); r.writeHead(q.method === 'GET' ? 200 : 403, { 'content-type': 'application/json' }); r.end(q.method === 'GET' ? '{}' : '{"error":"csrf_invalid"}'); });
+    await new Promise((up) => app.listen(0, '127.0.0.1', up));
+    const none = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['unauthenticated-write'], env: {} });
+    const row = (route) => none.probed.find((x) => x.route === route) ?? {};
+    ok('live: a refusal for the missing token is said as that', ['/reeds/:id', '/gulls/:id'].every((x) => row(x).outcome === 'unclear' && row(x).lacked === 'form-token' && /so the sign-in was not tried/.test(row(x).reason)), JSON.stringify(none.probed));
+    ok('live: and no token is taken to ask again', ['PUT /reeds/', 'DELETE /gulls/'].every((x) => came.filter((c) => c.startsWith(x)).length === 1), came.join(' '));
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+    const shut = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], env: {} });
+    await new Promise((down) => app.close(down));
+    ok('live: and one round of them is enough, as each counts against a limit of the whole app', came.filter((c) => c === 'POST /login').length === 21, String(came.filter((c) => c === 'POST /login').length));
+    ok('live: attempts refused for the missing token show no sign-in without a limit', !shut.findings.length && shut.probed.length > 0 && shut.probed.every((x) => x.outcome === 'unclear'), JSON.stringify([shut.findings.map((f) => f.message), shut.probed]));
+    const login = async (answer) => {
+      let n = 0;
+      const own = createServer((q, r) => { q.resume(); const [status, body] = q.method === 'GET' ? [200, {}] : q.url === '/login' ? answer(n++) : [404, {}]; r.writeHead(status, { 'content-type': 'application/json' }); r.end(JSON.stringify(body)); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const got = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['auth-rate-limit'], env: {} });
+      await new Promise((down) => own.close(down));
+      return got;
+    };
+    // An address a person gives, and their running app, are only looked at: whatever the flags, the brief or the accounts say.
+    const looked = join(UNIT, 'live-only-looked-at');
+    mkdirSync(looked, { recursive: true });
+    writeFileSync(join(looked, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(looked, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/', (req, res) => res.send('<p>hi</p>'));\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.post('/orders', (req, res) => res.json({ ok: true }));\napp.post('/fetch-url', (req, res) => res.json({ ok: true }));\n" + ['put', 'patch', 'delete', 'post'].map((m) => `app.${m}('/orders/:id', (req, res) => res.json({ ok: true }));\n`).join('') + 'app.listen(3000);\n');
+    writeFileSync(join(looked, 'kerckhoffs.brief.json'), JSON.stringify({ brief: 1, live: { signIn: { method: 'POST', path: '/login', body: { u: '{username}', p: '{password}' } }, accounts: { a: { username: 'KERCKHOFFS_LIVE_AU', password: 'KERCKHOFFS_LIVE_AP' }, b: { username: 'KERCKHOFFS_LIVE_BU', password: 'KERCKHOFFS_LIVE_BP' } }, examples: { 'POST /orders': { body: { total: 5, quantity: 1 } }, 'PUT /orders/:id': { body: { total: 5, quantity: 1 } } } } }));
+    const ACCOUNTS = { KERCKHOFFS_LIVE_AU: 'a', KERCKHOFFS_LIVE_AP: 'pa', KERCKHOFFS_LIVE_BU: 'b', KERCKHOFFS_LIVE_BP: 'pb' };
+    const asks = async (opts) => {
+      const got = [];
+      const own = createServer((q, r) => { got.push(`${q.method} ${q.url}`); q.resume(); q.on('end', () => { r.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'sid=1; Path=/' }); r.end('{"ok":true}'); }); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const r = await scanLive(looked, `http://127.0.0.1:${own.address().port}`, { env: ACCOUNTS, measured: false, ...opts });
+      await new Promise((down) => own.close(down));
+      return { changing: got.filter((x) => !/^(?:GET|HEAD|OPTIONS) /.test(x)), all: got.length, k: r.report?.kerckhoffs ?? r.kerckhoffs ?? r };
+    };
+    for (const [what, o] of [['alone', {}], ['alone, with requests only', { requestsOnly: true }], ['with a made-up word for a copy', { copy: 'f'.repeat(32) }], ['with an empty word', { copy: '' }], ...LIVE_CHECKS.map((c) => [`with ${c} alone`, { only: [c] }])]) {
+      const a = await asks(o);
+      ok(`live ${what}: an app that is no copy gets no request that could change something`, !a.changing.length && (a.all > 0 || o.only || o.copy !== undefined && a.k.status === 'refused'), `${a.all}: ${a.changing.slice(0, 5).join(', ')} ${a.k.reason ?? ''}`);
+    }
+    const plainly = await asks({});
+    const rows = plainly.k.live?.probed ?? [];
+    ok('live: what was not sent there is skipped, and says why', plainly.all > 0 && ['auth-rate-limit', 'limiter-spoofable-key', 'unauthenticated-write'].every((c) => rows.some((p) => p.check === c && p.outcome === 'skipped' && /only to a throwaway copy/.test(p.reason))) && !rows.some((p) => p.method !== 'GET' && ['seen', 'not-seen'].includes(p.outcome) && p.check !== 'cors-origin'), JSON.stringify(rows.filter((p) => p.method !== 'GET')).slice(0, 700));
+    ok('live: and that reading a page whose code is not followed may change something is told there as not checked', (plainly.k.live?.notes ?? []).some((n) => /^live: Not checked: whether reading .*GET \/.* changes something/.test(n)), JSON.stringify(plainly.k.live?.notes));
+    const word = 'a'.repeat(32);
+    const told = (plainly.k.live?.notes ?? []).filter((n) => /throwaway copy/.test(n));
+    ok('live: one sentence says what was not tried there, and that Trimates tries it in a copy', told.length === 1 && /sign in/.test(told[0]) && /wrong passwords/.test(told[0]) && /Trimates tries (?:these|them) in a throwaway copy/.test(told[0]), told.join(' | '));
+    const inCopy = await asks({ copy: word, copyAt: { at: '/copy/word', uid: 1000, read: () => word, stat: (f) => ({ uid: 0, mode: 0o440, isFile: () => f === '/copy/word', isDirectory: () => f === '/copy' }) } });
+    ok('live: and in a copy they are sent', inCopy.changing.length > 20, String(inCopy.changing.length));
+    // What a missing or used token turned away is no attempt: it tells neither of a limit nor of none.
+    const doors = join(UNIT, 'live-one-time');
+    mkdirSync(doors, { recursive: true });
+    writeFileSync(join(doors, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(doors, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/login', (req, res) => res.send('<p>hi</p>'));\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+    const guarded = async ({ limit = Infinity, once = true, pages = Infinity, strict = false, byHeader = false }) => {
+      const live = new Set();
+      const counts = new Map();
+      let given = 0;
+      let reached = 0;
+      const own = createServer((q, r) => { q.resume(); q.on('end', () => {
+        const say = (status, type, body) => { r.writeHead(status, { 'content-type': type, 'set-cookie': 'visit=one; Path=/' }); r.end(body); };
+        if (q.url !== '/login') return say(404, 'application/json', '{}');
+        if (q.method === 'GET') { if (++given > pages) return say(200, 'text/html', '<p>later</p>'); live.add(`t${given}`); return say(200, 'text/html', `<input type="hidden" name="_csrf" value="t${given}">`); }
+        const t = q.headers['x-csrf-token'];
+        if (!live.has(t) || strict && q.headers['x-forwarded-for']) return say(403, 'application/json', '{"error":"csrf_invalid"}');
+        if (once) live.delete(t);
+        reached++;
+        const who = byHeader && q.headers['x-forwarded-for'] || 'one';
+        counts.set(who, (counts.get(who) ?? 0) + 1);
+        return counts.get(who) > limit ? say(429, 'application/json', '{}') : say(401, 'application/json', '{"error":"invalid credentials"}');
+      }); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const got = await probe(doors, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], copy: true, env: {}, interfaces: () => ({}) });
+      await new Promise((down) => own.close(down));
+      const row = (check) => got.probed.find((x) => x.check === check) ?? {};
+      return { reached, limit: row('auth-rate-limit'), key: row('limiter-spoofable-key'), none: got.findings.filter((f) => f.check === 'auth-rate-limit').map((f) => f.message), spoof: got.findings.filter((f) => f.check === 'limiter-spoofable-key').length };
+    };
+    for (const [what, o] of [['one-time tokens and a limit of 50', { limit: 50 }], ['one-time tokens and a limit of 10', { limit: 10 }], ['a lasting token and a limit of 50', { limit: 50, once: false }]]) {
+      const g = await guarded(o);
+      ok(`live: ${what}: the limit is met`, !g.none.length && g.limit.outcome === 'not-seen' && !g.spoof, JSON.stringify(g));
+    }
+    // A form's sign-in sends whoever gives a wrong password back to its page.
+    for (const [what, o, limit, key, spoof] of [
+      ['a limit told in headers', { max: 10, told: true }, 'not-seen', 'not-seen', 0],
+      ['a limit met by a 429 alone', { max: 10 }, 'not-seen', 'not-seen', 0],
+      ['a limit that counts by what the caller writes, as far as the app\'s own machine shows', { max: 10, told: true, byHeader: true }, 'not-seen', 'unclear', 1],
+      ['no limit in sight', {}, 'unclear', 'unclear', 0],
+      ['a limit past the round that is asked', { max: 50 }, 'unclear', 'unclear', 0],
+      ['a redirect that the app gives for every path, with a limit for all of it', { max: 10, told: true, all: true }, 'unclear', 'unclear', 0],
+    ]) {
+      const counts = new Map();
+      const own = createServer((q, r) => { q.resume(); q.on('end', () => {
+        const who = o.byHeader && q.headers['x-forwarded-for'] || 'one';
+        const login = o.all || q.url === '/login';
+        const n = (counts.get(who) ?? 0) + (login ? 1 : 0); counts.set(who, n);
+        const over = login && n > (o.max ?? Infinity);
+        r.writeHead(over ? 429 : login ? 302 : 404, { ...(login && !over ? { location: '/login?error=1' } : {}), ...(login && o.told ? { 'ratelimit-limit': o.max, 'ratelimit-remaining': Math.max(0, o.max - n), 'ratelimit-reset': 60 } : {}) }); r.end(); }); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const got = await probe(doors, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], copy: true, env: {}, interfaces: () => ({}), sleep: async () => {} });
+      await new Promise((down) => own.close(down));
+      const row = (check) => got.probed.find((x) => x.check === check)?.outcome;
+      ok(`live: a sign-in that answers with a redirect, and ${what}`, row('auth-rate-limit') === limit && row('limiter-spoofable-key') === key && got.findings.filter((f) => f.check === 'limiter-spoofable-key').length === spoof && !got.findings.some((f) => f.check === 'auth-rate-limit'), JSON.stringify([got.probed, got.findings.map((f) => f.message.slice(0, 140))]));
+    }
+    const open = await guarded({});
+    ok('live: one-time tokens and no limit: as many attempts as are told got past the token', open.none.length === 1 && /answered 105 wrong sign-in attempts/.test(open.none[0]) && open.reached >= 105, JSON.stringify(open));
+    const few = await guarded({ limit: 50, pages: 30 });
+    ok('live: too few attempts past the token are unclear, and say so', !few.none.length && few.limit.outcome === 'unclear' && few.limit.lacked === 'form-token' && /^only \d+ of its attempts got past the form token/.test(few.limit.reason), JSON.stringify(few));
+    const turned = await guarded({ limit: 10, strict: true });
+    ok('live: a made-up address refused for the token did not get past the limit', !turned.spoof && turned.key.outcome === 'unclear' && turned.key.lacked === 'form-token', JSON.stringify(turned));
+    const keyed = await guarded({ limit: 10, byHeader: true });
+    ok('live: and one that got past token and limit still counts', keyed.spoof === 1, JSON.stringify(keyed));
+    const before = await login((n) => (n < 9 ? [403, { error: 'csrf_invalid' }] : [429, {}]));
+    ok('live: a limit that stands before the token is still met', before.probed[0].outcome === 'not-seen', JSON.stringify(before.probed));
+    {
+      const out = join(UNIT, 'live-cookie-cleared');
+      mkdirSync(out, { recursive: true });
+      writeFileSync(join(out, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+      writeFileSync(join(out, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/about', (req, res) => res.send('hi'));\napp.get('/logout', (req, res) => res.send('bye'));\napp.listen(3000);\n");
+      const PAST = 'Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+      for (const [what, cookies, found] of [
+        ['one that is cleared as Fastify and Express do', { '/logout': [`sid=; Path=/; ${PAST}`] }, 0],
+        ['one that is cleared by Max-Age alone', { '/logout': ['sid=gone; Path=/; Max-Age=0'] }, 0],
+        ['one that is cleared by a date alone', { '/logout': [`sid=gone; Path=/; ${PAST}`] }, 0],
+        ['one that is set', { '/logout': ['sid=abc; Path=/'] }, 1],
+        ['one whose Max-Age outweighs a date in the past', { '/logout': [`sid=abc; Path=/; Max-Age=600; ${PAST}`] }, 1],
+        ['one that is cleared and then set in the same answer', { '/logout': [`sid=; Path=/; ${PAST}`, 'sid=abc; Path=/'] }, 1],
+        ['one that is cleared on one page and set on another', { '/about': [`sid=; Path=/; ${PAST}`], '/logout': ['sid=abc; Path=/'] }, 1],
+      ]) {
+        const own = createServer((q, r) => { q.resume(); r.writeHead(200, { 'content-type': 'text/html', ...(cookies[q.url] ? { 'set-cookie': cookies[q.url] } : {}) }); r.end('<p>x</p>'); });
+        await new Promise((up) => own.listen(0, '127.0.0.1', up));
+        const got = await probe(out, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['cookie-flags'], env: {} });
+        await new Promise((down) => own.close(down));
+        ok(`live: cookie-flags ${found ? 'tells of' : 'says nothing of'} ${what}`, got.findings.length === found, JSON.stringify(got.findings.map((f) => f.message.slice(0, 120))));
+      }
+      const many = join(UNIT, 'live-page-order');
+      mkdirSync(many, { recursive: true });
+      writeFileSync(join(many, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28"}}\n');
+      writeFileSync(join(many, 'index.js'), `import { Hono } from 'hono'\nimport { jwt } from 'hono/jwt'\nconst app = new Hono()\napp.get('/', (c) => c.html('<p>hi</p>'))\n${Array.from({ length: 25 }, (_, i) => `app.get('/api/list${i}', (c) => c.json([]))`).join('\n')}\napp.get('/mine', jwt({ secret: process.env.S, alg: 'HS256' }), (c) => c.html('<p>me</p>'))\napp.get('/plain', (c) => c.text('ok'))\napp.get('/about', (c) => c.html('<p>about</p>'))\nexport default app\n`);
+      const asked = [];
+      const own = createServer((q, r) => { asked.push(q.url); r.writeHead(200, { 'content-type': 'text/html' }); r.end('<p>x</p>'); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      await probe(many, { target: parseTarget(`http://127.0.0.1:${own.address().port}`).target, only: ['csp-missing'], env: {} });
+      await new Promise((down) => own.close(down));
+      const first = asked.slice(0, 20);
+      ok('live: of many pages those open to everybody that answer HTML are read first', first[0] === '/' && first[1] === '/about' && first[2] === '/plain' && first.length === 20 && !asked.includes('/mine'), asked.join(' '));
+    }
+    {
+      // What can hurt people is asked first: where the time ends early, it is the headers of pages that are left over.
+      const whole = join(UNIT, 'live-harm-first');
+      mkdirSync(whole, { recursive: true });
+      writeFileSync(join(whole, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+      writeFileSync(join(whole, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/', (req, res) => res.send('<p>hi</p>'));\napp.get('/about', (req, res) => res.send('<p>about</p>'));\napp.get('/health', (req, res) => res.send('ok'));\napp.post('/login', (req, res) => res.json({ ok: true }));\napp.post('/notes', (req, res) => res.json({ ok: true }));\napp.put('/notes/:id', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+      const came = [];
+      const own = createServer((q, r) => { came.push({ at: `${q.method} ${q.url}`, origin: q.headers.origin }); q.resume(); r.writeHead(q.url === '/login' ? 401 : 200, { 'content-type': 'text/html' }); setTimeout(() => r.end('<p>x</p>'), 6); });
+      await new Promise((up) => own.listen(0, '127.0.0.1', up));
+      const target = parseTarget(`http://127.0.0.1:${own.address().port}`).target;
+      const first = (f) => came.findIndex(f);
+      const all = await probe(whole, { ...COPY, target, env: {} });
+      const order = [first((c) => c.at === 'GET /.env'), first((c) => c.at === 'POST /login'), first((c) => c.at === 'POST /notes'), first((c) => c.origin && c.at.startsWith('OPTIONS')), came.findLastIndex((c) => c.at === 'GET /about'), first((c) => c.at.startsWith('PUT /notes/'))];
+      ok('live: files and records first, then the sign-in and its limits, then the rest, the headers of pages, and last the writes to a route whose code is not followed', order.every((n, i) => n >= 0 && (!i || n > order[i - 1])), JSON.stringify(order));
+      const made = /^(?:PUT|PATCH|DELETE|POST) \/notes\/./;
+      const tail = came.slice(first((c) => made.test(c.at)));
+      ok('live: nothing else is asked after the first of those writes', tail.length > 1 && tail.every((c) => made.test(c.at)), tail.map((c) => c.at).join(' '));
+      came.length = 0;
+      const without = await probe(whole, { ...COPY, target, env: {}, unfollowed: 'leave' });
+      ok('live: they can be left for after the count, and are told as not asked yet', !came.some((c) => made.test(c.at)) && without.probed.some((x) => x.check === 'unauthenticated-write' && x.outcome === 'skipped' && /asked last/.test(x.reason)), JSON.stringify(without.probed.filter((x) => x.route.includes(':'))));
+      came.length = 0;
+      const alone = await probe(whole, { ...COPY, target, env: {}, unfollowed: 'only' });
+      ok('live: and asked alone then', came.some((c) => made.test(c.at)) && came.every((c) => made.test(c.at) || c.at === 'GET /') && alone.probed.every((x) => x.route.includes(':') && x.method !== 'GET'), came.map((c) => c.at).join(' '));
+      {
+        const shop = createServer((q, r) => { let b = ''; q.on('data', (d) => { b += d; }); q.on('end', () => {
+          const login = q.url === '/login'; const good = b.includes('right');
+          r.writeHead(login && !good ? 401 : 200, { 'content-type': 'application/json', ...(login && good ? { 'set-cookie': 'sid=1; Path=/; HttpOnly; SameSite=Lax' } : {}) }); r.end(login ? '{"ok":true}' : '{"qty":1}'); }); });
+        await new Promise((up) => shop.listen(0, '127.0.0.1', up));
+        const acc = { username: 'KERCKHOFFS_LIVE_U', password: 'KERCKHOFFS_LIVE_P' };
+        const asked = { ...COPY, target: parseTarget(`http://127.0.0.1:${shop.address().port}`).target, env: { KERCKHOFFS_LIVE_U: 'a', KERCKHOFFS_LIVE_P: 'right' },
+          live: { signIn: { method: 'POST', path: '/login', body: { u: '{username}', p: '{password}' } }, accounts: { a: acc, b: acc }, examples: { 'PUT /notes/:id': { body: { qty: 1 } } } } };
+        const row = (x) => `${x.check} ${x.method} ${x.route}`;
+        const left = new Set((await probe(whole, { ...asked, unfollowed: 'leave' })).probed.filter((x) => /asked last/.test(x.reason ?? '')).map(row));
+        const then = (await probe(whole, { ...asked, unfollowed: 'only' })).probed.map(row);
+        await new Promise((down) => shop.close(down));
+        ok('live: what is asked alone then was each named before as not asked yet, the example requests too', then.some((x) => x.startsWith('mass-assignment')) && then.every((x) => left.has(x)), JSON.stringify(then.filter((x) => !left.has(x))));
+      }
+      // A limit for the whole app that the sign-in attempts use up, and that names no time.
+      for (const [told, why] of [[false, 'names no time'], [true, 'names the time, after two waits already']]) {
+        let n = 0; let waits = 0; let turned = 0;
+        const held = createServer((q, r) => { q.resume(); q.on('end', () => {
+          const over = ++n > 100; if (over) turned++;
+          r.writeHead(over ? 429 : q.url === '/login' ? 401 : 200, { 'content-type': 'application/json', ...(over && told ? { 'retry-after': '55' } : {}) }); r.end('{"a":1}'); }); });
+        await new Promise((up) => held.listen(0, '127.0.0.1', up));
+        const sleep = async (ms) => { waits++; if (ms >= 50_000 && (!told || waits > 2)) n = 0; };
+        const late = await probe(whole, { ...COPY, sleep, target: parseTarget(`http://127.0.0.1:${held.address().port}`).target, env: {} });
+        await new Promise((down) => held.close(down));
+        const row = late.probed.find((x) => x.check === 'unauthenticated-write' && x.route === '/notes/:id');
+        ok(`live: the last writes are still answered where a limit ${why}`, turned > 0 && row?.answered !== 429 && !/429/.test(row?.reason ?? '429'), JSON.stringify([waits, row]));
+      }
+      ok('live: and every check still has its say', ['served-dotfiles', 'unauthenticated-write', 'auth-rate-limit', 'error-detail', 'cors-origin', 'csp-missing'].every((c) => all.probed.some((x) => x.check === c)), [...new Set(all.probed.map((x) => x.check))].join(' '));
+      came.length = 0;
+      giveTime(0.4, performance.now(), true);
+      const short = await probe(whole, { ...COPY, target, env: {} });
+      giveTime(null);
+      await new Promise((down) => own.close(down));
+      ok('live: a short time leaves over the headers, and the writes that come last', !came.some((c) => c.at.startsWith('PUT /notes/')) && !came.some((c) => c.at === 'GET /about' && !c.origin) && short.left?.routes.some((r) => r.path === '/about') && !short.probed.some((x) => x.check === 'unauthenticated-write' && x.route === '/notes/:id') && short.left.routes.some((r) => r.path === '/notes/:id') && !short.probed.some((x) => x.check === 'csp-missing'), JSON.stringify([came.length, short.left, short.probed]));
+    }
+    for (const [what, answer] of [
+      ['a refusal that only carries a new form token', () => [401, { error: 'invalid credentials', csrfToken: 'f00d' }]],
+      ['a token refused at the last attempt alone', (n) => (n !== 104 ? [401, { error: 'invalid credentials' }] : [403, { error: 'csrf_invalid' }])],
+    ]) { const got = await login(answer); ok(`live: ${what} does not hide a sign-in without a limit`, got.findings.some((f) => f.check === 'auth-rate-limit'), JSON.stringify(got.probed)); }
+    for (const [text, cookies, want] of [
+      ['<input name="_csrf" value="a&#43;b">', [], ['_csrf', 'a+b']], ["<meta content='t1' name='csrf-token'>", [], ['csrf-token', 't1']], ['<input type=hidden name=authenticity_token value=t2>', [], ['authenticity_token', 't2']],
+      ['<p>hi</p>', [{ name: 'XSRF-TOKEN', value: 'a%3Db' }], ['XSRF-TOKEN', 'a=b']], ['<input name="email" value="x">', [{ name: 'sid', value: 'y' }], null], ['<input name="_csrf" value="">', [], null], ['<input name="_csrf" value="a\r\nx: y">', [], null],
+    ]) { const t = formTokenOf({ text, cookies }); ok(`live: the form token of ${text.slice(0, 40)}`, want ? t?.field === want[0] && t.value === want[1] : t === null, JSON.stringify(t)); }
+    { const o = withFormToken({ method: 'POST', body: { a: 1 }, as: 'a' }, { field: '_csrf', value: 't', cookie: 'c=1' }); ok('live: a signed-in caller keeps the cookie it has', !o.headers.cookie && o.body._csrf === 't' && o.headers['x-csrf-token'] === 't', JSON.stringify(o)); }
+    for (const [text, want] of [
+      ['{"error":"csrf_invalid"}', true], ['{"code":"EBADCSRFTOKEN"}', true], ['{"message":"invalid csrf token"}', true], ['{"errors":[{"message":"CSRF token mismatch."}]}', true],
+      ['ForbiddenError: invalid csrf token', true], ['<title>403 Forbidden</title><h1>Forbidden</h1><p>CSRF verification failed. Request aborted.</p>', true], ['Missing authenticity token', true],
+      ['The required antiforgery form field "__RequestVerificationToken" is not present.', true], ['The required antiforgery cookie "__RequestVerificationToken" is not present.', true], ['Invalid request verification token', true], ['{"error":"request_verification_token is missing"}', true],
+      ['Invalid verification token', false], ['Verification token expired', false], ['Invalid or expired verification token', false], ['{"error":"verification_token is required"}', false], ['Verification token not found', false],
+      ['{"error":"invalid credentials","csrfToken":"f00d"}', false], ['{"csrf_token":"invalid-f00d","error":"Unauthorized"}', false], ['{"error":"Invalid password","meta":{"xsrf":"f00d"}}', false],
+      ['<form><input type="hidden" name="_csrf" value="expired"><p>Invalid password</p></form>', false], ['<meta name="csrf-token" content="missing"><p>Sign in</p>', false],
+      ['<script>window.csrf = "x"; var invalid = 1</script><p>Wrong password</p>', false], ['<p>Invalid password.</p><p>This page is protected by CSRF tokens.</p>', false], ['{"error":"Invalid or expired token"}', false],
+    ]) ok(`live: a refusal for the form token is told from an answer that only holds one (${text.slice(0, 50)})`, lacksFormToken({ status: 403, text }) === want);
+  }
+  {
+    // A sign-in that is slow, or breaks off, while its many attempts are under way.
+    const dir = join(UNIT, 'live-slow');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
+    writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.post('/login', (req, res) => res.json({}));\napp.listen(3000);\n");
+    const ask = async (seconds, answer) => {
+      let n = 0;
+      const app = createServer((q, r) => { q.resume(); if (q.url !== '/login') { r.writeHead(404); r.end(); return; } n++; answer(q, r, n); });
+      await new Promise((up) => app.listen(0, '127.0.0.1', up));
+      if (seconds) giveTime(seconds, performance.now(), true);
+      try { const p = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], env: {} }); return { p, n }; } finally { giveTime(null); app.closeAllConnections(); await new Promise((down) => app.close(down)); }
+    };
+    const slow = await ask(1, (q, r) => setTimeout(() => { r.writeHead(401); r.end(); }, 100));
+    ok('live: a slow sign-in under way when the time is over is left, and named', slow.n < 15 && slow.p.left?.routes.some((x) => x.method === 'POST' && x.path === '/login') && !slow.p.findings.length, `${slow.n} ${JSON.stringify([slow.p.left, slow.p.gaps])}`);
+    ok('live: and nothing is said to be judged there', !slow.p.probed.some((x) => ['seen', 'not-seen'].includes(x.outcome)), JSON.stringify(slow.p.probed));
+    const counted = (then) => (q, r, n) => { if (q.headers['x-forwarded-for']) { then(r); return; } r.writeHead(401, { 'x-ratelimit-limit': '50', 'x-ratelimit-remaining': String(50 - n), 'x-ratelimit-reset': '900' }); r.end(); };
+    for (const [what, seconds, then] of [['the time is over', 1, (r) => setTimeout(() => { r.writeHead(401); r.end(); }, 1100)], ['the app breaks off', null, (r) => r.destroy()]]) {
+      const half = await ask(seconds, counted(then));
+      const row = half.p.probed.find((x) => x.check === 'limiter-spoofable-key');
+      ok(`live: a limiter asked only halfway since ${what} is not said to be fine`, row?.outcome === 'unclear' && !!row.reason, JSON.stringify(half.p.probed));
+      ok(`live: and the limit it met before ${what} stays met`, half.p.probed.find((x) => x.check === 'auth-rate-limit')?.outcome === 'not-seen', JSON.stringify(half.p.probed));
+    }
+  }
   {
     // Two projects with routes under one directory: which the target
     // serves is unknown, so no route is probed (a 404 from the other
@@ -870,7 +1245,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       writeFileSync(join(two, dir, 'server.js'), `${route}\n`);
     }
     const before = paths.length;
-    const p = await probe(two, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
+    const p = await probe(two, { ...COPY, target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
     ok('live: with routes in two projects, the route probes are not run and the run says so', p.findings.length === 0 && p.gaps.some((g) => /2 projects \(shop-a, shop-b\)/.test(g)) && !paths.slice(before).some((x) => x.startsWith('/api/')), `${p.gaps.join('; ')}; sent ${paths.slice(before).join(' ')}`);
   }
   {
@@ -881,7 +1256,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     writeFileSync(join(one, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"hono":"4.13.28"}}\n');
     writeFileSync(join(one, 'server.js'), "import { Hono } from 'hono';\nconst app = new Hono();\napp.put('/notes/:id', async (c) => { const found = notes.get(c.req.param('id')); if (!found) return c.json({ error: 'none' }, 404); found.title = 'x'; return c.json(found); });\nconst notes = new Map();\napp.get(process.env.HEALTH_PATH, (c) => c.text('ok'));\nexport default app;\n");
     const before = paths.length;
-    const p = await probe(one, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
+    const p = await probe(one, { ...COPY, target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['unauthenticated-write'] });
     const at = p.probed.find((q) => q.route === '/notes/:id');
     ok('live: a followed app that answers any path alike leaves the route unclear', p.findings.length === 0 && at?.outcome === 'unclear' && /as the app does for a path it does not have/.test(at.reason ?? '') && paths.slice(before).some((x) => x.includes('kerckhoffs-no-such-path')), JSON.stringify(p.probed));
     ok('live: a route that could not be read is named and sent nothing', p.notes.some((n) => /server\.js:5\) is not sent anything: /.test(n)), p.notes.join('; '));
@@ -900,7 +1275,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       res.end(own ? '{"error":"no such order"}' : `<pre>Cannot ${req.method} ${req.url}</pre>`);
     });
     await new Promise((done) => express.listen(0, '127.0.0.1', done));
-    const p = await probe(one, { target: parseTarget(`http://127.0.0.1:${express.address().port}`).target, only: ['unauthenticated-write', 'auth-rate-limit'] });
+    const p = await probe(one, { ...COPY, target: parseTarget(`http://127.0.0.1:${express.address().port}`).target, only: ['unauthenticated-write', 'auth-rate-limit'] });
     express.close();
     const on = (check, route) => p.probed.find((q) => q.check === check && q.route === route);
     ok("live: the app's own 404 for a path it does not have proves nothing of an Express route", !p.findings.some((f) => f.where.endpoints.some((e) => e.route === '/host/:host')) && on('unauthenticated-write', '/host/:host')?.outcome === 'unclear' && !p.findings.some((f) => f.check === 'auth-rate-limit') && on('auth-rate-limit', '/login')?.outcome === 'unclear', JSON.stringify([p.probed, p.findings.map((f) => f.message)]));
@@ -1065,7 +1440,10 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
     writeFileSync(join(dir, 'server.js'), [...posts.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`), ...gets.map((x) => `app.get('${x}', async (req, res) => res.json(200, { ok: true }));`)].join('\n') + '\n');
-    const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only, rateBudget });
+    const beside = createServer((...both) => server.emit('request', ...both));
+    await new Promise((r, no) => beside.once('error', no).listen(server.address().port, '::1', r));
+    const p = await probe(dir, { ...BESIDE, target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only, rateBudget });
+    await new Promise((done) => beside.close(done));
     await new Promise((done) => server.close(done));
     const on = (path, check = 'auth-rate-limit') => p.findings.filter((f) => f.check === check && f.where.endpoints?.[0]?.route === path);
     const one = (path, severity, re, check) => on(path, check).length === 1 && on(path, check)[0].severity === severity && re.test(on(path, check)[0].message);
@@ -1115,6 +1493,129 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: a limit shown only in headers, keyed on the socket: no limiter-spoofable-key', !on('/api/token/draft7', 'limiter-spoofable-key').length && !on('/api/otp/draft8', 'limiter-spoofable-key').length);
   }
   {
+    // The same trick asked from another address, in a copy only. ::1 stands for it here, so that nothing listens on the network.
+    const POSTS = ['/api/login/near', '/api/login/far', '/api/login/near-refused', '/api/login/far-refused'];
+    const dir = join(UNIT, 'live-limits-beside');
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
+    writeFileSync(join(dir, 'server.js'), `${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
+    const ask = async ({ both, used = 0, more = '', files = {}, copy = true, first = 0, common = Infinity, off = () => false, isPrivate, cuts = () => false, takes = (list) => list[0], interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
+      for (const f of ['deploy', 'Dockerfile']) rmSync(join(dir, f), { recursive: true, force: true });
+      for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
+      writeFileSync(join(dir, 'server.js'), `${more}${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
+      const counts = new Map();
+      const all = new Map();
+      const from = [];
+      const answer = (req, res) => {
+        const at = req.socket.remoteAddress.replace('::ffff:', '');
+        const said = req.headers['x-forwarded-for'];
+        if (cuts(said)) { req.socket.destroy(); return; }
+        const who = said && (req.url.includes('far') || at === '127.0.0.1') ? takes(said.split(', ')) : at;
+        const n = (counts.get(`${req.url} ${who}`) ?? (at === '::1' ? first : said ? 0 : used)) + 1;
+        counts.set(`${req.url} ${who}`, n);
+        from.push({ at, url: req.url, said });
+        all.set(req.url, (all.get(req.url) ?? 0) + 1);
+        const most = req.url.endsWith('refused') ? 5 : 100;
+        req.resume();
+        res.writeHead(req.url.includes('no-such') ? 404 : n > most || all.get(req.url) > common ? 429 : off(said) ? 503 : 401, { 'content-type': 'application/json', ...(most === 100 ? { 'ratelimit-limit': '100', 'ratelimit-remaining': String(Math.max(0, 100 - n)) } : {}) });
+        res.end('{"error":"wrong"}');
+      };
+      const one = createServer(answer);
+      await new Promise((r) => one.listen(0, '127.0.0.1', r));
+      const { port } = one.address();
+      const two = createServer(answer);
+      if (both) await new Promise((r, no) => two.once('error', no).listen(port, '::1', r));
+      const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${port}`).target, only: ['auth-rate-limit', 'limiter-spoofable-key'], copy, interfaces, ...(isPrivate ? { isPrivate } : {}), env: {} });
+      one.close();
+      if (both) two.close();
+      const f = (path) => p.findings.find((x) => x.check === 'limiter-spoofable-key' && x.where.endpoints[0].route === path);
+      return { from, notes: p.notes.filter((x) => / was asked \d+ times? from /.test(x)), said: POSTS.map((path) => `${f(path)?.severity} ${f(path)?.kerckhoffs.live.beside ?? 'seen'} ${p.probed.find((x) => x.check === 'limiter-spoofable-key' && x.route === path)?.outcome}`), f };
+    };
+    const open = await ask({ both: true });
+    ok('live, in a copy: a header believed only from the app\'s own machine weighs little and is not seen; one believed from elsewhere is', open.said.join() === 'info own not-seen,error seen seen,info own not-seen,error seen seen', open.said.join());
+    ok('live, in a copy: each says in its words which it was', /only for a request from the app's own machine/.test(open.f('/api/login/near')?.message) && /any caller writes\. Asked from another address, it did the same\./.test(open.f('/api/login/far')?.message), open.f('/api/login/far')?.message);
+    const beside = open.from.filter((x) => x.at === '::1');
+    const asked = POSTS.map((u) => beside.filter((x) => x.url === u).length).join();
+    ok('live, in a copy: no more than seven requests where the count is told, and as many again where it is not', asked === '3,7,7,14', asked);
+    ok('live, in a copy: a note says how often each was asked from there, and names no check', open.notes.length === 4 && /\/api\/login\/near was asked 3 times from ::1,/.test(open.notes[0]) && !open.notes.some((x) => x.includes('limiter-')), open.notes.join(' | '));
+    const control = open.from.filter((x) => x.url === '/api/login/near-refused').at(-1);
+    ok('live, in a copy: before a refusal from there is laid to the caller, the trick is tried once more where it works', control.at === '127.0.0.1' && control.said && open.from.filter((x) => x.said === control.said).length === 1, JSON.stringify(control));
+    ok('live, in a copy: every address made up for it is one kept for documents, and none leads a request twice', open.from.every((x) => !x.said || x.said.split(', ').every((a) => /^(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d+$/.test(a))) && (() => { const led = beside.filter((x) => x.said).map((x) => x.said.split(', ')[0]); return new Set(led).size === led.length; })());
+    // From the own machine: a path the app does not have, the route, five let through, a refusal, and two to see the trick. What is
+    // left of a limit for all callers together is then used up from the other address.
+    const shared = await ask({ both: true, common: 13 });
+    ok('live, in a copy: a refusal that a limit for all callers gives says nothing of the header', shared.said.slice(2).every((x) => x === 'info unknown unclear') && /something other than the caller's address/.test(shared.f('/api/login/far-refused').message), `${shared.said.join()} ${shared.f('/api/login/far-refused')?.message}`);
+    // As an app that trusts so many proxies takes it: counted from the end, and the first where there are fewer.
+    for (const hops of [1, 2, 3]) {
+      const proxied = await ask({ both: true, takes: (list) => list.at(-hops) ?? list[0] });
+      ok(`live, in a copy: an address counted from the end, past ${hops} of the app's own proxies, is not called open to any caller`, proxied.said.join() === 'info own not-seen,info unknown unclear,info own not-seen,info unknown unclear' && /counted from the end of the list/.test(proxied.f('/api/login/far').message), `${proxied.said.join()} ${proxied.f('/api/login/far').message}`);
+    }
+    const cut = await ask({ both: true, cuts: (said) => said?.includes(',') });
+    ok('live, in a copy: a connection that breaks while it is asked again loses no finding, and is never a route where nothing was seen', cut.said.join() === 'info own not-seen,info unknown unclear,info own not-seen,info unknown unclear' && /it could not be asked from there/.test(cut.f('/api/login/far')?.message), `${cut.said.join()} ${cut.f('/api/login/far')?.message}`);
+    // Used up by all callers together only while the header with several addresses is asked.
+    const late = await ask({ both: true, common: 18 });
+    ok('live, in a copy: a limit for all callers that runs out then is not laid to where the address is counted from', late.said[3] === 'info unknown unclear' && /something other than the caller's address/.test(late.f('/api/login/far-refused').message), `${late.said.join()} ${late.f('/api/login/far-refused')?.message}`);
+    const whole = await ask({ both: true, takes: (list) => list.join() });
+    ok('live, in a copy: a limiter that counts by the whole header is open to any caller, whatever a proxy adds', whole.said.join() === 'info own not-seen,error seen seen,info own not-seen,error seen seen', whole.said.join());
+    const inside = await ask({ both: true, isPrivate: () => true });
+    ok('live, in a copy: what works from a private address is not seen, since an app may believe those alone', inside.said.join() === 'info own not-seen,info unknown unclear,info own not-seen,info unknown unclear' && /a private one/.test(inside.f('/api/login/far').message), inside.said.join());
+    const nets = (...all) => () => ({ x: all.map((address) => ({ address, family: address.includes(':') ? 'IPv6' : 'IPv4', internal: address === '127.0.0.1' })) });
+    ok('live: of this machine\'s own addresses one that is not private comes first, and loopback never', besideLoopback(nets('127.0.0.1', '192.168.5.15', '198.51.100.7')) === '198.51.100.7' && besideLoopback(nets('127.0.0.1', 'fe80::1', '192.168.5.15')) === '192.168.5.15' && besideLoopback(nets('127.0.0.1', 'fe80::1')) === null);
+    ok('live: private addresses are told from the others', ['10.1.2.3', '172.16.0.1', '172.31.9.9', '192.168.64.5', '169.254.1.1', '100.64.0.1', 'fd00::1', 'fe80::1'].every(privateAddress) && !['172.32.0.1', '100.128.0.1', '11.0.0.1', '198.51.100.7', '2001:db8::1'].some(privateAddress));
+    // An app that listens only on its own machine is asked there again, as a proxy beside it would pass the header on.
+    const nginx = (value) => ({ 'deploy/nginx.conf': `server {\n  location / {\n    proxy_pass http://127.0.0.1:3000;\n    proxy_set_header X-Forwarded-For ${value};\n  }\n}\n` });
+    const ADDS = nginx('$proxy_add_x_forwarded_for');
+    const shut = await ask({ both: false, files: ADDS });
+    ok('live, in a copy: an app on its own machine alone that takes the first address, behind a proxy of the project that adds to the header, is open to any caller', shut.said.every((x) => x === 'error seen seen') && /listens only on its own machine, so it was asked again as a proxy there would pass it on.*The proxy of this project adds to the header: deploy\/nginx\.conf:4\./.test(shut.f('/api/login/far').message), `${shut.said.join()} ${shut.f('/api/login/far')?.message}`);
+    ok('live, in a copy: what it is asked as a proxy would pass it on comes from the machine itself, and no more often than the limit took', shut.from.every((x) => x.at === '127.0.0.1') && shut.from.filter((x) => x.url === '/api/login/far' && x.said?.includes(',')).length === 3 && shut.from.filter((x) => x.url === '/api/login/far-refused' && x.said?.includes(',')).length === 6, String(shut.from.filter((x) => x.url === '/api/login/far-refused' && x.said?.includes(',')).length));
+    for (const [name, files, re] of [
+      ['behind a proxy that writes the header anew', nginx('$remote_addr'), /writes the header anew, as the one at deploy\/nginx\.conf:4 does\./],
+      ['behind one of each', { ...ADDS, 'deploy/other.conf': nginx('$remote_addr')['deploy/nginx.conf'] }, /writes the header anew, as the one at deploy\/other\.conf:4 does\./],
+      ['behind one that adds, with a Caddyfile beside it that says nothing of the header', { ...ADDS, 'deploy/Caddyfile': 'shop.example.com {\n  reverse_proxy 127.0.0.1:3000\n}\n' }, /writes the header anew, as the one at deploy\/Caddyfile:2 does\./],
+      ['behind one that adds, with another beside it that was not read for this', { ...ADDS, 'deploy/compose.yml': 'services:\n  edge:\n    image: traefik:v3\n' }, /only behind a proxy that writes the header anew\. One that adds/],
+      ['with no proxy in the project', {}, /only behind a proxy that writes the header anew\. One that adds/],
+      ['where the line that adds is a remark', { 'deploy/nginx.conf': '# proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n' }, /only behind a proxy that writes the header anew\. One that adds/],
+    ]) { const got = await ask({ both: false, files }); ok(`live, in a copy: one that takes the first address, ${name}, is left to a person`, got.said.every((x) => x === 'info unknown unclear') && re.test(got.f('/api/login/far').message), `${got.said.join()} ${got.f('/api/login/far')?.message}`); }
+    // Four attempts from this machine were counted before, as when test accounts signed in.
+    const atLast = (list) => list.at(-1);
+    const before = await ask({ both: false, used: 4, takes: atLast, files: ADDS });
+    ok('live, in a copy: attempts that were counted before the first one make no app open that is not', before.said.slice(2).every((x) => x === 'info last not-seen'), before.said.join());
+    const lastOne = await ask({ both: false, takes: atLast });
+    ok('live, in a copy: one that takes the last address is right behind a proxy: a note, and not seen', lastOne.said.every((x) => x === 'info last not-seen') && /as the code sets it\..*That is right behind a proxy that adds the address it was asked from\./.test(lastOne.f('/api/login/far').message) && !lastOne.f('/api/login/far').kerckhoffs.byHand, `${lastOne.said.join()} ${lastOne.f('/api/login/far')?.message}`);
+    // As proxy-addr takes it: the last address that it does not trust.
+    const notOf = (trusts) => (list) => list.findLast((a) => !trusts.test(a)) ?? list[0];
+    const OPEN = { Dockerfile: 'FROM node:24\nENV HOST=0.0.0.0\n' };
+    for (const [name, takes, want, re] of [
+      ['takes the last address', atLast, 'info unknown unclear', /sets another address to listen on at Dockerfile:2, where a caller may reach it past that/],
+      ['trusts private addresses too', notOf(/^(?:127|10)\./), 'info unknown unclear', /sets another address to listen on at Dockerfile:2/],
+      ['trusts its own machine alone', notOf(/^127\./), 'info last not-seen', /it believes only a proxy that runs there/],
+    ]) { const got = await ask({ both: false, takes, files: OPEN }); ok(`live, in a copy: an app that the project has listen elsewhere too, and that ${name}: ${want.split(' ')[1] === 'last' ? 'a note' : 'left to a person'}`, got.said.every((x) => x === want) && re.test(got.f('/api/login/far').message), `${got.said.join()} ${got.f('/api/login/far')?.message}`); }
+    // A route that is switched off answers 503, and its limiter counts all the same.
+    const ofOwn = notOf(/^127\./);
+    const offNear = await ask({ both: false, takes: ofOwn, off: () => true });
+    ok('live, in a copy: where a count is told it is gone by, whatever the status; elsewhere the status is named', offNear.said.join() === 'info last not-seen,info last not-seen,info unknown unclear,info unknown unclear' && /it believes only a proxy that runs there/.test(offNear.f('/api/login/far').message) && /whether it works for any caller is not known: it answered 503 there/.test(offNear.f('/api/login/far-refused').message), `${offNear.said.join()} ${offNear.f('/api/login/far')?.message} ${offNear.f('/api/login/far-refused')?.message}`);
+    const offFar = await ask({ both: true, off: () => true });
+    ok('live, in a copy: the same from another address', offFar.said.join() === 'info own not-seen,error seen seen,info unknown unclear,info unknown unclear' && /it answered 503 there/.test(offFar.f('/api/login/far-refused').message), `${offFar.said.join()} ${offFar.f('/api/login/far')?.message}`);
+    const offListed = await ask({ both: true, off: (said) => said?.includes(',') });
+    ok('live, in a copy: a 503 to a header with several addresses is named as that', offListed.said.join() === 'info own not-seen,error seen seen,info own not-seen,info unknown unclear' && /it answered 503 there/.test(offListed.f('/api/login/far-refused').message), `${offListed.said.join()} ${offListed.f('/api/login/far-refused')?.message}`);
+    for (const hops of [2, 3]) {
+      const further = await ask({ both: false, takes: (list) => list.at(-hops) ?? list[0] });
+      ok(`live, in a copy: one that takes address ${hops} from the end is left to a person, since behind one proxy a caller writes that one`, further.said.every((x) => x === 'info unknown unclear') && /^Check by hand: .*and not the last one\. That is right only behind as many proxies/.test(further.f('/api/login/far').message), `${further.said.join()} ${further.f('/api/login/far')?.message}`);
+    }
+    const told = await ask({ both: false, more: "const host = process.env.HOSTNAME;\n" });
+    ok('live, in a copy: an app that may listen there only because the copy tells it to is left to a person, and not asked again', told.said.every((x) => x === 'info unknown unclear') && /may do so only because the copy tells it to/.test(told.f('/api/login/far').message) && !told.from.some((x) => x.said?.includes(',')), `${told.said.join()} ${told.f('/api/login/far')?.message}`);
+    const full = await ask({ both: false, common: 18 });
+    ok('live, in a copy: a limit for all callers that runs out as the app is asked there again is not laid to the header', full.said.slice(2).every((x) => x === 'info unknown unclear') && /something other than the caller's address/.test(full.f('/api/login/far-refused').message), `${full.said.join()} ${full.f('/api/login/far-refused')?.message}`);
+    ok('live, in a copy: what can\'t be told is to be checked by hand, with the reason', /^Check by hand: .*This is not counted as a problem: whether it works for any caller is not known: /.test(told.f('/api/login/far').message) && !!told.f('/api/login/far').kerckhoffs.byHand, told.f('/api/login/far').message);
+    const used = await ask({ both: true, first: 5 });
+    ok('live, in a copy: a limit used up before the first attempt from there tells nothing, and is not asked on', used.said.slice(2).every((x) => x === 'info unknown unclear') && used.from.filter((x) => x.at === '::1' && x.url.endsWith('refused')).length === 2, used.said.join());
+    const none = await ask({ both: true, interfaces: () => ({ lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true }] }) });
+    ok('live, in a copy: with no other address nothing is asked from one', none.said.every((x) => x === 'info unknown unclear') && none.from.every((x) => x.at === '127.0.0.1') && !none.notes.length, none.said.join());
+    const mine = await ask({ both: true, copy: false });
+    ok('live: outside a copy no sign-in is tried, from this address or another', !mine.from.some((x) => POSTS.includes(x.url)) && mine.said.every((x) => x === 'undefined seen skipped'), mine.said.join());
+  }
+  {
     // A control that answers 503 with Retry-After is an error, not a refusal: it is still used.
     const { p, one, on, msg } = await probeLimits('live-limits-control-5xx', ['/api/login/none'], ['/api/health'], (url) => (url === '/api/health' ? { status: 503, headers: { 'retry-after': '30' } } : {}));
     ok('live: a control route answering 503 with Retry-After is not read as refused', one('/api/login/none', 'error', /nothing limits guessing/) && on('/api/login/none')[0].kerckhoffs.live.timing.control === '/api/health' && !p.notes.some((n) => /was refused/.test(n)), msg('/api/login/none'));
@@ -1123,7 +1624,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     const ROUTES = ['/api/login/gone', '/api/login/moved', '/api/login/later', '/api/login/real'];
     const { p, seen, on, one, msg } = await probeLimits('live-limits-unanswered', ROUTES, [], (url, who, n, total) => ({ status: url === '/api/login/gone' ? 404 : url === '/api/login/moved' ? 302 : url === '/api/login/later' && total > 30 ? 404 : 401 }), ['auth-rate-limit', 'limiter-spoofable-key']);
     const at = (route, check = 'auth-rate-limit') => p.probed.find((x) => x.check === check && x.route === route);
-    ok('live: a sign-in route that answers 404 or sends the caller elsewhere shows nothing of its limit, and is not asked again', ['gone', 'moved'].every((x) => !on(`/api/login/${x}`).length && at(`/api/login/${x}`)?.outcome === 'unclear' && seen.get(`/api/login/${x} kerckhoffs-probe-1`) === 1) && /answered 404/.test(at('/api/login/gone').reason) && /answered 302/.test(at('/api/login/moved').reason), JSON.stringify(p.probed));
+    ok('live: a sign-in route that answers 404, or sends the caller elsewhere without a limit in sight, shows nothing of its limit', [['gone', 1], ['moved', 21]].every(([x, n]) => !on(`/api/login/${x}`).length && at(`/api/login/${x}`)?.outcome === 'unclear' && at(`/api/login/${x}`, 'limiter-spoofable-key')?.outcome === 'unclear' && seen.get(`/api/login/${x} kerckhoffs-probe-1`) === n) && /answered 404/.test(at('/api/login/gone').reason) && /answered 302/.test(at('/api/login/moved').reason), JSON.stringify(p.probed));
     ok('live: nor does one that answers 404 after some attempts, which may be how it turns them away', !on('/api/login/later').length && at('/api/login/later')?.outcome === 'unclear' && /after 30 attempts/.test(at('/api/login/later').reason) && at('/api/login/later', 'limiter-spoofable-key')?.outcome === 'unclear', JSON.stringify(at('/api/login/later')));
     ok('live: one that refuses every attempt with 401 is still found to have no limit', one('/api/login/real', 'error', /nothing limits guessing/), msg('/api/login/real'));
   }
@@ -1145,7 +1646,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
         return json(...(/sid=/.test(req.headers.cookie ?? '') ? [200, { ok: true }] : [401, {}]));
       });
       await new Promise((r) => server.listen(0, '127.0.0.1', r));
-      const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only: ['csrf'], env, live: LIVE });
+      const p = await probe(dir, { ...COPY, target: parseTarget(`http://127.0.0.1:${server.address().port}`).target, only: ['csrf'], env, live: LIVE });
       await new Promise((done) => server.close(done));
       return { came, found: p.findings.length, at: p.probed.find((x) => x.check === 'csrf') };
     };
@@ -1219,7 +1720,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const { target } = parseTarget(`http://127.0.0.1:${server.address().port}`);
-    const http = client(target, { timeoutMs: 1000 });
+    const http = client(target, { timeoutMs: 1000, changes: true });
     const p = await http.request({ path: '/proto' });
     ok('live: header names __proto__ and constructor are plain keys on an object with no prototype, and nothing is polluted',
       Object.getPrototypeOf(p.headers) === null && p.headers.constructor === 'y' && ({}).polluted === undefined && Object.getPrototypeOf(p.cookies[0].attrs) === null && p.cookies[0].attrs.httponly === true && typeof p.cookies[0].attrs.constructor !== 'function' && ({}).polluted === undefined,

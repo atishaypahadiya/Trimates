@@ -924,6 +924,23 @@ run_stage() {
       jq -n --arg name accounts --argjson ms "$(( $(now_ms) - afrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
       if [[ -s /srv/probe/accounts.json ]]; then hidden_json /srv/probe/accounts.json "$OUT/accounts.json"; fi
     fi
+    # Only who made this copy knows that it is thrown away after, so Kerckhoffs is told by a word that root alone can
+    # have left. Without it the probe asks from the app's own machine alone.
+    local word="" was=""
+    local -a late=()
+    if [[ ${args[0]} == bin/kerckhoffs.js && " ${args[*]} " == *" --live "* ]]; then
+      word=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+      install -d -o root -g "$PROBE_USER" -m 2750 /run/trimates
+      (umask 027 && printf '%s' "$word" > /run/trimates/copy) && chown "root:$PROBE_USER" /run/trimates/copy && chmod 0440 /run/trimates/copy
+      # The same call, for the writes that come last: its own report, and less time.
+      for a in "${args[@]}"; do
+        [[ $a != /srv/probe/report.json ]] || a=/srv/probe/last.json
+        [[ $was != --time ]] || a=270
+        late+=("$a"); was=$a
+      done
+      late+=(--in-copy "$word" --unfollowed-writes only)
+      args+=(--in-copy "$word" --unfollowed-writes leave)
+    fi
     local from; from=$(now_ms)
     probe_exit=0
     runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin "$HEAP" /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
@@ -948,6 +965,14 @@ run_stage() {
       if [[ -s /srv/probe/count.json ]]; then hidden_json /srv/probe/count.json "$OUT/count.json"; fi
     fi
     rm -f "$live.own"
+    # Nothing shows that a write to a route whose code is not followed keeps to a made-up id, and one that does not may
+    # change any record. So these come when nothing else is left to ask, the count included, and only where there are any.
+    if [[ -n $word && $(recipe '.plans == null') == true ]] && jq -e '[.kerckhoffs.live.probed[]? | select(.outcome == "skipped" and ((.reason // "") | contains("so a write to it is asked last, after everything else")))] | length > 0' "$OUT/probe.json" >/dev/null 2>&1; then
+      local lfrom; lfrom=$(now_ms)
+      runuser -u "$PROBE_USER" -- timeout --kill-after=10 300 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin "$HEAP" /usr/local/bin/node /opt/vmrun/tool/"${late[@]}" >&2 || true
+      jq -n --arg name last --argjson ms "$(( $(now_ms) - lfrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
+      if [[ -s /srv/probe/last.json ]]; then hidden_json /srv/probe/last.json "$OUT/last.json"; fi
+    fi
     # Last of all, since a claim may be that one request ends the app. As the probe's user, who may read the copy and
     # write only its own folder. What the app was given says how a seed's account signs in, and whether it runs as in
     # production.
@@ -982,6 +1007,7 @@ run_stage() {
   [[ -s $OUT/count.json ]] || echo 'null' > "$OUT/count.json"
   [[ -s $OUT/accounts.json ]] || echo 'null' > "$OUT/accounts.json"
   [[ -s $OUT/plans.json ]] || echo 'null' > "$OUT/plans.json"
+  [[ -s $OUT/last.json ]] || echo 'null' > "$OUT/last.json"
 
   jq -n \
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \

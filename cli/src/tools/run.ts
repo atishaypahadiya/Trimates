@@ -16,7 +16,7 @@ import { fixBranch, shortId } from '../run/ids.js';
 import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { accountsFor, accountsIn, readAccounts } from '../run/accounts.js';
-import { countable, judgeCount, readCount, routesToAsk, waitsForQueries } from '../run/count.js';
+import { countable, judgeCount, readCount, routesToAsk, turnedAway, waitsForQueries } from '../run/count.js';
 import { countAgain, countedSaid, type CountProof, countProof, whoIn } from '../run/count-again.js';
 import { sizesBetween, sizesSaid, uncompressed, weighedIn } from '../run/sizes.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
@@ -52,7 +52,7 @@ import { type Inspector, INSPECTORS, capital, checksNamed, theCheck, tradeNamed 
 import { fixingOf } from '../ui/titles.js';
 import { failed } from './fs.js';
 import { askFixer, unused, type Used, usedSaid } from './ask-fixer.js';
-import { type DesignToPut, type PagesSeen, putDesignIn, readingPages, WITHOUT } from './design-on-branch.js';
+import { type DesignToPut, PAGES_MINUTES, type PagesSeen, putDesignIn, readingPages, WITHOUT } from './design-on-branch.js';
 import { lookAtApp, type OnPages } from './app-pages.js';
 import { findingsForModel, PAGE_REACH } from './inspect.js';
 import { appFoldersOf, blockers, checksOf, COMMAND, type Counting, countsOn, findStarts, fontsSaid, inventedSaid, names, pagesFor, policyBrief, projectHider, type Proof, proveOnCopy, type Proving, shareOut, shownAsOnMac, standInSaid, startedApp, startsOf, tryCopy, vmSaid } from './on-copy.js';
@@ -148,7 +148,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   // The time a VM is stopped at, as runInVm works it out: a run that fixes gives one more for the project's checks, when it has any.
   const checked = fixing !== undefined && provings.some((p) => p.checked);
   const rows = parts.some((p) => !p.cannot && p.inspector === 'erlang') && provings.some(countsOn);
-  const limit = RUN_MINUTES + (checked ? CHECKS_BUDGET_S / 60 : 0) + (rows ? COUNT_MINUTES + ACCOUNTS_MINUTES : 0);
+  const limit = RUN_MINUTES + (checked ? CHECKS_BUDGET_S / 60 : 0) + (rows ? COUNT_MINUTES + ACCOUNTS_MINUTES : 0) + (measures ? PAGES_MINUTES : 0);
   const vm = vmSaid(provings, limit);
   // Measured on this Mac, or said not to be known: a guessed time would read as a promise.
   const home = ctx.agents?.trimatesHome ?? ctx.inspectors?.trimatesHome;
@@ -284,7 +284,7 @@ const PROOF_WORD = { proved: 'proved', 'not-reproducible': 'not reproducible', '
 function proofFor(p: PartResult): string | undefined {
   if (p.couldntTest || !p.findings.length) return undefined;
   const check = checksNamed([p.inspector]);
-  const say = (f: PartResult['findings'][number]) => (f.proof.state === 'couldnt-test' ? `couldn't test: ${f.proof.reason}` : PROOF_WORD[f.proof.state]);
+  const say = (f: PartResult['findings'][number]) => (f.proof.state === 'couldnt-test' ? `${f.proof.saw ? 'seen on a copy, and not proved' : "couldn't test"}: ${f.proof.reason}` : PROOF_WORD[f.proof.state]);
   const all = new Set(p.findings.map(say));
   if (all.size === 1) {
     const one = [...all][0]!;
@@ -997,6 +997,9 @@ export const startRun: Tool = {
       const light = new Map(proved.counted ? mine.flatMap((f) => ((said) => (said.state === 'not-tried' && said.small && !f.look ? [[f, said.reason] as const] : []))(judgeCount(f, mine, proved.counted!))) : []);
       const erlang = results.get('erlang');
       if (erlang && light.size) results.set('erlang', { ...erlang, findings: erlang.findings.map((f) => (light.has(f) ? { ...f, severity: 'low' as const, message: `${f.message} On a copy of the app, ${light.get(f)!}.` } : f)) });
+      const away = new Map(proved.counted ? mine.flatMap((f) => ((said) => (turnedAway(said) ? [[f, said.reason] as const] : []))(judgeCount(f, mine, proved.counted!))) : []);
+      const now = results.get('erlang');
+      if (now && away.size) results.set('erlang', { ...now, findings: now.findings.map((f) => (away.has(f) ? { ...f, proof: { state: 'couldnt-test' as const, reason: `a running copy of the app turned the requests away: ${away.get(f)!}` } } : f)) });
       if (proved.counted) countedAs(mine.flatMap((f) => ((c) => (c ? [[f, c] as [ProvedFinding, CountProof]] : []))(countProof(f, mine, proved.counted!, whoIn(proved.accounts)))));
     };
     // With no security report only what rows proved has something to be held against.

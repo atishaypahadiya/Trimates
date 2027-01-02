@@ -207,4 +207,7 @@ export function judgeCount(f: Finding, all: Finding[], counted: Counted): CountS
   return told.length === said.length ? { ...told[0]!, on: told.flatMap((s) => s.on) } : none(said.find((s): s is string => typeof s === 'string')!);
 }
 
+// Where the app let none of the counting's requests in, the reason a report stays untested is that, and no other.
+export const turnedAway = (said: CountSaid): boolean => said.state === 'not-tried' && /\b429, too many requests\b/.test(said.reason);
+
 export const behindSignIn = (counted: Counted) => counted.routes.filter((r) => r.signIn).length;

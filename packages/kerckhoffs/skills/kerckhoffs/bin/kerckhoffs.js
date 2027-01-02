@@ -50,6 +50,7 @@ import { gather } from '../lib/app/notes.js';
 import { aside, takeProved, together } from '../lib/quiet.js';
 import { parseTarget, resolveLoopback } from '../lib/live.js';
 import { USAGE, parseArgs } from '../lib/options.js';
+import { notACopy } from '../lib/copy.js';
 import { briefFor } from '../lib/brief.js';
 import { connect, parseDatabaseUrl } from '../lib/pgwire.js';
 import { probe as liveProbe, routeTable } from '../checks/live.js';
@@ -297,6 +298,8 @@ const name = (f, lf) => { const had = f.where.endpoints ?? []; f.where = { ...f.
 const linesOfSeen = (live) => Object.fromEntries([...new Set(live.findings.flatMap((f) => (f.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`)))].filter((at) => live.answersAt.has(at)).map((at) => [at, [...(live.answersAt.get(at) ?? [])]]));
 export function mergeLive(findings, live, answersAt = new Map()) {
   for (const lf of live) {
+    // Not seen from where a caller would be, it confirms nothing that was read.
+    if (lf.kerckhoffs.live.beside) { findings.push(lf); continue; }
     const eps = (lf.where.endpoints ?? []).map((e) => `${e.method} ${e.route}`);
     const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`)))
       ?? (lf.check === 'error-detail' ? findings.find((x) => x.check === lf.check && x.detection.includes('static') && x.where.locations?.some((l) => eps.some((e) => answersAt.get(e)?.has(`${l.file}:${l.line}`)))) : null) : null;
@@ -362,7 +365,11 @@ export async function scanLiveDb(dir, { liveUrl = null, ...opts } = {}) {
 // catalogue reads included, and not only the client's own timeout.
 const LIVE_DB_LIMITS = { statement_timeout: '5s', lock_timeout: '2s' };
 
-async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, requestsOnly = false } = {}) {
+async function scanWithLive(dir, { started = new Date(), only = null, modules = CHECKS, env = process.env, resolver, liveUrl = null, liveDb = false, measured, requestsOnly = false, copy = null, copyAt, interfaces, unfollowed } = {}) {
+  if (copy !== null) {
+    const not = liveUrl === null ? 'it is given without --live' : notACopy(copy, copyAt);
+    if (not) return scan(dir, { started, refuse: `--in-copy: ${not}; nothing was sent` });
+  }
   let t = null;
   if (liveUrl !== null) {
     t = parseTarget(liveUrl);
@@ -394,7 +401,7 @@ async function scanWithLive(dir, { started = new Date(), only = null, modules = 
   try {
     if (d) fromDb = await readDatabase(root, raw, d.target, { brief, only, resolver });
     if (t && !fromDb?.refuse) {
-      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver });
+      const r = await liveProbe(root, { target: t.target, live: brief?.live ?? null, env, only, resolver, copy: copy !== null, ...(interfaces ? { interfaces } : {}), ...(unfollowed ? { unfollowed } : {}) });
       live = { ...r, target: t.target.href, notes: [...briefGaps.map((g) => `live: ${g}`), ...r.notes] };
     }
   } finally { leave(); }
@@ -559,6 +566,9 @@ if (process.argv[1] && invoked()) {
   const usage = (why) => { console.error(USAGE); if (why) console.error(why); process.exit(64); };
   if (!dir || (hasOut && (!out || out.startsWith('--'))) || unknown) usage();
   if (hasLive && parseTarget(liveUrl).usage) usage(parseTarget(liveUrl).usage);
+  const copy = given.has('--in-copy') ? given.get('--in-copy') ?? '' : null;
+  const unfollowed = given.has('--unfollowed-writes') ? given.get('--unfollowed-writes') : undefined;
+  if (given.has('--unfollowed-writes') && (!['leave', 'only'].includes(unfollowed) || copy === null)) usage('--unfollowed-writes takes leave or only, and needs --in-copy');
   const liveDb = given.has('--live-db');
   const requestsOnly = given.has('--requests-only');
   const places = given.has('--places');
@@ -569,12 +579,12 @@ if (process.argv[1] && invoked()) {
   const time = given.has('--time') ? given.get('--time') : null;
   if (time !== null && !(/^\d{2,5}$/.test(time ?? '') && Number(time) >= 10 && Number(time) <= 86400)) usage('--time takes whole seconds, from 10 to 86400');
   // Since the process started, as whoever waits for it counts.
-  if (time !== null) giveTime(Number(time), 0);
+  if (time !== null) giveTime(Number(time), 0, requestsOnly);
   const outProblem = hasOut && unwritable(out);
   if (outProblem) { console.error(`--out ${out}: ${outProblem}`); process.exit(64); }
   const path = out ?? join(ROOT, 'dist', 'reports', basename(resolve(dir)) || 'root', 'report.json');
   let r;
-  try { r = liveDb ? await scanLiveDb(dir, { liveUrl }) : hasLive ? await scanLive(dir, liveUrl, { requestsOnly }) : scan(dir, { places }); } catch (e) { internal(e, 'the scan'); }
+  try { r = liveDb ? await scanLiveDb(dir, { liveUrl, copy, unfollowed }) : hasLive || copy !== null ? await scanWithLive(dir, { liveUrl, copy, requestsOnly, unfollowed }) : scan(dir, { places }); } catch (e) { internal(e, 'the scan'); }
   try { write(path, r); } catch (e) { internal(e, `writing the report to ${relative(process.cwd(), path) || path}`); }
   // Piped into head: it closes early, and the report is already on disk.
   process.stdout.on('error', (e) => (e.code === 'EPIPE' ? process.exit(exitCode(r)) : internal(e, 'writing the output')));

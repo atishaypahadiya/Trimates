@@ -333,6 +333,23 @@ describe("a run's report", () => {
     expect(shown).toContain('seen on a copy that ran without NODE_ENV=production');
   });
 
+  it('puts what a copy showed above what was only read, as seen and never as proved', () => {
+    const reason = "Seen on the copy: GET /out sent the browser to another site. These settings were made up there: A, B. Whether yours stop it, Trimates can't tell.";
+    const part: PartResult = {
+      inspector: 'kerckhoffs',
+      findings: [
+        k({ rule: 'nosniff', severity: 'high', file: 'GET /', proof: { state: 'couldnt-test', reason: 'the login needs a second factor' } }),
+        k({ rule: 'unsafe-url-scheme', severity: 'info', look: 'by-hand', file: 'a.js', line: 3, proof: { state: 'couldnt-test', saw: true, reason } }),
+      ],
+    };
+    const lines = text(reportLines({ parts: [part], plan: { ...PLAN, fix: false } }, 300));
+    const shown = lines.join('\n');
+    expect(lines[0]).toBe('● Kerckhoffs · 1 seen on a copy, not proved · 1 to review');
+    expect(shown.indexOf('Seen on a copy')).toBeLessThan(shown.indexOf('To review'));
+    expect(shown).toContain(reason);
+    expect(shown).not.toMatch(/not tested: Seen|\d problems? proved/);
+  });
+
   it('says why a finding was ruled out, and that one was seen only on the dev server', () => {
     const part: PartResult = {
       inspector: 'kerckhoffs',

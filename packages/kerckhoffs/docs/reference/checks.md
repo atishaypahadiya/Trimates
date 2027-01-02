@@ -1786,7 +1786,7 @@ and Hono and Fastify, whose routes are judged one by one.
 ## checks/live.js
 
 - **Check ids:** `served-dotfiles`, `object-ownership`, `unauthenticated-write`, `mass-assignment`, `client-derived-value`, `input-bounds`, `ssrf`, `csrf`, `csp-missing`, `csp-unsafe`, `frame-ancestors`, `nosniff`, `referrer-policy`, `stack-headers`, `cookie-flags`, `auth-rate-limit`, `limiter-spoofable-key`, `cors-origin`, `error-detail`.
-- **Rule ids in the source:** `SEC-06`, `AUZ-01`, `AUZ-02`, `INP-02`, `INP-03`, `INP-01`, `INJ-06`, `HDR-13`, `HDR-08`, `HDR-11`, `HDR-10`, `HDR-12`, `ERR-01`.
+- **Rule ids in the source:** `SEC-06`, `AUZ-01`, `AUZ-02`, `INP-02`, `INP-03`, `INP-01`, `INJ-06`, `HDR-13`, `HDR-08`, `HDR-11`, `ERR-01`, `HDR-10`, `HDR-12`.
 - **Severity values in the source:** `error`, `warning`, `info`.
 - **Mode:** only with `--live`.
 
@@ -1799,7 +1799,8 @@ observed by sending requests to the owner's app running on loopback
 (lib/live.js). Every finding carries detection ["live"] and the requests
 that show it (kerckhoffs.live), never bodies, cookies or tokens.
 
-Requests are non-destructive: reads; writes only to ids that do not exist
+Only a throwaway copy gets a request that can change something; any other
+address is only looked at (lib/live.js). There, writes only to ids that do not exist
 (kerckhoffs-probe-0), or creating records as test account a through the
 brief's example requests; nothing is ever sent that would change a record
 the probe did not create. Routes come from the static route table

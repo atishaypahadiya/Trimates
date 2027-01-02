@@ -148,6 +148,16 @@ Named numeric constants in the command and the shared readers (`bin/`, `lib/`, `
 | `DEEP` | `8` |  |
 | `MANY` | `5000` |  |
 
+## lib/pace.js
+
+| Constant | Value | Comment in the source |
+|---|---|---|
+| `EACH` | `65000` (`65_000`) | The longest single wait, in ms: a limit that is counted by the minute. |
+| `ALL` | `120000` (`120_000`) | All the waits of one run together, in ms. |
+| `MINUTE` | `61000` (`61_000`) | Where the app refused and named no time. |
+| `SPARE` | `300` | A time in whole seconds can end a little before the app lets go. |
+| `DAY` | `86400` (`86_400`) | A reset of more seconds than a day is the second of the clock it ends at. |
+
 ## lib/package-use.js
 
 | Constant | Value | Comment in the source |

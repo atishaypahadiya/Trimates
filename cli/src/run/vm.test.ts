@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { type AddressInfo, connect } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TOKEN, type Way } from './look-door.js';
-import { findLimactl, kerckhoffsTool, LAUNCHER, runInVm, vmUnavailable } from './vm.js';
+import { findLimactl, kerckhoffsTool, LAUNCHER, PROBE_SECONDS, runInVm, vmUnavailable } from './vm.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'trimates-vm-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -36,6 +36,13 @@ describe('running a copy in the VM', () => {
   it("hands back whether the app started, the probe's exit and its report", async () => {
     expect(await run(`echo '${RUN(',"phases":[{"name":"start","ms":5},{"name":"probe","ms":610200}]')}' > "$out/run.json"`)).toEqual({ appStarted: true, probeExit: 1, probeMs: 610_200 });
     expect(await run(`echo '${RUN()}' > "$out/run.json"; echo '{"schema":"report/1"}' > "$out/probe.json"`)).toEqual({ appStarted: true, probeExit: 1, report: '{"schema":"report/1"}\n' });
+  });
+
+  it('joins what was asked last into the one report it hands back', async () => {
+    const late = 'its code could not be followed, so a write to it is asked last, after everything else';
+    const of = (outcome: string, reason?: string) => JSON.stringify({ schema: 'report/1', status: 'complete', findings: [], kerckhoffs: { live: { requests: 1, notes: [], probed: [{ check: 'csrf', method: 'POST', route: '/a/:id', outcome, ...(reason ? { reason } : {}) }] } } });
+    const r = await run(`echo '${RUN()}' > "$out/run.json"; echo '${of('skipped', late)}' > "$out/probe.json"; echo '${of('not-seen')}' > "$out/last.json"`);
+    expect(JSON.parse((r as { report: string }).report).kerckhoffs.live.probed).toEqual([{ check: 'csrf', method: 'POST', route: '/a/:id', outcome: 'not-seen' }]);
   });
 
   it("reads from the VM's record that a build had answers in place of Google Fonts", async () => {
@@ -110,7 +117,7 @@ describe('running a copy in the VM', () => {
 
   it('writes the recipe it was given, with the probe as Kerckhoffs on the copy and its address', async () => {
     await run(`echo '${RUN()}' > "$out/run.json"; echo null > "$out/probe.json"`);
-    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: ['/'], egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only'] });
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8'))).toEqual({ sha: 'a'.repeat(40), dir: '', start: 'npm start', port: 3000, ready: ['/'], egress: ['registry.npmjs.org'], env: {}, probe: ['bin/kerckhoffs.js', '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only', '--time', '570'] });
   });
 
   it("gives the VM the project's own checks with their time, and reads back only whether each ran and passed", async () => {
@@ -373,6 +380,10 @@ describe('reading the pages of the app in the VM', () => {
 });
 
 describe('whether a copy can be run here', () => {
+  it('has the live check stop by itself before the VM ends it', () => {
+    const end = /timeout --kill-after=10 (\d+) env [^\n]*\/opt\/vmrun\/tool\//.exec(readFileSync(new URL('../../vmrun/guest/guest.sh', import.meta.url), 'utf8'))?.[1];
+    expect(Number(end)).toBeGreaterThanOrEqual(PROBE_SECONDS + 20);
+  });
   it('needs a Mac with Apple silicon and Lima', () => {
     expect(vmUnavailable({ PATH: '/usr/bin' }, [], 'linux', 'x64')).toMatch(/Apple silicon only/);
     expect(vmUnavailable({ PATH: '/nowhere' }, [], 'darwin', 'arm64')).toMatch(/Lima is not installed/);

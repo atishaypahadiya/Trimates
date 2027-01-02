@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { AccountsInput } from './accounts.js';
 import type { ControlInput } from './control.js';
 import type { CountInput } from './count.js';
+import { joinLast } from './last-writes.js';
 import type { PlansInput } from './plan.js';
 import { type CheckResult, readCheckResults } from './project-checks.js';
 import { gitHubLeftSaid, gitHubPrivateSaid } from './github-deps.js';
@@ -21,7 +22,7 @@ import { ANSI, errorLine, lastLines, logLines } from '../../vmrun/guest/reasons.
 export const LAUNCHER = fileURLToPath(new URL('../../vmrun/host/launch.sh', import.meta.url));
 // The app listens here inside the VM, told by PORT; nothing outside the VM can reach it.
 export const APP_PORT = 3000;
-export const RUN_MINUTES = 25;
+export const RUN_MINUTES = 30;
 const RUN_TIMEOUT_MS = RUN_MINUTES * 60_000;
 const PLANS_MS = 10 * 60_000;
 // A build, which the VM ends after five minutes, and a start.
@@ -32,7 +33,7 @@ export const COUNT_MINUTES = 10;
 const COUNT_MS = COUNT_MINUTES * 60_000;
 const KILL_GRACE_MS = 30_000;
 // The VM stays up this much longer than its pages may be read, so that the Mac is the one that ends it.
-const HOLD_MORE_S = 30;
+export const HOLD_MORE_S = 30;
 const MAX_JSON = 5 * 1024 * 1024;
 
 // vm: the VM the run made, and whether Lima no longer lists it once the runner has ended.
@@ -297,6 +298,8 @@ function installLast(lines: string[], code: number | null, recipe: AppRecipe): W
   if (Object.hasOwn(CODES_SAID, last)) return why(`${CODES_SAID[last]} (${last})`);
   return why(`it stopped with ${KNOWN_CODES.has(last) || /^YN\d{4}$/.test(last) ? last : 'an error code Trimates does not know'}; ${itself}`, tail);
 }
+// guest.sh ends the live check after 600 s, and its report with it: it stops by itself before, and names what is left.
+export const PROBE_SECONDS = 570;
 const KNOWN_CODES = new Set([
   'E401', 'E403', 'E404', 'E500', 'EACCES', 'EAI_AGAIN', 'EBADENGINE', 'EBADPLATFORM', 'ECONNREFUSED', 'ECONNRESET', 'EEXIST', 'EINTEGRITY', 'EJSONPARSE', 'ELIFECYCLE', 'ENOENT', 'ENOSPC', 'ENOTFOUND', 'ENOTSUP', 'ENOVERSIONS', 'EOVERRIDE', 'EPERM', 'ETARGET', 'ETIMEDOUT', 'EUSAGE',
   'ERR_PNPM_FETCH_404', 'ERR_PNPM_FETCH_401', 'ERR_PNPM_FETCH_403', 'ERR_PNPM_LOCKFILE_CONFIG_MISMATCH', 'ERR_PNPM_NO_MATCHING_VERSION', 'ERR_PNPM_PEER_DEP_ISSUES', 'ERR_PNPM_UNSUPPORTED_ENGINE', 'ERR_PNPM_WORKSPACE_PKG_NOT_FOUND', 'ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL', 'ERR_PNPM_LIFECYCLE', 'ERR_PNPM_META_FETCH_FAIL', 'ERR_PNPM_ENOENT',
@@ -434,7 +437,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.log ? { log: true } : {}),
       ...(r.look ? { hold: r.look.seconds + HOLD_MORE_S } : {}),
       ...(r.look?.tries?.length ? { tries: r.look.tries } : {}),
-      probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only'],
+      probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}', '--requests-only', '--time', String(PROBE_SECONDS)],
       ...(r.control ? { control: r.control } : {}),
       ...(r.carry?.routes.length ? { carry: r.carry } : {}),
       ...(r.plans?.plans.length ? { plans: r.plans } : {}),
@@ -568,7 +571,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (wall?.holds !== true) return done({ error: 'the VM says its wall did not hold', stage: 'wall' });
       const probeExit = Number.isInteger(parsed.probeExit) ? (parsed.probeExit as number) : null;
       const took = (Array.isArray(parsed.phases) ? parsed.phases : []).find((p: unknown) => (p as { name?: unknown } | null)?.name === 'probe') as { ms?: unknown } | undefined;
-      const report = readOut(join(r.out, 'probe.json'));
+      const report = joinLast(readOut(join(r.out, 'probe.json')), readOut(join(r.out, 'last.json')));
       const control = readOut(join(r.out, 'control.json'));
       const addresses = readOut(join(r.out, 'addresses.json'));
       const plans = readOut(join(r.out, 'plans.json'));

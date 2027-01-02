@@ -78,6 +78,14 @@ describe('a run record', () => {
     expect((readRecord(home, 'abcdefgh') as RunRecord).findings.map((f) => f.fix?.checked)).toEqual([{ routes: [], answers: [], measured }, undefined, undefined]);
   });
 
+  it('keeps that a copy showed it, and every setting that was made up there, however many', () => {
+    const home = temp();
+    const names = Array.from({ length: 60 }, (_, i) => `SETTING_NUMBER_${i}`);
+    const proof = { state: 'couldnt-test' as const, saw: true as const, reason: `Seen on the copy: GET /a sent the browser to another site. These settings were made up there: ${names.join(', ')}. Whether yours stop it, Trimates can't tell.` };
+    expect(writeRecord(home, base({ findings: [{ ...base().findings[2]!, proof }] }), {})).toBeUndefined();
+    expect((readRecord(home, 'abcdefgh') as RunRecord).findings[0]!.proof).toEqual(proof);
+  });
+
   it('is written whole, through a temporary file, readable only by the user, and with no key in it', () => {
     const home = temp();
     const key = 'plain-looking-value-from-the-environment';

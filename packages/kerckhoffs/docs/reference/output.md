@@ -183,6 +183,7 @@ The kerckhoffs object of a finding/1 written by Kerckhoffs. Never holds a secret
 | `live.requests[].as` | `"anonymous"`, `"a"`, `"b"` | yes |  |
 | `live.requests[].status` | `integer` | yes |  |
 | `live.requests[].header` | `string` | no | A request header the probe set to show the defect, name and value, such as Origin: `http://kerckhoffs-probe.invalid.` |
+| `live.beside` | `"own"`, `"last"`, `"unknown"` | no | For limiter-spoofable-key with --in-copy, when asking again from another address of the machine did not show the same. own: the app believes X-Forwarded-For only from its own machine. last: the app listens only on its own machine, and takes the last address in the header, or the last that is not its own machine's, which a proxy there adds. unknown: it could not be told. A finding with any of these was not seen from where a caller would be. |
 | `live.timing` | `object` | no | For a verdict read from timing (auth-rate-limit, when no 429, Retry-After on a refusal or falling RateLimit-Remaining was seen). control: the GET path sent as a control, once before the probe's first attempt (controlFirst, its time) and once after each round's burst, or null when none could be used; baseline: with a control, the probe's first attempt less controlFirst. Each round: its first attempt, the median of its burst's last five attempts, with a control that round's control time and the last-five median less it (net), all in ms, and whether the round slowed. |
 | `live.timing.control` | `string or null` | yes |  |
 | `live.timing.controlFirst` | `number` | no |  |

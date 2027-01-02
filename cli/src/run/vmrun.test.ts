@@ -52,7 +52,22 @@ describe("the proving VM's settings", () => {
     expect(guest.indexOf('phase addresses shipped_addresses')).toBeLessThan(guest.indexOf('egress_report\n}'));
     const launch = read('host/launch.sh');
     expect(launch).toMatch(/^guest install -m 0644 \/opt\/vmrun\/in\/addresses\.mjs \/opt\/vmrun\/addresses\.mjs$/m);
-    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json count\.json accounts\.json; do$/m);
+    expect(launch).toMatch(/^for f in run\.json probe\.json egress\.json control\.json addresses\.json plans\.json count\.json accounts\.json last\.json; do$/m);
+  });
+
+  it('asks the writes nothing could follow after all else that asks the app, in a call of their own, and only where some are left', () => {
+    const guest = read('guest/guest.sh');
+    expect(guest).toContain('args+=(--in-copy "$word" --unfollowed-writes leave)');
+    expect(guest).toContain('late+=(--in-copy "$word" --unfollowed-writes only)');
+    const at = guest.indexOf('/opt/vmrun/tool/"${late[@]}"');
+    for (const before of ['/opt/vmrun/tool/"${args[@]}"', '/opt/vmrun/control.mjs more', '/opt/vmrun/control.mjs sizes', '/opt/vmrun/count.mjs "$live.own"']) expect(guest.indexOf(before)).toBeLessThan(at);
+    expect(at).toBeLessThan(guest.indexOf('systemctl stop trimates-app 2>/dev/null || true\n  # They judge a fix'));
+    // The reason Kerckhoffs gives such a row, word for word, here and where the two reports are joined.
+    const why = 'so a write to it is asked last, after everything else';
+    expect(guest).toContain(why);
+    expect(readFileSync(new URL('../../../packages/kerckhoffs/checks/live.js', import.meta.url), 'utf8')).toContain(why);
+    expect(readFileSync(new URL('./last-writes.ts', import.meta.url), 'utf8')).toContain(why);
+    expect(guest).toContain('hidden_json /srv/probe/last.json "$OUT/last.json"');
   });
 
   it('tries claims last, as the probe’s user, when the outside is long shut, and never beside a fix', () => {
@@ -334,6 +349,15 @@ describe("the proving VM's settings", () => {
     const line = `if [[ $ready == true && $(recipe '.hold // 0') != 0 && $port == $(recipe .port) ]]; then phase hold stay_up; fi`;
     expect(run.indexOf(line)).toBeGreaterThan(run.indexOf('phase canary canary'));
     expect(run.indexOf(line)).toBeLessThan(run.indexOf('echo "guest: stage probe" >&2'));
+    // The pages of a changed app would be measured otherwise: the trying of edits, all that is asked, and the last writes.
+    const order = [line, 'phase tries try_edits', 'phase carry-new', '"$control_mode" "$live"', '/opt/vmrun/accounts.mjs', '/opt/vmrun/tool/"${args[@]}"', '/opt/vmrun/count.mjs', '/opt/vmrun/tool/"${late[@]}"'].map((s) => run.indexOf(s));
+    expect(Math.min(...order)).toBeGreaterThan(0);
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+    // A VM that tries edits has its pages read again for each, so the security check is never asked there, nor its last writes.
+    const sending = run.indexOf('if [[ $ready == true && $sorting != true ]]; then');
+    expect(sending).toBeGreaterThan(order[1]!);
+    expect(sending).toBeLessThan(order[2]!);
+    expect(run.slice(sending, order[7]).match(/^  fi$/m)).toBeNull();
     const body = guest.match(/^stay_up\(\) \{\n[\s\S]*?\n\}/m)![0];
     const at = mkdtempSync(join(tmpdir(), 'trimates-hold-'));
     const go = (hold: number, before: string) => {

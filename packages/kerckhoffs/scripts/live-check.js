@@ -29,6 +29,11 @@ const WORK = join(ROOT, 'dist', 'live');
 const MARK = 'KERCKHOFFS_FIXTURE_NOT_A_KEY';
 const spec = JSON.parse(readFileSync(join(ROOT, 'fixtures', pair, 'defects.json'), 'utf8'));
 
+// The servers are started for this alone and stopped after, so they stand for a copy. The launcher's word cannot be left
+// where it belongs without root, so the check of it reads this one.
+const WORD = 'a'.repeat(32);
+// Each server answers on ::1 too (second-door.js).
+const COPY = { interfaces: () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }), copy: WORD, copyAt: { at: '/copy/word', uid: 1000, read: () => WORD, stat: (f) => ({ uid: 0, mode: 0o440, isFile: () => f === '/copy/word', isDirectory: () => f === '/copy' }) } };
 // The fixture accounts, in the variables kerckhoffs.brief.json names.
 export const LIVE_ENV = {
   KERCKHOFFS_LIVE_A_EMAIL: 'alice@example.test', KERCKHOFFS_LIVE_A_PASSWORD: 'fixture-password-a',
@@ -60,7 +65,7 @@ if (mode === 'prepare') {
   for (const [twin, port] of [['vulnerable', ports[0]], ['clean', ports[1]]]) {
     if (!/^\d+$/.test(port ?? '')) { console.error(`live-check: no port for the ${twin} twin`); process.exit(64); }
     const held = FOLLOWED.includes(pair) ? await rows(port) : null;
-    const r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV, measured: false });
+    const r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV, measured: false, ...COPY });
     if (held !== null && held !== await rows(port)) problems.push(`${twin}: the probe changed what the app keeps`);
     if (FOLLOWED.includes(pair)) problems.push(...apart(r).map((p) => `${twin}: ${p}`));
     write(join(WORK, `${twin}-report.json`), r);
@@ -76,7 +81,7 @@ if (mode === 'prepare') {
   // Control: the vulnerable twin again, with the account variables unset.
   // What needs a signed-in caller is not run, and the notes say why.
   {
-    const r = await scanLive(join(WORK, 'vulnerable'), `http://127.0.0.1:${ports[0]}`, { only: ['object-ownership', 'mass-assignment', 'csrf'], env: {} });
+    const r = await scanLive(join(WORK, 'vulnerable'), `http://127.0.0.1:${ports[0]}`, { only: ['object-ownership', 'mass-assignment', 'csrf'], env: {}, ...COPY });
     const live = r.findings.filter((f) => f.detection.includes('live'));
     const said = (r.kerckhoffs?.live?.notes ?? []).filter((n) => /could not sign in \(KERCKHOFFS_LIVE_[AB]_EMAIL is not set\)/.test(n)).length;
     const holds = live.length === 0 && said === 2;
@@ -103,7 +108,7 @@ if (mode === 'prepare') {
     if (!/^\d+$/.test(port ?? '')) { console.error(`live-check: no port for the hostile ${twin} twin`); process.exit(64); }
     const t0 = Date.now();
     let r;
-    try { r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV, measured: false }); } catch (e) { problems.push(`hostile ${twin}: the scan threw (${e.message})`); continue; }
+    try { r = await scanLive(join(WORK, twin), `http://127.0.0.1:${port}`, { only: spec.checks, env: LIVE_ENV, measured: false, ...COPY }); } catch (e) { problems.push(`hostile ${twin}: the scan threw (${e.message})`); continue; }
     write(join(WORK, `${twin}-hostile-report.json`), r);
     const plain = JSON.parse(readFileSync(join(WORK, `${twin}-report.json`), 'utf8'));
     const reason = r.reason ?? '';

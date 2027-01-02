@@ -12,7 +12,7 @@ import { TOKEN } from '../run/look-door.js';
 import { probeRows } from '../run/live-proof.js';
 import { judgeChecks } from '../run/project-checks.js';
 import { applyReady, type Before } from '../run/ready.js';
-import type { VmRequest } from '../run/vm.js';
+import { HOLD_MORE_S, type VmRequest } from '../run/vm.js';
 import type { FixState, ProvedFinding, RunWorktree } from '../run/types.js';
 import { changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, rebuildRunWorktree } from '../run/worktree.js';
 import type { OnPages } from './app-pages.js';
@@ -34,6 +34,7 @@ const seenIn = (rows: ReturnType<typeof probeRows>['rows']) => new Set(rows.filt
 // Time for the browser to start and stop, beyond what Itten may take.
 const LOOK_MORE_S = 30;
 const ALLOWANCE_MOST_S = 90;
+export const PAGES_MINUTES = Math.ceil((LOOK_SECONDS + LOOK_MORE_S + HOLD_MORE_S) / 60);
 
 export type DesignToPut = {
   // The findings with ready edits, and the pages of the running app they were found on.

@@ -206,6 +206,7 @@
             }
           }
         },
+        "beside": { "enum": ["own", "last", "unknown"], "description": "For limiter-spoofable-key with --in-copy, when asking again from another address of the machine did not show the same. own: the app believes X-Forwarded-For only from its own machine. last: the app listens only on its own machine, and takes the last address in the header, or the last that is not its own machine's, which a proxy there adds. unknown: it could not be told. A finding with any of these was not seen from where a caller would be." },
         "timing": {
           "type": "object",
           "additionalProperties": false,

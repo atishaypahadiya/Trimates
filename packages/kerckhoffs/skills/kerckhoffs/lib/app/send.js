@@ -5,7 +5,7 @@
 
 import { costs } from '../../checks/rate-limits.js';
 import { HARMLESS, specOf } from './known.js';
-import { authAt, dataOp, find, found, limiterCalls, operations, ownWrites, placed } from './judge.js';
+import { authAt, dataOp, find, found, hasInput, limiterCalls, operations, ownWrites, placed } from './judge.js';
 import { segments } from './paths.js';
 import { alts, isStr, settled } from './values.js';
 
@@ -95,17 +95,60 @@ const holdsRow = (f, named) => { const n = found(f); return n ? isRow(n, named) 
 const parsed = (w) => w.src?.in === 'body' && (w.src.parsed || w.src.header);
 const strictly = (v) => !!find(v, parsed) && !find(v, (w) => w.k === 'any' && w.alts.some((a) => find(a.v, parsed)));
 
+// What holds nothing back in a copy that is thrown away (lib/copy.js), and
+// does on a server that somebody runs. A look at a file:
+const LOOKS = /^(?:exists|stat|lstat|access|readFile|readdir|realpath)(?:Sync)?$/;
+const onlyLooks = (v) => /^(?:node:)?fs(?:\/promises)?$/.test(specOf(v) ?? '') && LOOKS.test(v.name ?? '');
+// The app's default settings, whose row was just looked for and is not there
+// yet. Nothing in it is the caller's, and any other table's row holds back:
+// poll_options are the app's data, and user_preferences somebody's.
+const SETTINGS = /^(?!(?:user|account|member|customer|client|person|people)s?_?[a-z])(?:\w*(?:settings?|config(?:uration)?s?|preferences?)|(?:(?:site|app|system|global|wp)_?)?options)$/i;
+// One plain INSERT, every part of it written out here: what is not known to do
+// nothing else, as a function of the database's own, is not one.
+const IDENT = '(?:\\w+|"\\w+"|`\\w+`)';
+const IDENTS = `\\(\\s*${IDENT}(?:\\s*,\\s*${IDENT})*\\s*\\)`;
+const LITERAL = "(?:null|true|false|default|current_timestamp|[-+]?\\d+(?:\\.\\d+)?|'(?:[^'\\\\]|'')*'|\\$\\d+|\\?\\d*|[:@]\\w+|(?:now|gen_random_uuid|uuid|unixepoch)\\(\\s*\\)|datetime\\(\\s*'now'\\s*\\))(?:::\\w+)?";
+const LITERALS = `\\(\\s*${LITERAL}(?:\\s*,\\s*${LITERAL})*\\s*\\)`;
+const ONE_INSERT = new RegExp(`^\\s*insert\\s+(?:(?:or\\s+)?ignore\\s+)?into\\s+${IDENT}(?:\\.${IDENT})?\\s*(?:${IDENTS}\\s*)?values\\s*${LITERALS}(?:\\s*,\\s*${LITERALS})*\\s*(?:on\\s+conflict\\s*(?:${IDENTS}\\s*)?do\\s+nothing\\s*)?;?\\s*$`, 'i');
+// A call within a row is the database's to run where a query builder made it.
+const COMPUTES = /^(?:Date|now|toISOString|getTime|randomUUID|String|Number|Boolean|trim|toLowerCase|toUpperCase|toString)$/;
+const READS_ENV = /^(?:zod|valibot|envalid|dotenv|@t3-oss\/env-\w+|(?:node:)?crypto|nanoid|uuid)$/;
+const foreign = (n) => !!n.tagged || (n.ext ? !READS_ENV.test(n.ext.spec ?? '') : !!n.call && !COMPUTES.test(n.name ?? ''));
+// What a schema read from the app's own environment is a setting, whatever its
+// checks compute: they ran as the app started. A query made in one is none.
+const READS = /^(?:safe)?parse(?:Async)?$/i;
+const isSetting = (v) => {
+  let q = v;
+  while (q?.k === 'x' && !q.call && q.recv) q = settled(q.recv);
+  return q !== v && q?.k === 'x' && !!q.call && READS.test(q.name ?? '') && READS_ENV.test(q.ext?.spec ?? '') && q.args?.length === 1 && !!settled(q.args[0]).env && !find(q, (w) => !!w.tagged);
+};
+// Prisma reads an object within a row as writes to other tables, so a field
+// there must be known to be none.
+const plainField = (v, prisma) => alts(settled(v)).every(({ v: w }) => { const q = settled(w); return q.k === 'c' || q.k === 'x' && (isSetting(q) || !foreign(q) && !find(q, foreign)) && (!prisma || !q.ext && (!q.call || COMPUTES.test(q.name ?? ''))); });
+const declared = (v) => v.k === 'x' && !!v.call && /(?:Table|table|collection|model)$/.test(v.name ?? '');
+function plainRows(op) {
+  const rows = op.rows.map(settled).filter((v) => !declared(v));
+  const prisma = !/^(?:drizzle-orm|knex|kysely)\b/.test(op.spec ?? '');
+  return rows.length > 0 && rows.every((r) => r.k === 'obj' && !r.spread.length && [...r.props.values()].every((v) => plainField(v, prisma)));
+}
+const firstRow = (e, op) => /^(?:insert|create)/i.test(op.verb) && SETTINGS.test(op.table ?? '') && !hasInput(e.v) && !op.links.some((l) => /update|upsert|merge|replace/i.test(l.name ?? '')) && (op.sql ? op.queries?.length === 1 && ONE_INSERT.test(op.sql) : plainRows(op))
+  && [...e.facts].some((f) => {
+    const missing = f.eq ? f.t && f.eq.some(isNothing) ? f.eq.find((v) => !isNothing(v)) : null : !f.t ? f.v : null;
+    return !!missing && !hasInput(missing) && !!find(missing, (w) => { const looked = !!w.call && dataOp(w); return !!looked && !looked.write && looked.table === op.table; });
+  });
+
 // Why a request is not sent to a route, or null. what: 'id' for one with ids
 // that are not there, 'account' for a sign-in as nobody, 'json' for a body
 // that does not parse, 'read' for an ordinary GET, 'post' for a POST that
-// names nothing.
-export function unsafe(trace, what, { signedIn = false } = {}) {
+// names nothing. copy: the app is one that is thrown away after.
+export function unsafe(trace, what, { signedIn = false, copy = false } = {}) {
   const effects = [
     ...ownWrites(trace).map(({ e, op }) => ({ e, op, does: 'it writes' })),
     ...operations(trace).filter(({ op }) => !op).flatMap(({ e }) => { const c = costs(e.v); const other = c ? null : unknownEffect(e.v); return c ? [{ e, does: `it ${c.what}` }] : other && what !== 'read' ? [{ e, does: other, first: e.v.args?.[0] }] : []; }),
   ];
   for (const { e, op, does, first } of effects) {
     if (!signedIn && authAt(trace, e.facts).ok) continue;
+    if (copy && (op ? firstRow(e, op) : onlyLooks(e.v))) continue;
     const named = NAMES[what];
     if (named && op && !MAKES.test(op.verb) && pinned(op, named)) continue;
     if (named && first?.k === 'x' && !first.call && named(first)) continue;
