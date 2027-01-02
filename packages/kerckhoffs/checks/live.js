@@ -240,7 +240,7 @@ const req = (r, extra = {}) => ({ method: r.method, path: r.path, as: r.as, stat
 // The rate-limit probe's request budget: five routes at their most.
 export const RATE_BUDGET = 5 * ROUTE_MOST;
 
-export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET } = {}) {
+export async function probe(root, { target, live = null, env = process.env, only = null, resolver, rateBudget = RATE_BUDGET, copy = false } = {}) {
   const gaps = [];
   const notes = [];
   const out = [];

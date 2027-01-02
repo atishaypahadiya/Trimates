@@ -853,6 +853,14 @@ run_stage() {
       jq -n --arg name accounts --argjson ms "$(( $(now_ms) - afrom ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
       if [[ -s /srv/probe/accounts.json ]]; then hidden_json /srv/probe/accounts.json "$OUT/accounts.json"; fi
     fi
+    # Only who made this copy knows that it is thrown away after, so Kerckhoffs is told by a word that root alone can
+    # have left. Without it the probe asks from the app's own machine alone.
+    if [[ ${args[0]} == bin/kerckhoffs.js && " ${args[*]} " == *" --live "* ]]; then
+      local word; word=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+      install -d -o root -g "$PROBE_USER" -m 2750 /run/trimates
+      (umask 027 && printf '%s' "$word" > /run/trimates/copy) && chown "root:$PROBE_USER" /run/trimates/copy && chmod 0440 /run/trimates/copy
+      args+=(--in-copy "$word")
+    fi
     local from; from=$(now_ms)
     probe_exit=0
     runuser -u "$PROBE_USER" -- timeout --kill-after=10 600 env -i HOME=/srv/probe PATH=/usr/local/bin:/usr/bin:/bin "$HEAP" /usr/local/bin/node /opt/vmrun/tool/"${args[@]}" >&2 || probe_exit=$?
