@@ -132,6 +132,11 @@ describe('after a fix that was only read', () => {
     const beside = { ...second, line: 7 };
     expect(await afterOne(first, [first, beside], [first], () => undefined)).toMatchObject({ state: 'open', reason: RETRY.which });
   });
+  it('tells which is left also where the one to mend is worded otherwise than both readings', async () => {
+    const worded = { ...first, message: 'Said otherwise.' };
+    expect(await afterOne(worded, [first, third], [third])).toMatchObject({ state: 'fixed' });
+    expect(await afterOne(worded, [first, third], [first])).toMatchObject({ state: 'open', reason: RETRY.read });
+  });
 });
 
 const record = (findings: RunRecord['findings']): RunRecord => ({ version: 1, id: 'abcdefgh', folder: '/p', repo: '/p', head: 'a'.repeat(40), inspectors: ['kerckhoffs'], fix: false, phase: 'prove', state: 'stopped', pid: 1, startedAt: '2026-12-20T10:00:00.000Z', updatedAt: '2026-12-20T10:01:00.000Z', proved: true, findings });
@@ -157,6 +162,12 @@ describe('a continued run', () => {
     const r = reuseProof(part([b, a]), back, false) as { part: PartResult; seen: unknown[] };
     expect(r.part.findings.map((f) => [f.routes?.[0], f.proof.state])).toEqual([['GET /b', 'proved'], ['POST /a', 'couldnt-test']]);
     expect(r.seen).toEqual([{ where: ['GET /b'], seen: ['GET /b'] }, undefined]);
+  });
+  it('takes the proof of an older Trimates that said the same in other words, and shows it in the words of now', () => {
+    const now = part(asRead(A, B));
+    const older = now.findings.map((f, i) => ({ ...f, message: `Said otherwise, ${i}.`, ...(i ? { proof: { state: 'proved' as const } } : {}) }));
+    const r = reuseProof(now, record(recordedFindings([{ ...now, findings: older }], () => undefined)), false) as { part: PartResult };
+    expect(r.part.findings.map((f) => [f.routes?.[0], f.proof.state, f.message])).toEqual(now.findings.map((f, i) => [f.routes?.[0], i ? 'proved' : 'couldnt-test', f.message]));
   });
   it('proves again what an older record holds, which did not keep what tells two apart', () => {
     const now = part(asRead(A, B));
