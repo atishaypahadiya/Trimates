@@ -163,6 +163,8 @@ describe('running a copy in the VM', () => {
     expect(await run(`echo '{"appStarted":true}' > "$out/run.json"`)).toEqual({ error: 'the VM wrote a run.json Trimates does not know' });
     expect(await run(`echo 'not json' > "$out/run.json"`)).toEqual({ error: 'the VM wrote no readable run.json' });
     expect(await run('exit 3')).toMatchObject({ stage: 'wall' });
+    expect(await run("echo 'launch: open' >&2; exit 3")).toMatchObject({ stage: 'wall', error: 'the copy could reach the internet or this Mac, so your app was not started in it' });
+    expect(await run("echo 'launch: unsure' >&2; exit 3")).toMatchObject({ stage: 'wall', error: 'nothing showed that the copy was cut off from the internet and this Mac, so your app was not started in it' });
     // Said by the launcher in words for a person, and only by it: a stage of the VM that ends with the same number is not it.
     expect(await run("echo 'launch: creating trimates-x (2 CPUs, 4 GiB)' >&2; echo 'launch: the wall on this Mac: the VM could reach this Mac, so nothing of the project went in' >&2; exit 4")).toMatchObject({ stage: 'wall', error: 'the VM could reach this Mac, so nothing of the project went in' });
     expect(await run("echo 'launch: provision' >&2; exit 4")).toMatchObject({ stage: 'provision' });

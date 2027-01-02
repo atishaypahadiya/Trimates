@@ -207,6 +207,7 @@
     "src/inspectors/design-harm.test.ts",
     "src/ui/setup/no-model.test.tsx",
     "src/run/last-writes.test.ts",
-    "src/run/stands-in.test.ts"
+    "src/run/stands-in.test.ts",
+    "src/run/wall-guest.test.ts"
   ]
 }

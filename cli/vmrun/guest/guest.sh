@@ -808,7 +808,9 @@ canary() {
   done
   jq -n --argjson probes "$out" --argjson asked "$n" --argjson sudo "$sudo_ok" --argjson nft "$nft_ok" --argjson users "$users_ok" \
     '{ probes: $probes, unprivilegedHasSudo: $sudo, unprivilegedReadsFirewall: $nft, holds: (($probes | length) == $asked and ($probes | all(.result == "blocked")) and ($sudo | not) and ($nft | not) and $users) }' > "$OUT/.canary"
-  jq -e .holds "$OUT/.canary" >/dev/null || { echo "guest: the wall does not hold; not starting the app" >&2; jq . "$OUT/.canary" >&2; return 3; }
+  jq -e .holds "$OUT/.canary" >/dev/null || { echo "guest: the wall does not hold; not starting the app" >&2; jq . "$OUT/.canary" >&2
+    if jq -e '.probes | any(.result == "reached")' "$OUT/.canary" >/dev/null; then echo "guest: stage open" >&2; else echo "guest: stage unsure" >&2; fi
+    return 3; }
 }
 
 # Which processes answer on the app's port: every TCP socket listening in the VM, and for each one held by a
