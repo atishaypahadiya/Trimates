@@ -473,6 +473,60 @@ for (const [check, name, files, want] of [
   if (!good) failed++;
 }
 
+// A function of the project that looks at the host is named where its answer decides; one that cannot hold the request back is not.
+{
+  const fetched = (check, url = 'u.href', pre = 'const u = new URL(req.query.to);') => `app.get('/go', async (req, res) => { ${pre} ${check} res.json(await (await fetch(${url})).json()); });`;
+  const orRefuse = (c) => `if (!${c}) return res.status(400).end();`;
+  const ALLOWED = "function isAllowedHost(u) { return u.hostname === 'reeds.example'; }\n";
+  const places = {
+    inline: [fetched(orRefuse("(u.hostname === 'reeds.example')"))],
+    helper: [ALLOWED + fetched(orRefuse('isAllowedHost(u)'))],
+    helperFetchU: [ALLOWED + fetched(orRefuse('isAllowedHost(u)'), 'u')],
+    hostname: ["const isAllowedHost = (h) => h === 'reeds.example';\n" + fetched(orRefuse('isAllowedHost(u.hostname)'))],
+    set: ["const HOSTS = new Set(['reeds.example']);\nconst ok = (u) => HOSTS.has(u.hostname);\n" + fetched(orRefuse('ok(u)'))],
+    env: ["const ok = (u) => u.hostname === process.env.PARTNER;\n" + fetched(orRefuse('ok(u)'))],
+    imported: ["import { ok } from './hosts.js';\n" + fetched(orRefuse('ok(u)')), { 'hosts.js': "export const ok = (u) => u.hostname === 'reeds.example';\n" }],
+    throws: ["function must(u) { if (u.hostname !== 'reeds.example') throw new Error('no'); }\n" + fetched('must(u);')],
+    twinAlwaysTrue: ["function ok(u) { if (u.hostname === 'reeds.example') console.log('partner'); return true; }\n" + fetched(orRefuse('ok(u)'))],
+    twinUnused: [ALLOWED + fetched('isAllowedHost(u);')],
+    twinProtocol: ["const ok = (u) => u.protocol === 'https:';\n" + fetched(orRefuse('ok(u)'))],
+    twinOther: [ALLOWED + fetched(orRefuse('isAllowedHost(new URL(req.query.back))'))],
+    twinAfter: [ALLOWED + "app.get('/go', async (req, res) => { const u = new URL(req.query.to); const r = await fetch(u.href); if (!isAllowedHost(u)) return res.end(); res.json(await r.json()); });"],
+    twinLog: [ALLOWED + fetched('if (!isAllowedHost(u)) console.warn(u.hostname);')],
+    kept: [ALLOWED + fetched('const fine = isAllowedHost(u); if (!fine) return res.end();')],
+    holding: [ALLOWED + "app.get('/go', async (req, res) => { const u = new URL(req.query.to); if (isAllowedHost(u)) { return res.json(await (await fetch(u.href)).json()); } res.end(); });"],
+    direct: ["function ok(to) { return new URL(to).hostname === 'reeds.example'; }\n" + fetched(orRefuse('ok(req.query.to)'), 'req.query.to', '')],
+    method: ["const hosts = { ok(u) { return u.hostname === 'reeds.example'; } };\n" + fetched(orRefuse('hosts.ok(u)'))],
+    awaited: ["async function ok(u) { return u.hostname === 'reeds.example'; }\n" + fetched(orRefuse('(await ok(u))'))],
+    manual: [ALLOWED + fetched(orRefuse('isAllowedHost(u)'), "u.href, { redirect: 'manual' }")],
+    twinSelf: ["const ok = (u) => u.hostname === u.hostname;\n" + fetched('ok(u); if (!u) return res.end();')],
+    twinRewritten: [ALLOWED + fetched(orRefuse('isAllowedHost(u)') + ' u.hostname = req.query.host;')],
+    twinRemade: [ALLOWED + fetched(orRefuse('isAllowedHost(u)') + ' u = new URL(req.query.back);', 'u.href', 'let u = new URL(req.query.to);')],
+    twinPath: ["const ok = (u) => u.pathname === '/feed' && u.hostname;\n" + fetched(orRefuse('ok(u)'))],
+    twinPort: ["const ok = (port) => port === '443';\n" + fetched(orRefuse('ok(u.port)'))],
+    twinPackage: ["import { ok } from 'hosts';\n" + fetched(orRefuse('ok(u)'))],
+    twinPrint: ["function seen(u) { if (u.hostname === 'reeds.example') console.log(1); }\n" + fetched('seen(u);')],
+    chosen: [ALLOWED + fetched("const to = isAllowedHost(u) ? u.href : 'https://reeds.example';", 'to')],
+    chosenInPlace: [ALLOWED + fetched('', "isAllowedHost(u) ? u.href : 'https://reeds.example'")],
+    chosenOfTwo: [ALLOWED + fetched("const to = u.port || !isAllowedHost(u) ? 'https://reeds.example' : u.href;", 'to')],
+    twinChosenElse: [ALLOWED + fetched("const note = isAllowedHost(u) ? 'ours' : 'theirs'; console.log(note);")],
+    twinChosenSame: [ALLOWED + fetched("const to = isAllowedHost(u) ? u.href : u.href;", 'to')],
+    twinChosenBoth: [ALLOWED + fetched("const to = isAllowedHost(u) ? u.href : req.query.to;", 'to')],
+    none: [fetched('')],
+  };
+  const named = ['helper', 'helperFetchU', 'hostname', 'set', 'env', 'imported', 'throws', 'twinAlwaysTrue', 'kept', 'holding', 'direct', 'method', 'awaited', 'manual', 'chosen', 'chosenInPlace', 'chosenOfTwo'];
+  for (const [name, [code, more = {}]] of Object.entries(places)) {
+    const root = join(TMP, `host-${name}`);
+    for (const [f, text] of Object.entries({ 'package.json': '{"name":"a","type":"module","dependencies":{"express":"5.0.0"}}', 'server.js': `import express from 'express';\nconst app = express();\n${code}\napp.listen(3000);\n`, ...more })) { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), text); }
+    const got = scan(root, { only: ['ssrf'] }).findings.filter((f) => f.check === 'ssrf');
+    const want = name === 'inline' ? /\(fetch, server\.js:3\) with redirects followed\. A host that passes the check/ : !named.includes(name) ? /with no check of the host or the address it resolves to and redirects followed\. Anyone can make/
+      : name === 'manual' ? /with its host looked at in isAllowedHost\(\) \(server\.js:3\), where it was not followed whether a wrong one is refused\. If a wrong host gets past that, anyone can make/ : /its host looked at in \w+\(\) \((?:server|hosts)\.js:\d\), where it was not followed whether a wrong one is refused\. If a wrong host gets past that, or one it lets through sends the request on, anyone can make/;
+    const good = got.length === 1 && got[0].severity === 'error' && want.test(got[0].message);
+    console.log(`${good ? 'PASS' : 'FAIL'}  ssrf: a host looked at in a function: ${name}${good ? '' : `  (${got.map((f) => `${f.severity} ${f.message}`).join(' | ') || 'nothing'})`}`);
+    if (!good) failed++;
+  }
+}
+
 rmSync(TMP, { recursive: true, force: true });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

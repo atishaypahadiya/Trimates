@@ -1,3 +1,4 @@
+import { printOf, tellApart } from './print.js';
 import { type Finding, type Severity } from './types.js';
 
 // report/1 and finding/1: the one format Itten, Kerckhoffs and Erlang all write, defined by Itten's schemas
@@ -65,7 +66,8 @@ export function readFinding(v: unknown, shape?: Shape): Finding | undefined {
   const place = placeOf(f.where);
   if (!rule || !severity || !message || !place) return undefined;
   const routes = routesOf(f.where, place.file);
-  const read = { rule, severity, ...place, message, ...(routes.length ? { routes } : {}) };
+  const print = printOf(f.fingerprint);
+  const read = { rule, severity, ...place, ...(print ? { print } : {}), message, ...(routes.length ? { routes } : {}) };
   return shape ? shape(f, read) : read;
 }
 
@@ -80,9 +82,9 @@ function apart(v: unknown): unknown[] {
   return [
     { ...f, message: f.message.replace(/ (?:The same is so at \d+ more places?: |The table has \d+ more advisor(?:y|ies) for the same pin: |The table also covers )[^]*$/, ''), [f.specialist as string]: own },
     ...(same as unknown[]).slice(0, MAX_PLACES).map((x) => {
-      const { message, locations, endpoints, fix } = (x ?? {}) as Record<string, unknown>;
+      const { fingerprint, message, locations, endpoints, fix } = (x ?? {}) as Record<string, unknown>;
       const { fix: _, ...rest } = own;
-      return { ...f, message, where: { locations, ...(endpoints ? { endpoints } : {}) }, [f.specialist as string]: { ...rest, ...(fix ? { fix } : {}) } };
+      return { ...f, fingerprint, message, where: { locations, ...(endpoints ? { endpoints } : {}) }, [f.specialist as string]: { ...rest, ...(fix ? { fix } : {}) } };
     }),
   ];
 }
@@ -111,7 +113,7 @@ export function readReport(json: string, shape?: Shape): Report | { error: strin
       else unread++;
     }
   }
-  return { status: o.status, ...(text(whyOnce(o.reason)) ? { reason: text(whyOnce(o.reason))! } : {}), findings, unread };
+  return { status: o.status, ...(text(whyOnce(o.reason)) ? { reason: text(whyOnce(o.reason))! } : {}), findings: tellApart(findings), unread };
 }
 
 // The line a specialist prints per finding: severity padded, check, file:line, message, two spaces between.

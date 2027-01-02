@@ -36,6 +36,7 @@ import { applyReady, readBeside } from '../run/ready.js';
 import { answerUnseen, withoutAsked } from '../run/unasked.js';
 import { comparedText, recordBranch } from '../run/merge.js';
 import { partResult, STATIC_REASON } from '../run/proof.js';
+import { oneOf, withFixes } from '../run/one-of.js';
 import { findingKey, type FindingTrail, recordedFindings, reuseProof, type RecordChange, RUN_ID, RUNNING, type RunRecord, toContinue, writeRecord } from '../run/record.js';
 import { type SavedRecipe, saveRecipes } from '../run/recipe-saved.js';
 import { saveStartCommand, saveStartCommands } from '../run/recipe.js';
@@ -43,7 +44,7 @@ import { committedGaps, gitIdentity, probeRepo } from '../run/repo.js';
 import { FIX_PHASES, type LivePart, type PartResult, type Phase, PHASES, type ProvedFinding, type RunPart, type RunPlan, type RunWorktree } from '../run/types.js';
 import { ACCOUNTS_MINUTES, COUNT_MINUTES, RUN_MINUTES } from '../run/vm.js';
 import { browserFolder, CHECKS_BUDGET_S, checksKey, judgeChecks, projectChecks } from '../run/project-checks.js';
-import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
+import { addRunWorktree, branchFromRunWorktree, changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, linesSince, patchOfCommit, pruneRunWorktrees, rebuildRunWorktree, removeRunWorktree } from '../run/worktree.js';
 import { redact } from '../sandbox/launch.js';
 import type { Unreads } from '../run/unread.js';
 import { type Inspector, INSPECTORS, capital, checksNamed, theCheck, tradeNamed } from '../ui/theme.js';
@@ -351,6 +352,7 @@ type Besides = { reading: ProvedFinding[]; routes: string[]; read: NonNullable<F
 type Trying = { n: number; offered: Offered; also: Beside[] };
 type Fixed = FixSoFar & { by: { model: boolean; edits: boolean }; result: FixResult; fixes: FixRecord[]; compared?: ComparedSummary; offers: Offered[] };
 const trailKey = (f: ProvedFinding) => (f.inspector === 'kerckhoffs' ? findingKey(f) : `${f.inspector}\u0000${findingKey(f)}`);
+const mendsOf = (list: ProvedFinding[]) => list.map((f) => ({ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.print ? { print: f.print } : {}), ...(f.app !== undefined ? { app: f.app } : {}) }));
 const NOT_HEARD = 'the copy in the VM recorded no ordinary answer of the app before any fix, so nothing could show it still works after one';
 async function fixOnCopy(part: PartResult, located: Located[], report: string, control: { baselines?: string; left: Left[]; salt: string; examples: Map<string, Record<string, unknown>>; brief?: PolicyBrief; hide?: (s: string) => string; lacking?: string; unprobed?: string }, proving: Proving, fixing: Fixing, wt: RunWorktree, folder: string, rel: string, project: string, onFix: () => void, ctx: ToolContext, besides: Besides, seen?: (SeenLive | undefined)[], settled?: (so: FixSoFar) => void, trying?: Trying): Promise<Fixed> {
   const opts = { home: ctx.home, signal: ctx.signal };
@@ -462,7 +464,6 @@ async function fixOnCopy(part: PartResult, located: Located[], report: string, c
     const b = baselines?.[route];
     return b && 'status' in b && typeof b.status === 'number' && !trying?.also.some((x) => x.route === route) ? [{ route, status: b.status }] : [];
   });
-  const mendsOf = (list: ProvedFinding[]) => list.map((f) => ({ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}), ...(f.app !== undefined ? { app: f.app } : {}) }));
   if (!trying) {
     for (const group of offeredIn(proved)) {
       const no = group.flatMap((f) => untriedSaid(f.rule) ?? ((p) => ('owned' in p ? [] : [p.why]))(planned[proved.indexOf(f)]!.plan))[0];
@@ -555,7 +556,7 @@ const designRecords = (p: PartResult | undefined): FixRecord[] =>
 const STEERS = new Set(['erlang.config.json', 'kerckhoffs.config.json', 'kerckhoffs.brief.json', 'itten.system.json', 'itten.config.json']);
 
 // The code read again, as the checkout stands, by each inspector that read it before the fixes; base: the commit they read.
-async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree, folder: string, base: string, scope: string, ctx: ToolContext): Promise<{ found: ReadFinding[]; partial?: string; unread?: Unreads; reports: Map<string, Judge> } | { error: string }> {
+async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree, folder: string, base: string, scope: string, ctx: ToolContext): Promise<{ found: ReadFinding[]; was?: (file: string, line: number) => number | undefined; partial?: string; unread?: Unreads; reports: Map<string, Judge> } | { error: string }> {
   const changed = await changedSince(wt, base, { home: ctx.home, signal: ctx.signal });
   if ('error' in changed) return changed;
   const steers = changed.files.find((f) => STEERS.has(foldName(f.split('/').at(-1)!)));
@@ -568,7 +569,9 @@ async function readAgain(runnable: Part[], before: PartResult[], wt: RunWorktree
   const partial = parts.flatMap((p) => (p.partial ? [`${INSPECTORS[p.inspector].name}: ${p.partial}`] : [])).join('; ');
   const listOf = (all: PartResult[]) => (all.every((p) => !p.partial || p.notRead) ? all.flatMap((p) => p.notRead ?? []) : undefined);
   const [was, now] = [listOf(before.filter((b) => readers.some((p) => p.inspector === b.inspector))), listOf(parts)];
-  return { found: parts.flatMap((p) => p.findings), reports, ...(partial ? { partial, unread: { ...(was ? { before: was } : {}), ...(now ? { now } : {}), changed: changed.files } } : {}) };
+  const lines = await linesSince(wt, base, { home: ctx.home, signal: ctx.signal });
+  const rel = relative(wt.path, folder);
+  return { found: parts.flatMap((p) => p.findings), ...(lines ? { was: (file: string, line: number) => lines(rel ? `${rel}/${file}` : file, line) } : {}), reports, ...(partial ? { partial, unread: { ...(was ? { before: was } : {}), ...(now ? { now } : {}), changed: changed.files } } : {}) };
 }
 
 // The other inspectors, on the fixed checkout: Erlang reads the code again when the fixes changed any, and
@@ -912,11 +915,10 @@ export const startRun: Tool = {
       fixedBy.edits ||= by.edits;
     };
 
-    const alike = (a: HandedFinding, f: ProvedFinding) => a.inspector === f.inspector && a.rule === f.rule && a.file === f.file && a.line === f.line;
     // Each finding with what a check handed over of it; the run's own edits come before a check's.
     // What either calls an offer is one, and then no edits go in as a fix.
-    const guided = (f: ProvedFinding): ProvedFinding => {
-      const h = handed?.findings.find((x) => alike(x, f));
+    const guided = (f: ProvedFinding, _: number, all: ProvedFinding[]): ProvedFinding => {
+      const h = handed && oneOf(handed.findings, f, all);
       const { ready, offer: own, ...rest } = h ? { ...(h.sort ? { sort: h.sort } : {}), ...(h.shown ? { shown: h.shown } : {}), ...(h.cause ? { cause: h.cause } : {}), ...(h.ready ? { ready: h.ready } : {}), ...f } : f;
       const offer = h?.offer ?? own;
       return withoutAsked(f.inspector, { ...rest, ...(offer ? { offer } : ready ? { ready } : {}) });
@@ -994,8 +996,7 @@ export const startRun: Tool = {
     const worthFixing = ({ report, unprobed }: Pick<Proof, 'report' | 'unprobed'>, read: ProvedFinding[], { findings }: PartResult) => (report ? read.length > 0 || findings.some((f) => f.proof.state === 'proved') : unprobed !== undefined && read.some((f) => f.counted));
     const fixedByReading = (list: ProvedFinding[]) => {
       const p = results.get('erlang');
-      const fixes = new Map(list.flatMap((f) => (f.fix ? [[findingKey({ ...f, app: undefined }), f.fix] as const] : [])));
-      if (p) results.set('erlang', { ...p, findings: p.findings.map((f) => (fixes.has(findingKey(f)) ? { ...f, fix: fixes.get(findingKey(f))! } : f)) });
+      if (p) results.set('erlang', { ...p, findings: withFixes(p.findings, list) });
     };
     // Every finding a fix run records as it goes: what was only read too, so a run that continues it keeps those fixes.
     const recorded = (k: PartResult) => {
@@ -1051,7 +1052,7 @@ export const startRun: Tool = {
         findings: [f],
         offer: f.offer!,
         ...(unprobed === undefined ? {} : { unprobed }),
-        change: { kind: 'offer', held: false, mends: [{ inspector: f.inspector, rule: f.rule, file: f.file, ...(f.line ? { line: f.line } : {}) }], before: { how: 'pages', found: true }, offer: { changes: f.offer!.changes, why: f.offer!.why ?? whyOf(f, clean), answer: 'not-asked' } },
+        change: { kind: 'offer', held: false, mends: mendsOf([f]), before: { how: 'pages', found: true }, offer: { changes: f.offer!.changes, why: f.offer!.why ?? whyOf(f, clean), answer: 'not-asked' } },
       }));
       if (!list.length) return undefined;
       handedOver(list);
@@ -1182,7 +1183,7 @@ export const startRun: Tool = {
         const proved = await proveOnCopy(part, located, p, wt, folder, rel, ctx, baseline && weighing(baseline.input), undefined, countingOn(p));
         provedByCount(p, proved);
         // From here on each finding says whose it is, so no other app's of the same rule and place is taken for it.
-        proved.part = { ...proved.part, findings: proved.part.findings.map((f) => ({ ...guided(f), app: p.app!.dir })) };
+        proved.part = { ...proved.part, findings: proved.part.findings.map((f, i, all) => ({ ...guided(f, i, all), app: p.app!.dir })) };
         const brief = fixing ? policyBrief(p, folder, rel, proved.addresses) : undefined;
         if (proved.ask) asks.push(proved.ask);
         if (proved.report || proved.unprobed) remember(p);
@@ -1530,7 +1531,7 @@ export const startRun: Tool = {
 
     // What a check found and this run did not is told, as what it is: seen once, elsewhere, and not proved here.
     for (const p of handed ? results.values() : []) {
-      const extra = handed!.findings.filter((h) => h.inspector === p.inspector && !p.findings.some((f) => alike(h, f)));
+      const extra = handed!.findings.filter((h) => h.inspector === p.inspector && !oneOf(p.findings, h, handed!.findings));
       if (extra.length && !p.couldntTest) results.set(p.inspector, { ...p, findings: [...p.findings, ...extra.map(({ ready: _, plan: _p, offer: _o, ...h }): ProvedFinding => ({ ...h, proof: { state: 'couldnt-test', reason: `check ${handedId} found it, and this run did not find it again` } }))] });
     }
     const secrets = fixing && results.get('kerckhoffs');

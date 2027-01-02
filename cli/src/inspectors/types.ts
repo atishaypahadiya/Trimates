@@ -21,6 +21,8 @@ export type Finding = {
   // resource it is on (GET /orders, table public.payouts).
   file: string;
   line?: number;
+  // Tells it from another report of its check on the same line (print.ts).
+  print?: string;
   message: string;
   // Set on the places an inspector reports as one fault, alike on each of them. Each is proved and fixed on its
   // own, since what was seen at one place says nothing of the others; only the counts take them as one.

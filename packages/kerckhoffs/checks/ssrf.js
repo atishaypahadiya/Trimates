@@ -470,6 +470,97 @@ function writtenHere(tokens, name) {
 }
 const FOLLOWED = 'redirects followed';
 
+const NOT_FOLLOWED = 'where it was not followed whether a wrong one is refused';
+const DOT = ['.', '?.'];
+const isOneOf = (t, all) => t?.type === 'punct' && all.includes(t.value);
+const COMPARES = ['===', '!==', '==', '!='];
+const ASKS = ['has', 'includes', 'endsWith', 'startsWith', 'test'];
+const compared = (body, k) => isOneOf(body[k + 1], COMPARES) || isOneOf(body[k - 1], COMPARES);
+const handedTo = (body, k) => isPunct(body[k - 1], '(') && isName(body[k - 2], ASKS);
+// What a piece of code rests on of the request: the names it uses, what those were made of, and fields read where they stand.
+function restsOnNames(tokens, [a, b], from, req, names, out = new Set()) {
+  for (let k = a; k <= b; k++) {
+    const t = tokens[k];
+    if (t.type !== 'name' || isOneOf(tokens[k - 1], DOT)) continue;
+    if (t.value === req) {
+      let e = k;
+      while (isOneOf(tokens[e + 1], DOT) && tokens[e + 2]?.type === 'name') e += 2;
+      if (e >= k + 4) out.add(tokens.slice(k, e + 1).map((x) => x.value).join(''));
+    } else if (names.has(t.value) && !out.has(t.value)) {
+      out.add(t.value);
+      const at = tokens.findIndex((x, i) => i >= from && i < a && isName(x, t.value) && isName(tokens[i - 1], ['const', 'let', 'var']) && isPunct(tokens[i + 1], '='));
+      if (at >= 0) { const end = tokens.findIndex((x, i) => i > at && isPunct(x, ';')); restsOnNames(tokens, [at + 2, Math.min(end < 0 ? a - 1 : end, a - 1)], from, req, names, out); }
+    }
+  }
+  return out;
+}
+// Whether the answer of the call at i decides if what stands at `to` is reached: in the condition of an if that leaves, or
+// that holds it. A call whose answer nothing looks at says nothing, unless what it runs throws.
+function decidesOn(tokens, i, from, to, throws) {
+  let k = i;
+  while (isOneOf(tokens[k - 1], DOT)) k -= 2;
+  if (isName(tokens[k - 1], 'await')) k--;
+  if (throws && (isOneOf(tokens[k - 1], [';', '{', '}']) || tokens[k - 1]?.type !== 'punct' && tokens[k - 1]?.line < tokens[k].line)) return true;
+  const kept = isPunct(tokens[k - 1], '=') && isName(tokens[k - 3], ['const', 'let']) ? tokens[k - 2].value : null;
+  for (let q = from; q < to; q++) {
+    if (!isName(tokens[q], 'if') || !isPunct(tokens[q + 1], '(')) continue;
+    const close = closing(tokens, q + 1);
+    if (close < 0 || close > to || !(i > q && i < close || kept && q > i && tokens.slice(q + 2, close).some((t) => isName(t, kept)))) continue;
+    const block = isPunct(tokens[close + 1], '{');
+    const end = block ? closing(tokens, close + 1) : tokens.findIndex((t, n) => n > close && isPunct(t, ';'));
+    if (end > to || tokens.slice(close + 1, end + 1).some((t) => isName(t, ['return', 'throw']))) return true;
+  }
+  return false;
+}
+// ok(u) ? u.href : 'https://reeds.example', as what is fetched or what it is made of: the answer picks between the caller's
+// address and one that is not. Where both ways are the caller's it picks nothing.
+function picksBy(tokens, [open, close], from, call, about, req, names) {
+  let q = close + 1;
+  for (; q < tokens.length && !isPunct(tokens[q], '?'); q++) {
+    if (isOneOf(tokens[q], [';', ',', '{', '}', ':'])) return false;
+    if (isPunct(tokens[q], ')') && !isOneOf(tokens[q + 1], ['?', ')', '&&', '||', ...COMPARES])) return false;
+    if (isOneOf(tokens[q], ['(', '['])) q = closing(tokens, q);
+    if (q < 0) return false;
+  }
+  const arms = [[q + 1]];
+  let end = q + 1;
+  for (let inner = 0; end < tokens.length && !isOneOf(tokens[end], [';', ',', ')', '}']); end++) {
+    if (isOneOf(tokens[end], ['(', '[', '{'])) end = closing(tokens, end);
+    else if (isPunct(tokens[end], '?')) inner++;
+    else if (isPunct(tokens[end], ':') && inner-- === 0) { arms[0].push(end - 1); arms.push([end + 1]); }
+    if (end < 0) return false;
+  }
+  if (arms.length !== 2) return false;
+  arms[1].push(end - 1);
+  let b = open;
+  while (b > from && !isPunct(tokens[b], ';') && !isName(tokens[b], ['const', 'let', 'var'])) b--;
+  const into = isName(tokens[b], ['const', 'let', 'var']) && isPunct(tokens[b + 2], '=') && about.has(tokens[b + 1].value) && end < call.at;
+  return (into || open > call.arg[0] && end <= call.arg[1] + 1) && arms.filter((arm) => restsOnNames(tokens, arm, from, req, names).size).length === 1;
+}
+// A function of the project that is handed the address before the request is sent, and compares its host: where that is.
+// What it refuses is not followed here, so it is named and never taken for a check that holds.
+function lookedAtIn(follow, own, tokens, from, call, req, names) {
+  const about = restsOnNames(tokens, call.arg, from, req, names);
+  for (const c of callsIn(tokens, from, call.arg[1])) {
+    const at = c.args[0] - 1;
+    const picks = picksBy(tokens, c.args, from, call, about, req, names);
+    if (c.args[1] >= call.at && !picks || ![...restsOnNames(tokens, [c.args[0] + 1, c.args[1] - 1], from, req, names)].some((n) => about.has(n))) continue;
+    // Written anew after it was looked at.
+    if (tokens.some((t, k) => k > c.args[1] && k < call.at && about.has(t.value) && (isPunct(tokens[k + 1], '=') || isPunct(tokens[k + 1], '.') && isPunct(tokens[k + 3], '=')))) continue;
+    const def = follow.target(own, c);
+    if (!def?.range || def.ext || def.all) continue;
+    const body = flat(def.ctx.tokens, ...def.range);
+    const open = body.findIndex((t) => isPunct(t, '('));
+    const taken = isPunct(body[1], '=>') || isPunct(body[0], '=>') ? [body[0]] : open >= 0 && open < 4 ? body.slice(open + 1, closing(body, open)) : [];
+    const host = isName(tokens[c.args[1] - 1], ['hostname', 'host']);
+    const k = body.findIndex((t, i) => t.type === 'name' && (HOST_PARTS.test(t.value) && isOneOf(body[i - 1], DOT) && (compared(body, i) || compared(body, i - 2) || handedTo(body, i - 2))
+      || host && taken.some((p) => isName(p, t.value)) && !isOneOf(body[i - 1], DOT) && (compared(body, i) || handedTo(body, i))));
+    if (k < 0 || !picks && !decidesOn(tokens, at, from, call.at, body.some((t) => isName(t, 'throw')))) continue;
+    return { name: c.name, file: def.ctx.file, line: body[k].line };
+  }
+  return null;
+}
+
 function redirectsOff({ options, stays }) {
   const off = (o) => {
     const get = (k) => o.props.get(k);
@@ -524,13 +615,14 @@ export function run(root) {
   const report = (r, name, at, missing, locations, own = null, by = null) => {
   const held = missing.join() === FOLLOWED;
   const told = missing.some((m) => m.includes(',')) ? [...missing].reverse() : missing;
+  const looked = missing.some((m) => m.endsWith(NOT_FOLLOWED)) && `If a wrong host gets past that${missing.includes(FOLLOWED) ? ', or one it lets through sends the request on' : ''}, anyone`;
   const seen = `${r.method} ${r.path} ${r.framework ? 'sends a request to a host that its caller has a say in' : 'fetches a URL the request chose'} (${name}, ${at.file}:${at.line})${missing.length ? ` with ${told.join(' and ')}` : ''}${by ? `. It takes the host from ${by}` : ''}`;
   findings.push(weigh(r.framework, finding({
     specialist: 'kerckhoffs',
     check: CHECK,
     severity: 'error',
     fingerprint: fingerprint(CHECK, r.file, `${r.method} ${r.path}`),
-    message: r.framework ? `${seen}.` : `${seen}. ${held ? 'A host that passes the check can send it on to' : 'Anyone can make the server request'} http://169.254.169.254/ (the cloud metadata service), localhost ports, or hosts on the private network, and read the answer. Allow https: only, check the host against an allow-list, resolve it and refuse private, loopback and link-local addresses, and turn redirects off.`,
+    message: r.framework ? `${seen}.` : `${seen}. ${held ? 'A host that passes the check can send it on to' : `${looked || 'Anyone'} can make the server request`} http://169.254.169.254/ (the cloud metadata service), localhost ports, or hosts on the private network, and read the answer. Allow https: only, check the host against an allow-list, resolve it and refuse private, loopback and link-local addresses, and turn redirects off.`,
     floor: 'security',
     detection: ['static'],
     rules: ['INJ-06'],
@@ -581,7 +673,9 @@ export function run(root) {
       quiet.sign(redirectsOff && (hostCheck || addressCheck), 'the host or its address is looked at, and that a wrong one is refused was not followed');
       const lookup = calls.every((c) => opts(c).some((t, k, o) => isName(t, 'lookup') && writtenHere(tokens, isPunct(o[k + 1], ':') ? o[k + 2]?.value : 'lookup')));
       quiet.sign(lookup, 'the addresses it may connect to are chosen by a function of its own (lookup), and what that refuses was not followed');
-      const missing = [lookup ? OWN_LOOKUP : !hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? FOLLOWED : null].filter(Boolean);
+      const looked = !hostCheck && !addressCheck && calls.map((one) => lookedAtIn(follower(root), own, tokens, from, one, req, names));
+      const by = looked && looked.every(Boolean) ? looked[0] : null;
+      const missing = [lookup ? OWN_LOOKUP : by ? `its host looked at in ${by.name}() (${by.file}:${by.line}), ${NOT_FOLLOWED}` : !hostCheck && !addressCheck ? 'no check of the host or the address it resolves to' : null, !redirectsOff ? FOLLOWED : null].filter(Boolean);
       const c = calls[0];
       const locations = [{ file: at, line: tokens[c.at].line, column: tokens[c.at].column }];
       report({ method: r.method, path: r.path, file }, c.name, { file: at, line: tokens[c.at].line }, missing.length ? missing : ['a check of the host that was not followed to a refusal'], locations);
