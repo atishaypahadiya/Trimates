@@ -103,21 +103,27 @@ const onlyLooks = (v) => /^(?:node:)?fs(?:\/promises)?$/.test(specOf(v) ?? '') &
 // yet. Nothing in it is the caller's, and any other table's row holds back:
 // poll_options are the app's data, and user_preferences somebody's.
 const SETTINGS = /^(?!(?:user|account|member|customer|client|person|people)s?_?[a-z])(?:\w*(?:settings?|config(?:uration)?s?|preferences?)|(?:(?:site|app|system|global|wp)_?)?options)$/i;
-// One plain INSERT of values. Another statement, one inside it, or a function
-// of the database's own may do anything.
-const ONE_ROW = /^\s*insert\s+(?:(?:or\s+)?ignore\s+)?into\s+[\w.$"`[\]]+\s*(?:\([^()]*\)\s*)?values\s*\([^;]*\)\s*(?:on\s+conflict\s*(?:\([^()]*\)\s*)?do\s+nothing\s*)?;?\s*$/i;
-const CALLED = /\b(?!(?:values|now|current_timestamp|gen_random_uuid|uuid|datetime|unixepoch|strftime)\s*\()\w+\s*\(/i;
-const plainSql = (sql) => ONE_ROW.test(sql) && !/\$\{/.test(sql) && !/\b(?:select|with|update|delete|merge|replace|truncate|drop|alter|create|call|exec(?:ute)?)\b/i.test(sql) && !CALLED.test(sql.replace(/^[^(]*(?:\([^()]*\)\s*)?(?=values)/i, '').replace(/on\s+conflict\s*\(/i, ''));
-// Prisma reads an object within a row as writes to other tables, so each
-// field must be known to be none.
-const plainField = (v, known) => alts(settled(v)).every(({ v: w }) => { const q = settled(w); return q.k === 'c' || q.k === 'x' && !/^(?:sql|raw)$/.test(q.name ?? '') && (!known || !q.ext && !q.call); });
+// One plain INSERT, every part of it written out here: what is not known to do
+// nothing else, as a function of the database's own, is not one.
+const IDENT = '(?:\\w+|"\\w+"|`\\w+`)';
+const IDENTS = `\\(\\s*${IDENT}(?:\\s*,\\s*${IDENT})*\\s*\\)`;
+const LITERAL = "(?:null|true|false|default|current_timestamp|[-+]?\\d+(?:\\.\\d+)?|'(?:[^'\\\\]|'')*'|\\$\\d+|\\?\\d*|[:@]\\w+|(?:now|gen_random_uuid|uuid|unixepoch)\\(\\s*\\)|datetime\\(\\s*'now'\\s*\\))(?:::\\w+)?";
+const LITERALS = `\\(\\s*${LITERAL}(?:\\s*,\\s*${LITERAL})*\\s*\\)`;
+const ONE_INSERT = new RegExp(`^\\s*insert\\s+(?:(?:or\\s+)?ignore\\s+)?into\\s+${IDENT}(?:\\.${IDENT})?\\s*(?:${IDENTS}\\s*)?values\\s*${LITERALS}(?:\\s*,\\s*${LITERALS})*\\s*(?:on\\s+conflict\\s*(?:${IDENTS}\\s*)?do\\s+nothing\\s*)?;?\\s*$`, 'i');
+// A call within a row is the database's to run where a query builder made it.
+const COMPUTES = /^(?:Date|now|toISOString|getTime|randomUUID|String|Number|Boolean|trim|toLowerCase|toUpperCase|toString)$/;
+const READS_ENV = /^(?:zod|valibot|envalid|dotenv|@t3-oss\/env-\w+|(?:node:)?crypto|nanoid|uuid)$/;
+const foreign = (n) => !!n.tagged || (n.ext ? !READS_ENV.test(n.ext.spec ?? '') : !!n.call && !COMPUTES.test(n.name ?? ''));
+// Prisma reads an object within a row as writes to other tables, so a field
+// there must be known to be none.
+const plainField = (v, prisma) => alts(settled(v)).every(({ v: w }) => { const q = settled(w); return q.k === 'c' || q.k === 'x' && !foreign(q) && !find(q, foreign) && (!prisma || !q.ext && (!q.call || COMPUTES.test(q.name ?? ''))); });
 const declared = (v) => v.k === 'x' && !!v.call && /(?:Table|table|collection|model)$/.test(v.name ?? '');
 function plainRows(op) {
   const rows = op.rows.map(settled).filter((v) => !declared(v));
-  const known = !/^(?:drizzle-orm|knex|kysely)\b/.test(op.spec ?? '');
-  return rows.length > 0 && rows.every((r) => r.k === 'obj' && !r.spread.length && [...r.props.values()].every((v) => plainField(v, known)));
+  const prisma = !/^(?:drizzle-orm|knex|kysely)\b/.test(op.spec ?? '');
+  return rows.length > 0 && rows.every((r) => r.k === 'obj' && !r.spread.length && [...r.props.values()].every((v) => plainField(v, prisma)));
 }
-const firstRow = (e, op) => /^(?:insert|create)/i.test(op.verb) && SETTINGS.test(op.table ?? '') && !hasInput(e.v) && !op.links.some((l) => /update|upsert|merge|replace/i.test(l.name ?? '')) && (op.sql ? plainSql(op.sql) : plainRows(op))
+const firstRow = (e, op) => /^(?:insert|create)/i.test(op.verb) && SETTINGS.test(op.table ?? '') && !hasInput(e.v) && !op.links.some((l) => /update|upsert|merge|replace/i.test(l.name ?? '')) && (op.sql ? op.queries?.length === 1 && ONE_INSERT.test(op.sql) : plainRows(op))
   && [...e.facts].some((f) => {
     const missing = f.eq ? f.t && f.eq.some(isNothing) ? f.eq.find((v) => !isNothing(v)) : null : !f.t ? f.v : null;
     return !!missing && !hasInput(missing) && !!find(missing, (w) => { const looked = !!w.call && dataOp(w); return !!looked && !looked.write && looked.table === op.table; });

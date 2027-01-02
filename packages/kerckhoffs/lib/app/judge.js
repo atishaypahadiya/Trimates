@@ -748,8 +748,11 @@ function readOp(v) {
   const spec = links.map((l) => l.v.ext?.spec).find(Boolean) ?? (from ? specOf(from) : null);
   if (/dynamodb/.test(spec ?? '')) { const c = command(v, links, spec); if (c) return c; }
   const calls = links.filter((l) => l.args);
-  const texts = calls.filter((l) => RUNS.test(l.name ?? '') || l.v.tagged).flatMap((l) => l.args.slice(0, 1).flatMap((a) => alts(a.k === 'x' && (a.tagged || a.call) ? a.args?.[0] ?? a : a.k === 'obj' ? a.props.get('sql') ?? a.props.get('text') ?? a : a).map((q) => bare(shape(q.v))))).filter(Boolean);
+  const asked = calls.filter((l) => RUNS.test(l.name ?? '') || l.v.tagged).map((l) => l.args.slice(0, 1).flatMap((a) => alts(a.k === 'x' && (a.tagged || a.call) ? a.args?.[0] ?? a : a.k === 'obj' ? a.props.get('sql') ?? a.props.get('text') ?? a : a).map((q) => bare(shape(q.v)))));
+  const texts = asked.flat().filter(Boolean);
   const sql = texts.find((t) => ANY_SQL.test(t)) ?? null;
+  // Every text the query may have, null for one that cannot be read.
+  const queries = asked.filter((a) => a.some((t) => t && ANY_SQL.test(t))).flat();
   const env = links[0].v.env || links[0].v.k === 'x' && links[0].v.name === 'env';
   const isDb = sql || (spec ? DB.test(spec) || !HARMLESS.test(spec) && (DB_NAME.test(links.find((l) => l.v.ext)?.v.ext.path.at(-1) ?? '') || BUILT(links)) : names.some((n) => DB_NAME.test(n))) || (env && names.some((n) => /^(?:prepare|batch)$/.test(n))) || (env && calls.some((l) => ['put', 'delete'].includes(l.name) || l.name === 'get' && prefixed(l.args[0])) && !names.some((n) => /limit/i.test(n)));
   const inside = !spec && names.includes('storage') && names.some((n) => /^(?:ctx|state)$/.test(n)) && /^(?:get|put|delete|deleteAll|list)$/.test(v.name ?? '');
@@ -769,7 +772,7 @@ function readOp(v) {
   const write = sql ? WRITE_SQL.test(sql) : !!writer;
   if (!write && !sql && !calls.some((l) => READ.test(l.name ?? ''))) return null;
   const { table, columns, numbers = [], declares = null } = tableOf(links, sql);
-  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, numbers, declares, sql, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(/^(?:in|de)crement$/.test(writer?.name ?? '') ? writer.args.slice(0, 1) : rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
+  return { write, verb: verb ?? writer?.name ?? 'select', table, columns, numbers, declares, sql, queries, links, spec, call: writer?.name ?? calls.at(-1)?.name ?? 'query', rows: write ? unpacked(/^(?:in|de)crement$/.test(writer?.name ?? '') ? writer.args.slice(0, 1) : rowsOf(calls, sql), writer, sql) : [], keyed: !!writer && /^(?:set|put|hset|setex|lpush|sadd|zadd)$/.test(writer.name) && writer.args.length > 1, given: calls.flatMap((l) => l.args) };
 }
 
 // A change asked of a Durable Object or another Worker by name.
