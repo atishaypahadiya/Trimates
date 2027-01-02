@@ -5,6 +5,7 @@ import { bySeverity, faultsIn } from '../inspectors/types.js';
 import { NOT_PUT_IN } from '../run/design.js';
 import { type ComparedSummary, leftToCheck, type Left, besideSaid, notReadSaid, ON_ONE, refusedSaid, routesSaid, unprobedSaid, unsafeSaid } from '../run/control.js';
 import { againSaid, countedSaid } from '../run/count-again.js';
+import { sizesSaid } from '../run/sizes.js';
 import type { PartResult, Phase, ProvedFinding, RunPlan } from '../run/types.js';
 import type { UnreadCode } from '../run/unread-code.js';
 import type { VmMade } from '../run/vm.js';
@@ -116,10 +117,10 @@ const passSaid = (own: { passed: number } | undefined) => (own?.passed ? `; the 
 function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expanded: boolean): string | undefined {
   if (section === 'To review' && f.design) return expanded ? undefined : designSaid(f, false).join(' ');
   const read = f.fix?.state === 'fixed' && f.fix.checked?.read ? `Trimates found it by reading the code and no longer finds it there; the app answers as before${f.fix.checked.onOne ? `; ${ON_ONE}` : ''}` : undefined;
-  if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}${f.fix.checked?.notRead ? `.${printable(notReadSaid(f.fix.checked))}` : ''}`;
+  if (section === 'Fixed, found by reading' && f.fix?.state === 'fixed') return `${read}${passSaid(f.fix.checked?.own)}${f.fix.checked?.sizes ? `.${sizesSaid(f.fix.checked.sizes).replace(/\.$/, '')}` : ''}${f.fix.checked?.notRead ? `.${printable(notReadSaid(f.fix.checked))}` : ''}`;
   const counts = f.counted ? printable(countedSaid(f.counted)) : undefined;
   const again = f.fix?.state === 'fixed' && f.fix.checked?.counted ? `${counts ? `${counts}. ` : ''}${againSaid(f.fix.checked.counted)}` : undefined;
-  if (section === 'Fixed' && again && f.fix?.state === 'fixed') return `${again}${passSaid(f.fix.checked?.own)}`;
+  if (section === 'Fixed' && again && f.fix?.state === 'fixed') return `${again}${passSaid(f.fix.checked?.own)}${f.fix.checked?.sizes ? `.${sizesSaid(f.fix.checked.sizes).replace(/\.$/, '')}` : ''}`;
   if (section === 'Fixed' && f.fix?.state === 'fixed') {
     const answers = f.fix.checked?.answers ?? [];
     const dev = f.proof.state === 'proved' && f.proof.dev ? '; it was seen only on the dev server' : '';
@@ -127,7 +128,7 @@ function detailOf(f: ProvedFinding, section: Section, unproved: boolean, expande
     if (answers.length) return `${listed(answers.map((a) => a.route))} still ${answers.length === 1 ? 'answers as it' : 'answer as they'} did before the fix${dev}${own}`;
     return f.fix.checked?.routes.length ? `Trimates no longer sees it on ${listed(f.fix.checked.routes)}` : undefined;
   }
-  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check) return `${read ? `${read}.` : again ? `${again}.` : ''}${unprobedSaid(f.fix.checked)}${printable(refusedSaid(f.fix.checked))}${printable(besideSaid(f.fix.checked))}${ownSaid(f.fix.checked?.own, expanded)}`.trim();
+  if (section === 'To check' && f.fix?.state === 'fixed' && !f.fix.checked?.check) return `${read ? `${read}.` : again ? `${again}.` : ''}${sizesSaid(f.fix.checked?.sizes)}${unprobedSaid(f.fix.checked)}${printable(refusedSaid(f.fix.checked))}${printable(besideSaid(f.fix.checked))}${ownSaid(f.fix.checked?.own, expanded)}`.trim();
   if (section === 'To check' && f.fix?.state === 'fixed' && f.fix.checked?.check) {
     const { hosts, unread, text = [], uses = [], unsafe = [] } = f.fix.checked.check;
     const did = f.rule === 'csp-missing' ? 'Added a Content-Security-Policy' : 'Changed the Content-Security-Policy';

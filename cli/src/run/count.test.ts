@@ -72,6 +72,24 @@ describe('what an answer and a plan say', () => {
     } finally { site.close(); }
   });
 
+  it('does not take the files of a page for all of them where the page itself was not read to its end', async () => {
+    const script = '<script src="/a.js"></script>';
+    const pages = { whole: script, long: `${script}${' '.repeat(2 * 1024 * 1024)}<script src="/b.js"></script>`, cut: script };
+    for (const [name, want] of [['whole', true], ['long', false], ['cut', false]] as const) {
+      const site = createServer((q, s) => {
+        if (q.url !== '/') return void s.writeHead(200, { 'content-type': 'text/javascript' }).end('a();');
+        s.writeHead(200, { 'content-type': 'text/html', ...(name === 'cut' ? { 'content-length': '9000' } : {}) });
+        if (name === 'cut') return void s.write(pages.cut, () => s.destroy());
+        s.end(pages[name]);
+      });
+      await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+      try {
+        const got = await pageFiles(`http://127.0.0.1:${(site.address() as { port: number }).port}`);
+        expect([name, got.files.length, got.whole]).toEqual([name, 1, want]);
+      } finally { site.close(); }
+    }
+  });
+
   it('tells a live stream that arrives from one that is packed and stands still', async () => {
     const live = createServer((q, s) => {
       const beat = ': here\n\n';

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Finding, RoutesFollowed } from '../inspectors/types.js';
 import { type Inspector } from '../ui/theme.js';
 import { againSaid, type CountedAgain } from './count-again.js';
+import { type Sizes, sizesSaid } from './sizes.js';
 import { type Load, MAX_LOADS, MAX_USES, type Use, type UseKind, USE_KINDS } from './page-loads.js';
 
 // The positive control (vmrun/guest/control.mjs): a fix holds only when the probe ran its check where the
@@ -18,7 +19,7 @@ export type ControlRequest = { method: string; path: string; body?: Record<strin
 // the VM never sends back the address or the file.
 type VmLoad = { kind: Load['kind']; url?: string; path?: string[]; tag?: true };
 // uses: what the code does that a policy forbids with no address, by position too.
-export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[] } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[] };
+export type ControlInput = { mode: 'baseline'; salt: string; requests: ControlRequest[]; loads?: VmLoad[]; sizes?: true } | { mode: 'compare'; salt: string; requests: ControlRequest[]; baseline: Baselines; loads?: VmLoad[]; uses?: { what: UseKind }[]; sizes?: true };
 
 // values: a digest of all the answer says, kept when it was the same twice; rows: the most items in one list of a JSON answer.
 type Shape = { status: number; whole?: string; values?: string; rows?: number; type?: string; location?: string; keys?: string; title?: string; forms?: number; scripts?: number; links?: number; body?: boolean; cookies?: string[]; blocked?: string[]; loads?: number[]; uses?: number[]; loose?: Loose[]; policy?: boolean; failing?: string[]; unchecked?: string[] };
@@ -581,7 +582,7 @@ export const unprobedOf = (v: unknown): Unprobed | undefined => (v === undefined
 // unprobed: the security check gave nothing on the copy before any fix, so no later one tells whether the fix opened something.
 // besides: what else the fix altered, as it was declared to. onOne: the code of before the fix was asked on the same database.
 // notRead: what no inspector read, before the fix or after it, of a fix that only reading judged.
-export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; counted?: CountedAgain; unprobed?: Unprobed; notRead?: string[] };
+export type Checked = { routes: string[]; answers: { route: string; status: number; signIn: boolean }[]; check?: PolicyCheck; own?: OwnChecks; read?: Inspector; besides?: Beside[]; onOne?: true; counted?: CountedAgain; unprobed?: Unprobed; notRead?: string[]; sizes?: Sizes };
 // What a run can say of a fix branch as it ends: a VM checked exactly its files and nothing is left for the person;
 // a VM did, but a fix leaves something for the person to check; or no VM ran on the branch as it ends. Never a
 // boolean, which reads as a yes when what is left to check is dropped on the way.
@@ -612,7 +613,7 @@ export const unprobedSaid = (c: Checked | undefined): string => (c?.unprobed ? `
 // A list that does not read back still says that something was left out.
 export const notReadOf = (lines: string[]): string[] => (lines.length ? lines : ['what was left out could not be read back']);
 export const notReadSaid = (c: Checked | undefined): string => (c?.notRead ? ` It was checked by reading the code only, and these parts were not read, before the fix or after it: ${c.notRead.join('; ')}.` : '');
-export const stillToCheck = (c: Checked | undefined): string => `${notReadSaid(c)}${countedAgainSaid(c)}${unprobedSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
+export const stillToCheck = (c: Checked | undefined): string => `${notReadSaid(c)}${countedAgainSaid(c)}${sizesSaid(c?.sizes)}${unprobedSaid(c)}${onOneSaid(c)}${refusedSaid(c)}${besideSaid(c)}${checkSaid(c?.check)}${ownChecksSaid(c?.own)}`;
 export const besidesOf = (plan: Pick<Plan, 'may'>, changes: Changes | undefined): Beside[] =>
   (plan.may ?? []).filter((b) => {
     const c = changes?.[b.route];

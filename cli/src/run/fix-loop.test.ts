@@ -5,6 +5,7 @@ import type { Unreads } from './unread.js';
 import { type Baselines, comparedSet, type Plan, planFor } from './control.js';
 import type { AgainSaid } from './count-again.js';
 import { proveLive, routesProved } from './live-proof.js';
+import type { Sizes } from './sizes.js';
 
 const TEXT = (s: string) => s;
 type Raw = { check: string; detection: string[]; endpoints?: { method: string; route: string }[] };
@@ -46,7 +47,7 @@ type Move = 'fix' | 'fix-orders' | 'fix-all' | 'miss' | `undo:${string}` | 'none
 type Commit = { id: string; rule: string; move: Move; attempt: number };
 
 // A checkout and a VM, as the loop sees them: the agent's moves are scripted per finding and attempt.
-function world(script: Record<string, Move[]>, over: { files?: (vm: number) => { checked: number; before: number; unchecked: number }; breaks?: (vm: number) => string | undefined; blocks?: (vm: number) => boolean; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; left?: { only: boolean; routes: { method: string; path: string }[] }; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController; own?: (vm: number) => { broken?: string; passed: number; unchecked: string[] } | undefined; refuses?: string; reads?: (chain: Commit[]) => ReadFinding[] | string; partly?: (chain: Commit[]) => string | undefined; unread?: (chain: Commit[]) => Unreads; altered?: string[] } = {}) {
+function world(script: Record<string, Move[]>, over: { files?: (vm: number) => { checked: number; before: number; unchecked: number }; breaks?: (vm: number) => string | undefined; blocks?: (vm: number) => boolean; reprove?: (n: number) => string | undefined; partial?: (n: number) => boolean; left?: { only: boolean; routes: { method: string; path: string }[] }; rebuildFails?: boolean; discardFails?: boolean; unsureRule?: (n: number) => string | undefined; checks?: Raw[]; seen?: (vm: number, rule: string) => boolean | undefined; conflicts?: (c: Commit, kept: Commit[]) => boolean; stopAfterAgent?: AbortController; own?: (vm: number) => { broken?: string; passed: number; unchecked: string[] } | undefined; refuses?: string; reads?: (chain: Commit[]) => ReadFinding[] | string; partly?: (chain: Commit[]) => string | undefined; unread?: (chain: Commit[]) => Unreads; altered?: string[]; sizes?: Sizes } = {}) {
   let chain: Commit[] = [];
   let made: { rule: string; move: Move; attempt: number } | undefined;
   let n = 0;
@@ -141,7 +142,7 @@ function world(script: Record<string, Move[]>, over: { files?: (vm: number) => {
       log.push(`vm ${treeOf(chain)}`);
       const failed = over.reprove?.(vms);
       const own = over.own?.(vms);
-      return failed ? { error: failed } : { report: seen(), exit: over.partial?.(vms) ? 3 : 1, tree: treeOf(chain), control: control(), ...(own ? { own } : {}) };
+      return failed ? { error: failed } : { report: seen(), exit: over.partial?.(vms) ? 3 : 1, tree: treeOf(chain), control: control(), ...(own ? { own } : {}), ...(over.sizes ? { sizes: over.sizes } : {}) };
     },
     tell() {},
   };
@@ -569,6 +570,17 @@ describe('a finding made by reading, which nobody proved', () => {
     expect(r.proof).toBe('part-read');
     // What the VM proved is settled first, so nothing nobody proved can cost it its place.
     expect(w.log.filter((l) => l.startsWith('vm'))).toEqual(['vm cors-origin:fix:1|csp-missing:fix:1', 'vm cors-origin:fix:1|csp-missing:fix:1|no-timeout:fix:1']);
+  });
+
+  it('keeps both sizes beside the change that compresses, and beside no other', async () => {
+    const sizes = { files: 2, before: 680_000, after: 204_000, packed: 2, newly: 2 };
+    const big: ReadFinding = { ...TIMEOUT, rule: 'oversized-payload', about: { payload: 'uncompressed' }, ready: edits('oversized-payload', 'fix') };
+    const w = world({}, { sizes, reads: (c) => [TIMEOUT, big].filter((f) => !c.some((x) => x.rule === f.rule)) });
+    const r = await fixLoop([], BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [TIMEOUT, big] });
+    expect(r.outcomes.map((o) => o.state === 'fixed' && o.checked.sizes)).toEqual([undefined, { ...sizes, others: true }]);
+    const alone = await fixLoop([], BEFORE, TEXT, world({}, { sizes, reads: (c) => (c.length ? [] : [big]) }).steps, undefined, [], COMPARED, undefined, { reading: [big] });
+    expect(alone.outcomes).toMatchObject([{ checked: { sizes } }]);
+    expect(JSON.stringify(alone.outcomes)).not.toContain('others');
   });
 
   it('is fixed in a run whose VM proved nothing', async () => {

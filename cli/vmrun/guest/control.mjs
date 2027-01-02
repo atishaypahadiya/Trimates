@@ -5,6 +5,7 @@
 //   node control.mjs baseline <recipe> <out>           each request twice, before the probe
 //   node control.mjs more <recipe> <report> <out>      then the plain pages the probe's findings name, twice
 //   node control.mjs compare <recipe> <out>            each request once, against the recipe's baseline
+//   node control.mjs sizes <recipe> <out>              then what the start page's files weigh, asked compressed
 //
 // A page's own scripts and stylesheets, those it loads from its own origin, are requested too, each once a
 // pass however many pages load it: after a fix each must answer 200 with a script's or a stylesheet's type,
@@ -609,6 +610,16 @@ if (mode === 'baseline') {
 } else if (mode === 'more') {
   result = JSON.parse(readFileSync(b, 'utf8'));
   await baseline(pagesIn(a, new Set(Object.keys(result.answers))).slice(0, Math.max(0, MAX_REQUESTS - Object.keys(result.answers).length)), result.answers);
+} else if (mode === 'sizes') {
+  // As a browser asks: the requests above take no compressed answer, since they compare what it says.
+  result = JSON.parse(readFileSync(a, 'utf8'));
+  const { pageFiles } = await import('./count.mjs');
+  const { files, whole } = await pageFiles(`http://${host.includes(':') ? `[${host}]` : host}:${port}`, {}, Date.now() + Math.min(PASS_MS, 60_000), 100);
+  // A file left out in both copies would leave two sums that look like the whole page.
+  if (whole && files.every((f) => f.text)) {
+    result.sizes = files.map((f) => ({ file: digest(f.path), bytes: f.bytes, packed: f.packed }));
+    save();
+  }
 } else if (mode === 'compare') {
   result = { format: 'trimates-control/1', mode, answers: {} };
   // Counted only once every route was asked, so a comparison cut short claims nothing of the files.

@@ -160,7 +160,8 @@ const MAX_FILES = 30;
 const A_PATH = /^\/[\w./@~+%-]{1,200}$/;
 
 // The scripts and styles that the app's own start page loads, from the app itself: what a phone waits for first.
-export async function pageFiles(base, headers = {}, until = Infinity) {
+// whole: every one the page names came, to its end.
+export async function pageFiles(base, headers = {}, until = Infinity, most = MAX_FILES) {
   let at = '/';
   let page;
   for (let hops = 0; hops < 3; hops++) {
@@ -170,24 +171,29 @@ export async function pageFiles(base, headers = {}, until = Infinity) {
     if (to.origin !== new URL(base).origin) break;
     at = to.pathname + to.search;
   }
-  if (page.status !== 200 || !/^text\/html\b/i.test(page.type)) return { files: [] };
+  if (page.status !== 200 || !/^text\/html\b/i.test(page.type)) return { files: [], whole: false };
   const paths = new Set();
+  // What stands past the part that was kept, or past where the answer broke off, may name more files.
+  let whole = page.whole === true && page.bytes <= MAX_PAGE;
   for (const [tag, name] of (page.body ?? '').replace(/<!--[^]*?-->/g, '').matchAll(/<(script|link)\b[^>]*>/gi)) {
     const attr = (key) => new RegExp(`\\s${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag)?.slice(1).find((v) => v !== undefined);
     if (name.toLowerCase() === 'link' && !/\b(?:stylesheet|modulepreload)\b/i.test(attr('rel') ?? '')) continue;
     const from = attr(name.toLowerCase() === 'link' ? 'href' : 'src');
     let url;
     try { url = from && new URL(from, new URL(at, base)); } catch {}
-    if (url?.origin === new URL(base).origin && A_PATH.test(url.pathname)) paths.add(url.pathname + url.search);
+    if (url?.origin !== new URL(base).origin) continue;
+    if (A_PATH.test(url.pathname)) paths.add(url.pathname + url.search);
+    else whole = false;
   }
   const files = [];
-  for (const path of [...paths].slice(0, MAX_FILES)) {
+  for (const path of [...paths].slice(0, most)) {
     if (Date.now() > until) break;
     const a = await get(base, path, { ...headers, 'accept-encoding': ASKED }, FIRST_MS);
     // An app that answers every path with its page has no such file.
     if (a.status === 200 && !/^text\/html\b/i.test(a.type)) files.push({ path: path.split('?')[0], ...sentOf(a) });
+    whole &&= a.whole === true;
   }
-  return { files };
+  return { files, whole: whole && files.length === paths.size };
 }
 
 // Whether something of a live stream can be read while it is still open, by a caller that offers to take it compressed:
@@ -219,7 +225,7 @@ export function get(base, path, headers = {}, ms = REQUEST_MS, keep = false) {
       let bytes = 0;
       const kept = [];
       begun = true;
-      const answer = () => { clearTimeout(late); done({ status: res.statusCode ?? 0, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? ''), ...(keep ? { body: Buffer.concat(kept).toString('utf8') } : {}) }); };
+      const answer = () => { clearTimeout(late); done({ status: res.statusCode ?? 0, whole: res.complete, bytes, type: String(res.headers['content-type'] ?? ''), encoded: Boolean(res.headers['content-encoding']), to: String(res.headers.location ?? ''), ...(keep ? { body: Buffer.concat(kept).toString('utf8') } : {}) }); };
       res.on('data', (d) => { bytes += d.length; if (keep && bytes <= MAX_PAGE) kept.push(d); if (bytes > MAX_BODY) res.destroy(); });
       res.on('end', answer);
       res.on('error', answer);
@@ -478,7 +484,7 @@ export async function count({ url: base, routes, env = {}, mark, database, psql,
       held = { route: first.one.route, seconds: HELD_MS / 1000, ...(await hold(db, first.one.tables.map((t) => reads.get(t)), base, first.at, { headers: headersFor(first.one) })) };
     } catch {}
   }
-  return { format: 'trimates-count/1', tables, routes: out, ...(page.files.length ? { page } : {}), ...(held ? { held } : {}) };
+  return { format: 'trimates-count/1', tables, routes: out, ...(page.files.length ? { page: { files: page.files } } : {}), ...(held ? { held } : {}) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
