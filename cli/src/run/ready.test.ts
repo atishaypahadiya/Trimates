@@ -159,7 +159,7 @@ describe('ready edits put into a checkout', () => {
     }
   });
 
-  it('change a line that an earlier fix changed in another place of it', () => {
+  it('change a line that an earlier edit of the run changed in another place of it, and never the same place', () => {
     const text = '<form>\n  <label class="gray">Mail</label>\n  <label class="gray">Name</label>\n</form>\n';
     const p = project({ 'a.html': text });
     const at = text.split('\n')[1]!;
@@ -167,15 +167,21 @@ describe('ready edits put into a checkout', () => {
     const second = p.beside([swap('a.html', 2, at.indexOf('Mail') + 1, 4, 'E-mail')])!;
     const third = p.beside([swap('a.html', 2, at.indexOf('gray') + 1, 4, 'black')])!;
     const made = '<form>\n  <label class="dark">E-mail</label>\n  <label class="gray">Name</label>\n</form>\n';
-    expect([applyReady(p.root, first), applyReady(p.root, second), p.read('a.html')]).toEqual([{ files: ['a.html'] }, { files: ['a.html'] }, made]);
-    // The same words, and a place that reads like the start of another line.
-    expect(applyReady(p.root, third)).toMatchObject({ refused: expect.stringContaining('cannot be told any more') });
+    const after = (...edits: ReadyEdit[]) => ({ read: () => text, edits });
+    const refused = { refused: 'a.html has changed since it was read, and the place to edit cannot be told any more' };
+    for (const [one, other] of [[first, second], [second, first]] as const) {
+      p.write('a.html', text);
+      applyReady(p.root, one);
+      // Not told what the other edit was, nothing is guessed from the rest of the line.
+      expect(applyReady(p.root, other)).toEqual(refused);
+      expect([applyReady(p.root, other, after(...one)), p.read('a.html')]).toEqual([{ files: ['a.html'] }, made]);
+    }
+    expect(applyReady(p.root, third, after(...second, ...first))).toEqual(refused);
+    // Two that add at one point, where the rest of the line is as it was.
     p.write('a.html', text);
-    // Mail before gray: its start is that of no other line only together with the word itself.
-    expect([applyReady(p.root, second), applyReady(p.root, first)]).toEqual([{ files: ['a.html'] }, { refused: 'a.html has changed since it was read, and the place to edit cannot be told any more' }]);
-    const q = project({ 'b.css': '.a { color: gray; top: 1px; }\n.b { left: 0; }\n' });
-    const [color, top] = [q.beside([swap('b.css', 1, 13, 4, 'black')])!, q.beside([swap('b.css', 1, 24, 3, '2px')])!];
-    expect([applyReady(q.root, top), applyReady(q.root, color), q.read('b.css')]).toEqual([{ files: ['b.css'] }, { files: ['b.css'] }, '.a { color: black; top: 2px; }\n.b { left: 0; }\n']);
+    const [id, title] = [' id="mail"', ' title="Mail"'].map((more) => p.beside([swap('a.html', 2, 9, 0, more)])!) as [ReadyEdit[], ReadyEdit[]];
+    applyReady(p.root, id);
+    expect([applyReady(p.root, title), applyReady(p.root, title, after(...id))]).toEqual([refused, refused]);
   });
 
   it('go in after another of the same reading whose place is in the same line, where its text alone no longer tells it', () => {
@@ -216,6 +222,12 @@ describe('ready edits put into a checkout', () => {
     p.write('a.css', `${text}\nc { color: green; }\n`);
     expect(applyReady(p.root, ready)).toEqual({ files: ['a.css'] });
     expect(p.read('a.css')).toBe(`${text}\nc { color: green; }\n\nb { color: blue; }\n`);
+    // As the edit of an earlier one of the run, and a third after both.
+    const [c, d] = ['\nc { color: green; }\n', '\nd { top: 0; }\n'].map((more) => (p.write('a.css', text), p.beside([swap('a.css', 2, 1, 0, more)])!)) as [ReadyEdit[], ReadyEdit[]];
+    applyReady(p.root, c);
+    expect(applyReady(p.root, ready, { read: () => text, edits: c })).toEqual({ files: ['a.css'] });
+    expect(applyReady(p.root, d, { read: () => text, edits: [...c, ...ready] })).toEqual({ files: ['a.css'] });
+    expect(p.read('a.css')).toBe(`${text}\nc { color: green; }\n\nb { color: blue; }\n\nd { top: 0; }\n`);
     p.write('a.css', `${text}/* not closed`);
     expect(applyReady(p.root, ready)).toMatchObject({ refused: expect.stringContaining('cannot be told any more') });
     // A blank line that was not the last one has no such place.

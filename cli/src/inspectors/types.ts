@@ -127,8 +127,7 @@ export type Shown =
 
 // digest: of the whole file. lines: every line the edit touches, whole, and once when no other place in the file read
 // the same, which is what lets the place be found again after an earlier fix has moved it. end: it adds after the last line.
-// head, tail: no other line of the file read started, or ended, as its line does up to, or from, what the edit replaces.
-export type Was = { digest: string; lines?: string; once?: true; end?: true; head?: true; tail?: true };
+export type Was = { digest: string; lines?: string; once?: true; end?: true };
 // The edit unit the three inspectors share (packages/*/lib/fix.js, packages/itten/inspector/edits.js), with what stood
 // there when it was read. line and column count from 1, column and length in UTF-16 units, after a byte order mark.
 export type ReadyEdit = { file: string; line: number; column: number; length: number; replace: string; was?: Was } | { create: string; content: string } | { remove: string; was?: Was };
