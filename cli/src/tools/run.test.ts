@@ -2556,7 +2556,7 @@ describe('start_run fixing what it proves', () => {
         let looked: { error?: string } = {};
         if (r.look) {
           asked.push(r.look);
-          await r.look.at({ port: 4173, url: 'http://127.0.0.1:4173/', token: 'f'.repeat(64) }, new AbortController().signal).catch((e: Error) => (looked = { error: e.message }));
+          await r.look.at({ port: 4173, url: 'http://127.0.0.1:4173/', token: 'f'.repeat(64) }, new AbortController().signal, 0).catch((e: Error) => (looked = { error: e.message }));
         }
         return { ...(await run(r)), ...(r.look ? { looked } : {}) };
       };
@@ -2706,6 +2706,53 @@ describe('start_run fixing what it proves', () => {
         expect(subjects(made)).toEqual(['Mend part of field-text-phone in site.css:1']);
         expect(outcome.run!.notes!.join('\n')).toContain('Not locked: what only an open page shows');
       });
+    });
+
+    it('tries two edits alone in one VM first, so that a bad one takes no good one with it, and keeps what a second VM measured together', async () => {
+      const ran = async (tried?: { error: string }) => {
+        const GAP2 = finding('gap', 2, { fix: { kind: 'auto', edits: [edit(2, 14, 3, '12px')] } });
+        const made = designSetup([FIELD, GAP2], { report: looksAt(['field-text-phone', 'gap']) }, { fixes: {} }, { kerckhoffs: { report: report1([]), exit: 0 }, files: { ...FILES, 'server.js': HEADER_SET } });
+        const plain = made.ctx.inspectors!.runs.inspect.bind(made.ctx.inspectors!.runs);
+        let inVm: string | undefined;
+        const measured: string[] = [];
+        made.ctx.inspectors!.runs.inspect = (r, ...rest) => {
+          const got = plain(r, ...rest);
+          if (!r.adapter.entry.endsWith('look.js')) return got;
+          const css = inVm ?? readFileSync(join(r.target, 'site.css'), 'utf8');
+          const [field, gap] = [css.includes('16px'), css.includes('12px')];
+          measured.push(`${inVm === undefined ? 'whole' : 'alone'}${field ? ' field' : ''}${gap ? ' gap' : ''}`);
+          return { ...got, done: got.done.then((x) => ({ ...x, looks: looksAt([...(field ? [] : ['field-text-phone']), ...(gap ? [] : ['gap'])], gap).looks as never })) };
+        };
+        const { run } = made.ctx.inspectors!.prover!;
+        const sent: unknown[] = [];
+        made.ctx.inspectors!.prover!.run = async (r) => {
+          const got = await run(r);
+          const tries = r.look?.tries;
+          if (!tries || 'error' in got) return got;
+          sent.push(tries, r.control, r.checks);
+          if (tried) return { ...got, tried };
+          for (const [i, files] of tries.entries()) {
+            inVm = files[0]!.content!;
+            await r.look!.at({ port: 4173, url: 'http://127.0.0.1:4173/', token: 'f'.repeat(64) }, new AbortController().signal, i + 1);
+          }
+          inVm = undefined;
+          return { ...got, report: undefined, tried: tries.map(() => ({})) };
+        };
+        const { outcome } = await go(made.ctx);
+        return { made, outcome, measured, sent };
+      };
+      const r = await ran();
+      expect(r.measured).toEqual(['whole', 'whole', 'alone field', 'alone gap', 'whole field']);
+      expect(r.sent).toEqual([[[{ path: 'site.css', content: SITE.replace('14px', '16px') }], [{ path: 'site.css', content: SITE.replace('8px', '12px') }]], undefined, undefined]);
+      expect(designOf(r.outcome).map((f) => f.slice(0, 2))).toEqual([['field-text-phone', 'fixed'], ['gap', 'open']]);
+      expect(designOf(r.outcome)[1]![2]).toMatch(/^its edit was put back: tried alone, with it, "Invoices" is cut off on \/ at 390 px/);
+      expect(git(r.made.project, 'show', `${r.made.branch()}:site.css`)).toBe(SITE.replace('14px', '16px').trimEnd());
+      // One that proves, one that sorts out and one that decides.
+      expect(r.made.vms).toHaveLength(3);
+      expect(r.outcome.run!.notes?.join('\n') ?? '').not.toContain('took longer');
+      const old = await ran({ error: 'it could not be built a second time' });
+      expect(old.measured.slice(-3)).toEqual(['whole field gap', 'whole field', 'whole field gap']);
+      expect(old.outcome.run!.notes!.join('\n')).toContain('Measuring the design edits took longer: they could not be tried one after the other in one VM, because it could not be built a second time.');
     });
 
     it('puts back the one that makes a page worse, tells it as before with what it did, and never puts an offer in', async () => {

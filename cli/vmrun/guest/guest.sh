@@ -31,6 +31,7 @@ SECRETS=/opt/vmrun/secrets.json
 # The code of before a change, beside the one under test: its tree, and what root knows of the two.
 PAIR=/srv/carry
 KEPT=/opt/vmrun/carry
+TRIES=/opt/vmrun/tries
 PROBED=/srv/probe
 TEMPS=(/tmp /var/tmp /dev/shm /home/app/.cache)
 
@@ -59,6 +60,9 @@ valid_recipe() {
     and (.bun == null or .bun == true)
     and (.hold == null or (.hold | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.beside == null or .beside == true)
+    and (.tries == null or (.hold != null and .control == null and .plans == null and .carry == null and ((.checks // []) | length) == 0
+      and (.tries | type == "array" and length > 0 and length <= 10 and all(type == "array" and length > 0 and length <= 200
+        and all((.content == null or (.content | type == "string")) and (.path | type == "string" and length > 0 and length <= 500 and (test("[[:cntrl:]]") | not) and (split("/") | all(. != "" and . != "." and . != ".." and . != ".git"))))))))
     and (.checks == null or (.checks | type == "array" and length <= 20 and all((.dir | folder) and (.run | type == "string" and length > 0 and length <= 4000))))
     and (.checksBudget == null or (.checksBudget | type == "number" and . == floor and . > 0 and . <= 1800))
     and (.browser | folder)
@@ -603,6 +607,63 @@ as_carry() { as_app /usr/local/bin/node /opt/vmrun/carry.mjs "$@"; }
 carrying() { [[ -e $KEPT/plan.json && ! -s $OUT/.not-carried ]]; }
 not_carried() { [[ -s $OUT/.not-carried ]] || echo "$1" > "$OUT/.not-carried"; echo "guest: not carried over: $1" >&2; }
 since_boot() { cut -d. -f1 /proc/uptime; }
+# For a VM that tries design edits one after the other (tries.mjs).
+tries_node() { as_app /usr/local/bin/node /opt/vmrun/tries.mjs "$@"; }
+# As root, where the app cannot change what it will be put back to.
+tries_take() {
+  [[ $(recipe '.tries != null') == true ]] || return 0
+  install -d -m 0755 "$TRIES"
+  tries_node take "$WORK" "$R" > "$TRIES/first.json" || { rm -f "$TRIES/first.json"; return 0; }
+  chmod 0644 "$TRIES/first.json"
+}
+app_down() {
+  systemctl stop trimates-app 2>/dev/null || true
+  pkill -KILL -u "$APP_USER" || true
+  for _ in 1 2 3 4 5; do pgrep -u "$APP_USER" >/dev/null || return 0; sleep 1; done
+}
+# BUILT says how it went: under a condition, a failing step would not end it. Silent: only Trimates' own lines may leave
+# the run stage.
+try_build() {
+  local code
+  rm -f "$OUT/.unmade"
+  set +e
+  ( set -e; old_build "$1" ) >/dev/null 2>&1
+  code=$?
+  set -e
+  pkill -KILL -u "$APP_USER" || true
+  BUILT=true
+  if [[ $code != 0 || -e $OUT/.unmade ]]; then BUILT=false; fi
+}
+try_edits() {
+  local i n said whole=null again=unknown each='[]'
+  n=$(recipe '.tries | length')
+  cp "$OUT/.start" "$TRIES/start.json"
+  # Its build left something out already, so a later one could not be told from it.
+  if [[ -e $OUT/.unmade ]]; then n=0; whole='"build"'; fi
+  for (( i = 0; i < n; i++ )); do
+    app_down
+    tries_node put "$WORK" "$R" "$TRIES/first.json" "$i" >/dev/null 2>&1 || { whole='"files"'; break; }
+    try_build "$1"
+    if [[ $BUILT == false ]]; then
+      if [[ $again == unknown ]]; then
+        tries_node put "$WORK" "$R" "$TRIES/first.json" none >/dev/null 2>&1 || { whole='"files"'; break; }
+        try_build "$1"
+        again=$BUILT
+        if [[ $again == false ]]; then whole='"build"'; break; fi
+      fi
+      said=unbuilt
+    else
+      again=true
+      start_app new "$TRIES/state.json"
+      said=unstarted
+      if [[ $(jq -r .ready "$OUT/.start") == true && $(jq -r .port "$OUT/.start") == $(recipe .port) ]]; then said=up; fi
+    fi
+    each=$(jq -c --arg s "$said" '. + [$s]' <<<"$each")
+    if [[ $said == up ]]; then rm -f /opt/vmrun/done; stay_up; else echo "guest: stage down" >&2; fi
+  done
+  cp "$TRIES/start.json" "$OUT/.start"
+  jq -n --argjson whole "$whole" --argjson each "$each" '{ whole: $whole, each: $each }' > "$OUT/.tries"
+}
 carry_in() { mv "$WORK" "$PAIR/$2" && mv "$PAIR/$1" "$WORK"; }
 
 # Copied before anything is built: a build on top of the other tree's output could leave its code in place.
@@ -671,6 +732,7 @@ install_stage() {
     phase globals as_app timeout --kill-after=10 600 npm install --global --prefix "/home/$APP_USER/.global" --no-audit --no-fund -- "${names[@]}"
   fi
   phase carry-copy carry_copy
+  tries_take
   if [[ $(recipe '(.steps // []) | length') -gt 0 ]]; then phase steps image_steps; fi
   if [[ $(recipe '.browser != null') == true ]]; then phase browser browser_for_checks "$WORK/$(recipe .browser)"; fi
   if [[ $(recipe '(.siblings // []) | length') -gt 0 ]]; then phase siblings build_siblings; fi
@@ -793,7 +855,9 @@ run_stage() {
   # Its databases, migrations and seeds, then the app, until it answers on whatever port it listens on: the
   # port the recipe names is only where it is looked for first (start.mjs).
   local started; started=$(now_ms)
-  if [[ -s $PAIR/state.json ]]; then start_app new "$PAIR/state.json"; else start_app; fi
+  if [[ -s $PAIR/state.json ]]; then start_app new "$PAIR/state.json"
+  elif [[ -s $TRIES/first.json ]]; then start_app first "$TRIES/state.json"
+  else start_app; fi
   jq -n --arg name start --argjson ms "$(( $(now_ms) - started ))" '{ name: $name, ms: $ms }' >> "$OUT/.phases"
   local ready; ready=$(jq -r '.ready == true' "$OUT/.start")
   if [[ $ready == true ]]; then
@@ -820,9 +884,11 @@ run_stage() {
 
   # Before anything is sent to the app, so that its pages are as it starts with. Only on the port Trimates gave it.
   if [[ $ready == true && $(recipe '.hold // 0') != 0 && $port == $(recipe .port) ]]; then phase hold stay_up; fi
+  local sorting; sorting=$(recipe '.tries != null')
+  if [[ $sorting == true && $ready == true && $port == $(recipe .port) && -s $TRIES/first.json ]]; then phase tries try_edits "$WORK/$(recipe '.appDir // .dir // ""')"; fi
 
   local probe_exit=null
-  if [[ $ready == true ]]; then
+  if [[ $ready == true && $sorting != true ]]; then
     # The only line the launcher passes on from this stage: the app answers, so Trimates can say it is probing.
     echo "guest: stage probe" >&2
     install -d -o "$PROBE_USER" -g "$PROBE_USER" -m 0700 "$PROBED"
@@ -890,6 +956,7 @@ run_stage() {
     --slurpfile recipe "$R" --slurpfile start "$OUT/.start" --slurpfile phases <(jq -s '.' "$OUT/.phases") --slurpfile canary "$OUT/.canary" \
     --slurpfile checks <(if [[ -f $OUT/.checks ]]; then jq -s '.' "$OUT/.checks"; else echo null; fi) \
     --rawfile envRemoved "$OUT/.env-removed" --rawfile appLog "$OUT/.applog" --argjson ready "$ready" --argjson probeExit "$probe_exit" --argjson listener "$listener" \
+    --slurpfile tries <(if [[ -s $OUT/.tries ]]; then cat "$OUT/.tries"; else echo null; fi) \
     --argjson fonts "$([[ -e $OUT/.fonts ]] && echo true || echo null)" --arg arch "$(uname -m)" --arg kernel "$(uname -r)" --arg node "$(node --version)" '
     { format: "trimates-vmrun/1",
       sha: $recipe[0].sha,
@@ -904,9 +971,10 @@ run_stage() {
       fontsAnswered: $fonts,
       appLog: (if $appLog == "" then null else $appLog end),
       checks: $checks[0],
+      tries: $tries[0],
       probeExit: $probeExit }' > "$OUT/run.json"
   hidden_json "$OUT/egress.json" "$OUT/egress.json"
-  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used "$OUT"/.fonts "$OUT"/.not-carried "$OUT"/.start-old
+  rm -f "$OUT"/.phases "$OUT"/.canary "$OUT"/.env-removed "$OUT"/.start "$OUT"/.checks "$OUT"/.applog "$OUT"/.env-used "$OUT"/.fonts "$OUT"/.not-carried "$OUT"/.start-old "$OUT"/.tries
   chmod -R a+rX "$OUT"
 }
 

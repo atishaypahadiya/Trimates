@@ -343,6 +343,24 @@ describe('reading the pages of the app in the VM', () => {
     for (const port of ports) expect(await shut(port)).toBe('ECONNREFUSED');
   });
 
+  it('reads them again for each edit tried, over one port at a time, and says which was not up', async () => {
+    const ports: number[] = [];
+    const open: number[] = [];
+    const look = { seconds: 60, ways: [way], tries: [1, 2, 3].map((n) => [{ path: 'a.css', content: `a${n}` }]), at: async (door: { port: number }, _s: AbortSignal, n: number) => {
+      for (const p of ports) if ((await shut(p)) === 'open') open.push(p);
+      ports.push(door.port);
+      if (n === 3) throw new Error('no browser');
+    } };
+    const ran = `echo '${JSON.stringify({ ...JSON.parse(RUN()), tries: { whole: null, each: ['up', 'unbuilt', 'up'] } })}' > "$out/run.json"; echo null > "$out/probe.json"`;
+    const r = await run(`${up}; read -r a; echo 'launch: up' >&2; read -r b; echo 'launch: down' >&2; echo 'launch: up' >&2; read -r c; echo "$a $b $c" > "$out/told"; cat >> "$out/told"; ${ran}`, { look });
+    expect(r).toMatchObject({ looked: {}, tried: [{}, { error: 'the app did not build with it' }, { error: 'no browser' }] });
+    expect(readFileSync(join(lastOut, 'told'), 'utf8')).toBe('next next done\n');
+    expect(JSON.parse(readFileSync(join(lastOut, 'recipe.json'), 'utf8')).tries).toEqual(look.tries);
+    expect([ports.length, open]).toEqual([3, []]);
+    const whole = await run(`${up}; read -r a; ${ran.replace('"whole":null,"each":["up","unbuilt","up"]', '"whole":"build","each":[]')}`, { look });
+    expect(whole).toMatchObject({ tried: { error: 'it could not be built a second time in the VM, where nothing on the internet can be reached' } });
+  });
+
   it('opens nothing where the app never came up on its port, and nothing in a run that does not ask', async () => {
     let opened = false;
     const r = await run(ended, { look: { seconds: 60, ways: [way], at: async () => void (opened = true) } });

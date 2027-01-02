@@ -10,6 +10,7 @@
 # requests, not a load, so it does not need Erlang's 4 and 8.
 #
 # --hold: the recipe keeps the app up so that Trimates can read its pages, until a line comes on standard input or it ends.
+# With a recipe that has tries it is kept up once more for each, and a line comes for each time.
 #
 # Exit codes: 0 the run finished (run.json says whether the app started and
 # the probe ran); 75 the machine was not free; 2 bad usage; 3 the VM had host
@@ -58,9 +59,9 @@ guest() { limactl shell --workdir / "$name" sudo "$@"; }
 LOG_CAP=$(( 2 * 1024 * 1024 ))
 capped() { LC_ALL=C tr -cd '\11\12\40-\176' | { head -c "$LOG_CAP"; cat >/dev/null; } >>"$log"; }
 stage() { guest /opt/vmrun/guest.sh "$1" 2>&1 | capped; return "${PIPESTATUS[0]}"; }
-# The run stage, which also passes on the guest's lines saying the app is up, or the probe or the project's checks have started, matched whole. The
+# The run stage, which also passes on the guest's lines saying the app is up, or did not come up with one of the tries, or the probe or the project's checks have started, matched whole. The
 # app's own output goes to its journal, not here; install's does come here, so only this stage says it.
-said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -xE 'guest: stage (up|probe|checks)' | sed -u 's/^guest: stage /launch: /' >&2) | capped; return "${PIPESTATUS[0]}"; }
+said() { guest /opt/vmrun/guest.sh "$1" 2>&1 | tee >(grep --line-buffered -xE 'guest: stage (up|down|probe|checks)' | sed -u 's/^guest: stage /launch: /' >&2) | capped; return "${PIPESTATUS[0]}"; }
 
 . "$here/mac-wall.sh"
 
@@ -85,11 +86,12 @@ trap cleanup EXIT
 # signal and skips the EXIT trap.
 trap 'exit 143' TERM
 trap 'exit 130' INT
-# Trimates ends its input with the line "done" however the look ends. An end without it means that Trimates itself was
+# Trimates ends its input with the line "done" however the look ends, and says "next" for each one before the last. An end without it means that Trimates itself was
 # killed, and nobody would stop this run: the group is stopped as Trimates stops it, since bash runs a trap only once the
 # program it waits for has ended. By /bin/kill: the one in macOS's bash leaves out the programs bash waits for.
 if [[ $hold == true ]]; then
-  ( if IFS= read -r line <&3 && [[ $line == done ]]; then guest touch /opt/vmrun/done; else /bin/kill -TERM -- "-$$"; fi ) >>"$log" 2>&1 &
+  ( while IFS= read -r line <&3 && [[ $line == next ]]; do guest touch /opt/vmrun/done; done
+    if [[ ${line:-} == done ]]; then guest touch /opt/vmrun/done; else /bin/kill -TERM -- "-$$"; fi ) >>"$log" 2>&1 &
   telling=$!
 fi
 
@@ -125,6 +127,7 @@ limactl shell --workdir / "$name" sudo install -d -m 0700 -o "$me" /opt/vmrun/in
 limactl copy "$here/../guest/guest.sh" "$name:/opt/vmrun/in/guest.sh" >>"$log" 2>&1
 limactl copy "$here/../guest/control.mjs" "$name:/opt/vmrun/in/control.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/carry.mjs" "$name:/opt/vmrun/in/carry.mjs" >>"$log" 2>&1
+limactl copy "$here/../guest/tries.mjs" "$name:/opt/vmrun/in/tries.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/start.mjs" "$name:/opt/vmrun/in/start.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/addresses.mjs" "$name:/opt/vmrun/in/addresses.mjs" >>"$log" 2>&1
 limactl copy "$here/../guest/accounts.mjs" "$name:/opt/vmrun/in/accounts.mjs" >>"$log" 2>&1
@@ -147,6 +150,7 @@ limactl copy "$recipe" "$name:/opt/vmrun/in/recipe.json" >>"$log" 2>&1
 guest install -m 0755 /opt/vmrun/in/guest.sh /opt/vmrun/guest.sh
 guest install -m 0644 /opt/vmrun/in/control.mjs /opt/vmrun/control.mjs
 guest install -m 0644 /opt/vmrun/in/carry.mjs /opt/vmrun/carry.mjs
+guest install -m 0644 /opt/vmrun/in/tries.mjs /opt/vmrun/tries.mjs
 guest install -m 0644 /opt/vmrun/in/start.mjs /opt/vmrun/start.mjs
 guest install -m 0644 /opt/vmrun/in/addresses.mjs /opt/vmrun/addresses.mjs
 guest install -m 0644 /opt/vmrun/in/accounts.mjs /opt/vmrun/accounts.mjs

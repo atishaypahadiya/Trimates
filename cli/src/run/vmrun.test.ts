@@ -399,7 +399,7 @@ describe("the proving VM's settings", () => {
     expect(run.indexOf('echo "guest: stage probe" >&2')).toBeGreaterThan(run.indexOf('if [[ $ready == true ]]; then'));
     expect(run.indexOf('echo "guest: stage probe" >&2')).toBeLessThan(run.indexOf('as_probe 300 /opt/vmrun/control.mjs "$control_mode"'));
     const launch = read('host/launch.sh');
-    expect(launch).toMatch(/^said\(\) \{ guest \/opt\/vmrun\/guest\.sh "\$1" 2>&1 \| tee >\(grep --line-buffered -xE 'guest: stage \(up\|probe\|checks\)' \| sed -u 's\/\^guest: stage \/launch: \/' >&2\) \| capped; return "\$\{PIPESTATUS\[0\]\}"; \}$/m);
+    expect(launch).toMatch(/^said\(\) \{ guest \/opt\/vmrun\/guest\.sh "\$1" 2>&1 \| tee >\(grep --line-buffered -xE 'guest: stage \(up\|down\|probe\|checks\)' \| sed -u 's\/\^guest: stage \/launch: \/' >&2\) \| capped; return "\$\{PIPESTATUS\[0\]\}"; \}$/m);
     expect(launch).toMatch(/^said run$/m);
     expect(launch).toMatch(/^stage install$/m);
   });

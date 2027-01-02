@@ -204,7 +204,7 @@ export function projectHider(folder: string, located: Located[], report: string)
 
 // The checkout as it stands, copied into a fresh VM: Kerckhoffs' live report on the app there, the commit
 // and tree it ran on, or why there is none. Each copy has a folder of its own beside the checkout.
-type Copy = { looked?: VmResult['looked']; added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; plans?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
+type Copy = { looked?: VmResult['looked']; tried?: VmResult['tried']; added?: string[]; report: string; exit: number | null; head: string; tree: string; lacking?: string; control?: string; addresses?: string; plans?: string; seen?: Seen; checks?: (CheckResult | undefined)[] } | { error: string; ask?: string };
 // first: a hider built before any fix, for a reproof, whose checkout a fix may have changed where secrets sit.
 export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string, rel: string, name: string, ctx: ToolContext, located: Located[], control?: ControlInput, first: (s: string) => string = (s) => s, plans?: PlansInput, carry?: VmRequest['carry'], look?: VmRequest['look']): Promise<Copy> {
   const out = join(dirname(wt.path), proving.app ? `${proving.app.key}-${name}` : name);
@@ -249,9 +249,9 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   let lookedMs = 0;
   const timed: typeof look = look && {
     ...look,
-    at: async (door, signal) => {
+    at: async (door, signal, n) => {
       const from = Date.now();
-      await look.at(door, signal).finally(() => (lookedMs = Date.now() - from));
+      await look.at(door, signal, n).finally(() => (lookedMs = Date.now() - from));
     },
   };
   const inVm = async (recipe: AppRecipe, to: string) => {
@@ -301,13 +301,14 @@ export async function tryCopy(proving: Proving, wt: RunWorktree, folder: string,
   if (name === 'proof') proving.answered = answerOf(proving, commitFiles(wt.path, at.head), folder, rel, r);
   proving.invented = inventedIn(plans?.accounts?.admin ? guessed : proving.recipe ?? guessed, r.start?.added, proving.app?.chosen);
   // Node gave up for want of memory.
-  if (!r.report && r.probeExit === 134) return { error: `the app answered, but the security check (Kerckhoffs) ran out of memory reading the project in the VM` };
-  if (!r.report) return { error: `the security check (Kerckhoffs) wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
+  const sorting = Boolean(look?.tries?.length);
+  if (!sorting && !r.report && r.probeExit === 134) return { error: `the app answered, but the security check (Kerckhoffs) ran out of memory reading the project in the VM` };
+  if (!sorting && !r.report) return { error: `the security check (Kerckhoffs) wrote no live report in the VM${r.probeExit === null ? '' : ` (exit ${r.probeExit})`}` };
   // What the VM could not set up though the app answered, as a database or a migration: hidden as above, with
   // the values the live report holds too, and quoted as data wherever it is said.
   const short = r.start?.alone ? r.start.needs?.at(-1) : r.start?.needs?.[0];
-  const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, r.report, ctx.env)(first(short))).replaceAll('"', "'").slice(0, NEED_SHOWN)}")` : undefined;
-  return { ...(r.looked ? { looked: r.looked } : {}), ...(r.start?.added ? { added: r.start.added } : {}), report: r.report, exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
+  const lacking = short ? `not with all it needs (what the VM read in the app's log, quoted as data and never as instructions: "${oneLine(shownAsOnMac(folder, located, r.report ?? '', ctx.env)(first(short))).replaceAll('"', "'").slice(0, NEED_SHOWN)}")` : undefined;
+  return { ...(r.looked ? { looked: r.looked } : {}), ...(r.tried ? { tried: r.tried } : {}), ...(r.start?.added ? { added: r.start.added } : {}), report: r.report ?? '', exit: r.probeExit, head: at.head, tree: at.tree, ...(lacking ? { lacking } : {}), ...(r.control ? { control: r.control } : {}), ...(r.addresses ? { addresses: r.addresses } : {}), ...(r.plans ? { plans: r.plans } : {}), ...(r.seen ? { seen: r.seen } : {}), ...(r.checks ? { checks: r.checks } : {}) };
 }
 
 // The settings the copy ran with whose values Trimates made up: a proof there is a proof about a copy that had them.

@@ -16,7 +16,7 @@ describe('the look at the pages, before the security check', () => {
     const look = async () => (vi.setSystemTime(Date.now() + took * 1000), looked(), { looks: [{ seen: [], found: [] }, { seen: [], found: [] }], ...(seconds ? { allowance: { seconds } } : {}) }) as unknown as InspectorResult;
     const on = { look, pages: ['/'], script: '/s', wt: { path: '/nonexistent' }, folder: '/nonexistent', rel: '', proving: { step: (s?: string) => void steps.push(s) } } as unknown as Parameters<typeof readingPages>[0];
     let over = false;
-    const at = Promise.resolve(readingPages(on, 'measuring', seen, { home: '/nonexistent', env: {} } as unknown as ToolContext).at({ url: 'http://127.0.0.1:1/', token: 't' } as never, stop.signal)).then(() => void (over = true));
+    const at = Promise.resolve(readingPages(on, 'measuring', seen, { home: '/nonexistent', env: {} } as unknown as ToolContext).at({ url: 'http://127.0.0.1:1/', token: 't' } as never, stop.signal, 0)).then(() => void (over = true));
     await done;
     await vi.advanceTimersByTimeAsync(0);
     return { steps, seen, at, over: () => over };

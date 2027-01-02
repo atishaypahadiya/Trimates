@@ -22,6 +22,8 @@ export const APP_PORT = 3000;
 export const RUN_MINUTES = 25;
 const RUN_TIMEOUT_MS = RUN_MINUTES * 60_000;
 const PLANS_MS = 10 * 60_000;
+// A build, which the VM ends after five minutes, and a start.
+const TRY_MS = 8 * 60_000;
 const KILL_GRACE_MS = 30_000;
 // The VM stays up this much longer than its pages may be read, so that the Mac is the one that ends it.
 const HOLD_MORE_S = 30;
@@ -39,7 +41,8 @@ export type VmStart = { port?: number; status?: number; path?: string; address?:
 // checks: what the project's own checks did, one for each the request gave, or undefined for one not read.
 // appStarted: something answered. Whether that is the project's server is not known here (answered.ts).
 // looked: whether the app's pages were read from this Mac, when the request asked.
-export type VmResult = { looked?: { error?: string }; appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; plans?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
+// tried: the same for each of the tries, or why none could be told.
+export type VmResult = { looked?: { error?: string }; tried?: { error?: string }[] | { error: string }; appStarted: boolean; probeExit: number | null; report?: string; control?: string; addresses?: string; plans?: string; seen?: Seen; start?: VmStart; vm?: VmMade; checks?: (CheckResult | undefined)[]; log?: string; fonts?: true };
 
 // What the VM says of starting comes in part from the app's own log, its secrets hidden there: plain short text only.
 function readStart(x: unknown): VmStart | undefined {
@@ -359,11 +362,22 @@ export type VmRequest = {
   timeoutMs?: number;
   onStage?: (stage: VmStage) => void;
   // Read the app's pages from this Mac, once it is up and before anything else is sent to it: at is given the one port that
-  // leads there, for as long as it runs and at most seconds. ways stands in for ssh in a test.
-  look?: { seconds: number; at: (door: Door, signal: AbortSignal) => Promise<void>; ways?: Way[] };
+  // leads there, for as long as it runs and at most seconds.
+  // tries: then once more for each of these, on the same copy built and started again with only these files changed; n says
+  // which, from 1. Nothing else is asked of the app in such a VM. ways stands in for ssh in a test.
+  look?: { seconds: number; at: (door: Door, signal: AbortSignal, n: number) => Promise<void>; ways?: Way[]; tries?: { path: string; content: string | null }[][] };
 };
 
 export const VM_PROVER = { unavailable: (env: NodeJS.ProcessEnv, avoid: string[]) => vmUnavailable(env, avoid), tool: kerckhoffsTool, run: (r: VmRequest) => runInVm(r) };
+
+const TRY_SAID: Record<string, string> = { unbuilt: 'the app did not build with it', unstarted: 'the app did not start with it' };
+function triedOf(given: unknown, looks: { error?: string }[]): NonNullable<VmResult['tried']> {
+  const { whole, each } = (given ?? {}) as { whole?: unknown; each?: unknown };
+  if (whole === 'build') return { error: 'it could not be built a second time in the VM, where nothing on the internet can be reached' };
+  if (whole === 'files') return { error: 'a file could not be put back in the VM as it was' };
+  if (!Array.isArray(each)) return { error: 'the VM tried none of them' };
+  return looks.map((l, i) => (each[i] === 'up' ? l : { error: TRY_SAID[String(each[i])] ?? 'the VM did not try it' }));
+}
 
 // One copy of the app in a fresh VM, Kerckhoffs probing it there, and the VM deleted after.
 export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
@@ -406,6 +420,7 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       ...(r.recipe.shapes && Object.keys(r.recipe.shapes).length ? { shapes: r.recipe.shapes } : {}),
       ...(r.log ? { log: true } : {}),
       ...(r.look ? { hold: r.look.seconds + HOLD_MORE_S } : {}),
+      ...(r.look?.tries?.length ? { tries: r.look.tries } : {}),
       probe: [r.tool.script, '{dir}', '--out', '{out}', '--live', '{url}'],
       ...(r.control ? { control: r.control } : {}),
       ...(r.carry?.routes.length ? { carry: r.carry } : {}),
@@ -439,7 +454,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
     let stopped: string | undefined;
     let killer: NodeJS.Timeout | undefined;
     const ended = new AbortController();
-    let looking: Promise<{ error?: string }> | undefined;
+    const turns = 1 + (r.look?.tries?.length ?? 0);
+    const looks: Promise<{ error?: string }>[] = [];
     // TERM first: the runner's trap deletes the VM before it exits.
     // Once only: the signal goes to the whole group, so a second one would end the program that deletes the VM.
     const stop = (why: string) => {
@@ -449,21 +465,23 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       if (child.pid) killGroup(child.pid, 'SIGTERM');
       killer ??= setTimeout(() => child.pid && killGroup(child.pid, 'SIGKILL'), KILL_GRACE_MS);
     };
-    const limit = (r.timeoutMs ?? RUN_TIMEOUT_MS) + (r.checks?.list.length ? r.checks.budget * 1000 : 0) + (r.plans ? PLANS_MS : 0) + (r.look ? (r.look.seconds + HOLD_MORE_S) * 1000 : 0);
+    const limit = (r.timeoutMs ?? RUN_TIMEOUT_MS) + (r.checks?.list.length ? r.checks.budget * 1000 : 0) + (r.plans ? PLANS_MS : 0) + (r.look ? (r.look.seconds + HOLD_MORE_S) * 1000 * turns + (turns - 1) * TRY_MS : 0);
     const timer = setTimeout(() => stop(`the VM run took longer than ${Math.round(limit / 60_000)} minutes`), limit);
     const onAbort = () => stop('the run was stopped while the app was being proved');
     r.signal?.addEventListener('abort', onAbort, { once: true });
-    const look = async ({ seconds, at, ways }: NonNullable<VmRequest['look']>): Promise<{ error?: string }> => {
+    const look = async ({ seconds, at, ways }: NonNullable<VmRequest['look']>, n: number, after?: Promise<unknown>): Promise<{ error?: string }> => {
+      await after;
       const late = AbortSignal.timeout(seconds * 1000);
       const signal = AbortSignal.any([ended.signal, late]);
       try {
         const name = /^launch: creating (trimates-[\w-]+) \(/m.exec(said)?.[1] ?? '';
-        await withDoor(ways ?? waysInto({ name, port: r.recipe.port ?? APP_PORT, limactl, limaHome, env }), signal, (door) => at(door, signal));
+        await withDoor(ways ?? waysInto({ name, port: r.recipe.port ?? APP_PORT, limactl, limaHome, env }), signal, (door) => at(door, signal, n));
         return {};
       } catch (e) {
         return { error: late.aborted ? `its pages were not read within ${seconds} second${seconds === 1 ? '' : 's'}` : (e as Error).message };
       } finally {
-        child.stdin!.end('done\n');
+        if (n === turns - 1) child.stdin!.end('done\n');
+        else child.stdin!.write('next\n');
       }
     };
     let partial = '';
@@ -475,7 +493,11 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const lines = (partial + text).split('\n');
       partial = lines.pop()!.slice(-256);
       for (const line of lines) {
-        if (r.look && line === 'launch: up' && !ended.signal.aborted) looking ??= look(r.look);
+        if (r.look && /^launch: (?:up|down)$/.test(line) && !ended.signal.aborted && looks.length < turns) {
+          // The VM waits for no answer where the app did not come up.
+          if (line === 'launch: up') looks.push(look(r.look, looks.length, looks.at(-1)));
+          else if (looks.push(Promise.resolve({})) === turns) child.stdin!.end('done\n');
+        }
         const m = /^launch: (?:(creating) |(provision|install|run|probe|checks)$)/.exec(line);
         const stage = m ? (m[1] ? 'vm' : STAGE_SAID[m[2]!]) : undefined;
         if (stage && stage !== at) r.onStage?.((at = stage));
@@ -483,7 +505,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
     });
     const finish = async (code: number | null) => {
       ended.abort();
-      const looked = r.look && ((await looking) ?? { error: `the app did not answer on port ${r.recipe.port ?? APP_PORT} in the VM` });
+      const [first, ...others] = await Promise.all(looks);
+      const looked = r.look && (first ?? { error: `the app did not answer on port ${r.recipe.port ?? APP_PORT} in the VM` });
       clearTimeout(timer);
       clearTimeout(killer);
       r.signal?.removeEventListener('abort', onAbort);
@@ -539,7 +562,8 @@ export function runInVm(r: VmRequest): Promise<VmResult | VmFailure> {
       const start = past.length ? { ...told, needs: [...past, ...(told?.needs ?? []).filter((n) => !/ failed in the VM, so what it makes is missing$/.test(n))] } : told;
       const checks = r.checks?.list.length ? readCheckResults(parsed.checks, r.checks.list.length) : undefined;
       const log = typeof parsed.appLog === 'string' ? parsed.appLog.slice(-32 * 1024).split('\n').map(printable).join('\n').trim() : '';
-      done({ ...(looked ? { looked } : {}), ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(seen ? { seen } : {}) });
+      const tried = r.look?.tries?.length ? triedOf(parsed.tries, others) : undefined;
+      done({ ...(looked ? { looked } : {}), ...(tried ? { tried } : {}), ...(parsed.fontsAnswered === true ? { fonts: true as const } : {}), ...(checks ? { checks } : {}), ...(log ? { log } : {}), appStarted: parsed.appStarted, probeExit, ...(start ? { start } : {}), ...(report && report.trim() !== 'null' ? { report } : {}), ...(control && control.trim() !== 'null' ? { control } : {}), ...(addresses && addresses.trim() !== 'null' ? { addresses } : {}), ...(plans && plans.trim() !== 'null' ? { plans } : {}), ...(seen ? { seen } : {}) });
     };
     child.on('error', () => void finish(null));
     child.on('close', (code) => void finish(code));

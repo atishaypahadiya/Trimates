@@ -4,14 +4,14 @@ import { changesOf, commitMessage, offerMessage, readyOf } from '../run/change.j
 import { commitFiles } from '../run/commit-files.js';
 import { type Baselines, type BranchProof, type Checked, compareControl, comparedSet, didOf, type Left, type ComparedSummary, leftToCheck, readChanges, routeChanges, summaryOf, writerOf, writtenSaid } from '../run/control.js';
 import { inOneLine, refusedEdit } from '../run/design-edit.js';
-import { designLoop, type DesignChange, type Measured, MODEL_TRIES, type Wrote } from '../run/design-fix.js';
+import { designLoop, type DesignChange, type Measured, MODEL_TRIES, type Sorted, type Wrote } from '../run/design-fix.js';
 import { awayIn, awaySaid, type Looks, mendsPart } from '../run/design-looks.js';
 import { designPrompt } from '../run/design-prompt.js';
 import { DECLINES } from '../run/fix-loop.js';
 import { TOKEN } from '../run/look-door.js';
 import { probeRows } from '../run/live-proof.js';
 import { judgeChecks } from '../run/project-checks.js';
-import { applyReady } from '../run/ready.js';
+import { applyReady, type Before } from '../run/ready.js';
 import type { VmRequest } from '../run/vm.js';
 import type { FixState, ProvedFinding, RunWorktree } from '../run/types.js';
 import { changedSince, commitRunWorktree, discardInRunWorktree, headOfRunWorktree, rebuildRunWorktree } from '../run/worktree.js';
@@ -19,6 +19,9 @@ import type { OnPages } from './app-pages.js';
 import { askFixer, type Fixer } from './ask-fixer.js';
 import { checksOf, type Proof, type Proving, shownAsOnMac, startedApp, tryCopy } from './on-copy.js';
 import type { ToolContext } from './types.js';
+
+// More of them are measured together in VMs of their own, which takes fewer minutes by then.
+const MOST_ALONE = 10;
 
 // The pages' own words are in them, so each is made one line that a record can keep.
 const MOST_BESIDE = 40;
@@ -54,11 +57,12 @@ export type DesignToPut = {
   // The pages as the VM that proved the app showed them, which holds while the branch has nothing on top of what it ran.
   proof?: { seen: PagesSeen; report: string } & NonNullable<Proof['ran']>;
 };
-export type DesignPutIn = { fixes: Map<ProvedFinding, FixState>; head?: string; proof?: BranchProof; compared?: ComparedSummary; rounds: number; by: { model: boolean; edits: boolean } };
+export type DesignPutIn = { fixes: Map<ProvedFinding, FixState>; head?: string; proof?: BranchProof; compared?: ComparedSummary; rounds: number; apart?: string; by: { model: boolean; edits: boolean } };
 
 export type PagesSeen = { looks?: Looks; error?: string };
+// last: nothing more is asked of the app as it runs then.
 // Has the app's pages read while a VM runs it. What came of it goes into seen, since a VM's result says only whether it was done.
-export function readingPages(o: Pick<DesignToPut, 'look' | 'pages' | 'script' | 'wt' | 'folder' | 'rel' | 'proving'>, what: string, seen: PagesSeen, ctx: ToolContext): NonNullable<VmRequest['look']> {
+export function readingPages(o: Pick<DesignToPut, 'look' | 'pages' | 'script' | 'wt' | 'folder' | 'rel' | 'proving'>, what: string, seen: PagesSeen, ctx: ToolContext, last = false): NonNullable<VmRequest['look']> {
   const top = o.rel ? `${o.rel}/` : '';
   return {
     seconds: LOOK_SECONDS + LOOK_MORE_S,
@@ -72,7 +76,7 @@ export function readingPages(o: Pick<DesignToPut, 'look' | 'pages' | 'script' | 
       seen.error = r.error;
       // The VM is held open no longer than for the look.
       const wait = Math.min(r.allowance?.seconds ?? 0, ALLOWANCE_MOST_S, LOOK_SECONDS + LOOK_MORE_S - (Date.now() - began) / 1000);
-      if (wait <= 0 || signal.aborted) return;
+      if (last || wait <= 0 || signal.aborted) return;
       // The security check in the same VM would otherwise be turned away for what the look asked.
       o.proving.step?.('waiting until the app takes requests again');
       await new Promise<void>((done) => {
@@ -155,6 +159,41 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
     return { looks: looks!, tree: copy.tree, ...(broke ? { broke } : {}) };
   };
 
+  const sort = async (list: DesignChange[]): Promise<Sorted | { error: string }> => {
+    if (list.length > MOST_ALONE) return { error: `there are ${list.length} of them` };
+    const tried = new Map<DesignChange, { looks: Looks } | { error: string }>();
+    const tries: { change: DesignChange; files: { path: string; content: string | null }[]; seen: PagesSeen }[] = [];
+    for (const change of list) {
+      const made = await put([change]);
+      if ('error' in made) return made;
+      const no = made.refused.get(change);
+      const changed = no === undefined ? await changedSince(wt, wt.head, opts) : { files: [] };
+      const now = commitFiles(wt.path, made.head);
+      if ('error' in changed || !now) return { error: 'git could not say what an edit changes' };
+      if (no !== undefined) tried.set(change, { error: no });
+      else tries.push({ change, files: changed.files.map((path) => ({ path, content: now.files.includes(path) ? (now.read(path) ?? null) : null })), seen: {} });
+      if (changed.files.some((f) => now.files.includes(f) && now.read(f) === undefined)) return { error: 'an edit changes a file that is not text' };
+    }
+    const clean = await rebuildRunWorktree(wt, wt.head, [], opts);
+    if ('error' in clean) return clean;
+    if (!tries.length) return { error: 'none of them fits the code' };
+    const without: PagesSeen = {};
+    const looks = [readingPages(o, WITHOUT, without, ctx, true), ...tries.map((t, i) => readingPages(o, `measuring design edit ${i + 1} of ${tries.length} alone`, t.seen, ctx, true))];
+    const copy = await tryCopy(proving, wt, folder, rel, 'design-alone', ctx, o.located, undefined, o.hide, undefined, undefined, { seconds: looks[0]!.seconds, tries: tries.map((t) => t.files), at: (door, signal, n) => looks[n]!.at(door, signal, n) });
+    if ('error' in copy) return copy;
+    if (copy.lacking) return { error: `the app answered in the VM, but ${copy.lacking}` };
+    const which = startedApp(proving, folder, rel, copy.seen);
+    if (which) return { error: which };
+    if (!without.looks?.[0].seen.length) return { error: without.error ?? copy.looked?.error ?? 'no page of it could be read' };
+    const each = copy.tried;
+    if (!each || 'error' in each) return { error: each?.error ?? 'the VM tried none of them' };
+    // An app that counts requests outside itself counts on when it is started again: that says nothing against an edit.
+    const turnedAway = tries.find((t) => t.seen.looks && awayIn(...t.seen.looks).length > awayIn(...without.looks!).length);
+    if (turnedAway) return { error: awaySaid(awayIn(...turnedAway.seen.looks!), 'with it') };
+    for (const [i, t] of tries.entries()) tried.set(t.change, t.seen.looks && !each[i]?.error ? { looks: t.seen.looks } : { error: each[i]?.error ?? t.seen.error ?? 'its pages could not be read' });
+    return { looks: without.looks, tried };
+  };
+
   const commits = new Map<DesignChange, string>();
   const did = new Map<Finding, ToldEdit>();
   const write = async (found: Finding, retry?: string): Promise<Wrote> => {
@@ -196,32 +235,39 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
 
   // Read before the first edit is in, since an edit may change what the project's checks are.
   if (control) proving.checks ??= checksOf(proving, wt, rel);
-  const r = await designLoop(changes, {
-    put: async (list) => {
-      const made = await rebuildRunWorktree(wt, wt.head, [], opts);
-      if ('error' in made) return made;
-      const refused = new Map<DesignChange, string>();
-      for (const c of list) {
-        const commit = commits.get(c);
-        if (commit) {
-          const at = await headOfRunWorktree(wt, opts);
-          if ('error' in at) return at;
-          const picked = await rebuildRunWorktree(wt, at.head, [commit], opts);
-          if ('error' in picked) return picked;
-          if (picked.dropped.length) refused.set(c, 'it does not fit the code with the other fixes');
-          continue;
-        }
-        const put = applyReady(folder, readyOf(c.findings) ?? []);
-        const done = 'refused' in put ? { error: put.refused } : await commitRunWorktree(wt, wt.head, (c.findings.some((f) => o.taken?.has(f as ProvedFinding)) ? offerMessage : commitMessage)(...c.findings), opts);
-        if ('commit' in done) continue;
-        refused.set(c, 'error' in done ? `it does not fit the code with the other fixes: ${done.error}` : 'its edit changes nothing');
-        const clean = await discardInRunWorktree(wt, opts);
-        if ('error' in clean) return clean;
+  const put = async (list: DesignChange[]) => {
+    const made = await rebuildRunWorktree(wt, wt.head, [], opts);
+    if ('error' in made) return made;
+    const refused = new Map<DesignChange, string>();
+    const was = commitFiles(wt.path, wt.head);
+    const before: Before = { read: (path) => was?.read(top + path), edits: [] };
+    for (const c of list) {
+      const commit = commits.get(c);
+      if (commit) {
+        const at = await headOfRunWorktree(wt, opts);
+        if ('error' in at) return at;
+        const picked = await rebuildRunWorktree(wt, at.head, [commit], opts);
+        if ('error' in picked) return picked;
+        if (picked.dropped.length) refused.set(c, 'it does not fit the code with the other fixes');
+        continue;
       }
-      const at = await headOfRunWorktree(wt, opts);
-      return 'error' in at ? at : { ...at, refused };
-    },
+      const put = applyReady(folder, readyOf(c.findings) ?? [], before);
+      const done = 'refused' in put ? { error: put.refused } : await commitRunWorktree(wt, wt.head, (c.findings.some((f) => o.taken?.has(f as ProvedFinding)) ? offerMessage : commitMessage)(...c.findings), opts);
+      if ('commit' in done) {
+        before.edits.push(...(readyOf(c.findings) ?? []));
+        continue;
+      }
+      refused.set(c, 'error' in done ? `it does not fit the code with the other fixes: ${done.error}` : 'its edit changes nothing');
+      const clean = await discardInRunWorktree(wt, opts);
+      if ('error' in clean) return clean;
+    }
+    const at = await headOfRunWorktree(wt, opts);
+    return 'error' in at ? at : { ...at, refused };
+  };
+  const r = await designLoop(changes, {
+    put,
     measure,
+    sort,
     ...(o.open ? { write } : {}),
   }, ctx.signal, o.open?.findings);
   proving.step?.(undefined);
@@ -247,5 +293,5 @@ export async function putDesignIn(o: DesignToPut, ctx: ToolContext): Promise<Des
   }
   const model = [...r.points.values()].some((p) => p.kept && !p.settled);
   const edits = [...r.outcomes.values()].some((p) => p.kept);
-  return { fixes, by: { model, edits }, rounds: r.rounds, ...(r.head ? { head: r.head, ...(compared && held && !held.unsure && !held.broken.size ? { compared: summaryOf(compared) } : {}), proof: !held || held.unsure ? 'not-reproved' : leftToCheck(checked) ? 'to-check' : 'proved' } : {}) };
+  return { fixes, by: { model, edits }, rounds: r.rounds, ...(r.apart ? { apart: r.apart } : {}), ...(r.head ? { head: r.head, ...(compared && held && !held.unsure && !held.broken.size ? { compared: summaryOf(compared) } : {}), proof: !held || held.unsure ? 'not-reproved' : leftToCheck(checked) ? 'to-check' : 'proved' } : {}) };
 }

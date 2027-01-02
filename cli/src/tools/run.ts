@@ -1391,6 +1391,7 @@ export const startRun: Tool = {
                 }, ctx)
               : undefined;
             if (design) designFixed(design.fixes);
+            if (design?.apart) fixNotes.push(`Measuring the design edits took longer: they could not be tried one after the other in one VM, because ${design.apart}.`);
             chosen?.settle(design?.fixes);
             if (design?.head) {
               fixHead = design.head;

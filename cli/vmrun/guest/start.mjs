@@ -663,7 +663,7 @@ const namesIn = (path) => {
 const OLD_MS = 180_000;
 
 // how, at: old leaves at that place what the databases lack and what the app was given, and new starts another tree
-// on that, with nothing set up again.
+// on that, with nothing set up again. first leaves it too, for the same tree started again with other files.
 export async function main(recipePath, resultPath, secretsPath, how, at) {
   const recipe = JSON.parse(readFileSync(recipePath, 'utf8'));
   const before = how === 'new' ? JSON.parse(readFileSync(at, 'utf8')) : undefined;
@@ -690,7 +690,7 @@ export async function main(recipePath, resultPath, secretsPath, how, at) {
     steps(recipe, dir, env, needs, 'seed', hide);
   }
   const lacks = [...needs];
-  const leave = () => how === 'old' && writeFileSync(at, JSON.stringify({ needs: lacks, added, made }), { mode: 0o600 });
+  const leave = () => (how === 'old' || how === 'first') && writeFileSync(at, JSON.stringify({ needs: lacks, added, made }), { mode: 0o600 });
   leave();
   const startedAt = Date.now();
   // Only of the first try that listens: what a later one finds written, an earlier one may have been asked for.
