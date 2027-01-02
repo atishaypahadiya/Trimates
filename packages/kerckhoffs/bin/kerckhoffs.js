@@ -37,6 +37,7 @@ import { readScope, currentScan, enter, leave, resume } from '../lib/scope.js';
 import { walk } from '../lib/env.js';
 import { atEach, heed } from '../lib/word.js';
 import { apps } from '../lib/app/index.js';
+import { deletesNothing } from '../lib/app/deletes.js';
 import { assure } from '../lib/app/weigh.js';
 import { turnDown } from '../lib/turned-down.js';
 import { atStake } from '../lib/stake.js';
@@ -175,7 +176,8 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
     atEach(findings, known);
     if (asRead) { atEach(asRead.places, known); run.asRead = asRead; }
     known.push(...apps(root).routes.map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, admins: r.trace.admins })));
-    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(r.behind ? { behind: r.behind } : {}) });
+    const spared = deletesNothing(root, apps(root), table);
+    for (const r of table) if (!routes.has(`${r.method} ${r.path}`)) routes.set(`${r.method} ${r.path}`, { method: r.method, path: r.path, signedIn: r.signedIn, ...(spared.has(`${r.method} ${r.path}`) ? { deletes: false } : {}), ...(r.behind ? { behind: r.behind } : {}) });
     // Said by checks, and here none of them ran.
     if (apart) for (const file of new Set(table.filter((r) => !r.app).map((r) => r.file))) if (readJs(root, file, [])?.text.length > LARGEST) incomplete.push(`${file}: too large to follow, so what its routes answer with was not judged`);
     followed = apps(root).used.length > 0;

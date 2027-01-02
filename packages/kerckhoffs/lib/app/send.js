@@ -74,7 +74,7 @@ const isRow = (v, named) => find(v, (w) => { const op = !!w.call && dataOp(w); r
 const ONLY_LOOKS = /^(?:get|list|find|search|count|fetch|match|is|has|can|check|read|head|describe|query|parse|verify|decode|encode|validate|compare|hash|sign|digest|random|create(?:Hash|Hmac)|authenticate|authorize|limit|consume)(?:_|[A-Z]|$)/;
 const KNOWN_KIND = /^(?:hono|@hono\/.*|node:(?:crypto|buffer|stream|assert)|crypto|jose|jsonwebtoken|bcrypt(?:js)?|argon2|@node-rs\/.*|@noble\/.*|@oslojs\/.*|drizzle-orm(?:\/.*)?|yup|joi|arktype|ajv|express-rate-limit|rate-limiter-flexible|hono-rate-limiter)$/;
 const EVALS = /^(?:eval|Function)$/;
-function unknownEffect(v) {
+export function unknownEffect(v) {
   if (v.made && !EVALS.test(v.name ?? '')) return null;
   if (v.glob && EVALS.test(v.name ?? '')) return `${v.name}() runs`;
   if (v.name === 'fetch' && !dataOp(v)) {
