@@ -554,6 +554,10 @@ describe("a run's report", () => {
       expect(line).toBeGreaterThan(0);
       expect(shown.findIndex((l) => l.includes('fixtures/a.ts:3'))).toBeGreaterThan(line);
       expect(shown.join('\n')).not.toContain(', in test files');
+      const more = 'Some checks skip tests and examples, so there may be more issues in them than are listed here.';
+      expect(shown[line + 1]).toBe(`  ${more}`);
+      expect(shownOf([apart('fixtures/a.ts'), own]).join('\n')).not.toContain(more);
+      expect(shownOf([own], true).join('\n')).not.toContain(more);
     });
     it('says that the app has no problems where only they do', () => {
       expect(shownOf([apart('fixtures/a.ts')])[0]).toBe('● Kerckhoffs · no problems found');
