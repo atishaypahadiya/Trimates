@@ -567,6 +567,16 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     if (left) return same(left);
     return worse(was, now);
   };
+  const allHeld = async (put: Target[], was: Reading): Promise<boolean> => {
+    const mended = new Map<string, number>();
+    for (const t of put) for (const [k, n] of mineOf(t)) mended.set(k, (mended.get(k) ?? 0) + n);
+    for (const t of put) {
+      const now = await readNow(judgedBy(t));
+      if ('error' in now || worse(was, now) || t.findings.some((f) => notGone(f as ReadFinding, was, now))) return false;
+      for (const k of mineOf(t).keys()) if ((now.found.get(k) ?? 0) > Math.max(0, (was.found.get(k) ?? 0) - mended.get(k)!)) return false;
+    }
+    return true;
+  };
   // Another change took it away, so it needs none of its own; only files a VM ran say the app still works.
   const coveredByReading = (t: Target) => {
     const own = inState('held').flatMap((x) => x.checked ?? []).find((c) => c.own)?.own;
@@ -585,6 +595,56 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     return 'applied' in (await steps.ready!(t.ready!)) ? { done: true } : undefined;
   };
 
+  const tableOf = (t: Target) => (t.findings.length === 1 ? t.findings[0]!.about?.table : undefined);
+  const makesFiles = (t: Target) => t.by && canReady(t) && !t.apart && t.ready!.every((e) => 'create' in e) && tableOf(t) !== undefined;
+  // Each table once: of two changes for one, the first may have made the second needless, which only a reading between them shows.
+  const oneATable = (list: Target[]) => [...new Map([...list].reverse().map((t) => [tableOf(t)!, t])).values()].reverse();
+  // Reading a large project takes minutes, so changes that touch nothing of each other are read once together, by the
+  // rules each would be held to alone. Where that does not bear them out, they are taken back and halved until the one it
+  // is left is tried as any other, which says why. Gives why the checkout could not be put back, if it could not.
+  const together = async (list: Target[]): Promise<string | undefined> => {
+    if (list.length < 2 || signal?.aborted) return undefined;
+    const was = await comparable(list[0]!);
+    if ('error' in was) return undefined;
+    const base = { head, tree, chain: [...chain], readAt };
+    const put: Target[] = [];
+    for (const t of list) {
+      if (signal?.aborted) break;
+      if ('error' in (await readNow(judgedBy(t))) || [...mineOf(t).keys()].every((k) => !was.found.get(k))) continue;
+      const made = (await putReady(t)) ? await steps.commit(commitMessage(...t.findings)) : undefined;
+      if (made && 'commit' in made) {
+        t.commit = made.commit;
+        put.push(t);
+        continue;
+      }
+      t.readied = undefined;
+      const back = await steps.discard();
+      if ('error' in back) return back.error;
+    }
+    if (!put.length) return undefined;
+    chain.push(...put);
+    head = put.at(-1)!.commit;
+    tree = undefined;
+    if (!signal?.aborted && (await allHeld(put, was))) {
+      for (const t of put) t.state = 'pending';
+      return undefined;
+    }
+    const r = await steps.rebuild(base.chain.map((x) => x.commit!));
+    if ('error' in r || r.dropped.length) {
+      broken = true;
+      return 'error' in r ? r.error : 'a change made before it no longer applied';
+    }
+    chain = base.chain;
+    chain.forEach((x, i) => (x.commit = r.kept[i]!));
+    head = chain.length ? r.head : undefined;
+    tree = base.tree;
+    // The files are those that were read before.
+    readAt = base.readAt && { ...base.readAt, head };
+    for (const t of put) [t.commit, t.readied] = [undefined, undefined];
+    const half = Math.ceil(list.length / 2);
+    return (await together(list.slice(0, half))) ?? (await together(list.slice(half)));
+  };
+
   // Said once, on the attempt it stopped; the findings it left untried stay open as not tried. An offer is the edits the
   // person saw, so no model is ever asked for others.
   let halted = offer !== undefined || unprobed;
@@ -600,8 +660,16 @@ export async function fixLoop(findings: Finding[], before: string | (SeenLive | 
     const now = alone.length ? alone.slice(0, 1) : open;
     const tried = new Set<Target>();
     steps.tell('fix');
+    for (let rest = alone.length || offer || unprobed ? [] : now.filter(makesFiles); rest.length > 1; ) {
+      const set = oneATable(rest);
+      const failed = await together(set);
+      if (failed) return result([`The fixes could not be put together: ${failed}`]);
+      for (const t of set) if (t.state === 'pending') tried.add(t);
+      rest = rest.filter((t) => !set.includes(t));
+    }
     for (const t of now) {
       if (signal?.aborted) break;
+      if (t.state === 'pending') continue;
       if (halted && !canReady(t)) continue;
       t.apart = false;
       tried.add(t);

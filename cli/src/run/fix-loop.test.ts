@@ -583,6 +583,45 @@ describe('a finding made by reading, which nobody proved', () => {
     expect(JSON.stringify(alone.outcomes)).not.toContain('others');
   });
 
+  describe('beside others whose edits each make a file of their own', () => {
+    const index = (n: number, table = `t${n}`, does: Move = 'fix'): ReadFinding => ({ ...TIMEOUT, rule: `index-${n}`, file: `db/${n}.js`, about: { table }, ready: edits(`index-${n}`, does) });
+    const run = async (all: ReadFinding[], over: (chain: Commit[]) => ReadFinding[] = () => []) => {
+      let readings = 0;
+      const w = world(Object.fromEntries(all.map((f) => [f.rule, ['none', 'none', 'none'] as Move[]])), { reads: (c) => (readings++, [...all.filter((f) => !c.some((x) => x.rule === f.rule && x.move === 'fix')), ...over(c)]) });
+      const r = await fixLoop([], BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: all });
+      return { r, w, readings, fixed: r.outcomes.map((o) => o.state === 'fixed') };
+    };
+    const many = (n: number) => Array.from({ length: n }, (_, i) => index(i));
+
+    it('is read once with all of them, and each keeps a commit of its own', async () => {
+      const { r, w, readings, fixed } = await run(many(8));
+      expect(fixed).toEqual(Array(8).fill(true));
+      expect(w.log.filter((l) => l.startsWith('commit'))).toHaveLength(8);
+      // Before, with all of them in, and the files the VM ran.
+      expect(readings).toBeLessThanOrEqual(3);
+      expect(r.vms).toBe(1);
+    });
+    it('is kept without the one that brings something new, which is found in few readings', async () => {
+      const { r, readings, fixed } = await run(many(8), (c) => (c.some((x) => x.rule === 'index-5') ? [{ ...TIMEOUT, rule: 'new', file: 'db/new.js' }] : []));
+      expect(fixed).toEqual([true, true, true, true, true, false, true, true]);
+      expect(r.outcomes[5]).toMatchObject({ state: 'open' });
+      expect(readings).toBeLessThan(16);
+    });
+    it('is kept without the one whose edits do not mend it', async () => {
+      const all = many(4);
+      all[2] = index(2, 't2', 'miss');
+      expect((await run(all)).fixed).toEqual([true, true, false, true]);
+    });
+    it('is not put beside another of its table, which may have made it needless', async () => {
+      const all = [index(0, 'a'), index(1, 'a'), index(2, 'b')];
+      let gone = false;
+      const w = world({}, { reads: (c) => { gone = c.some((x) => x.rule === 'index-0'); return all.filter((f) => !c.some((x) => x.rule === f.rule) && !(f.rule === 'index-1' && gone)); } });
+      const r = await fixLoop([], BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: all });
+      expect(w.log.filter((l) => l.startsWith('ready'))).toEqual(['ready index-0 fix', 'ready index-2 fix']);
+      expect(r.outcomes[1]!.state).toBe('open');
+    });
+  });
+
   it('is fixed in a run whose VM proved nothing', async () => {
     const w = world({}, { reads });
     const r = await fixLoop([], BEFORE, TEXT, w.steps, undefined, [], COMPARED, undefined, { reading: [TIMEOUT] });
