@@ -1324,7 +1324,9 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true}\n');
     writeFileSync(join(dir, 'server.js'), `${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
-    const ask = async ({ both, used = 0, more = '', copy = true, first = 0, common = Infinity, isPrivate, cuts = () => false, takes = (list) => list[0], interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
+    const ask = async ({ both, used = 0, more = '', files = {}, copy = true, first = 0, common = Infinity, isPrivate, cuts = () => false, takes = (list) => list[0], interfaces = () => ({ lo: [{ address: '::1', family: 'IPv6', internal: false }] }) }) => {
+      for (const f of ['deploy', 'Dockerfile']) rmSync(join(dir, f), { recursive: true, force: true });
+      for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); }
       writeFileSync(join(dir, 'server.js'), `${more}${POSTS.map((x) => `app.post('${x}', async (req, res) => res.json(401, {}));`).join('\n')}\n`);
       const counts = new Map();
       const all = new Map();
@@ -1386,14 +1388,31 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     ok('live: of this machine\'s own addresses one that is not private comes first, and loopback never', besideLoopback(nets('127.0.0.1', '192.168.5.15', '198.51.100.7')) === '198.51.100.7' && besideLoopback(nets('127.0.0.1', 'fe80::1', '192.168.5.15')) === '192.168.5.15' && besideLoopback(nets('127.0.0.1', 'fe80::1')) === null);
     ok('live: private addresses are told from the others', ['10.1.2.3', '172.16.0.1', '172.31.9.9', '192.168.64.5', '169.254.1.1', '100.64.0.1', 'fd00::1', 'fe80::1'].every(privateAddress) && !['172.32.0.1', '100.128.0.1', '11.0.0.1', '198.51.100.7', '2001:db8::1'].some(privateAddress));
     // An app that listens only on its own machine is asked there again, as a proxy beside it would pass the header on.
-    const shut = await ask({ both: false });
-    ok('live, in a copy: an app on its own machine alone that takes the first address is open to any caller, and says how it was asked', shut.said.every((x) => x === 'error seen seen') && /listens only on its own machine, so it was asked again as a proxy there would pass it on/.test(shut.f('/api/login/far').message), `${shut.said.join()} ${shut.f('/api/login/far')?.message}`);
+    const nginx = (value) => ({ 'deploy/nginx.conf': `server {\n  location / {\n    proxy_pass http://127.0.0.1:3000;\n    proxy_set_header X-Forwarded-For ${value};\n  }\n}\n` });
+    const ADDS = nginx('$proxy_add_x_forwarded_for');
+    const shut = await ask({ both: false, files: ADDS });
+    ok('live, in a copy: an app on its own machine alone that takes the first address, behind a proxy of the project that adds to the header, is open to any caller', shut.said.every((x) => x === 'error seen seen') && /listens only on its own machine, so it was asked again as a proxy there would pass it on.*The proxy of this project adds to the header: deploy\/nginx\.conf:4\./.test(shut.f('/api/login/far').message), `${shut.said.join()} ${shut.f('/api/login/far')?.message}`);
     ok('live, in a copy: what it is asked as a proxy would pass it on comes from the machine itself, and no more often than the limit took', shut.from.every((x) => x.at === '127.0.0.1') && shut.from.filter((x) => x.url === '/api/login/far' && x.said?.includes(',')).length === 3 && shut.from.filter((x) => x.url === '/api/login/far-refused' && x.said?.includes(',')).length === 6, String(shut.from.filter((x) => x.url === '/api/login/far-refused' && x.said?.includes(',')).length));
+    for (const [name, files, re] of [
+      ['behind a proxy that writes the header anew', nginx('$remote_addr'), /writes the header anew, as the one at deploy\/nginx\.conf:4 does\./],
+      ['behind one of each', { ...ADDS, 'deploy/other.conf': nginx('$remote_addr')['deploy/nginx.conf'] }, /writes the header anew, as the one at deploy\/other\.conf:4 does\./],
+      ['with no proxy in the project', {}, /only behind a proxy that writes the header anew\. One that adds/],
+      ['where the line that adds is a remark', { 'deploy/nginx.conf': '# proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n' }, /only behind a proxy that writes the header anew\. One that adds/],
+    ]) { const got = await ask({ both: false, files }); ok(`live, in a copy: one that takes the first address, ${name}, is left to a person`, got.said.every((x) => x === 'info unknown unclear') && re.test(got.f('/api/login/far').message), `${got.said.join()} ${got.f('/api/login/far')?.message}`); }
     // Four attempts from this machine were counted before, as when test accounts signed in.
-    const before = await ask({ both: false, used: 4, takes: (list) => list.at(-1) });
+    const atLast = (list) => list.at(-1);
+    const before = await ask({ both: false, used: 4, takes: atLast, files: ADDS });
     ok('live, in a copy: attempts that were counted before the first one make no app open that is not', before.said.slice(2).every((x) => x === 'info last not-seen'), before.said.join());
-    const lastOne = await ask({ both: false, takes: (list) => list.at(-1) });
-    ok('live, in a copy: one that takes the last address is right behind a proxy: a note, and not seen', lastOne.said.every((x) => x === 'info last not-seen') && /That is right behind a proxy that adds the address it was asked from\./.test(lastOne.f('/api/login/far').message) && !lastOne.f('/api/login/far').kerckhoffs.byHand, `${lastOne.said.join()} ${lastOne.f('/api/login/far')?.message}`);
+    const lastOne = await ask({ both: false, takes: atLast });
+    ok('live, in a copy: one that takes the last address is right behind a proxy: a note, and not seen', lastOne.said.every((x) => x === 'info last not-seen') && /as the code sets it\..*That is right behind a proxy that adds the address it was asked from\./.test(lastOne.f('/api/login/far').message) && !lastOne.f('/api/login/far').kerckhoffs.byHand, `${lastOne.said.join()} ${lastOne.f('/api/login/far')?.message}`);
+    // As proxy-addr takes it: the last address that it does not trust.
+    const notOf = (trusts) => (list) => list.findLast((a) => !trusts.test(a)) ?? list[0];
+    const OPEN = { Dockerfile: 'FROM node:24\nENV HOST=0.0.0.0\n' };
+    for (const [name, takes, want, re] of [
+      ['takes the last address', atLast, 'info unknown unclear', /sets another address to listen on at Dockerfile:2, where a caller may reach it past that/],
+      ['trusts private addresses too', notOf(/^(?:127|10)\./), 'info unknown unclear', /sets another address to listen on at Dockerfile:2/],
+      ['trusts its own machine alone', notOf(/^127\./), 'info last not-seen', /it believes only a proxy that runs there/],
+    ]) { const got = await ask({ both: false, takes, files: OPEN }); ok(`live, in a copy: an app that the project has listen elsewhere too, and that ${name}: ${want.split(' ')[1] === 'last' ? 'a note' : 'left to a person'}`, got.said.every((x) => x === want) && re.test(got.f('/api/login/far').message), `${got.said.join()} ${got.f('/api/login/far')?.message}`); }
     for (const hops of [2, 3]) {
       const further = await ask({ both: false, takes: (list) => list.at(-hops) ?? list[0] });
       ok(`live, in a copy: one that takes address ${hops} from the end is left to a person, since behind one proxy a caller writes that one`, further.said.every((x) => x === 'info unknown unclear') && /^Check by hand: .*and not the last one\. That is right only behind as many proxies/.test(further.f('/api/login/far').message), `${further.said.join()} ${further.f('/api/login/far')?.message}`);
