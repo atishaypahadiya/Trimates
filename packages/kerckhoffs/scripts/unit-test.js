@@ -957,7 +957,7 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       const short = await probe(whole, { target, env: {} });
       giveTime(null);
       await new Promise((down) => own.close(down));
-      ok('live: a short time leaves the headers over, and not the writes of a stranger', came.some((c) => c.at.startsWith('PUT /notes/')) && !came.some((c) => c.at === 'GET /about' && !c.origin) && short.left?.routes.some((r) => r.path === '/about') && !short.left.routes.some((r) => r.method === 'PUT'), JSON.stringify([came.length, short.left]));
+      ok('live: a short time leaves the headers over, and not the writes of a stranger', came.some((c) => c.at.startsWith('PUT /notes/')) && !came.some((c) => c.at === 'GET /about' && !c.origin) && short.left?.routes.some((r) => r.path === '/about') && short.probed.some((x) => x.check === 'unauthenticated-write' && x.route === '/notes/:id') && !short.probed.some((x) => x.check === 'csp-missing'), JSON.stringify([came.length, short.left, short.probed]));
     }
     for (const [what, answer] of [
       ['a refusal that only carries a new form token', () => [401, { error: 'invalid credentials', csrfToken: 'f00d' }]],
