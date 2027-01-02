@@ -54,7 +54,7 @@ import http, { createServer } from 'node:http';
 import { besideLoopback, privateAddress, parseTarget, resolveLoopback, client, limitHeaders, fallen, roundTiming, controlledTiming, delayVerdict, parseSetCookie, MAX_BODY, ROUTE_MOST } from '../lib/live.js';
 import { pace } from '../lib/pace.js';
 import { giveTime } from '../lib/room.js';
-import { lacksFormToken } from '../lib/form-token.js';
+import { formTokenOf, lacksFormToken, withFormToken } from '../lib/form-token.js';
 import { unsafeScripts, probe, hasStack, metaCsp, textOf, shown, ENV_LINE, DRIVER, RATE_BUDGET } from '../checks/live.js';
 import { csp } from '../lib/headers.js';
 import { isPublicSuffix, section as pslSection, PSL_FILE } from '../lib/psl.js';
@@ -902,6 +902,42 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'package.json'), '{"name":"x","private":true,"type":"module","dependencies":{"express":"4.21.0"}}\n');
     writeFileSync(join(dir, 'server.js'), "import express from 'express';\nconst app = express();\napp.get('/', (req, res) => res.send('<p>hi</p>'));\napp.put('/reeds/:id', (req, res) => res.json({ ok: true }));\napp.delete('/gulls/:id', (req, res) => res.json({ ok: true }));\napp.listen(3000);\n");
+    {
+      const TOKEN = 'tok-3f+9/==';
+      const ask = async ({ page = true, copy = true, once = false } = {}) => {
+        const came = [];
+        let fresh = 0;
+        const app = createServer((q, r) => {
+          let text = '';
+          q.on('data', (c) => { text += c; });
+          q.on('end', () => {
+            const say = (status, type, body, more = {}) => { r.writeHead(status, { 'content-type': type, ...more }); r.end(body); };
+            came.push(`${q.method} ${q.url}`);
+            if (q.method === 'GET') fresh = 1;
+            if (q.method === 'GET') return say(200, 'text/html', page ? `<form><input type="hidden" name="_csrf" value="${TOKEN.replace('+', '&#43;')}"></form>` : '<p>hi</p>', { 'set-cookie': 'visit=one; Path=/; SameSite=Lax; HttpOnly' });
+            const given = q.headers['x-csrf-token'] === TOKEN && q.headers.cookie === 'visit=one' && !(once && fresh === 0);
+            fresh = 0;
+            if (!given) return say(403, 'application/json', '{"error":"csrf_invalid"}');
+            if (q.url.startsWith('/gulls')) return say(401, 'application/json', '{"error":"sign in"}');
+            return /^\/reeds\/[^/]+$/.test(q.url) ? say(200, 'application/json', '{"ok":true}') : say(404, 'application/json', '{}');
+          });
+        });
+        await new Promise((up) => app.listen(0, '127.0.0.1', up));
+        const p = await probe(dir, { target: parseTarget(`http://127.0.0.1:${app.address().port}`).target, only: ['unauthenticated-write'], copy, env: {} });
+        await new Promise((down) => app.close(down));
+        return { came, p, of: (route) => p.probed.find((x) => x.route === route) ?? {} };
+      };
+      const got = await ask();
+      ok('live: a form token is taken from a page, and the sign-in behind it is what answers', got.of('/gulls/:id').outcome === 'not-seen', JSON.stringify(got.p.probed));
+      ok('live: and a write that is open behind the token is not taken for refused', got.of('/reeds/:id').outcome === 'unclear' && /answers a stranger 200/.test(got.of('/reeds/:id').reason), JSON.stringify(got.of('/reeds/:id')));
+      ok('live: the token is asked for once, and is in no note and no finding', got.came.filter((c) => c.startsWith('PUT /reeds/kerckhoffs-probe')).length === 2 && !JSON.stringify(got.p).includes(TOKEN), got.came.join(' '));
+      const again = await ask({ once: true });
+      ok('live: a token that serves one request is taken anew', again.of('/gulls/:id').outcome === 'not-seen' && !again.of('/reeds/:id').lacked, JSON.stringify(again.p.probed));
+      for (const [what, o] of [['no page gives one', { page: false }], ['it is no copy', { copy: false }]]) {
+        const none = await ask(o);
+        ok(`live: a refusal for the missing token is said as that, where ${what}`, ['/reeds/:id', '/gulls/:id'].every((x) => none.of(x).outcome === 'unclear' && none.of(x).lacked === 'form-token' && /so the sign-in was not tried/.test(none.of(x).reason)), JSON.stringify(none.p.probed));
+      }
+    }
     const came = [];
     const app = createServer((q, r) => { came.push(`${q.method} ${q.url}`); q.resume(); r.writeHead(q.method === 'GET' ? 200 : 403, { 'content-type': 'application/json' }); r.end(q.method === 'GET' ? '{}' : '{"error":"csrf_invalid"}'); });
     await new Promise((up) => app.listen(0, '127.0.0.1', up));
@@ -963,6 +999,11 @@ ok('exit 3: an empty directory is partial, since no file was read', cli(join(UNI
       ['a refusal that only carries a new form token', () => [401, { error: 'invalid credentials', csrfToken: 'f00d' }]],
       ['a token refused at the last attempt alone', (n) => (n < 1 ? [401, { error: 'invalid credentials' }] : [403, { error: 'csrf_invalid' }])],
     ]) { const got = await login(answer); ok(`live: ${what} does not hide a sign-in without a limit`, got.findings.some((f) => f.check === 'auth-rate-limit'), JSON.stringify(got.probed)); }
+    for (const [text, cookies, want] of [
+      ['<input name="_csrf" value="a&#43;b">', [], ['_csrf', 'a+b']], ["<meta content='t1' name='csrf-token'>", [], ['csrf-token', 't1']], ['<input type=hidden name=authenticity_token value=t2>', [], ['authenticity_token', 't2']],
+      ['<p>hi</p>', [{ name: 'XSRF-TOKEN', value: 'a%3Db' }], ['XSRF-TOKEN', 'a=b']], ['<input name="email" value="x">', [{ name: 'sid', value: 'y' }], null], ['<input name="_csrf" value="">', [], null], ['<input name="_csrf" value="a\r\nx: y">', [], null],
+    ]) { const t = formTokenOf({ text, cookies }); ok(`live: the form token of ${text.slice(0, 40)}`, want ? t?.field === want[0] && t.value === want[1] : t === null, JSON.stringify(t)); }
+    { const o = withFormToken({ method: 'POST', body: { a: 1 }, as: 'a' }, { field: '_csrf', value: 't', cookie: 'c=1' }); ok('live: a signed-in caller keeps the cookie it has', !o.headers.cookie && o.body._csrf === 't' && o.headers['x-csrf-token'] === 't', JSON.stringify(o)); }
     for (const [text, want] of [
       ['{"error":"csrf_invalid"}', true], ['{"code":"EBADCSRFTOKEN"}', true], ['{"message":"invalid csrf token"}', true], ['{"errors":[{"message":"CSRF token mismatch."}]}', true],
       ['ForbiddenError: invalid csrf token', true], ['<title>403 Forbidden</title><h1>Forbidden</h1><p>CSRF verification failed. Request aborted.</p>', true], ['Missing authenticity token', true],

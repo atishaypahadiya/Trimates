@@ -37,7 +37,7 @@ import { byHand } from '../lib/by-hand.js';
 import { perFile } from '../lib/isolate.js';
 import { proxyOf, saidIn } from '../lib/in-front.js';
 import { noTime, PROBING, timeFor } from '../lib/room.js';
-import { lacksFormToken } from '../lib/form-token.js';
+import { formTokenOf, lacksFormToken, withFormToken } from '../lib/form-token.js';
 import { pace } from '../lib/pace.js';
 import { isAside } from '../lib/aside.js';
 import { finding } from '../core/finding.js';
@@ -280,7 +280,7 @@ export async function probe(root, { target, live = null, env = process.env, only
   // The checks about limits are there to reach them, and so are not held back.
   let paced = true;
   const limit = pace({ may: (ms) => timeFor(PROBING, ms), say: (n) => notes.push(`live: the app's answers said that its limit on requests was used up, and Kerckhoffs waited ${n} s before it asked more`) });
-  const send = async (opts) => {
+  const once = async (opts) => {
     const at = `${opts.method ?? 'GET'} ${(opts.path ?? '/').split('?')[0]}`;
     if (paced) await limit.room(at);
     // One route may be asked many times, and a slow one would outlast the run.
@@ -288,8 +288,41 @@ export async function probe(root, { target, live = null, env = process.env, only
     const r = await http.request(opts);
     // Somebody else's count says nothing of what is left for the probe's own address.
     if (!opts.beside) limit.heard(at, r.status, r.headers);
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(opts.method ?? 'GET') && !opts.elsewhere && lacksFormToken(r)) http.log.at(-1).noToken = true;
     return { ...r, method: opts.method ?? 'GET', path: opts.path ?? '/', as: opts.as ?? 'anonymous' };
+  };
+  // The token of the app's forms, by who asks: null where no page gave one. A token may serve one request alone.
+  const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
+  const TAKEN_MOST = 40;
+  const tokens = new Map();
+  let taken = 0;
+  let givenBy;
+  const tokenFor = async (as) => {
+    const open = routes.filter((r) => r.method === 'GET' && !r.path.includes(':') && !r.signedIn && !(r.app && r.may('read', !!as))).sort((x, y) => shownTo(x) - shownTo(y)).map((r) => r.path);
+    for (const path of givenBy ? [givenBy] : new Set([...open.filter((p) => /(?:log|sign)-?(?:in|up)|register/i.test(p)).slice(0, 3), '/', ...open.slice(0, 3)])) {
+      const page = await once({ path, as });
+      const t = page.status < 300 ? formTokenOf(page) : null;
+      if (!t) continue;
+      if (!givenBy) notes.push(`live: the app turns away a request without the token of its forms; Kerckhoffs took one from GET ${path}, as a browser does, and asked again with it`);
+      givenBy = path;
+      return t;
+    }
+    if (!givenBy) notes.push('live: the app turns away a request without the token of its forms, and no page open to everybody gave one');
+    return null;
+  };
+  const send = async (opts) => {
+    const as = opts.as ?? null;
+    if (SAFE.has(opts.method ?? 'GET') || opts.elsewhere) return once(opts);
+    const known = copy ? tokens.get(as) : null;
+    let r = await once(known ? withFormToken(opts, known) : opts);
+    let logged = http.log.at(-1);
+    if (copy && tokens.get(as) !== null && taken < TAKEN_MOST && lacksFormToken(r)) {
+      taken++;
+      const t = await tokenFor(as);
+      tokens.set(as, t);
+      if (t) { r = await once(withFormToken(opts, t)); logged = http.log.at(-1); }
+    }
+    if (lacksFormToken(r)) logged.noToken = true;
+    return r;
   };
   // A followed route is asked only what its code shows to be harmless.
   const may = (check, r, what, as = null) => {
