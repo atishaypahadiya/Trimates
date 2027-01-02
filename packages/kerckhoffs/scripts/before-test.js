@@ -6,8 +6,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { scan } from '../bin/kerckhoffs.js';
+import { errorFrom, errorTaken } from '../lib/error-from.js';
 import { sayWhichErrors } from '../lib/gets-here.js';
+import { read } from '../lib/lets-through.js';
 import { OwnThrows, settledError } from '../lib/own-throws.js';
+import { aside } from '../lib/said.js';
+import { addedUnseen, fieldUnseen, HARMS, sendsLeak, statusUnseen } from '../lib/sentences.js';
 import { tellThere } from '../lib/stands-there.js';
 
 let failed = 0;
@@ -292,7 +296,7 @@ const onlyOf = (name, body, yes = true, ONE = ONLY) => {
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
     const read = /error\.(marks|errors)/.exec(body)[0];
     const line = files['src/shape.ts'].split('\n').findIndex((l) => l.includes('c.json(')) + 1;
-    const f = { severity: 'info', message: `Check by hand: src/shape.ts:${line} sends ${read} to the client. This is not counted as a problem: what ${read} says was not seen. If it repeats what a database or a library said, it is a problem: that can name tables, files or queries. Log that on the server, and answer with a message of your own.`, where: { locations: [{ file: 'src/shape.ts', line }] }, kerckhoffs: { fix: { note: 'As before.' } } };
+    const f = { severity: 'info', message: `Check by hand: src/shape.ts:${line} ${sendsLeak('sends', read)}.${aside(fieldUnseen(read))} ${HARMS.field}`, where: { locations: [{ file: 'src/shape.ts', line }] }, kerckhoffs: { fix: { note: 'As before.' } } };
     sayWhichErrors(dir, Object.keys(files), f);
     t = textOf([f]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -313,13 +317,13 @@ const saidOf = (body, says) => {
   try {
     const text = body.join('\n'); writeFileSync(join(dir, 'told.js'), text);
     const line = body.findIndex((l) => l.includes('res.json(')) + 1;
-    const f = { severity: 'info', message: `Check by hand: told.js:${line} sends err.message to the client. This is not counted as a problem: ${says}`, where: { locations: [{ file: 'told.js', line }] }, kerckhoffs: { fix: { note: 'As before.' } } };
+    const f = { severity: 'info', message: `Check by hand: told.js:${line} ${sendsLeak('sends', 'err.message')}. This is not counted as a problem: ${says}`, where: { locations: [{ file: 'told.js', line }] }, kerckhoffs: { fix: { note: 'As before.' } } };
     sayWhichErrors(dir, ['told.js'], f);
     return f.message;
   } finally { rmSync(dir, { recursive: true, force: true }); }
 };
-const CAN = 'berth-scan is used on these routes, and whether an error of it that has a status can get here was not followed. If an error of a database or a library gets here it is a problem: its text can name tables, files or queries. Log that on the server, and answer with a message of your own.';
-const SAYS = 'what err.message says was not seen. If it repeats what a database or a library said, it is a problem: that can name tables, files or queries. Log that on the server, and answer with a message of your own.';
+const CAN = `${statusUnseen('berth-scan')}. ${HARMS.any}`;
+const SAYS = `${fieldUnseen('err.message')}. ${HARMS.field}`;
 const toldOf = (name, yes, body, says = CAN) => { const t = saidOf(body, says); is(`${name}: ${yes ? 'the report says which errors get there' : 'the old words stay'}`, /gets to this line \(told\.js:\d+\)/.test(t) === yes, t); };
 toldOf('the status of the answer', false, ['function tell(res, err) {', '  if (res.statusCode < 500) {', '    res.json({ error: err.message });', '  }', '}']);
 toldOf('the class of the answer', false, ['function tell(res, err) {', '  if (res instanceof Response) {', '    res.json({ error: err.message });', '  }', '}'], SAYS);
@@ -354,7 +358,7 @@ function classed(cls, { extra = {}, sent = 'err.message' } = {}) {
   try {
     const files = { 'told.ts': `import { BusyError } from './busy.js';\nexport function told(reply, err) {\n  if (err instanceof BusyError) return reply.tooManyRequests(${sent});\n}\n`, 'busy.ts': cls, ...extra };
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
-    return settledError(new OwnThrows(dir, Object.keys(files)), { message: `told.ts:3 sends ${sent} to the client. This is not counted as a problem: this line sends it only where \`err instanceof BusyError\` holds (line 3), and what the errors that are left say was not followed (BusyError comes from './busy.js').`, where: { locations: [{ file: 'told.ts', line: 3 }] } });
+    return settledError(new OwnThrows(dir, Object.keys(files)), { message: `told.ts:3 ${sendsLeak('sends', sent)}.${aside(errorFrom(read(dir, 'told.ts').program, files['told.ts'], files['told.ts'].indexOf('reply.too')))}`, where: { locations: [{ file: 'told.ts', line: 3 }] } });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 const fixed = "export class BusyError extends Error { constructor(readonly wait: number) { super(wait > 9 ? 'Busy' : 'Busy for a while'); this.name = 'BusyError'; } }\n";
@@ -369,6 +373,19 @@ openStill('a class with one under it', classed(`${fixed}export class Worse exten
 openStill('two classes of that name', classed(fixed, { extra: { 'more.ts': 'export class BusyError extends Error { constructor(text) { super(text); } }\n' } }));
 openStill('a class that is made under another name', classed('export class BusyError extends Error {}\n', { extra: { 'use.ts': "import { BusyError as Busy, BusyError } from './busy.js';\nexport const no = (e) => { throw new Busy(e.message); };\nthrow new BusyError('Busy');\n" } }));
 openStill('its stack and not its text', classed(fixed, { sent: 'err.stack' }));
+// The try around the answer runs nothing that fails; the error that is sent was caught in another file.
+const TRY = 'function ping() { return 1; }\nexport function told(reply, err) {\n  try { ping(); } catch (e) { return reply.send(e.message); }\n}\n';
+function caughtIn(elsewhere) {
+  const dir = mkdtempSync(join(tmpdir(), 'before-'));
+  try {
+    const files = { 'told.ts': TRY, 'load.ts': "import { rows } from 'berth-db';\nexport async function load(tell) {\n  try { await rows(); } catch (err) { tell(err); }\n}\n" };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    const why = elsewhere ? errorTaken(read(dir, 'load.ts').program, files['load.ts'].indexOf('tell(err)'), 'load.ts:3') : errorFrom(read(dir, 'told.ts').program, TRY, TRY.indexOf('reply.send'));
+    return settledError(new OwnThrows(dir, Object.keys(files)), { message: `told.ts:3 ${sendsLeak('sends', 'e.message')}.${aside(why)}`, where: { locations: [{ file: 'told.ts', line: 3 }] } });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+is('an error of the try around the answer is settled by what that runs', /^ping\(\) \(told\.ts:1\) uses no database/.test(caughtIn(false)), String(caughtIn(false)));
+openStill('an error that was caught in another file, beside such a try', caughtIn(true));
 
 const checked = ({ schema = 'z.object({ name: z.string() })', from = 'const body = await c.req.json();', on = 'await next();' } = {}) => inAnswer({ hono: '4.6.0', zod: '3.23.0' }, {
   'src/app.ts': `import { Hono } from 'hono';\nimport { z } from 'zod';\nimport { load } from './load.js';\nconst app = new Hono();\nconst slip = ${schema};\napp.use('/slips', async (c, next) => {\n  try {\n    ${from}\n    slip.parse(body);\n    ${on}\n  } catch (err) {\n    return c.json({ err }, 400);\n  }\n});\napp.post('/slips', async (c) => c.json(await load()));\nexport default app;\n`,
@@ -432,7 +449,7 @@ const unreached = reported({ hono: '4.6.0' }, {
   'src/own.ts': "import { Hono } from 'hono';\nimport { boot } from './boot.js';\nconst reeds = () => {\n  const seen = boot.inject('seen');\n  return new Hono().get('/reeds', (c) => c.json({ n: seen.n }));\n};\nexport const options = { mount: [{ path: 'y', router: reeds }] };\n",
 }, 'routes-not-judged')[0]?.message ?? 'nothing';
 is('an example is never the first place to look at', /GET \/reeds/.test(unreached) && !/GET \/tides/.test(unreached), unreached);
-const handed = (after) => { const root = mkdtempSync(join(tmpdir(), 'before-')); mkdirSync(join(root, 'src')); writeFileSync(join(root, 'src/own.ts'), `import { Hono } from 'hono';\nconst reeds = () => {\n  return new Hono().get('/reeds', (c) => c.json({}));\n};\n${after}`); try { return tellThere(root, [], [{ check: 'routes-not-judged', message: 'Look first at GET /reeds (src/own.ts:3): the code that adds it was not reached; x' }])[0].message; } finally { rmSync(root, { recursive: true, force: true }); } };
+const handed = (after) => { const root = mkdtempSync(join(tmpdir(), 'before-')); mkdirSync(join(root, 'src')); writeFileSync(join(root, 'src/own.ts'), `import { Hono } from 'hono';\nconst reeds = () => {\n  return new Hono().get('/reeds', (c) => c.json({}));\n};\n${after}`); try { return tellThere(root, [], [{ check: 'routes-not-judged', message: `Look first at GET /reeds ${addedUnseen('src/own.ts', 3)}; x` }])[0].message; } finally { rmSync(root, { recursive: true, force: true }); } };
 is('a router that is made by a function: the line that hands it on is named', /not reached: it stands in reeds, which line 5 of that file names/.test(handed('export const options = { mount: [{ path: "y", router: reeds }] };\n')), handed('export const options = { mount: [{ path: "y", router: reeds }] };\n'));
 for (const [name, after] of [['one that nothing names', ''], ['one that is named at two lines', 'use(reeds);\nalso(reeds);\n'], ['a field of the same name', 'use({ reeds: 1 }, x.reeds);\n']]) is(`no line is named for ${name}`, !/it stands in/.test(handed(after)), handed(after));
 

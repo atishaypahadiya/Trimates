@@ -34,6 +34,7 @@ import { readSources } from './sources.js';
 import { readScope, enter, leave } from '../lib/scope.js';
 import { byHand, PRACTICE, practice, TURNED_DOWN } from '../lib/doubt.js';
 import { gathered } from './gathered.js';
+import { harmOf } from './harm.js';
 import { unused } from './unused.js';
 import { start as startLeftOut, taken, sentence } from './left-out.js';
 import * as noTimeout from '../checks/no-timeout.js';
@@ -119,7 +120,7 @@ export function uncommitted(root = ROOT) {
 }
 
 export const CHECKS = [noTimeout, perItem, unboundedQuery, poolSizing, retryPolicy, missingIndex, poolExhaustion, blockingWork, oversizedPayload, memoryGrowth, noCache, coldStart, noLoadShedding, rlsCost, deadlineOrder, dynamicPage, clientLoad];
-const namesOf = (c) => c.CHECKS ?? [c.CHECK];
+export const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // The subject as a path relative to the working directory, so a report never
 // carries the owner's home directory.
@@ -167,7 +168,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
       incomplete.push(...(r.incomplete ?? []));
     }
   } finally { leave(); }
-  const said = each ? findings : gathered(findings);
+  const said = (each ? findings : gathered(findings)).map((f) => { const harm = harmOf(f); return harm ? { ...f, erlang: { ...f.erlang, harm } } : f; });
   const notJudged = taken();
   if (notJudged.length) run.notJudged = notJudged;
   if (incomplete.length) return report({ ...base, status: 'partial', reason: `not everything could be read: ${[...new Set(incomplete)].join('; ')}`, findings: said, run });

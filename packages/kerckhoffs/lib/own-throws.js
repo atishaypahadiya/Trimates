@@ -4,6 +4,7 @@ import { dirname, join, normalize } from 'node:path';
 import { answers, readsRequest } from './error-from.js';
 import { bare, children } from './flow.js';
 import { read } from './lets-through.js';
+import { meaningIn } from './said.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -222,15 +223,17 @@ export function settledError(own, f) {
   const [at] = f.where.locations ?? [];
   const it = at && read(own.root, at.file);
   if (!it) return null;
-  const only = /this line sends it only where `(\w+) instanceof (\w+)` holds \(line (\d+)\), and what the errors that are left say was not followed/.exec(f.message);
+  const why = meaningIn('whence', f.message);
+  const only = why?.only;
   if (only) {
-    if (!f.message.includes(` sends ${only[1]}.message to the client`)) return null;
-    const cls = own.fixedTexts(only[2]);
-    const i = importOf(it.program, only[2]);
-    if (!cls || (i ? own.fileOf(at.file, i.from) !== cls.file || i.what !== only[2] : cls.file !== at.file)) return null;
-    return `this line sends it only where \`${only[1]} instanceof ${only[2]}\` holds (line ${only[3]}), and that class of the project's own (${cls.file}:${lineOf(cls.node)}) ${cls.where === 'made' ? 'says only what is written out at each place that makes one' : cls.texts > 1 ? `says only one of ${cls.texts} texts that are written out in it` : 'says only the one text that is written out in it'}`;
+    if (meaningIn('leak', f.message)?.leak !== `${only.name}.message`) return null;
+    const cls = own.fixedTexts(only.cls);
+    const i = importOf(it.program, only.cls);
+    if (!cls || (i ? own.fileOf(at.file, i.from) !== cls.file || i.what !== only.cls : cls.file !== at.file)) return null;
+    return `this line sends it only where \`${only.name} instanceof ${only.cls}\` holds (line ${only.line}), and that class of the project's own (${cls.file}:${lineOf(cls.node)}) ${cls.where === 'made' ? 'says only what is written out at each place that makes one' : cls.texts > 1 ? `says only one of ${cls.texts} texts that are written out in it` : 'says only the one text that is written out in it'}`;
   }
-  if (!/the error may come from .+ in lines? \d+(?: to \d+)?, and what it says then was not followed/.test(f.message)) return null;
+  // The try around the answer is not the one whose error it sends, where that was caught in another file.
+  if (!why?.calls || why.elsewhere) return null;
   const near = [];
   every(it.program, (n, up) => { if (n.type === 'TryStatement' && n.handler && lineOf(n.handler) <= at.line && at.line <= n.handler.loc.end.line) near.push({ n, up }); });
   const by = near.at(-1);

@@ -39,6 +39,7 @@ import { TESTY } from './secret-in-url.js';
 import { Quiet } from '../lib/quiet.js';
 import { callerFor, programFor } from '../lib/proofs.js';
 import { refusedIn } from '../lib/refusal.js';
+import { answersWith, SIGN_IN_FIRST } from '../lib/sentences.js';
 
 export const CHECK = 'unauthenticated-read';
 const PUBLIC = /publi[cs]|(?<!un)publish|visib|(?<!un)approved|(?<!un)listed|shared?\b|share_|featured/i;
@@ -205,7 +206,7 @@ const made = (r, file, locations, message) => finding({
   where: { endpoints: [{ method: r.method, route: r.path }], locations },
   extension: checked({
     strength: 'MUST', cwe: ['CWE-862', 'CWE-306'], asvs: ['v5.0.0-8.2.1'], top10: ['A01:2025', 'A07:2025'],
-    fix: { kind: 'guided', locations, note: 'Authenticate first: put the auth middleware on the route or its router, or refuse in the first lines of the handler. Then ask the database only for the rows and columns the caller may see.' },
+    fix: { kind: 'guided', locations, note: `${SIGN_IN_FIRST}: put the auth middleware on the route or its router, or refuse in the first lines of the handler. Then ask the database only for the rows and columns the caller may see.` },
   }, file),
 });
 
@@ -292,7 +293,7 @@ export function run(root) {
       // Something turns requests away before the answer: that it answers anyone is then more than was seen.
       const end = h.f.file === file ? tokens.findLastIndex((t) => t.end <= best.node.start) : -1;
       const turns = r.handler && end > r.handler.from ? refusedIn(follow, ctx, [r.handler.from, end], [401, 403]) : null;
-      const open = quiet.front ? '' : turns ? `answers with ${said}, and no check of who is calling was found. ${turns.file}:${turns.line} answers ${turns.status} to some requests before that` : `answers anyone, signed in or not, with ${said}`;
+      const open = quiet.front ? '' : turns ? `answers with ${said}, and no check of who is calling was found. ${answersWith(turns.file, turns.line, turns.status)} to some requests before that` : `answers anyone, signed in or not, with ${said}`;
       const f = made(r, file, locations, `${named(r)} (${file}:${r.line}${mounts.length ? `, mounted at ${mounts.map((x) => `${x.file}:${x.line}`).join(' and ')}` : ''}) ${quiet.front ? `answers with ${said}, and ${quiet.front}${turns ? ` (${turns.file}:${turns.line} answers ${turns.status} to some requests)` : ''}` : open}${picked.how === 'one' && !turns ? `, asked for by ${picked.by}, a number that counts up` : ''}${signed || doubt ? '' : ', and nothing in the project signs anyone in'}. ${quiet.front ? 'See that it turns away everyone who is not signed in' : 'Refuse whoever is not signed in before the query runs'}, and answer only with rows the caller may see.`);
       const held = doubt ?? (turns ? `what ${turns.file}:${turns.line} turns away was not judged` : null);
       findings.push(quiet.tell(held ? byHand(f, held) : f));

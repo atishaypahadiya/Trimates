@@ -207,6 +207,7 @@ export function run(root) {
     // Kept out by this machine's exclude files only (by names which): a
     // fresh clone has no such rule.
     const local = by !== null;
+    const stands = isTracked ? 'committed' : local ? 'this-machine' : index.paths ? 'uncommitted' : 'uncovered';
     const state = isTracked ? 'committed' : local ? `kept out of commits only by ${by} on this machine, not by .gitignore, so a fresh clone could commit it` : index.paths ? 'not committed yet, but no .gitignore rule keeps it out of the next git add' : 'not covered by any .gitignore rule, so it is committed with the rest';
     const localFix = `Add the file to .gitignore, so every clone keeps it out as ${by} does here.`;
     const lines = text.split('\n');
@@ -264,6 +265,7 @@ export function run(root) {
         where: { locations },
         extension: checked({
           strength: 'MUST',
+          stands,
           cwe: ['CWE-798', 'CWE-540'],
           asvs: ['v5.0.0-13.3.1'],
           top10: ['A07:2025', 'A01:2025'],
@@ -310,6 +312,7 @@ export function run(root) {
         where: { locations },
         extension: checked({
           strength: 'MUST',
+          stands,
           cwe: ['CWE-798', 'CWE-540'],
           asvs: ['v5.0.0-13.3.1'],
           top10: ['A07:2025', 'A01:2025'],
@@ -323,14 +326,16 @@ export function run(root) {
   });
   // A token of a Hono or Fastify app held against a text in the code: whoever
   // reads the code signs in as anyone, and every check behind it is worth nothing.
+  const signs = new Map();
   for (const at of apps(root).ev?.signs?.values() ?? []) {
     if (TESTY.test(at.file)) continue;
+    signs.set(at.file, (signs.get(at.file) ?? 0) + 1);
     const locations = [{ file: at.file, line: at.line, column: at.column }];
     findings.push(finding({
       specialist: 'kerckhoffs',
       check: CHECK,
       severity: 'error',
-      fingerprint: fingerprint(CHECK, at.file, 'signs', String(findings.filter((f) => f.where.locations[0].file === at.file && / signs /.test(f.message)).length + 1)),
+      fingerprint: fingerprint(CHECK, at.file, 'signs', String(signs.get(at.file))),
       message: `${at.file}:${at.line} checks a token with a secret that is written in the code. The same secret signs one, so anyone who can read the repository can sign in as any user.`,
       floor: 'security',
       detection: ['static'],

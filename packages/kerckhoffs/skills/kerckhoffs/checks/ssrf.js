@@ -43,6 +43,7 @@ import { readLookup } from '../lib/own-lookup.js';
 import { untracedAddress } from '../lib/fetched-address.js';
 import { ownRoutes } from '../lib/rows.js';
 import { stagesOf } from '../lib/nest-handlers.js';
+import { reword } from '../lib/said.js';
 
 export const CHECK = 'ssrf';
 const SOURCES = ['body', 'query', 'params'];
@@ -637,9 +638,9 @@ export function run(root) {
   }), held ? 'the host is looked at first, and what each of those hosts may redirect to was not seen' : own?.held ? `private addresses are refused where it connects${own.held.off.length ? ', unless a switch turns that off' : ''}` : 'whether the host is held to some of your own, in a way this reader does not follow, was not seen'));
   if (own?.held) {
     const f = findings.at(-1);
-    f.message += leftOpen(root, r.file ?? r.handler?.file ?? file, own);
+    reword(f, f.message + leftOpen(root, r.file ?? r.handler?.file ?? file, own));
     f.kerckhoffs.fix.note = `${own.held.bareHost ? '' : `Ask ${own.held.by}() about the host before the request is sent, for one that is an address already. `}${own.held.off.length ? `Leave \`${own.held.off[0].name}\` off wherever the app runs for others. ` : ''}Where a redirect is followed, send the next request through the same function.`;
-  } else if (r.framework) findings.at(-1).message += held ? ' If one of them can be made to redirect to an address on the private network it is a problem: turn redirects off, or look at each address it is sent on to.' : ' If a caller can name any host there it is a problem: the server then asks addresses on the private network, or the cloud metadata service, for them. Hold the host to a list, and turn redirects off.';
+  } else if (r.framework) reword(findings.at(-1), findings.at(-1).message + (held ? ' If one of them can be made to redirect to an address on the private network it is a problem: turn redirects off, or look at each address it is sent on to.' : ' If a caller can name any host there it is a problem: the server then asks addresses on the private network, or the cloud metadata service, for them. Hold the host to a list, and turn redirects off.'));
   };
   for (const file of jsFiles(root)) perFile(gaps, file, () => {
     const read = readJs(root, file, notes);

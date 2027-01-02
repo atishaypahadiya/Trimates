@@ -47,6 +47,7 @@ import { boundAt } from '../lib/bindings.js';
 import { parseText } from '../lib/parse.js';
 import { ASIDE, isAside, outsideRoutes } from '../lib/aside.js';
 import { callsIn, follower } from '../lib/follow.js';
+import { means } from '../lib/said.js';
 
 export const CHECK = 'cookie-flags';
 const CODE = /\.(?:[cm]?js|ts|jsx|tsx)$/;
@@ -379,12 +380,13 @@ export function run(root) {
       const attributes = [!c.secure && 'Secure', !c.httpOnly && 'HttpOnly', !same && 'SameSite=Lax'].filter(Boolean);
       const what = c.name ? `the cookie ${c.name}` : 'a cookie';
       const lacks = missing.join(', ');
+      const without = means('cookie-lacks', `without ${lacks}`, { secure: missing.some((m) => m.startsWith('Secure')), prefix: missing.some((m) => m.includes('__Host-')), sameSite: missing.some((m) => m.includes('SameSite')) });
       // Options that were not read are not said to lack anything.
       const unsure = c.unreadable || c.partial;
       const opens = c.unreadable ? `${file}:${t.line} sets ${what} (${c.lib}) with ${/^[\w$.]{1,40}(?:\(\w*\))?$/.test(c.unreadable) ? c.unreadable : 'options'}, and what that holds was not followed: see that it gives ${lacks}.`
         : c.partial ? `${file}:${t.line} sets ${what} (${c.lib}) and names no ${lacks} itself: see whether what it spreads into its options does.`
-        : c.sign ? `${file}:${t.line} calls ${c.lib}${c.name ? ` for ${c.name}` : ''} without ${lacks}.`
-        : `${file}:${t.line} sets ${what} (${c.lib}) without ${lacks}.`;
+        : c.sign ? `${file}:${t.line} calls ${c.lib}${c.name ? ` for ${c.name}` : ''} ${without}.`
+        : `${file}:${t.line} sets ${what} (${c.lib}) ${without}.`;
       const f = finding({
         specialist: 'kerckhoffs', check: CHECK, severity: must ? 'error' : 'warning',
         fingerprint: fingerprint(CHECK, file, key, String(counts[key])),

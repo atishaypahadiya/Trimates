@@ -43,6 +43,7 @@ import { atStake } from '../lib/stake.js';
 import { ownComputer } from '../lib/own-computer.js';
 import { unused } from '../lib/unused.js';
 import { gathered } from '../lib/gathered.js';
+import { harmOf } from '../lib/harm.js';
 import { LARGEST } from '../lib/flow.js';
 import { readJs } from '../lib/routes.js';
 import { gather } from '../lib/app/notes.js';
@@ -88,6 +89,7 @@ import * as securityHeaders from '../checks/security-headers.js';
 import * as cookieFlags from '../checks/cookie-flags.js';
 import * as rateLimits from '../checks/rate-limits.js';
 import { nameGuards } from '../lib/before.js';
+import { add, partOf, spoken } from '../lib/said.js';
 import { sayDone } from '../lib/settled.js';
 import { tellThere } from '../lib/stands-there.js';
 import { jsFiles } from '../lib/routes.js';
@@ -108,7 +110,7 @@ export const SPECIALIST = 'kerckhoffs';
 export const VERSION = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
 // Each module runs one or more checks: CHECKS when it has several, else CHECK.
 export const CHECKS = [rlsDisabled, rlsPermissive, publicKeyOpenTable, firebaseOpenRules, firebaseRulesPermissive, secretInBundle, secretPublicPrefix, googleApiKey, serviceKeyInRequest, objectOwnership, unauthenticatedWrite, unauthenticatedRead, passwordHashSent, mailRelay, signInUnproven, clientOnlyAuth, jwtUnverified, denyByDefault, secretInRepo, secretInHistory, secretFallback, secretInUrl, piiInUrl, dockerfile, massAssignment, clientDerivedValue, inputBounds, flowOrder, ssrf, csrf, securityHeaders, cookieFlags, rateLimits, injection, dependencies, corsOrigin, errorsAndLogs, liveKeyInTests, knownVulnDependency, dependencyAdvisory, authConfig, views, functions, privilegeColumns, routeCallers];
-const namesOf = (c) => c.CHECKS ?? [c.CHECK];
+export const namesOf = (c) => c.CHECKS ?? [c.CHECK];
 
 // What the report names as its subject: the path relative to the working
 // directory, so a report never carries the owner's home directory.
@@ -254,6 +256,7 @@ export function scan(dir, { started = new Date(), only = null, modules = CHECKS,
   if (measured) { resume(own); try { sayDone(root, noted); } finally { leave(); } }
   // What a probe saw is proved place by place.
   const said = measured && !live && !liveDb ? gathered(noted) : noted;
+  for (const f of said) if (f.kerckhoffs) { const says = spoken(f); const harm = harmOf(f); f.kerckhoffs = { ...f.kerckhoffs, ...(says ? { says } : {}), ...(harm ? { harm } : {}) }; }
   // A route at no known address cannot be told from the others by whoever reads this, so then the list is not whole.
   if (left.said.length) {
     const named = new Map(left.routes.filter(Boolean).map((r) => [`${r.method} ${r.path}`, r]));
@@ -298,7 +301,7 @@ export function mergeLive(findings, live, answersAt = new Map()) {
     const f = eps.length ? findings.find((x) => x.check === lf.check && (x.where.endpoints ?? []).some((e) => eps.includes(`${e.method} ${e.route}`)))
       ?? (lf.check === 'error-detail' ? findings.find((x) => x.check === lf.check && x.detection.includes('static') && x.where.locations?.some((l) => eps.some((e) => answersAt.get(e)?.has(`${l.file}:${l.line}`)))) : null) : null;
     if (f?.kerckhoffs?.live && lf.severity !== 'info' && eps.every((e) => answersAt.has(e))) {
-      f.message = `${f.message} The same on ${eps.join(', ')}.`;
+      add(f, ` The same on ${eps.join(', ')}.`, partOf(f, 'live') ? 'live' : 'what');
       name(f, lf);
       f.kerckhoffs.live = { ...f.kerckhoffs.live, requests: [...f.kerckhoffs.live.requests, ...lf.kerckhoffs.live.requests] };
       continue;
@@ -308,7 +311,7 @@ export function mergeLive(findings, live, answersAt = new Map()) {
     if (!f.where.endpoints) name(f, lf);
     if (RANK[lf.severity] > RANK[f.severity]) f.severity = lf.severity;
     if (f.kerckhoffs?.byHand) assure(f);
-    f.message = `${f.message} Confirmed live: ${lf.message}`;
+    add(add(f, ' Confirmed live: ', 'live-lead'), lf.message, 'live');
     f.kerckhoffs = { ...(f.kerckhoffs ?? {}), live: lf.kerckhoffs.live };
   }
 }

@@ -8,6 +8,7 @@ import { sayWhichErrors } from './gets-here.js';
 import { decode } from './isolate.js';
 import { read } from './lets-through.js';
 import { jsFiles } from './routes.js';
+import { each, meaningIn, partsOf, say } from './said.js';
 
 const isFn = (n) => /^(?:Arrow)?Function|^(?:Object|Class|ClassPrivate)Method$/.test(n?.type ?? '') && Array.isArray(n.params);
 const isCall = (n) => /^(?:Optional)?CallExpression$/.test(n?.type ?? '');
@@ -18,7 +19,7 @@ const nameIn = (k) => k?.name ?? k?.value;
 const leaves = (n) => /^(?:Return|Throw)Statement$/.test((n?.type === 'BlockStatement' ? n.body.at(-1) : n)?.type ?? '');
 
 export function nothingToDo(f, what) {
-  f.message = `Nothing to do here: ${what}. Why it was looked at: ${f.message.replace(/^Check by hand: /, '')}`;
+  say(f, [['done', `Nothing to do here: ${what}. Why it was looked at: `], ...partsOf(f).filter(([name]) => name !== 'lead')]);
   f.kerckhoffs.settled = { why: what };
   if (f.kerckhoffs.fix?.note) f.kerckhoffs.fix.note = 'Nothing to change.';
   return f;
@@ -50,7 +51,8 @@ function topOf(program, name) {
 
 // saveError(err), which answers with one of its own texts whatever it is given.
 function fixedTexts(root, f) {
-  const [, file, name] = /^(?:Check by hand: )?([^\s]+):\d+ sends the client what ([\w$]+)\(\) makes of /.exec(f.message) ?? [];
+  const name = meaningIn('leak', f.message)?.by;
+  const [{ file } = {}] = f.where.locations ?? [];
   const program = name && read(root, file)?.program;
   const fn = program && topOf(program, name);
   const out = fn && !fn.async && given(fn);
@@ -130,7 +132,8 @@ export function turnedBack(root, files, { file, line: at }, met) {
 const PAGES = /\.(?:astro|mdx?|html?|vue|svelte|[cm]?[jt]sx?)$/;
 function namedElsewhere(root, findings) {
   let texts = null;
-  for (const f of findings) f.message = f.message.replace(/nothing that was read calls ([\w$]{4,})(?=[.;, ])/g, (all, name) => {
+  for (const f of findings) each(f, 'never-called', ({ text: all, name }) => {
+    if (!/^[\w$]{4,}$/.test(name)) return all;
     texts ??= walk(root, (n) => PAGES.test(n)).flatMap((file) => { try { const t = readFileSync(join(root, file)); return t.length < 1e6 ? [[file, decode(t)]] : []; } catch { return []; } });
     const used = new RegExp(`<${name.replace(/\$/g, '\\$')}(?=[\\s/>]|$)|(?<![\\w$.]|function\\s+)${name.replace(/\$/g, '\\$')}\\s*\\((?![^()]*\\)\\s*\\{)`);
     const at = [];

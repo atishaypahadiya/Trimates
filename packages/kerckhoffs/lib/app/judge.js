@@ -15,6 +15,7 @@ import { NoRoom, checkIsLate } from '../room.js';
 import { walked, cut, alts, union, chain, fact, idOf, within, shape, isStr, settled, x, keepEither, holdsAny, first, seeks, gathered, once, about, reaches, waited, untimely, ignored } from './values.js';
 import { askedRight, carries, idsMade, isTeam, ofSql, rights, surely } from './authority.js';
 import { PAYMENTS, specOf, verifies, HARMLESS } from './known.js';
+import { answersWith, tooManyWays } from '../sentences.js';
 
 // What a caller can only know or have been given. Any other header, field or
 // parameter (a user id, a tenant, a client version) is what they say of
@@ -1910,7 +1911,7 @@ export const refusedAt = (trace, before = Infinity, statuses = [401, 403]) => {
   const there = refusals(trace).filter((w) => w.i < before && w.e.file && w.e.line > 1);
   // The one nearest to what it stands before says the most of it.
   const q = statuses.map((n) => there.findLast((w) => w.status === n)).find(Boolean);
-  return q ? `${q.e.file}:${q.e.line} answers ${q.status}` : null;
+  return q ? answersWith(q.e.file, q.e.line, q.status) : null;
 };
 const named = (op) => filters(op).some((v) => !!find(v, (w) => ['param', 'body', 'query'].includes(w.src?.in)));
 function weightOf(r) {
@@ -1947,7 +1948,7 @@ export function judgeApps(root, check, meta, says, judge, more = null, reasons =
     full ||= checkIsLate();
     if (full) whys.add(noRoomWhy());
     else if (r.unplaced && OF_THE_FRONT.has(check)) whys.add(`its router is mounted by code in ${r.unplaced} that was not reached, so its full address and what runs before it are not known`);
-    else if (many > TOO_MANY) whys.add(`it reads or changes records in ${many.toLocaleString('en')} ways, one code path after another, and those were not gone through`);
+    else if (many > TOO_MANY) whys.add(tooManyWays(many));
     else try { hit = judge(each, unknown, on); if (!hit && on?.missing()) { if (!whys.size) whys.add(on.missing()); } } catch (e) { if (process.env.KERCKHOFFS_DEBUG) console.error(e); full = e instanceof NoRoom; whys.add(full ? noRoomWhy() : `an error stopped its judging (${describe(e)})`); }
     if (cut.times > before) apps(root).ev.short.add(tooLarge(r));
     if (hit || whys.size) said = true;

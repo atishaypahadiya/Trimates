@@ -39,6 +39,8 @@ import { follower } from '../lib/follow.js';
 import { isRouter } from '../lib/guards.js';
 import { acts, callerFor, everyPlace } from '../lib/proofs.js';
 import { mountedFirst, servedBy } from '../lib/served.js';
+import { means } from '../lib/said.js';
+import { answersWith } from '../lib/sentences.js';
 
 export const CHECK = 'deny-by-default';
 const PROTECTED_NAME = /protect|private|secure|guarded|restricted|members|authed|auth(?:enticated)?(?:Routes|Paths|Prefixes)|requiresAuth|loginRequired/i;
@@ -168,7 +170,7 @@ export function run(root) {
   const turnsAt = (r) => {
     if (r.trace) return refusedAt(r.trace);
     const q = r.from && refusedIn(follow, r.from, [r.handler.from, r.handler.to], [401, 403]);
-    return q ? `${q.file}:${q.line} answers ${q.status}` : null;
+    return q ? answersWith(q.file, q.line, q.status) : null;
   };
   const report = (file, key, how, open, locations, doubt = null) => {
     const turned = open.filter((r) => turnsAt(r));
@@ -283,11 +285,11 @@ export function run(root) {
       const read = !saidPublic(r.method, r.path, CHECK) && (reads.find(({ e }) => given.some((a) => !!find(a.v, (w) => w === e.v))) ?? reads[0]);
       // One of its own stands there: that is not a route that nobody guards.
       const turned = read && refusals(r.trace).find((q) => q.status === 401 && q.i < r.trace.events.indexOf(read.e));
-      const unguarded = turned ? `the check at ${turned.e.file}:${turned.e.line} answers 401, and whether it turns away everyone who is not signed in was not followed to its end` : 'no guard stands before all routes of the app, and whether this one is for everyone could not be told';
+      const unguarded = turned ? `the check at ${answersWith(turned.e.file, turned.e.line, 401)}, and whether it turns away everyone who is not signed in was not followed to its end` : 'no guard stands before all routes of the app, and whether this one is for everyone could not be told';
       if (read && reads.every(({ op }) => catalogue(op))) { on.safe('a-catalogue', read.e); return false; }
       const wayIn = isPublic(r.path, r.method, data(r.trace), false);
       if (read && (!wayIn || r.method !== 'POST' && read.op.table)) on.unsure(`it answers with what it reads at ${read.e.file}:${read.e.line}, ${turned ? 'and ' : ''}${unguarded}`);
-      else if (read && read.op.table) on.unsure(`its path says that people come in here, and what they have to prove could not be found at ${read.e.file}:${read.e.line}`);
+      else if (read && read.op.table) on.unsure(means('meant-open', `its path says that people come in here, and what they have to prove could not be found at ${read.e.file}:${read.e.line}`));
       else {
         const got = !wayIn && r.trace.events.find((e) => (e.own || e.mine) && asked(e) && answers(r.trace).some((a) => !!find(a.v, (w) => w === e.v)));
         if (got) on.unsure(`it answers with what ${asked(got)}() at ${got.file}:${got.line} gives, whose code is not here, and no guard stands before all routes of the app`); else on.safe('no-guard-for-more-than-one', r);
@@ -306,7 +308,7 @@ export function run(root) {
     if (saidPublic(r.method, r.path, CHECK)) { on.safe('said-public', r); return false; }
     if (!app.open.includes(r)) {
       const session = signsIn(r.trace.events);
-      if (session && authAt(r.trace, session.facts).ok) on.safe('signs-in', session); else on.unsure('its path says anyone may come here, and nothing in the code says so');
+      if (session && authAt(r.trace, session.facts).ok) on.safe('signs-in', session); else on.unsure(means('meant-open', 'its path says anyone may come here, and nothing in the code says so'));
       return false;
     }
     if (app.closed) {

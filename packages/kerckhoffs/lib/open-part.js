@@ -4,6 +4,7 @@
 
 import { byHand } from './by-hand.js';
 import { bare, children } from './flow.js';
+import { add } from './said.js';
 
 const OPEN = /^(?:stored|reply|unknown|request|person)$/;
 const isFn = (n) => /^(?:FunctionExpression|ArrowFunctionExpression|FunctionDeclaration|ObjectMethod)$/.test(n?.type ?? '');
@@ -83,6 +84,6 @@ export function quoted(n, f) {
 // A report left to a person. With no harm given it is said as the rest are.
 export function leftOpen(f, why, harm = null) {
   byHand(f, why);
-  if (harm) f.message += ` ${harm}`;
+  if (harm) add(f, ` ${harm}`, 'harm');
   return f;
 }

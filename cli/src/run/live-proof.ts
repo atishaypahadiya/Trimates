@@ -2,7 +2,7 @@ import { answerSaid } from './answered.js';
 import { type AppScope, appName } from './started-app.js';
 import { shapeSecret } from '../inspectors/kerckhoffs.js';
 import { tellApart } from '../inspectors/print.js';
-import { readFinding } from '../inspectors/report.js';
+import { cleanParts, readFinding } from '../inspectors/report.js';
 import { type Finding, SEVERITIES, type Severity } from '../inspectors/types.js';
 import { type Beside, type Changes, type Checked, checkedOf, judgeControl, MAX_ENDPOINTS, type Plan, policyCheck, POLICY_RULES } from './control.js';
 import type { Load, Use } from './page-loads.js';
@@ -36,8 +36,6 @@ const clean = (s: string, text: (s: string) => string, max = 300) => text(printa
 const strings = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]) : undefined);
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-const MORE_PLACES = / The same is so at \d+ more places?: /;
-
 // A sighting of several routes names a line for each, and a finding stands at one: the others are told in its words.
 function linesAfterFirst(at: unknown[], first: Finding, text: (s: string) => string): string {
   const nameOf = (file: string, line: unknown) => (Number.isInteger(line) ? `${file}:${line}` : file);
@@ -51,13 +49,13 @@ function linesAfterFirst(at: unknown[], first: Finding, text: (s: string) => str
 // text: how this Mac's run made each text of its findings fit to show, so one found in both compares equal.
 function entryOf(v: unknown, text: (s: string) => string): Entry | undefined {
   const read = readFinding(v, shapeSecret);
-  const finding = read && { ...read, rule: clean(read.rule, text, MAX_TEXT), file: clean(read.file, text, MAX_TEXT), message: clean(read.message, text, MAX_TEXT), ...(read.snippet ? { snippet: clean(read.snippet, text, MAX_TEXT) } : {}) };
+  const finding = read && { ...read, rule: clean(read.rule, text, MAX_TEXT), file: clean(read.file, text, MAX_TEXT), message: clean(read.message, text, MAX_TEXT), ...cleanParts(read, (s) => clean(s, text, MAX_TEXT)), ...(read.snippet ? { snippet: clean(read.snippet, text, MAX_TEXT) } : {}) };
   const detection = strings(record(v).detection);
   if (!finding || !detection?.length) return undefined;
   const { endpoints: eps, locations: at } = record(record(v).where);
   const routes = Array.isArray(eps) ? eps.slice(0, MAX_ENDPOINTS).flatMap((e) => (typeof record(e).method === 'string' && typeof record(e).route === 'string' && (record(e).route as string).length <= MAX_ROUTE ? [`${clean(record(e).method as string, text, 20)} ${clean(record(e).route as string, text)}`] : [])) : [];
   const also = detection.every((d) => d === 'live') && Array.isArray(at) ? linesAfterFirst(at, finding, text) : '';
-  return { finding: also ? { ...finding, message: finding.message + also } : finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line, ...(read.print ? { print: read.print } : {}) }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}), ...(Array.isArray(at) && at.length > 1 || MORE_PLACES.test(read.message) ? { several: true as const } : {}), ...(also ? { also } : {}) };
+  return { finding: also ? { ...finding, message: finding.message + also } : finding, place: { rule: text(read.rule.slice(0, MAX_TEXT)), file: text(read.file.slice(0, MAX_TEXT)), line: read.line, ...(read.print ? { print: read.print } : {}) }, detection, routes, ...((Array.isArray(eps) ? routes.length < eps.length : eps !== undefined) ? { cut: true as const } : {}), ...(Array.isArray(at) && at.length > 1 || read.says?.others ? { several: true as const } : {}), ...(also ? { also } : {}) };
 }
 
 const onlyLive = (e: Entry) => e.detection.every((d) => d === 'live');
@@ -162,15 +160,12 @@ function gapFor(rule: string, live: Live, on: string[] = []): string | undefined
 
 // Files a host applies to what it serves, which the app's own server in the VM never reads.
 const HOST_FILE = /(?:^|\/)(?:_headers|vercel\.json|netlify\.toml|firebase\.json)$/;
-// A header report that any one answer can refute: the header is sent nowhere, or this one is on every response.
-const ON_EVERY_ANSWER = /\b(?:sets|send) no [\w-]+|\bon every response\b/;
-const NO_POLICY = /\b(?:sets|send) no Content-Security-Policy\b/;
 // Why the probe seeing nothing says nothing of this header report: it asked something else.
 function unasked(h: Finding): string | undefined {
   const at = `${h.file}${h.line ? `:${h.line}` : ''}`;
   if (HOST_FILE.test(h.file)) return `${at} is read by the host, and the VM starts the app without it`;
-  if (h.rule === 'csp-missing' && !NO_POLICY.test(h.message)) return 'the live probe sees only whether the pages it asked for have a policy, not what this report says of one';
-  if (ROUTE_FREE.has(h.rule) && !ON_EVERY_ANSWER.test(h.message)) return `the live probe saw only the answers it asked for, and this report is of what ${at} sends, which may be on others`;
+  if (h.rule === 'csp-missing' && !h.header?.onEveryAnswer) return 'the live probe sees only whether the pages it asked for have a policy, not what this report says of one';
+  if (ROUTE_FREE.has(h.rule) && !h.header?.onEveryAnswer) return `the live probe saw only the answers it asked for, and this report is of what ${at} sends, which may be on others`;
   return undefined;
 }
 
@@ -208,9 +203,8 @@ export function otherApp(h: { file: string }, scope: AppScope): string | undefin
   return `this run started ${appName(scope.started)}, not ${appName(owner)}`;
 }
 
-// Kerckhoffs' own words for a header that a web server's configuration in the project names. A header set in the app's
-// code is another matter: the VM runs that code.
-const SET_IN_FRONT = /This is not counted as a problem: (\S*(?:Caddyfile[^\s/]*|\.conf(?:\.template)?):\d+) sets one,/;
+// A web server's configuration in the project. A header set in the app's code is another matter: the VM runs that code.
+const IN_FRONT = /(?:^|\/)[^\s/]*(?:Caddyfile[^\s/]*|\.conf(?:\.template)?):\d+$/;
 
 // A finding the probe saw only live, on a dev server: ruled out when the live site's own configuration sends the
 // header on every route it was seen on and the static run found nothing missing there; otherwise said to be
@@ -232,8 +226,8 @@ export function noLongerInDoubt<F extends Finding>(f: F, seenAt: Severity): Omit
   if (f.look !== 'by-hand') return f;
   const { look: _, ...rest } = f;
   // What was seen here says nothing of the other places under the same doubt, and they stay named.
-  const others = / The same is so at \d+ more places?: [^]*$/.exec(f.message)?.[0];
-  return { ...rest, severity: seenAt, message: `${f.message.replace(/^Check by hand: /, '').replace(/ This is not counted as a problem: [^]*$/, '')}${others ? `${others} Each of those is still to be looked at by itself.` : ''}` };
+  const others = f.says?.others;
+  return { ...rest, severity: seenAt, message: `${f.says?.plain ?? f.message}${others ? `${others} Each of those is still to be looked at by itself.` : ''}` };
 }
 
 export function proveLive(reportJson: string, probeExit: number | null, host: Finding[], text: (s: string) => string, scope: AppScope, production?: Production): { findings: ProvedFinding[]; partial?: string } | { error: string } {
@@ -261,7 +255,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     if (!own.routes.length && live.length && ROUTE_FREE.has(h.rule)) {
       // Seen live or not, it is one finding: what keeps this one from being proved holds for them too.
       const same = () => live.forEach((e) => confirming.add(e));
-      const front = SET_IN_FRONT.exec(h.message)?.[1];
+      const front = h.header?.setAt && IN_FRONT.test(h.header.setAt) ? h.header.setAt : undefined;
       if (front) return same(), { state: 'couldnt-test', reason: `${front} may set this header in front of the app, and the VM starts the app alone` };
       const at = live.flatMap((e) => (e.routes.length ? e.routes : ['GET /'])).map((r) => production?.sends(h.rule, r));
       if (at.every(Boolean)) return same(), { state: 'couldnt-test', reason: `your live site sends this header by ${at[0]}, which the server in the VM doesn't apply` };
@@ -303,7 +297,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
     const { look: _, joined: _j, ...rest } = h;
     const severity = [h.severity, seen.finding.severity].sort((x, y) => SEVERITIES.indexOf(x) - SEVERITIES.indexOf(y))[0]!;
     const on = seen.routes[0]!;
-    const several = MORE_PLACES.test(h.message) || entries.some((e) => !onlyLive(e) && e.several && samePlace(e.place, h));
+    const several = !!h.says?.others || entries.some((e) => !onlyLive(e) && e.several && samePlace(e.place, h));
     const place = atRoute(seen) ? '' : `${seen.place.file}${seen.place.line === undefined ? '' : `:${seen.place.line}`}`;
     const others = seen.cut ? Math.max(seen.routes.length - 1, 1) : seen.routes.length - 1;
     const where = !place ? on : others ? `${on} and ${seen.cut ? 'at least ' : ''}${others} more route${others === 1 ? '' : 's'} (in the code: ${place})` : `${on} (${place})`;
@@ -323,7 +317,7 @@ export function proveLive(reportJson: string, probeExit: number | null, host: Fi
   const told = (e: Entry): Finding => {
     if (onlyLive(e) || !otherApp(e.finding, scope)) return e.finding;
     const { line: _l, snippet: _s, ...rest } = e.finding;
-    return { ...rest, file: e.routes[0] ?? 'the running app', message: e.finding.message.split(' Confirmed live: ').at(-1)! };
+    return { ...rest, file: e.routes[0] ?? 'the running app', message: e.finding.says?.live ? e.finding.says.live + (e.also ?? '') : e.finding.message };
   };
   const findings: ProvedFinding[] = [
     ...fromHost,

@@ -41,6 +41,7 @@ import { apps } from '../lib/app/index.js';
 import { specOf } from '../lib/app/known.js';
 import { takenIn, takenInApp } from '../lib/account-taken.js';
 import { callerFor, comparedAround, everyPlace, bestOf, programFor, proofAsked } from '../lib/proofs.js';
+import { reword } from '../lib/said.js';
 
 export const CHECK = 'sign-in-unproven';
 const WHO = /^(?:e_?mail|email_?address|user_?name|login|phone(?:_?number)?|user_?id|account_?id|google_?id|github_?id|facebook_?id|apple_?id|provider_?(?:account_?)?id|firebase_?uid|uid|sub|open_?id)$/i;
@@ -255,7 +256,7 @@ export function run(root) {
       });
       if (read3) {
         const said = text.slice(tokens[read3.a].start, tokens[read3.b].end).replace(/\s+/g, ' ');
-        f.message = `${r.method} ${r.path} (${file}:${r.line}) finds the account by the ${who} it is sent (line ${at.line}) and hands back a session for it only where \`${said.length <= 120 ? said : `${compared?.name ?? 'the comparison'}(...)`}\` holds (line ${read3.line}).`;
+        reword(f, `${r.method} ${r.path} (${file}:${r.line}) finds the account by the ${who} it is sent (line ${at.line}) and hands back a session for it only where \`${said.length <= 120 ? said : `${compared?.name ?? 'the comparison'}(...)`}\` holds (line ${read3.line}).`);
         f.kerckhoffs.fix.note = 'Nothing is to be changed for this.';
         findings.push(byHand(f, `the code compares what was sent at line ${read3.line} before it makes a session`));
         continue;
