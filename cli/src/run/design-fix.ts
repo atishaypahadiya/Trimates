@@ -5,6 +5,8 @@ import { awayBefore, awayIn, awaySaid, changedElsewhere, compareLooks, type Look
 export const MAX_ROUNDS = 4;
 // What a model is asked for once those are settled, and the VMs its edits may take, one each.
 export const MODEL_ROUNDS = 4;
+// All of them, with the one that measures the pages without the edits and the one that tries each ready edit alone.
+export const DESIGN_VMS = 2 + MAX_ROUNDS + MODEL_ROUNDS;
 export const MODEL_POINTS = 4;
 export const MODEL_TRIES = 2;
 const BLIND = 'the texts of a page could not be compared';

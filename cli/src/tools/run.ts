@@ -16,7 +16,7 @@ import { changesOf } from '../run/change.js';
 import { MAX_ASKED, untriedSaid, whyOf } from '../run/offers.js';
 import { fixLoop, type Reading, readingOf, type FixResult, type FixSteps, MAX_VMS, type PolicyBrief, type ReadFinding, STRIKES } from '../run/fix-loop.js';
 import { type Beside, besideSaid, type BranchProof, type Checked, checkSaid, compareControl, comparedSet, type ComparedSummary, type Left, notReadSaid, onOneSaid, measuredSaid, mergeCompared, newSalt, ownAnswers, ownChecksAll, ownChecksSaid, type Plan, planFor, provingControl, readBaselines, READ_AGAIN_SAID, refusedSaid, summaryOf } from '../run/control.js';
-import { MAX_ROUNDS, MODEL_ROUNDS, MODEL_TRIES } from '../run/design-fix.js';
+import { DESIGN_VMS, MODEL_TRIES } from '../run/design-fix.js';
 import { notPutIn } from '../run/design.js';
 import { examplesFor } from '../run/examples.js';
 import { commitFiles } from '../run/commit-files.js';
@@ -157,7 +157,7 @@ async function consent(parts: Part[], scope: string, head: string | undefined, r
   const runs = `${before.join(', then ')}${vm.besides}${fixing ? `; then ${fixing.name}, on the run's checkout only; ${checked ? "the project's own tests and CI steps also run in each VM, before the fixes and after them" : "Trimates found no tests or CI steps of the project's own to run in a VM"}` : ''}`;
   // What changes is said in this one line, so no other line can say nothing changes while this one names a file.
   const changed = [vm.otherWays ? `TRIMATES.md gets how ${several ? 'each app that starts was' : 'the app was'} started, if that is new` : saving && (several ? 'TRIMATES.md gets the start command of each app that starts' : 'TRIMATES.md gets the start command'), fixing && `fixes that hold go on ${fixing.branch}`].filter((s): s is string => Boolean(s));
-  const costs = [proving && howLong, unproved && 'usually about a minute more, and a few for a large app, in a VM where a fix must not change an answer, since the app is started there as it was before, too', offers && `up to ${MAX_ASKED} more VMs, one for each offer you take`, measures && `up to ${1 + MAX_ROUNDS + MODEL_ROUNDS} more VMs to measure design fixes`, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
+  const costs = [proving && howLong, unproved && 'usually about a minute more, and a few for a large app, in a VM where a fix must not change an answer, since the app is started there as it was before, too', offers && `up to ${MAX_ASKED} more VMs, one for each offer you take`, measures && `up to ${DESIGN_VMS} more VMs to measure design fixes`, vm.more, chromium && `a ${CHROMIUM_SIZE.replace(/^about /, '')} download`, proving && `${VM_SIZE} while ${fixing || several ? 'each' : 'the'} VM runs`, fixing && `your own ${fixing.name} plan or credits`].filter((s): s is string => Boolean(s));
   const decision = await ctx.permit!.ask({
     title: fixing ? `Start a run that fixes what it proves${unproved ? ', and load problems it only reads in the code' : ''}` : 'Start a report-only run',
     facts: [

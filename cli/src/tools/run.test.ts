@@ -2839,7 +2839,7 @@ describe('start_run fixing what it proves', () => {
       };
       const yes = await ask(true, { fix: true });
       expect(yes.reason.split(SAID)).toHaveLength(2);
-      expect(yes.costs).toContain('up to 9 more VMs to measure design fixes');
+      expect(yes.costs).toContain('up to 10 more VMs to measure design fixes');
       expect(yes.reason).toContain('For design points without a ready edit, Claude Code gets the point, the sizes and colours around it, and the code it comes from. It gets no picture, and at most 2 tries a point.');
       expect(yes.reason).toMatch(/its attempts are kept as patches in \S+\/patches, except edits for design points, which are not kept\. The fixes that hold/);
       expect((await ask(true, { fix: true, inspectors: ['kerckhoffs'] })).reason).toMatch(/kept as patches in \S+\/patches\. The fixes that hold/);
