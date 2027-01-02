@@ -158,7 +158,7 @@ function sizesOf(json: string | undefined): AppSizes {
   return { ...Object.fromEntries(SIZES.flatMap((k) => ((xs) => (xs.length ? [[k, xs]] : []))(list(m[k], plain)))), ...((xs) => (xs.length ? { textColours: xs } : {}))(list(m.textColours, (x): x is string => typeof x === 'string' && COLOUR.test(x))) };
 }
 
-const UNHELD = 'it would leave some of its places open, and Itten did not name each one, so the edit could not be held to what it says';
+const UNHELD = 'it would leave some of its places open, and Trimates has no name for each one, so the edit could not be held to what it says';
 
 const takeDesign: Shape = (written, read) => {
   const i = obj(written.itten);
